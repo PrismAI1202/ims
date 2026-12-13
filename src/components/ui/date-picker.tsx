@@ -9,14 +9,9 @@ import { Sheet } from "./sheet";
 import { useInvalid } from "./use-invalid";
 import { useIsPhone } from "./use-is-phone";
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const toIso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const fromIso = (iso: string) => { const [y, m, d] = iso.split("-").map(Number); return new Date(y, m - 1, d); };
+import { addDays, formatDate, fromIso, todayIso, toIso } from "./dates";
 
-export const todayIso = () => toIso(new Date());
-export const addDays = (iso: string, n: number) => { const d = fromIso(iso); d.setDate(d.getDate() + n); return toIso(d); };
-export const formatDate = (iso: string, locale = "en-GB") =>
-  fromIso(iso).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+export { addDays, formatDate, todayIso };
 
 function Month({ value, onPick, min, max, labels }: { value: string; onPick: (iso: string) => void; min?: string; max?: string; labels: { prev: string; next: string } }) {
   const [view, setView] = useState(() => { const d = fromIso(value || todayIso()); return new Date(d.getFullYear(), d.getMonth(), 1); });
