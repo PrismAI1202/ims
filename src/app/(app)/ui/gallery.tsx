@@ -54,7 +54,7 @@ export function Gallery() {
           <Field label="Supplier invoice no." required hint="As printed on the bill" htmlFor="inv"><Input id="inv" name="inv" placeholder="SP/24-25/1187" /></Field>
           <Field label="Quantity received" required hint="PO balance: 2,000 kg"><InputGroup suffix="kg"><Input name="qty" aria-label="Quantity received" defaultValue="1500" /></InputGroup></Field>
           <Field label="Bags counted" error="62 × 25 kg = 1,550 kg, not 1,500 kg" htmlFor="bags"><Input id="bags" name="bags" defaultValue="62" invalid /></Field>
-          <Field label="Good pieces"><Stepper name="good" defaultValue={480} /></Field>
+          <Field label="Good pieces"><Stepper name="good" label="Good pieces" defaultValue={480} /></Field>
           <Select name="store" label="Move to store" options={STORES} placeholder="Pick a store" />
           <Combobox name="material" label="Material" options={MATERIALS} recent={["m2"]} placeholder="Pick a material" searchPlaceholder="Type name or code" emptyText="No material matches" />
           <DatePicker name="day" label="Received on" placeholder="Pick a day" quick={[{ label: "Today", days: 0 }, { label: "Yesterday", days: -1 }]} />

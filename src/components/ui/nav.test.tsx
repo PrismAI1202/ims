@@ -21,4 +21,8 @@ describe("nav", () => {
     render(<Steps label="Receive" steps={[{ label: "Truck", state: "done" }, { label: "Count bags", state: "now" }, { label: "Label", state: "todo" }]} />);
     expect(screen.getByText("Count bags").closest("li")).toHaveAttribute("aria-current", "step");
   });
+  it("Steps can be scrolled with the keyboard when they do not fit", () => {
+    render(<Steps label="Receive" steps={[{ label: "Truck", state: "now" }]} />);
+    expect(screen.getByRole("navigation", { name: "Receive" })).toHaveAttribute("tabindex", "0");
+  });
 });

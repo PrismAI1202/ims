@@ -27,4 +27,8 @@ describe("Stepper", () => {
     fireEvent.click(screen.getByRole("button", { name: "Less" }));
     expect(new FormData(form).get("bags")).toBe("0");
   });
+  it("names its number field so screen readers say what is being counted", () => {
+    render(<Stepper name="good" label="Good pieces" defaultValue={4} />);
+    expect(screen.getByRole("textbox", { name: "Good pieces" })).toHaveValue("4");
+  });
 });

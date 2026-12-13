@@ -19,7 +19,8 @@
     "admin:create": "tsx scripts/create-admin.ts",
     "demo:reset": "tsx prisma/demo-reset.ts",
     "record:flows": "tsx --env-file=.env scripts/record-flows.ts",
-    "demo:video": "tsx scripts/demo-video.ts"
+    "demo:video": "tsx scripts/demo-video.ts",
+    "ui:check": "tsx scripts/ui-check.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

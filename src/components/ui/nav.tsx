@@ -79,7 +79,7 @@ export function Chips({ label, items }: { label: string; items: { href: string; 
 
 export function Steps({ steps, label }: { steps: { label: string; state: "done" | "now" | "todo"; href?: string }[]; label: string }) {
   return (
-    <nav aria-label={label} className="overflow-x-auto pb-1">
+    <nav aria-label={label} tabIndex={0} className="overflow-x-auto pb-1 focus-visible:outline-2 focus-visible:outline-focus">
       <ol className="flex items-center gap-2">
         {steps.map((s, i) => {
           const dot = (

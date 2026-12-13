@@ -53,8 +53,10 @@ export function InputGroup({ suffix, children }: { suffix: React.ReactNode; chil
 }
 
 /** − / + counter for counts typed with gloves on. Posts a plain number under `name`. */
-export function Stepper({ name, defaultValue = 0, min = 0, max = Number.MAX_SAFE_INTEGER, step = 1, labels = { less: "Less", more: "More" }, id }: {
+export function Stepper({ name, defaultValue = 0, min = 0, max = Number.MAX_SAFE_INTEGER, step = 1, labels = { less: "Less", more: "More" }, id, label }: {
   name: string; defaultValue?: number; min?: number; max?: number; step?: number; labels?: { less: string; more: string }; id?: string;
+  /** Names the number field when no <label htmlFor> points at `id`. */
+  label?: string;
 }) {
   const [v, setV] = useState(defaultValue);
   const clamp = (n: number) => Math.min(max, Math.max(min, n));
@@ -62,7 +64,7 @@ export function Stepper({ name, defaultValue = 0, min = 0, max = Number.MAX_SAFE
   return (
     <div className="flex h-12 overflow-hidden rounded-[10px] border border-border-strong bg-surface md:h-10">
       <button type="button" aria-label={labels.less} className={btn} disabled={v <= min} onClick={() => setV(clamp(v - step))}><Minus size={20} aria-hidden /></button>
-      <input id={id} name={name} inputMode="numeric" value={v}
+      <input id={id} name={name} aria-label={label} inputMode="numeric" value={v}
         onChange={(e) => { const n = Number(e.target.value); if (!Number.isNaN(n)) setV(clamp(n)); }}
         className="w-full min-w-0 border-x border-line bg-surface text-center font-mono text-lg font-semibold text-ink focus:outline-none" />
       <button type="button" aria-label={labels.more} className={btn} disabled={v >= max} onClick={() => setV(clamp(v + step))}><Plus size={20} aria-hidden /></button>

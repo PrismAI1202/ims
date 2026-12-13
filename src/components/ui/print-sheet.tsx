@@ -35,7 +35,7 @@ export function PrintSheet({ printers, defaultPrinterId, copies, pdf, reprint, s
       </fieldset>
       <div className="flex flex-col gap-1.5">
         <span className="text-sm font-medium text-ink-2">{labels.copies}</span>
-        <Stepper name={copies.name} defaultValue={copies.defaultValue} min={1} max={99} labels={{ less: labels.less, more: labels.more }} />
+        <Stepper name={copies.name} label={labels.copies} defaultValue={copies.defaultValue} min={1} max={99} labels={{ less: labels.less, more: labels.more }} />
         {copies.hint && <span className="text-sm text-ink-3">{copies.hint}</span>}
       </div>
       {reprint && (
