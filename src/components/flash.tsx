@@ -15,7 +15,8 @@ export function Flash({ error, ok }: { error?: string; ok?: string }) {
 }
 
 // Old helper names, new look (docs/superpowers/specs/2026-12-13-ui-foundation-design.md): every screen updates at once.
-export const inputCls = cn("mt-1", inputClass);
+// h-auto + min-h: old callers put inputCls on textareas and file inputs, which must grow with their content.
+export const inputCls = cn("mt-1", inputClass, "h-auto min-h-12 md:h-auto md:min-h-10");
 export const btnCls = buttonClass({ variant: "primary" });
 export const btnSecondaryCls = buttonClass({ variant: "secondary" });
 export const btnOkCls = cn(buttonClass({ variant: "primary" }), "bg-ok-ink text-surface hover:bg-ok-ink");

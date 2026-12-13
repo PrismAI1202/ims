@@ -39,4 +39,11 @@ describe("Select", () => {
     render(<form data-testid="f"><Select name="store" label="Store" options={STORES} defaultValue="FG" /></form>);
     expect(screen.getByRole("combobox").querySelector("span")).toHaveClass("truncate");
   });
+  it("opens on the current value, says which it is, and Enter keeps it", async () => {
+    render(<form data-testid="f"><Select name="store" label="Store" options={STORES} defaultValue="REGRIND" /></form>);
+    await userEvent.click(screen.getByRole("combobox"));
+    expect(screen.getByRole("option", { name: /Regrind store.*current/ })).toBeInTheDocument();
+    await userEvent.keyboard("{Enter}");
+    expect(data().get("store")).toBe("REGRIND");
+  });
 });

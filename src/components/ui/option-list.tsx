@@ -7,14 +7,18 @@ import { cn } from "./cn";
 export type Option = { value: string; label: string; hint?: string; disabled?: boolean; group?: string };
 
 /** The list inside Select and Combobox. cmdk gives arrow keys, Enter and type-to-jump. `menu` rows are 44px, `sheet` rows 56px with radios. */
-export function OptionList({ options, value, onPick, mode, search, empty, footer, label }: {
+export function OptionList({ options, value, onPick, mode, search, empty, footer, label, currentLabel = "current" }: {
   options: Option[]; value: string; onPick: (value: string) => void; mode: "menu" | "sheet"; label: string;
   search?: { value: string; onChange: (v: string) => void; placeholder: string };
   empty?: React.ReactNode; footer?: React.ReactNode;
+  /** Read after the current option by screen readers (cmdk owns aria-selected for the highlight). */
+  currentLabel?: string;
 }) {
   const groups = [...new Set(options.map((o) => o.group ?? ""))];
+  const current = options.find((o) => o.value === value);
+  const itemValue = (o: Option) => `${o.label} ${o.value}`;
   return (
-    <Command label={label} shouldFilter={!search} loop className="flex flex-col outline-none" autoFocus={!search} tabIndex={-1}>
+    <Command label={label} shouldFilter={!search} loop defaultValue={current ? itemValue(current) : undefined} className="flex flex-col outline-none" autoFocus={!search} tabIndex={-1}>
       {search && (
         <div className="flex items-center gap-2 border-b border-line px-3">
           <Search size={18} className="text-ink-3" aria-hidden />
@@ -30,7 +34,7 @@ export function OptionList({ options, value, onPick, mode, search, empty, footer
             {options.filter((o) => (o.group ?? "") === g).map((o) => {
               const on = o.value === value;
               return (
-                <Command.Item key={o.value} value={`${o.label} ${o.value}`} disabled={o.disabled} onSelect={() => onPick(o.value)}
+                <Command.Item key={o.value} value={itemValue(o)} disabled={o.disabled} onSelect={() => onPick(o.value)}
                   role="option" aria-selected={on}
                   className={cn("flex cursor-pointer items-center gap-3 rounded-md px-3 text-ink data-[selected=true]:bg-primary-soft data-[disabled=true]:cursor-not-allowed data-[disabled=true]:text-ink-3",
                     mode === "menu" ? "min-h-11 py-2" : "min-h-14 border-b border-line last:border-b-0")}>
@@ -40,7 +44,7 @@ export function OptionList({ options, value, onPick, mode, search, empty, footer
                     </span>
                   )}
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{o.label}</span>
+                    <span className="truncate">{o.label}{on && <span className="sr-only"> ({currentLabel})</span>}</span>
                     {o.hint && <span className="truncate text-sm text-ink-3">{o.hint}</span>}
                   </span>
                   {mode === "menu" && on && <Check size={18} className="flex-none text-primary-ink" aria-hidden />}

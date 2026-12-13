@@ -77,7 +77,7 @@ export default async function BomDetail({
 
       <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_19rem]">
         {/* Right on a desktop, first on a phone: the part at a glance. */}
-        <aside className="order-first space-y-3 lg:sticky lg:top-4 lg:order-last">
+        <aside className="order-first space-y-3 lg:sticky lg:top-18 lg:order-last">
           <div className="space-y-3 rounded-2xl border border-line bg-white p-4" style={{ borderTop: `4px solid ${BLEND_COLORS.masterbatch}` }}>
             <h2 className="font-display text-base font-bold">Blend</h2>
             <StackedBar parts={[

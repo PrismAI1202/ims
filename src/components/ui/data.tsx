@@ -3,9 +3,10 @@ import { Lock } from "lucide-react";
 import { cn } from "./cn";
 
 export function formatINR(amount: number, { decimals = 2 }: { decimals?: 0 | 2 } = {}): string {
-  const n = Math.abs(amount);
-  const s = new Intl.NumberFormat("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(n);
-  return `${amount < 0 ? "−" : ""}₹ ${s}`;
+  if (!Number.isFinite(amount)) return "—";
+  const r = Number(amount.toFixed(decimals)); // round first, so -0.001 is ₹ 0.00, not −₹ 0.00
+  const s = new Intl.NumberFormat("en-IN", { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(Math.abs(r));
+  return `${r < 0 ? "−" : ""}₹ ${s}`;
 }
 
 /** Rupees in Indian grouping. The caller decides `canSee` from the `cost.view` permission and must not send the amount

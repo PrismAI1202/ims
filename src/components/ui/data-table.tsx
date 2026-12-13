@@ -13,6 +13,18 @@ export type Column<T> = {
 export type BulkAction = { label: string; icon?: React.ReactNode; onRun: (ids: string[]) => void; primary?: boolean };
 type Labels = { selected: (n: number) => string; clear: string; selectAll: string; selectRow: (id: string) => string };
 
+/** A row that opens on click is also reachable with Tab and opens with Enter or Space. */
+function openKeys<T>(onOpen: ((row: T) => void) | undefined, row: T) {
+  if (!onOpen) return {};
+  return {
+    tabIndex: 0,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault(); onOpen(row);
+    },
+  };
+}
+
 function Tick({ on, label, onToggle }: { on: boolean; label: string; onToggle: () => void }) {
   return (
     <button type="button" role="checkbox" aria-checked={on} aria-label={label} onClick={(e) => { e.stopPropagation(); onToggle(); }}
@@ -84,7 +96,7 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
                 const id = rowId(r);
                 const on = sel.includes(id);
                 return (
-                  <tr key={id} onClick={onOpen ? () => onOpen(r) : undefined} className={cn("border-b border-line last:border-b-0", on && "bg-primary-soft", onOpen && "cursor-pointer hover:bg-surface-sunken")}>
+                  <tr key={id} onClick={onOpen ? () => onOpen(r) : undefined} {...openKeys(onOpen, r)} className={cn("border-b border-line last:border-b-0", on && "bg-primary-soft", onOpen && "cursor-pointer hover:bg-surface-sunken")}>
                     {selectable && <td className="px-1"><Tick on={on} label={labels.selectRow(id)} onToggle={() => toggle(id)} /></td>}
                     {columns.map((c) => (
                       <td key={c.key} className={cn("h-10 whitespace-nowrap px-3", c.align === "right" && "text-right tabular-nums", c.mono && "font-mono font-medium")}>{c.cell(r)}</td>
@@ -103,7 +115,7 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
           const id = rowId(r);
           const on = sel.includes(id);
           return (
-            <li key={id} onClick={onOpen ? () => onOpen(r) : undefined}
+            <li key={id} onClick={onOpen ? () => onOpen(r) : undefined} {...openKeys(onOpen, r)}
               className={cn("flex items-center gap-2 border-b border-line px-3 py-3", on && "bg-primary-soft", onOpen && "cursor-pointer")}>
               {selectable && <Tick on={on} label={labels.selectRow(id)} onToggle={() => toggle(id)} />}
               <div className="min-w-0 flex-1">

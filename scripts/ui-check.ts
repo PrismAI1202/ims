@@ -4,15 +4,17 @@ import { chromium, type Page } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 
 const BASE = process.env.UI_CHECK_URL ?? "http://localhost:3000";
-const PAGES = ["/ui", "/dashboard", "/stock", "/grn", "/quality", "/orders"];
+const PAGES = ["/ui", "/dashboard", "/stock", "/grn", "/quality", "/orders", "/masters", "/demand"];
 const WIDTHS = [390, 1280];
 const THEMES = ["light", "dark"] as const;
 const OUT = "ui-check-output";
-const SCROLLERS = ".overflow-x-auto, [data-scroll-x]";
+const SCROLLERS = ".overflow-x-auto, .overflow-auto, .overflow-x-scroll, .overflow-scroll, [data-scroll-x]";
 /** Accessibility issues already on old screens before the UI foundation (not caused by the restyle). Reported, not failed,
  *  so the check still stops new problems. Each is fixed when its screen is rebuilt; remove the entry then. */
 const KNOWN: Record<string, string[]> = {
   "/orders": ["aria-progressbar-name", "button-name", "summary-name"],
+  "/masters": ["button-name", "color-contrast"], // icon-only filter button; hard-coded #B7791F "RG" chip
+  "/demand": ["button-name"],
 };
 
 async function overflow(page: Page) {

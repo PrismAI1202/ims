@@ -39,8 +39,15 @@ function humanize(name: string | null): string {
   return base ? base[0].toUpperCase() + base.slice(1) : "A field";
 }
 
+/** Custom pickers (Select, Combobox, DatePicker) post through a hidden input that names its visible trigger. */
+const shown = (el: HTMLElement) => (el.dataset.trigger && document.getElementById(el.dataset.trigger)) || el;
+
+/** The browser skips hidden inputs when it checks `required`; a picker's hidden input is checked here instead. */
+const emptyRequiredPicker = (el: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement) =>
+  el instanceof HTMLInputElement && el.type === "hidden" && el.required && !el.value.trim();
+
 function focusFirst(els: HTMLElement[]) {
-  const first = els[0];
+  const first = els[0] && shown(els[0]);
   if (!first) return;
   first.scrollIntoView({ block: "center", behavior: "smooth" });
   first.focus({ preventScroll: true });
@@ -74,7 +81,7 @@ export function Form({
         const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
         unmark(form);
         if (!submitter?.formNoValidate) {
-          const bad = fieldsOf(form).filter((el) => el.willValidate && !el.checkValidity());
+          const bad = fieldsOf(form).filter((el) => (el.willValidate && !el.checkValidity()) || emptyRequiredPicker(el));
           if (bad.length) {
             bad.forEach(mark);
             const names = [...new Set(bad.map(labelOf))];

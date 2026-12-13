@@ -43,4 +43,13 @@ describe("DataTable", () => {
     render(<DataTable caption="Lots" rows={[]} rowId={(r: Lot) => r.id} columns={COLS} labels={LABELS} empty={<p>No lots match</p>} />);
     expect(screen.getAllByText("No lots match").length).toBeGreaterThan(0);
   });
+  it("a row that opens on click also opens from the keyboard", async () => {
+    const onOpen = vi.fn();
+    render(<DataTable caption="Lots" rows={ROWS} rowId={(r) => r.id} columns={COLS} labels={LABELS} onOpen={onOpen} />);
+    const row = within(screen.getByRole("table")).getAllByRole("row")[1];
+    row.focus();
+    expect(document.activeElement).toBe(row);
+    await userEvent.keyboard("{Enter}");
+    expect(onOpen).toHaveBeenCalledWith(ROWS[0]);
+  });
 });

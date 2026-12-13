@@ -32,7 +32,7 @@ export function Select({ name, label, options, defaultValue = "", placeholder = 
 
   const trigger = (
     <button id={triggerId} type="button" role="combobox" aria-expanded={open} aria-haspopup="listbox" aria-label={showLabel ? undefined : label}
-      data-invalid={invalid || undefined} onClick={phone ? () => setOpen(true) : undefined}
+      data-invalid={invalid || undefined} aria-invalid={invalid || undefined} onClick={phone ? () => setOpen(true) : undefined}
       className={cn(inputClass, "flex cursor-pointer items-center justify-between gap-2 text-left", invalid && "border-danger-ink bg-danger-bg")}>
       <span className={cn("truncate", !picked && "text-ink-3")}>{picked?.label ?? placeholder}</span>
       <ChevronDown size={20} className="flex-none text-ink-3" aria-hidden />
@@ -43,7 +43,7 @@ export function Select({ name, label, options, defaultValue = "", placeholder = 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {showLabel && <label htmlFor={triggerId} className="text-sm font-medium text-ink-2">{label}{required && <span className="text-danger-ink" aria-hidden> *</span>}</label>}
-      <input ref={hidden} type="hidden" name={name} value={value} required={required} />
+      <input ref={hidden} type="hidden" name={name} value={value} required={required} aria-label={label} data-trigger={triggerId} />
       {phone ? (
         <>
           {trigger}

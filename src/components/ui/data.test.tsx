@@ -10,8 +10,12 @@ describe("formatINR", () => {
     [-1200, "−₹ 1,200.00"],
     [83.456, "₹ 83.46"],
     [12345678.9, "₹ 1,23,45,678.90"],
+    [-0.001, "₹ 0.00"],
+    [-0.004, "₹ 0.00"],
+    [Number.NaN, "—"],
   ])("%s → %s", (n, s) => { expect(formatINR(n)).toBe(s); });
   it("drops paise when asked", () => { expect(formatINR(124500, { decimals: 0 })).toBe("₹ 1,24,500"); });
+  it("never shows a negative zero once rounded", () => { expect(formatINR(-0.4, { decimals: 0 })).toBe("₹ 0"); });
 });
 
 describe("Money", () => {

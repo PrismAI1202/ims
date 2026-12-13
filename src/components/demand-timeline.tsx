@@ -150,7 +150,7 @@ export function DemandTimeline({ lines, today, canOpenOrders, canOpenMrp, remove
               {Array.from({ length: days }, (_, i) => {
                 const iso = dayIso(i); const dow = new Date(`${iso}T00:00:00Z`).getUTCDay();
                 return (
-                  <div key={i} style={{ width: DAY_W }} className={`flex-none py-0.5 text-center ${dow === 0 || dow === 6 ? "bg-canvas" : ""} ${i === todayCol ? "bg-accent font-bold text-white" : ""}`}>
+                  <div key={i} style={{ width: DAY_W }} className={`flex-none py-0.5 text-center ${i === todayCol ? "bg-accent font-bold text-white" : dow === 0 || dow === 6 ? "bg-canvas" : ""}`}>
                     <div>{"SMTWTFS"[dow]}</div><div className="font-mono">{iso.slice(8)}</div>
                   </div>
                 );

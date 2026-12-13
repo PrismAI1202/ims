@@ -1,26 +1,27 @@
 "use client";
 
-import { createElement } from "react";
+import { createElement, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
-import { Bell, ChevronDown, Factory, Search } from "lucide-react";
+import { useTheme } from "next-themes";
+import { Bell, Check, ChevronDown, Factory, LogOut, Monitor, Moon, Search, Sun } from "lucide-react";
 import { ScanButton } from "@/components/scan-button";
 import { litPath, type NavGroup, type Tab } from "@/components/nav-data";
 import { cn } from "./cn";
 import { iconFor } from "./nav-icons";
-import { ThemeSwitch } from "./theme";
 import { isThemedRoute } from "./themed-routes";
 
 export type ShellLabels = {
   plant: string; home: string; search: string; scanTitle: string; scanHint: string; scanLabel: string;
-  notifications: string; account: string; theme: string; menu: string;
+  notifications: string; account: string; theme: string; menu: string; signOut: string;
+  themes: { system: string; light: string; dark: string };
 };
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
 
-export function AppShell({ plantName, groups, tabs, user, signOut, labels, children }: {
-  plantName: string; groups: NavGroup[]; tabs: Tab[]; user: { name: string; roleName: string }; signOut: React.ReactNode;
+export function AppShell({ plantName, groups, tabs, user, signOutAction, labels, children }: {
+  plantName: string; groups: NavGroup[]; tabs: Tab[]; user: { name: string; roleName: string }; signOutAction: () => Promise<void>;
   labels: ShellLabels; children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -46,7 +47,8 @@ export function AppShell({ plantName, groups, tabs, user, signOut, labels, child
           onSubmit={(e) => { e.preventDefault(); const q = new FormData(e.currentTarget).get("q"); if (typeof q === "string" && q.trim()) toTrace(q.trim()); }}>
           <Search size={18} aria-hidden className="text-ink-3" />
           <input name="q" aria-label={labels.search} placeholder={labels.search} className="h-10 w-full min-w-0 bg-transparent text-[15px] placeholder:text-ink-3 focus:outline-none" />
-          <ScanButton onScan={toTrace} title={labels.scanTitle} hint={labels.scanHint} label={labels.scanLabel} size="sm" />
+          <ScanButton onScan={toTrace} title={labels.scanTitle} hint={labels.scanHint} label={labels.scanLabel} variant="fab"
+            className="flex size-9 flex-none items-center justify-center rounded-md border border-border-strong bg-surface text-ink-2 hover:bg-surface-sunken" />
         </form>
         <div className="ml-auto flex items-center gap-1">
           <Link href="/dashboard" aria-label={labels.notifications} className="flex size-11 items-center justify-center rounded-full text-ink-2 hover:bg-surface-sunken">
@@ -62,9 +64,15 @@ export function AppShell({ plantName, groups, tabs, user, signOut, labels, child
                 <div className="px-2 pb-2"><b className="block truncate">{user.name}</b><span className="text-sm text-ink-3">{user.roleName}</span></div>
                 <DropdownMenu.Item asChild><Link href="/account" className="flex min-h-11 items-center rounded-md px-2 outline-none data-[highlighted]:bg-surface-sunken">{labels.account}</Link></DropdownMenu.Item>
                 <div className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-[0.04em] text-ink-3">{labels.theme}</div>
-                <ThemeSwitch className="mx-1" />
+                <ThemeItems labels={labels.themes} />
                 <DropdownMenu.Separator className="my-2 h-px bg-line" />
-                <div className="px-1">{signOut}</div>
+                <form action={signOutAction}>
+                  <DropdownMenu.Item asChild>
+                    <button type="submit" className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left font-medium text-danger-ink outline-none data-[highlighted]:bg-danger-bg">
+                      <LogOut size={18} aria-hidden />{labels.signOut}
+                    </button>
+                  </DropdownMenu.Item>
+                </form>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
@@ -113,6 +121,26 @@ export function AppShell({ plantName, groups, tabs, user, signOut, labels, child
         })}
       </nav>
     </div>
+  );
+}
+
+const useMounted = () => useSyncExternalStore(() => () => {}, () => true, () => false);
+
+/** System / Light / Dark as menu radio items, so arrow keys reach them inside the account menu. */
+function ThemeItems({ labels }: { labels: ShellLabels["themes"] }) {
+  const { theme, setTheme } = useTheme();
+  const mounted = useMounted();
+  const opts = [{ key: "system", label: labels.system, Icon: Monitor }, { key: "light", label: labels.light, Icon: Sun }, { key: "dark", label: labels.dark, Icon: Moon }] as const;
+  return (
+    <DropdownMenu.RadioGroup value={mounted ? theme : undefined} onValueChange={setTheme}>
+      {opts.map(({ key, label, Icon }) => (
+        <DropdownMenu.RadioItem key={key} value={key} onSelect={(e) => e.preventDefault()}
+          className="flex min-h-11 cursor-pointer items-center gap-2 rounded-md px-2 outline-none data-[highlighted]:bg-surface-sunken data-[state=checked]:font-semibold">
+          <Icon size={18} aria-hidden className="text-ink-2" /><span className="flex-1">{label}</span>
+          <DropdownMenu.ItemIndicator><Check size={16} aria-hidden className="text-primary-ink" /></DropdownMenu.ItemIndicator>
+        </DropdownMenu.RadioItem>
+      ))}
+    </DropdownMenu.RadioGroup>
   );
 }
 

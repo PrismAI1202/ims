@@ -65,13 +65,13 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
 
   return (
     // Laptop: one screen, only the list scrolls. Phone: the page scrolls with the filter bar pinned.
-    <div className="flex flex-col gap-3 md:h-[calc(100dvh-4rem)] md:min-h-96">
+    <div className="flex flex-col gap-3 md:h-[calc(100dvh-7.5rem)] md:min-h-96">
       <PageHeader eyebrow="SET UP" title="Admin · Masters" subtitle={`${items.filter((i) => i.active).length} active items · open one to edit it, manage its suppliers or deactivate it`}>
         <Link href={href("/masters", { ...params, new: "1" })} scroll={false} className="flex min-h-10 w-fit items-center gap-1.5 rounded-[10px] bg-accent px-3.5 text-[13px] font-semibold text-white hover:bg-accent-hover"><Plus size={16} aria-hidden /> New item</Link>
       </PageHeader>
       {!open && sp.new !== "1" && <Flash error={sp.error} ok={sp.ok} />}
 
-      <section aria-label="Filters" className="sticky top-0 z-20 -mx-4 flex flex-none flex-wrap items-center gap-2 bg-canvas px-4 py-2 md:static md:mx-0 md:bg-transparent md:p-0">
+      <section aria-label="Filters" className="sticky top-14 z-20 -mx-4 flex flex-none flex-wrap items-center gap-2 bg-canvas px-4 py-2 md:static md:mx-0 md:bg-transparent md:p-0">
         <form method="get" action="/masters" role="search" className="flex min-w-0 flex-1 basis-56 gap-1.5">
           {Object.entries({ ...params, q: undefined }).map(([k, v]) => v ? <input key={k} type="hidden" name={k} value={v} /> : null)}
           <label className="relative min-w-0 flex-1">

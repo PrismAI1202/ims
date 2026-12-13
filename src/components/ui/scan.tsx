@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Camera, CheckCircle2, X, XCircle } from "lucide-react";
 import { ScanButton } from "@/components/scan-button";
 import { cn } from "./cn";
@@ -14,7 +15,11 @@ export function ScanInput({ name, label, defaultValue = "", placeholder, findLab
   const input = useRef<HTMLInputElement>(null);
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <ScanButton onScan={(code) => { setV(code); queueMicrotask(() => input.current?.form?.requestSubmit()); }} title={scanTitle} hint={scanHint} label={scanTitle} variant="fab"
+      <ScanButton onScan={(code) => {
+        // The camera calls this outside a React event: commit the value before submitting, or the old value is sent.
+        flushSync(() => setV(code));
+        input.current?.form?.requestSubmit();
+      }} title={scanTitle} hint={scanHint} label={scanTitle} variant="fab"
         className="flex min-h-22 w-full items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-primary bg-primary-soft text-lg font-semibold text-ink" />
       <div className="flex items-center gap-3 text-sm text-ink-3 before:h-px before:flex-1 before:bg-line after:h-px after:flex-1 after:bg-line">{orTypeLabel}</div>
       <label className="flex flex-col gap-1.5">

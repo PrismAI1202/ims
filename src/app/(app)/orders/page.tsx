@@ -273,7 +273,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
   return (
     // Laptop: one screen. The header and filters stay put and only the list scrolls. Phone: the page scrolls as usual, with the filter bar pinned.
-    <div className="flex flex-col gap-3 md:h-[calc(100dvh-4rem)] md:min-h-96">
+    <div className="flex flex-col gap-3 md:h-[calc(100dvh-7.5rem)] md:min-h-96">
       <PageHeader eyebrow="OVERVIEW" title="Orders" subtitle={`${nActive} active · ${nOverdue} overdue · ${all.length} in total`}>
         {(canPo || canDispatch || canCustomerImport) && (
           <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none] md:flex-wrap">
@@ -287,7 +287,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       {!panel && <Flash error={sp.error} ok={sp.ok} />}
 
       {/* Filters: one compact bar. Search, direction and status are always in view; the rest open in a popover over the list. */}
-      <section aria-label="Filters" className="sticky top-0 z-20 -mx-4 flex flex-none flex-wrap items-center gap-2 bg-canvas px-4 py-2 md:static md:mx-0 md:bg-transparent md:p-0">
+      <section aria-label="Filters" className="sticky top-14 z-20 -mx-4 flex flex-none flex-wrap items-center gap-2 bg-canvas px-4 py-2 md:static md:mx-0 md:bg-transparent md:p-0">
         <form method="get" action="/orders" role="search" className="order-1 flex min-w-0 flex-1 basis-40 gap-1.5 md:basis-60">
           {Object.entries({ ...params, q: undefined }).map(([k, v]) => v ? <input key={k} type="hidden" name={k} value={v} /> : null)}
           <label className="relative min-w-0 flex-1">

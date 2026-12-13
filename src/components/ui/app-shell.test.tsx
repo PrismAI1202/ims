@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { AppShell } from "./app-shell";
 
@@ -8,9 +9,10 @@ vi.mock("next/navigation", () => ({ usePathname: () => path, useRouter: () => ({
 vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "dark", setTheme: vi.fn() }) }));
 
 const LABELS = { plant: "Plant", home: "My work", search: "Scan or search lot, GRN, part", scanTitle: "Scan", scanHint: "Point at a label",
-  scanLabel: "Scan", notifications: "Notifications", account: "Account", theme: "Theme", menu: "Main" };
+  scanLabel: "Scan", notifications: "Notifications", account: "Account", theme: "Theme", menu: "Main", signOut: "Sign out",
+  themes: { system: "System", light: "Light", dark: "Dark" } };
 const shell = () => render(
-  <AppShell plantName="Bhiwadi Unit 1" user={{ name: "Ravi Sharma", roleName: "Store incharge" }} signOut={<button>Sign out</button>}
+  <AppShell plantName="Bhiwadi Unit 1" user={{ name: "Ravi Sharma", roleName: "Store incharge" }} signOutAction={async () => {}}
     labels={LABELS}
     groups={[{ name: "STORE & SHOP FLOOR", items: [{ href: "/stock", name: "Stores", what: "", bar: "", view: "stock" }] }]}
     tabs={[{ href: "/dashboard", label: "Home" }, { href: "/stock", label: "Stores", view: "stock" }, { href: "/more", label: "More" }]}>
@@ -34,5 +36,18 @@ describe("AppShell", () => {
     path = "/ui";
     shell();
     expect(screen.getByText("Page body").closest("main")).not.toHaveAttribute("data-theme");
+  });
+  it("the top-bar Scan button uses theme colours, not the old white look", () => {
+    shell();
+    const scan = screen.getByRole("search").querySelector("button")!;
+    expect(scan.className).not.toMatch(/bg-white/);
+    expect(scan.className).toMatch(/bg-surface/);
+  });
+  it("the account menu reaches theme and sign out by keyboard", async () => {
+    shell();
+    screen.getByRole("button", { name: "Account" }).focus();
+    await userEvent.keyboard("{Enter}");
+    expect(await screen.findByRole("menuitemradio", { name: "Dark" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: /Sign out/ })).toBeInTheDocument();
   });
 });
