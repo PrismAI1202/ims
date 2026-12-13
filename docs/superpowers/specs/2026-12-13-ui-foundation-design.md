@@ -37,6 +37,8 @@ Go-live plan this step belongs to:
 - The colour, type, spacing and radius tokens from the design page's `tokens.json` become CSS variables in `src/app/globals.css`, mapped into Tailwind 4 with `@theme inline` (as today). Light values sit on `:root`; dark values sit on `[data-theme="dark"]`.
 - Theme switching uses `next-themes` with `attribute="data-theme"` and System / Light / Dark. A Tailwind custom variant `dark` matches `[data-theme=dark]`. The theme is chosen on the Account page.
 - Print stylesheets force light. Labels are never themed.
+- **Old screens stay light until they are rebuilt.** They hard-code `bg-white`, `text-white` and hex colours in about 130 places, so the app frame wraps them in a light-only area (`data-theme="light"` re-declares the light values). The frame, `/ui` and every rebuilt screen follow the chosen theme. A route list in `src/components/ui/themed-routes.ts` says which pages follow the theme; each rebuilt screen adds itself there.
+- Components use the tokens only, never Tailwind `dark:` utilities, so the light-only area works without exceptions.
 - Fonts: IBM Plex Sans, IBM Plex Mono and IBM Plex Sans Devanagari, loaded with `next/font/google` (self-hosted at build, no runtime call to Google). Archivo is removed.
 - **Old token names keep working.** `canvas`, `ink`, `ink-2`, `ink-3`, `line`, `border`, `accent`, `accent-hover`, `danger`, `ok`, `warn-bg`, `info-bg` and the `shell` family are re-pointed to the new values (e.g. `accent` → `primary`). That way the 37 existing pages change look without edits. They are removed when the last screen stops using them.
 
@@ -47,7 +49,7 @@ New folder `src/components/ui/`, one file per component, shadcn/ui style: Radix 
 | Group | Components (this step) | Built on |
 |---|---|---|
 | Actions | Button (primary, secondary, ghost, danger, danger-outline; sizes phone/laptop; loading) | — |
-| Forms | Field (label, hint, error, unit suffix), Input, Textarea, Stepper (− / +), Select, Combobox, Checkbox, Radio, Switch, OptionCards, DatePicker + ShiftPicker, PhotoUpload, ScanInput | Radix Select / Checkbox / RadioGroup / Switch / Popover, `cmdk` for Combobox, `vaul` for bottom sheets |
+| Forms | Field (label, hint, error, unit suffix), Input, Textarea, Stepper (− / +), Select, Combobox, Checkbox, Radio, Switch, OptionCards, DatePicker + ShiftPicker, PhotoUpload, ScanInput | Select and Combobox share one `cmdk` option list (keyboard for free), shown in a Radix Popover on laptop and a `vaul` bottom sheet on phone; Radix Checkbox / RadioGroup / Switch |
 | Data | DataTable (toolbar, filter chips, sort, row select, bulk bar, pagination, phone cards), StatTile, ProgressBar, Money, History | the current `StackTable` idea, rebuilt |
 | Status & feedback | StatusBadge, Alert, Toast, EmptyState, Skeleton | Radix Toast |
 | Overlays | Dialog, Sheet (bottom sheet on phone), Drawer (side panel on laptop, full screen on phone) | Radix Dialog, `vaul` |
@@ -68,14 +70,14 @@ Rules every component follows:
 
 `src/app/(app)/layout.tsx` switches from the dark sidebar to `AppShell`:
 
-- **Top bar** (white / surface): plant name (plain text this step), global "Scan or search" box on laptop (reuses `ScanSearch` / `locateCode`), notifications bell with count, avatar menu (Account, Theme, Sign out). Sign out moves out of the page corner and into this menu.
-- **Laptop:** side rail built from `navFor(views)`, with waiting counts from the inbox.
-- **Phone:** bottom tab bar from `tabsFor(views)`, with a raised Scan button in the middle that opens the Scanner. The tabs stay role-based, as today.
+- **Top bar** (white / surface): plant name (plain text this step), global "Scan or search" box on laptop that opens Traceability (`/trace?q=<code>`, which already finds any lot, box or heat number), notifications bell (links to Home; its count comes with step 3), avatar menu (Account, Theme, Sign out). Sign out moves out of the page corner and into this menu.
+- **Laptop:** side rail built from `navFor(views)`. Waiting counts per entry come in step 3, with the My work screen.
+- **Phone:** bottom tab bar from `tabsFor(views)`, with a raised Scan button in the middle that opens the camera (existing `ScanButton`) and goes to `/trace?q=<code>`. The tabs stay role-based, as today.
 - Print: the frame is hidden.
 
 ### 4. Gallery
 
-`/ui` (new view `ui`, given to Admin and Demo roles) renders every component in all its states with fake data. It has a Light / Dark / System switch, and the same sections and examples as the design page. It is the place to check a component on a phone before a screen uses it.
+`/ui` (open to any signed-in user, not in any menu, no new view or migration) renders every component in all its states with fake data. It has a Light / Dark / System switch, and the same sections and examples as the design page. It is the place to check a component on a phone before a screen uses it.
 
 ### 5. Moving existing screens over
 
