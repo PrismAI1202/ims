@@ -66,9 +66,9 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
         <PageHeader right={manage ? <CreateButton label="Block time" /> : undefined} eyebrow={`PLANNING · WEEK OF ${label(wk).toUpperCase()}`} title="Mould × machine plan"
           subtitle={job ? `Placing ${job.part} — tap a free slot` : `${week.machines.length} machines · ${week.jobs.length} job${week.jobs.length === 1 ? "" : "s"} to schedule`}>
           <div className="flex items-center gap-2 text-sm font-semibold">
-            <Link href={nav(prev)} className="flex min-h-10 items-center gap-1 rounded-[10px] bg-shell-2 px-3"><ChevronLeft size={16} aria-hidden />Prev</Link>
-            <Link href={nav(iso(mondayOf(now)))} className="flex min-h-10 items-center rounded-[10px] bg-shell-2 px-3">This week</Link>
-            <Link href={nav(next)} className="flex min-h-10 items-center gap-1 rounded-[10px] bg-shell-2 px-3">Next<ChevronRight size={16} aria-hidden /></Link>
+            <Link href={nav(prev)} className="flex min-h-10 items-center gap-1 rounded-[10px] border border-border-strong bg-surface text-ink px-3"><ChevronLeft size={16} aria-hidden />Prev</Link>
+            <Link href={nav(iso(mondayOf(now)))} className="flex min-h-10 items-center rounded-[10px] border border-border-strong bg-surface text-ink px-3">This week</Link>
+            <Link href={nav(next)} className="flex min-h-10 items-center gap-1 rounded-[10px] border border-border-strong bg-surface text-ink px-3">Next<ChevronRight size={16} aria-hidden /></Link>
           </div>
         </PageHeader>
         <Flash error={sp.error} ok={sp.ok} />

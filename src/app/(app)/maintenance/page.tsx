@@ -248,7 +248,7 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
     <div className="space-y-4">
       <PageHeader eyebrow="TOOL ROOM" title="Maintenance" subtitle={`${moulds.filter((m) => m.state === "OVERDUE").length} overdue · ${moulds.filter((m) => m.state === "DUE_SOON").length} due soon`}
         right={canEdit ? (
-          <Link href={toggle} aria-pressed={editing} className={`flex min-h-10 items-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold ${editing ? "bg-on-shell text-ink" : "bg-shell-2 text-on-shell"}`}>
+          <Link href={toggle} aria-pressed={editing} className={`flex min-h-10 items-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold ${editing ? "border border-primary bg-primary-soft text-ink" : "border border-border-strong bg-surface text-ink"}`}>
             {editing ? <><Check size={15} aria-hidden /> Done</> : <><Pencil size={15} aria-hidden /> Edit list</>}
           </Link>
         ) : undefined}>

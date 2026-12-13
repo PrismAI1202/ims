@@ -111,7 +111,7 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
       <PageHeader eyebrow="SET UP" title="BOMs" subtitle={`${boms.length} BOM${boms.length === 1 ? "" : "s"} · one per finished part. Open one for planned versus actual use and alternate grades`}>
         <div className="flex flex-wrap items-center gap-2">
           {canEdit && <Link href="/bom?new=1" className="flex min-h-10 items-center rounded-[10px] bg-accent px-3.5 text-[13px] font-semibold text-white hover:bg-accent-hover">+ New BOM</Link>}
-          {canEdit && <Link href="/bom?import=1" className="flex min-h-10 items-center rounded-[10px] bg-shell-2 px-3.5 text-[13px] font-semibold text-on-shell">Import from file</Link>}
+          {canEdit && <Link href="/bom?import=1" className="flex min-h-10 items-center rounded-[10px] border border-border-strong bg-surface text-ink px-3.5 text-[13px] font-semibold">Import from file</Link>}
           <Link href="/bom/groups" className="flex min-h-10 items-center px-2 text-sm font-semibold">Equivalent groups →</Link>
         </div>
       </PageHeader>

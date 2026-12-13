@@ -106,8 +106,8 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
       <PageHeader eyebrow="SET UP" title="Customer demand" subtitle={`${rows.length} line${rows.length === 1 ? "" : "s"}${overdue ? ` · ${overdue} overdue` : ""} · feeds the MRP plan`}>
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none]">
           <Link href={href("/demand", { ...params, new: "order" })} scroll={false} className={`${btnLink} bg-accent text-white hover:bg-accent-hover`}><Plus size={16} aria-hidden /> New customer order</Link>
-          {canUpload && <Link href={href("/demand", { ...params, new: "upload" })} scroll={false} className={`${btnLink} bg-shell-2 text-on-shell`}><Upload size={16} aria-hidden /> Upload schedule</Link>}
-          <Link href={href("/demand", { ...params, new: "uploads" })} scroll={false} className={`${btnLink} bg-shell-2 text-on-shell`}>Recent uploads</Link>
+          {canUpload && <Link href={href("/demand", { ...params, new: "upload" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}><Upload size={16} aria-hidden /> Upload schedule</Link>}
+          <Link href={href("/demand", { ...params, new: "uploads" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}>Recent uploads</Link>
         </div>
       </PageHeader>
       {!sp.new && <Flash error={sp.error} ok={sp.ok} />}

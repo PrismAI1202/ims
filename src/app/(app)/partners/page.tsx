@@ -243,7 +243,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
       <PageHeader eyebrow="SET UP" title="Customers & suppliers"
         right={canEdit ? (
           <Link href={editing ? `/partners?tab=${sup ? "suppliers" : "customers"}` : `/partners?tab=${sup ? "suppliers" : "customers"}&edit=1`} aria-pressed={editing}
-            className={`flex min-h-10 items-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold ${editing ? "bg-on-shell text-ink" : "bg-shell-2 text-on-shell"}`}>
+            className={`flex min-h-10 items-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold ${editing ? "border border-primary bg-primary-soft text-ink" : "border border-border-strong bg-surface text-ink"}`}>
             {editing ? <><Check size={15} aria-hidden /> Done</> : <><Pencil size={15} aria-hidden /> Edit list</>}
           </Link>
         ) : undefined}>

@@ -4,7 +4,7 @@ import { useId, useMemo, useRef, useState } from "react";
 import { Popover } from "radix-ui";
 import { ChevronDown, Plus } from "lucide-react";
 import { cn } from "./cn";
-import { inputClass } from "./field";
+import { inputClass } from "./input-class";
 import { OptionList, type Option } from "./option-list";
 import { Sheet } from "./sheet";
 import { useInvalid } from "./use-invalid";
