@@ -1,6 +1,6 @@
 "use client";
 
-import { createElement, useSyncExternalStore } from "react";
+import { createElement, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
@@ -26,6 +26,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [signingOut, startSignOut] = useTransition();
   const toTrace = (code: string) => { router.push(`/trace?q=${encodeURIComponent(code)}`); };
   const railHrefs = ["/dashboard", ...groups.flatMap((g) => g.items.map((i) => i.href))];
   const lit = litPath(pathname, railHrefs);
@@ -66,13 +67,11 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
                 <div className="px-2 pb-1 pt-2 text-xs font-semibold uppercase tracking-[0.04em] text-ink-3">{labels.theme}</div>
                 <ThemeItems labels={labels.themes} />
                 <DropdownMenu.Separator className="my-2 h-px bg-line" />
-                <form action={signOutAction}>
-                  <DropdownMenu.Item asChild>
-                    <button type="submit" className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left font-medium text-danger-ink outline-none data-[highlighted]:bg-danger-bg">
-                      <LogOut size={18} aria-hidden />{labels.signOut}
-                    </button>
-                  </DropdownMenu.Item>
-                </form>
+                {/* Call the action on select: a <form> here is unmounted when the menu closes, before it can submit. */}
+                <DropdownMenu.Item disabled={signingOut} onSelect={() => startSignOut(() => signOutAction())}
+                  className="flex min-h-11 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left font-medium text-danger-ink outline-none data-[highlighted]:bg-danger-bg data-[disabled]:opacity-60">
+                  <LogOut size={18} aria-hidden />{labels.signOut}
+                </DropdownMenu.Item>
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
