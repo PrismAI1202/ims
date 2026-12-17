@@ -520,7 +520,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
                   </Link>
                 )}
                 {r.status !== "GREEN" && r.category !== "FG" && canView(user, "orders") && can(user, "po.manage") && (
-                  <Link href="/orders?new=po" className={`flex min-h-9 items-center rounded-[10px] px-3 text-[13px] font-semibold ${r.status === "RED" ? "bg-danger-bg text-danger" : "bg-warn-bg text-warn-ink"}`}>
+                  <Link href="/orders/po/new" className={`flex min-h-9 items-center rounded-[10px] px-3 text-[13px] font-semibold ${r.status === "RED" ? "bg-danger-bg text-danger" : "bg-warn-bg text-warn-ink"}`}>
                     {r.status === "RED" ? "Raise PO" : "Reorder"}
                   </Link>
                 )}

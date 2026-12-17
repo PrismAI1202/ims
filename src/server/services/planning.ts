@@ -44,12 +44,25 @@ export interface PlanJob {
   fgItemId: string; part: string; partName: string; mouldId: string; mould: string; minTonnage: number | null;
   qty: number; days: number | null; planned: number; left: number; colourKey: string; colour: string;
 }
+/** One open PO week (a firm or spot demand line) a job can be planned for. `planned` = parts from plan days already linked to it, from today. */
+export interface PlanPoWeek {
+  id: string; po: string; customer: string; due: string; open: number; planned: number;
+}
 export interface PlanSlotView {
   id: string; machineId: string; day: string; kind: PlanKind; part: string; mould: string; note: string; colourKey: string; colour: string; fgItemId: string | null;
+  demandLineId: string | null; po: string; poDue: string;
 }
 export interface PlanWeek {
   monday: string; days: string[]; machines: { id: string; code: string; tonnage: number | null }[]; slots: PlanSlotView[]; jobs: PlanJob[]; shiftMinutes: number;
+  /** Open PO weeks per part, oldest due first (overdue ones included). */
+  poWeeks: Record<string, PlanPoWeek[]>;
 }
+
+/** The PO week to plan next: the oldest one the linked plan days don't cover yet, else the oldest. */
+export const nextPoWeek = (weeks: PlanPoWeek[]) => weeks.find((w) => w.planned < w.open) ?? weeks[0];
+
+/** Weeks of overdue demand still shown as PO weeks to plan for. */
+const OVERDUE_DAYS = 60;
 
 /** Colour comes from the masterbatch in the part's BOM: none means natural. */
 const colourOf = (lines: { kind: string; item: { id: string; name: string } }[]) => {
@@ -62,8 +75,11 @@ export async function planWeek(monday: Date, db: Db = defaultDb, now = new Date(
   const today = parseDay(iso(now));
   const [machines, slots, demand, boms, fgBalances, shiftMinutes, futureJobSlots] = await Promise.all([
     db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }),
-    db.planSlot.findMany({ where: { day: { gte: days[0], lte: days[days.length - 1] } }, include: { mould: true } }),
-    db.demandLine.findMany({ where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { gte: today } }, include: { fgItem: true } }),
+    db.planSlot.findMany({ where: { day: { gte: days[0], lte: days[days.length - 1] } }, include: { mould: true, demandLine: true } }),
+    db.demandLine.findMany({
+      where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { gte: new Date(today.getTime() - OVERDUE_DAYS * 86_400_000) } },
+      include: { customer: true }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
+    }),
     db.bom.findMany({ include: { fgItem: true, mould: true, lines: { include: { item: true } } } }),
     db.stockBalance.findMany({ where: { qty: { gt: 0 }, lot: { item: { category: "FG" }, qcStatus: "APPROVED" } }, include: { lot: true } }),
     getShiftMinutes(db),
@@ -73,7 +89,21 @@ export async function planWeek(monday: Date, db: Db = defaultDb, now = new Date(
   const stock = new Map<string, number>();
   for (const b of fgBalances) stock.set(b.lot.itemId, (stock.get(b.lot.itemId) ?? 0) + Number(b.qty));
   const need = new Map<string, number>();
-  for (const d of demand) need.set(d.fgItemId, (need.get(d.fgItemId) ?? 0) + Math.max(d.qty - d.shippedQty, 0));
+  for (const d of demand) if (d.dueDate >= today) need.set(d.fgItemId, (need.get(d.fgItemId) ?? 0) + Math.max(d.qty - d.shippedQty, 0));
+
+  // Parts already planned against each PO week: linked plan days from today x parts per machine-day.
+  const perDay = (fgItemId: string | null) => {
+    const bom = fgItemId ? bomByFg.get(fgItemId) : undefined;
+    return bom ? partsPerDay(bom.mould.cavities, bom.mould.idealCycleSec === null ? null : Number(bom.mould.idealCycleSec), shiftMinutes) ?? 0 : 0;
+  };
+  const linked = new Map<string, number>();
+  for (const s of futureJobSlots) if (s.demandLineId) linked.set(s.demandLineId, (linked.get(s.demandLineId) ?? 0) + perDay(s.fgItemId));
+  const poWeeks: Record<string, PlanPoWeek[]> = {};
+  for (const d of demand) {
+    const open = d.qty - d.shippedQty;
+    if (open <= 0) continue;
+    (poWeeks[d.fgItemId] ??= []).push({ id: d.id, po: d.customerRef ?? "—", customer: d.customer.name, due: iso(d.dueDate), open, planned: linked.get(d.id) ?? 0 });
+  }
 
   const jobs: PlanJob[] = [];
   for (const [fgItemId, total] of need) {
@@ -95,12 +125,13 @@ export async function planWeek(monday: Date, db: Db = defaultDb, now = new Date(
   return {
     monday: iso(monday), days: days.map(iso), shiftMinutes,
     machines: machines.map((m) => ({ id: m.id, code: m.code, tonnage: m.tonnage })),
-    jobs,
+    jobs, poWeeks,
     slots: slots.map((s) => {
       const bom = s.fgItemId ? partByFg.get(s.fgItemId) : undefined;
       const c = bom ? colourOf(bom.lines) : { colourKey: "none", colour: "—" };
       return {
         id: s.id, machineId: s.machineId, day: iso(s.day), kind: s.kind, fgItemId: s.fgItemId,
+        demandLineId: s.demandLineId, po: s.demandLine?.customerRef ?? "", poDue: s.demandLine ? iso(s.demandLine.dueDate) : "",
         part: s.kind === "PM" ? "PM" : s.kind === "TRIAL" ? "Trial" : bom?.fgItem.code ?? "Job", mould: s.mould?.code ?? "", note: s.note ?? "", ...c,
       };
     }),
@@ -108,8 +139,9 @@ export async function planWeek(monday: Date, db: Db = defaultDb, now = new Date(
 }
 
 export async function placeJob(
-  input: { machineId: string; day: string; fgItemId: string; userId?: string }, db: Db = defaultDb,
+  input: { machineId: string; day: string; fgItemId: string; demandLineId?: string | null; userId?: string }, db: Db = defaultDb,
 ): Promise<{ warning: string }> {
+  const demandLineId = input.demandLineId ? await checkPoWeek(input.demandLineId, input.fgItemId, db) : null;
   const [machine, bom] = await Promise.all([
     db.machine.findUnique({ where: { id: input.machineId } }),
     db.bom.findUnique({ where: { fgItemId: input.fgItemId }, include: { mould: true, fgItem: true, lines: { include: { item: true } } } }),
@@ -131,8 +163,25 @@ export async function placeJob(
     const a = prevBom ? colourOf(prevBom.lines) : null; const b = colourOf(bom.lines);
     if (a && a.colourKey !== b.colourKey) warning = `Colour change ${a.colour} → ${b.colour}: allow about 15 minutes to purge.`;
   }
-  await db.planSlot.create({ data: { machineId: machine.id, day, kind: "JOB", mouldId: bom.mouldId, fgItemId: input.fgItemId, userId: input.userId } });
+  await db.planSlot.create({ data: { machineId: machine.id, day, kind: "JOB", mouldId: bom.mouldId, fgItemId: input.fgItemId, demandLineId, userId: input.userId } });
   return { warning };
+}
+
+/** A PO week a plan day may be linked to: a firm or spot line for the same part that isn't fully delivered. */
+async function checkPoWeek(demandLineId: string, fgItemId: string | null, db: Db): Promise<string> {
+  const line = await db.demandLine.findUnique({ where: { id: demandLineId } });
+  if (!line || line.type === "FORECAST") throw new DomainError("That PO week no longer exists.");
+  if (line.fgItemId !== fgItemId) throw new DomainError("That PO week is for a different part.");
+  if (line.shippedQty >= line.qty) throw new DomainError(`${line.customerRef ?? "That PO"} is already delivered for that week.`);
+  return line.id;
+}
+
+/** Links a planned job day to a PO week, or unlinks it with null. */
+export async function assignSlotPo(slotId: string, demandLineId: string | null, db: Db = defaultDb) {
+  const s = await db.planSlot.findUnique({ where: { id: slotId } });
+  if (!s) throw new DomainError("That slot no longer exists.");
+  if (s.kind !== "JOB") throw new DomainError("Only a job day can be linked to a PO.");
+  await db.planSlot.update({ where: { id: s.id }, data: { demandLineId: demandLineId ? await checkPoWeek(demandLineId, s.fgItemId, db) : null } });
 }
 
 /** Marks a free machine-day as a PM or trial block. */

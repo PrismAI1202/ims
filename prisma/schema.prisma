@@ -134,6 +134,7 @@ model Customer {
   dispatches  Dispatch[]
   returnables ReturnableLedger[]
   demandLines DemandLine[]
+  customerPos CustomerPo[]
 }
 
 model Supplier {
@@ -343,9 +344,16 @@ model PurchaseOrder {
   expediteNote String?
   createdAt   DateTime            @default(now())
   createdById String?
+  // The supplier side: when the PO went out, and when the supplier confirmed it. Once accepted the lines are locked and a
+  // change is a numbered amendment with a reason (PoAmendment), so what was agreed is never overwritten silently.
+  sentAt      DateTime?
+  acceptedAt  DateTime?
+  supplierAck String? // the supplier's own order or acknowledgement number
+  revision    Int                 @default(0)
   lines       PurchaseOrderLine[]
   gateEntries GateEntry[]
   grns        Grn[]
+  amendments  PoAmendment[]
 
   @@unique([supplierId, externalRef]) // an imported PO can't be loaded twice
 }
@@ -364,6 +372,26 @@ model PurchaseOrderLine {
 }
 
 // ───────── Inward: gate entry, GRN, lots, QC ─────────
+
+// One change to a supplier PO after the supplier accepted it. `changes` holds each line before and after
+// ({ itemId, code, before: {qty, price, date} | null, after: … | null }). Admins are told and mark it seen.
+model PoAmendment {
+  id           String        @id @default(cuid())
+  poId         String
+  po           PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  revision     Int
+  reason       String
+  changes      Json
+  createdAt    DateTime      @default(now())
+  createdById  String?
+  createdBy    String? // the name at the time, so the log reads the same if the user is later removed
+  reviewedAt   DateTime?
+  reviewedById String?
+  reviewedBy   String?
+
+  @@unique([poId, revision])
+  @@index([reviewedAt])
+}
 
 model GateEntry {
   id            String         @id @default(cuid())
@@ -412,6 +440,8 @@ model Lot {
   expiryDate    DateTime?
   qcStatus      QcStatus           @default(PENDING_QC)
   pdiStatus     PdiStatus          @default(NOT_REQUIRED)
+  demandLineId  String? // FG lots: the customer PO week it was made for (from the plan slot the booking ran on)
+  demandLine    DemandLine?        @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
   pdiNote       String?
   pdiById       String?
   pdiAt         DateTime?
@@ -626,12 +656,43 @@ model DemandLine {
   qty        Int
   shippedQty Int           @default(0) // how much of a firm or spot order has gone out on completed dispatches (see allocateShipment)
   customerRef String? // the customer's own PO number, when the order was entered or loaded with one
+  customerPoId String? // the Customer PO this line is one week of (New Customer PO); null for older and uploaded lines
+  customerPo   CustomerPo? @relation(fields: [customerPoId], references: [id], onDelete: Cascade)
+  planSlots    PlanSlot[]
+  lots         Lot[]
   type       DemandType
   createdAt  DateTime      @default(now())
 
   @@index([dueDate])
   @@index([customerId, fgItemId, type])
   @@index([customerId, customerRef])
+  @@index([customerPoId])
+}
+
+enum CustomerPoStatus {
+  DRAFT     // saved while being entered: the grid lives in `draft`, nothing reaches MRP or the plan
+  CONFIRMED // its weeks are demand lines (FIRM), and the tentative next-month column FORECAST lines
+}
+
+// A customer's PO as received (usually a monthly week-wise schedule by email): header here, one DemandLine per part per week.
+model CustomerPo {
+  id          String           @id @default(cuid())
+  customerId  String
+  customer    Customer         @relation(fields: [customerId], references: [id])
+  poNumber    String
+  poDate      DateTime         @db.Date
+  month       DateTime         @db.Date // first day of the schedule month; Wk1..Wk5 are weeks of this month
+  notes       String?
+  status      CustomerPoStatus @default(DRAFT)
+  draft       Json? // the grid while DRAFT (see lib/customer-po.ts PoGrid)
+  createdById String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  confirmedAt DateTime?
+  lines       DemandLine[]
+
+  @@unique([customerId, poNumber])
+  @@index([status])
 }
 
 // ───────── Phase 5: traceability and scrap ─────────
@@ -795,6 +856,8 @@ model PlanSlot {
   mouldId   String?
   mould     Mould?   @relation(fields: [mouldId], references: [id])
   fgItemId  String? // the part being made, for JOB slots
+  demandLineId String? // the customer PO week this job is made for (JOB slots); null = not tied to a PO
+  demandLine   DemandLine? @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
   note      String?
   userId    String?
   createdAt DateTime @default(now())

@@ -49,7 +49,7 @@ export function supplySteps(row: SupplyRow, s: Supply): SupplyStep[] {
       const qty = Math.max(Math.ceil(row.maxStock - projected), 1);
       steps.push({
         kind: "raise-po", label: s.openPoQty > 0 ? "Raise another PO" : "Raise PO", todo: true,
-        links: [{ view: "orders", perm: "po.manage", href: `/orders?new=po&item=${item}&qty=${qty}` }, { view: "mrp", href: "/mrp" }],
+        links: [{ view: "orders", perm: "po.manage", href: `/orders/po/new?item=${item}&qty=${qty}` }, { view: "mrp", href: "/mrp" }],
       });
     }
   }

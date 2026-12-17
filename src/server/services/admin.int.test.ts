@@ -1,7 +1,9 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { cancelPurchaseOrder, closePurchaseOrderShort, updatePurchaseOrder } from "./purchase";
+import {
+  amendPurchaseOrder, cancelPurchaseOrder, closePurchaseOrderShort, markPoAccepted, markPoSent, reviewAmendment, supplierStage, updatePurchaseOrder,
+} from "./purchase";
 import { changeOwnPassword, checkPassword, createUser, resetPassword, updateUser } from "./users";
 import { createGrn, createPurchaseOrder } from "./inventory";
 
@@ -65,6 +67,71 @@ describe("purchase orders: edit, cancel, close short", () => {
     await expect(closePurchaseOrderShort(po.id, db)).rejects.toThrow(/partly received/);
     await expect(updatePurchaseOrder(po.id, [{ itemId: ids.a, qty: 1, price: 1 }], db)).rejects.toThrow(/cancelled/);
     await expect(createGrn({ poId: po.id, vehicleNumber: "V", invoiceNumber: "I", lines: [{ poLineId: po.lines[0].id, qty: 1, supplierLotNo: "L" }] }, db)).rejects.toThrow(/CANCELLED/);
+  });
+});
+
+describe("supplier POs once the supplier has them", () => {
+  const me = { id: "u1", name: "Priya" };
+
+  it("can still be edited after sending, but not after the supplier accepts", async () => {
+    const po = await newPo();
+    expect(supplierStage(po)).toBe("Not sent");
+    const sent = await markPoSent(po.id, db);
+    expect(supplierStage(sent)).toBe("Sent, not accepted");
+    await updatePurchaseOrder(po.id, [{ itemId: ids.a, qty: 120, price: 5 }], db);
+    const ok = await markPoAccepted(po.id, "  SO-991 ", db);
+    expect(ok).toMatchObject({ supplierAck: "SO-991" });
+    expect(supplierStage(ok)).toBe("Accepted");
+    await expect(updatePurchaseOrder(po.id, [{ itemId: ids.a, qty: 1, price: 5 }], db)).rejects.toThrow(/Amend it instead/);
+    await expect(markPoAccepted(po.id, undefined, db)).rejects.toThrow(/already accepted/);
+  });
+
+  it("amends an accepted PO with a reason, keeping each line before and after as R1, R2", async () => {
+    const po = await newPo();
+    const due = po.lines[0].expectedDate ?? undefined;
+    const d = due ? due.toISOString().slice(0, 10) : null;
+    await expect(amendPurchaseOrder(po.id, [{ itemId: ids.a, qty: 90, price: 5, expectedDate: due }], "Customer cut the schedule", me, db)).rejects.toThrow(/edit it directly/);
+    await markPoAccepted(po.id, undefined, db);
+    await expect(amendPurchaseOrder(po.id, [{ itemId: ids.a, qty: 90, price: 5, expectedDate: due }], " ", me, db)).rejects.toThrow(/Say why/);
+    await expect(amendPurchaseOrder(po.id, [{ itemId: ids.a, qty: 100, price: 5, expectedDate: due }], "No change at all", me, db)).rejects.toThrow(/Nothing was changed/);
+
+    const r1 = await amendPurchaseOrder(po.id, [{ itemId: ids.a, qty: 90, price: 5, expectedDate: due }, { itemId: ids.b, qty: 10, price: 2 }], "Customer cut the schedule", me, db);
+    expect(r1.amendment).toMatchObject({ revision: 1, reason: "Customer cut the schedule", createdBy: "Priya", reviewedAt: null });
+    expect(r1.changes).toEqual([
+      { itemId: ids.a, code: "A", before: { qty: 100, price: 5, date: d }, after: { qty: 90, price: 5, date: d } },
+      { itemId: ids.b, code: "B", before: null, after: { qty: 10, price: 2, date: null } },
+    ]);
+    const lineA = await db.purchaseOrderLine.findFirstOrThrow({ where: { poId: po.id, itemId: ids.a } });
+    expect(lineA.id).toBe(po.lines[0].id); // changed in place, so GRNs still point at it
+
+    const r2 = await amendPurchaseOrder(po.id, [{ itemId: ids.a, qty: 90, price: 4.5, expectedDate: due }], "Price agreed down", me, db);
+    expect(r2.amendment.revision).toBe(2);
+    expect(r2.changes.map((c) => c.code)).toEqual(["A", "B"]);
+    expect((await db.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).revision).toBe(2);
+
+    await reviewAmendment(r1.amendment.id, { id: "adm", name: "Admin" }, db);
+    await expect(reviewAmendment(r1.amendment.id, { id: "adm", name: "Admin" }, db)).rejects.toThrow(/already marked/);
+    expect(await db.poAmendment.count({ where: { reviewedAt: null } })).toBe(1);
+  });
+
+  it("keeps received quantities when amending, and closes the PO when cut to what has arrived", async () => {
+    const po = await newPo();
+    await markPoAccepted(po.id, undefined, db);
+    await createGrn({ poId: po.id, vehicleNumber: "V", invoiceNumber: "I", lines: [{ poLineId: po.lines[0].id, qty: 40, supplierLotNo: "L1" }] }, db);
+    await expect(amendPurchaseOrder(po.id, [{ itemId: ids.b, qty: 5, price: 1 }], "Swap the part", me, db)).rejects.toThrow(/can't be removed/);
+    await expect(amendPurchaseOrder(po.id, [{ itemId: ids.a, qty: 30, price: 5 }], "Supplier short", me, db)).rejects.toThrow(/can't go below/);
+    await amendPurchaseOrder(po.id, [{ itemId: ids.a, qty: 40, price: 5 }], "Supplier can't make the rest", me, db);
+    expect((await db.purchaseOrder.findUniqueOrThrow({ where: { id: po.id } })).status).toBe("CLOSED");
+  });
+
+  it("needs a reason to cancel an accepted PO, and logs it as an amendment", async () => {
+    const po = await newPo();
+    await markPoAccepted(po.id, undefined, db);
+    await expect(cancelPurchaseOrder(po.id, db)).rejects.toThrow(/Say why/);
+    expect((await cancelPurchaseOrder(po.id, db, { reason: "Customer order cancelled", by: me })).status).toBe("CANCELLED");
+    const log = await db.poAmendment.findFirstOrThrow({ where: { poId: po.id } });
+    expect(log).toMatchObject({ revision: 1, reason: "Cancelled: Customer order cancelled", createdBy: "Priya" });
+    await expect(markPoSent(po.id, db)).rejects.toThrow(/cancelled/);
   });
 });
 

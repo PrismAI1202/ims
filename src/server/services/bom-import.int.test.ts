@@ -133,7 +133,7 @@ describe("a new material is tracked through Stores and can be ordered", () => {
     const row = (await stockByItem(db)).find((r) => r.code === "RM-NEW")!;
     expect(row).toMatchObject({ onHand: 0, status: "RED", minStock: 500, reorderPoint: 1000, maxStock: 3000 });
     const step = supplySteps(row, { openPoQty: 0, toPutAway: 0 }).find((s) => s.kind === "raise-po")!;
-    expect(step.links[0].href).toBe("/orders?new=po&item=RM-NEW&qty=3000");
+    expect(step.links[0].href).toBe("/orders/po/new?item=RM-NEW&qty=3000");
     const plan = await planMrp({ horizonDays: 30, scrapPct: 0 }, db);
     const mrp = plan.rows.find((r) => r.code === "RM-NEW")!;
     expect(mrp.buyable).toBe(true);

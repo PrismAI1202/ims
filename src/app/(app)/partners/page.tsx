@@ -16,6 +16,8 @@ import { PartnerTimeline, type TimelineOrder } from "@/components/partner-timeli
 import { saveSupplierCatalogue } from "../masters/actions";
 import { matches } from "@/lib/url";
 import { Badge, Card, Chips, Mono, PageHeader, SegmentedTabs } from "@/components/ui";
+import { poTracker, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
+import { PoTrackerList, StageLegend } from "@/components/po-tracker";
 
 export const instant = false;
 
@@ -74,7 +76,7 @@ async function reactivatePartner(f: FormData) {
 
 const day = (d: Date) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
 
-export default async function PartnersPage({ searchParams }: { searchParams: Promise<{ v?: string; tab?: string; filter?: string; id?: string; q?: string; edit?: string; error?: string; ok?: string }> }) {
+export default async function PartnersPage({ searchParams }: { searchParams: Promise<{ v?: string; tab?: string; filter?: string; id?: string; q?: string; edit?: string; error?: string; ok?: string; state?: string; page?: string }> }) {
   const user = await requireView("partners");
   const sp = await searchParams;
   const canEdit = can(user, "partners.manage");
@@ -130,7 +132,16 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
     canCatalogue ? db.item.findMany({ where: { active: true, category: { notIn: ["FG", "REGRIND"] } }, orderBy: { code: "asc" } }) : Promise.resolve([]),
   ]) : null;
 
+  // A customer's orders are its POs: each opens to its parts and delivery weeks (the same tracker as Customer demand).
+  const view = sup ? (sp.v === "timeline" ? "timeline" : "list") : sp.v === "timeline" || sp.v === "dispatches" ? sp.v : "pos";
+  const poFilter = (TRACKER_FILTERS.find(([f]) => f === sp.state)?.[0] ?? "open") as TrackerFilter;
+  const pos = sel && !sup ? await poTracker({ customerId: sel.id, filter: poFilter }) : null;
+  const PO_PAGE = 25;
+  const poPage = pos ? Math.max(1, Math.min(Number(sp.page) || 1, Math.ceil(pos.rows.length / PO_PAGE) || 1)) : 1;
+
   if (sel) {
+    const views: [string, string][] = sup ? [["list", "List"], ["timeline", "Timeline"]] : [["pos", "POs"], ["dispatches", "Dispatches"], ["timeline", "Timeline"]];
+    const listed = sup ? sel.orders : sel.orders.filter((o) => o.href); // dispatches: the cards that open a dispatch
     return (
       <div className="space-y-4">
         <PageHeader eyebrow={sel.code} title={sel.name} subtitle={sel.sub}>
@@ -169,24 +180,42 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
         )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-[15px] font-bold text-ink-3">Orders <span className="ml-1 text-xs font-normal">{sel.orders.length} total · {openN(sel)} open</span></h2>
+          <h2 className="font-display text-[15px] font-bold text-ink-3">{pos ? "POs" : "Orders"} <span className="ml-1 text-xs font-normal">
+            {pos ? `${pos.counts.all} total · ${pos.counts.open} open${pos.counts.overdue ? ` · ${pos.counts.overdue} overdue` : ""}` : `${sel.orders.length} total · ${openN(sel)} open`}
+          </span></h2>
           {sel.orders.length > 0 && (
-            <nav aria-label="Orders view" className="grid grid-cols-2 gap-1 rounded-xl bg-canvas p-1 text-[13px] font-semibold">
-              {(["list", "timeline"] as const).map((m) => (
-                <Link key={m} href={link({ id: sel.id, v: m })} aria-current={(sp.v === "timeline" ? "timeline" : "list") === m} className={`flex min-h-9 items-center justify-center rounded-lg px-4 ${(sp.v === "timeline" ? "timeline" : "list") === m ? "bg-white shadow-sm" : "text-ink-3"}`}>{m === "list" ? "List" : "Timeline"}</Link>
+            <nav aria-label="Orders view" className={`grid gap-1 rounded-xl bg-canvas p-1 text-[13px] font-semibold ${views.length === 3 ? "grid-cols-3" : "grid-cols-2"}`}>
+              {views.map(([m, label]) => (
+                <Link key={m} href={link({ id: sel.id, ...(m === views[0][0] ? {} : { v: m }) })} aria-current={view === m} className={`flex min-h-9 items-center justify-center rounded-lg px-4 ${view === m ? "bg-white shadow-sm" : "text-ink-3"}`}>{label}</Link>
               ))}
             </nav>
           )}
         </div>
+        {pos && view === "pos" && (
+          <div className="space-y-3">
+            <nav aria-label="PO status" className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none]">
+              <span className="inline-flex shrink-0 rounded-xl border border-border bg-white p-0.5">
+                {TRACKER_FILTERS.map(([f, label]) => (
+                  <Link key={f} href={link({ id: sel.id, ...(f === "open" ? {} : { state: f }) })} scroll={false} aria-current={f === poFilter ? "true" : undefined}
+                    className={`flex min-h-9 items-center whitespace-nowrap rounded-[10px] px-3 text-[13px] font-semibold ${f === poFilter ? "bg-ink text-white" : "text-ink-2 hover:bg-canvas"}`}>{label} {pos.counts[f].toLocaleString("en-IN")}</Link>
+                ))}
+              </span>
+            </nav>
+            <StageLegend />
+            <PoTrackerList rows={pos.rows} today={new Date().toISOString().slice(0, 10)} page={poPage} pageSize={PO_PAGE}
+              pageHref={(n) => link({ id: sel.id, ...(poFilter === "open" ? {} : { state: poFilter }), page: String(n) })} />
+          </div>
+        )}
         {sel.orders.length === 0 && (
           <Card className="space-y-1"><p className="text-sm text-ink-3">No orders yet from this {oneLabel}.</p>
-            <Link href={sup ? "/orders?new=po" : "/demand"} className="text-sm font-semibold text-accent">{sup ? "Raise first PO" : "Import first demand"}</Link></Card>
+            <Link href={sup ? "/orders/po/new" : "/demand"} className="text-sm font-semibold text-accent">{sup ? "Raise first PO" : "Import first demand"}</Link></Card>
         )}
-        {sel.orders.length > 0 && sp.v === "timeline" ? (
+        {view === "pos" ? null : sel.orders.length > 0 && view === "timeline" ? (
           <PartnerTimeline orders={[...sel.orders].sort((x, y) => x.date.localeCompare(y.date))} today={new Date().toISOString()} />
         ) : (
           <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-            {sel.orders.map((o) => {
+            {!sup && listed.length === 0 && <p className="text-sm text-ink-3">No dispatches yet for this customer.</p>}
+            {listed.map((o) => {
               const inner = (
                 <>
                   <span className="flex min-w-0 flex-1 flex-col"><Mono className="text-[13px] font-semibold">{o.id}</Mono><span className="truncate text-sm">{o.what}</span><span className="text-xs text-ink-3">{o.meta}</span></span>

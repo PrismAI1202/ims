@@ -155,7 +155,7 @@ export const SYSTEM_ROLES: SystemRole[] = [
     description: "Imports customer demand, runs MRP, releases POs and plans moulds on machines.",
     views: ["demand", "mrp", "orders", "planning", "partners"],
     permissions: ["reorder.view", "plan.manage", "po.manage"],
-    home: ["needs-you", "stock-health"],
+    home: ["planner-kpis", "planner-actions"],
   },
   {
     key: "DEMO", name: "Demo (all views)", allAccess: true,

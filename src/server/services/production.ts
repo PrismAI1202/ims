@@ -108,6 +108,16 @@ export interface BookProductionInput {
   userId?: string;
 }
 
+/** The PO week the plan put on this machine for this part today, or yesterday for a night shift past midnight. */
+export async function plannedPoWeek(machineId: string, fgItemId: string, db: Db = defaultDb, now = new Date()): Promise<string | null> {
+  const today = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const slots = await db.planSlot.findMany({
+    where: { machineId, fgItemId, kind: "JOB", day: { in: [today, new Date(today.getTime() - 86_400_000)] } },
+    orderBy: { day: "desc" },
+  });
+  return slots[0]?.demandLineId ?? null;
+}
+
 export async function bookProduction(input: BookProductionInput, db: Db = defaultDb) {
   const bom = await db.bom.findUnique({
     where: { id: input.bomId },
@@ -188,6 +198,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
   if (fgBin && fgBin.type !== "STORAGE") throw new DomainError("Finished goods must be stored in a storage bin.");
 
   const requirePdi = await getRule("requirePdi", db);
+  const demandLineId = fgBin ? await plannedPoWeek(machine.id, bom.fgItemId, db) : null;
   return db.$transaction(async (tx) => {
     const bookingNumber = await nextNumber(tx, "PB", "productionBooking");
 
@@ -199,6 +210,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
           itemId: bom.fgItemId, supplierLotNo: bookingNumber, receivedQty: input.goodParts,
           qcStatus: "APPROVED", // inspected at the press; rejects are booked separately
           pdiStatus: requirePdi ? "PENDING" : "NOT_REQUIRED", // final inspection before it may ship
+          demandLineId, // the PO week the plan made this run for
         },
       });
       await tx.stockBalance.create({ data: { lotId: fgLot.id, locationId: fgBin.id, qty: input.goodParts } });

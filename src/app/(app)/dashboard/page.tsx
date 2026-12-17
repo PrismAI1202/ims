@@ -1,7 +1,10 @@
+import { Fragment } from "react";
 import { requireUser } from "@/server/auth/guard";
 import { WIDGET_COMPONENTS } from "@/components/home";
 import { Flash } from "@/components/flash";
 import { PageHeader } from "@/components/ui";
+import { ScreenButtons } from "@/components/screen-buttons";
+import { navFor } from "@/components/nav-data";
 
 export const instant = false;
 
@@ -14,6 +17,9 @@ export default async function Dashboard({
   const user = await requireUser();
   const { error, status } = await searchParams;
 
+  // A role whose Home has its own action buttons (Quick actions) does not also get the generic screen buttons.
+  const screens = user.home.includes("planner-actions") ? null : <ScreenButtons groups={navFor(user.views)} />;
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -22,9 +28,16 @@ export default async function Dashboard({
         subtitle={(user.name ?? "").toLowerCase() === user.roleName.toLowerCase() ? undefined : user.roleName}
       />
       <Flash error={error} />
+      {/* "Needs you" first (what to do now), then the screen buttons (where to go); roles without it get the buttons on top. */}
+      {!user.home.includes("needs-you") && screens}
       {user.home.map((key) => {
         const Widget = WIDGET_COMPONENTS[key];
-        return <Widget key={key} user={user} stockStatus={status} />;
+        return (
+          <Fragment key={key}>
+            <Widget user={user} stockStatus={status} />
+            {key === "needs-you" && screens}
+          </Fragment>
+        );
       })}
     </div>
   );

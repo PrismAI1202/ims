@@ -39,6 +39,11 @@ const TASKS: TaskDef[] = [
     count: (db) => db.gateEntry.count({ where: { grns: { none: {} } } }),
   },
   {
+    key: "po-amendments", view: "settings", perm: "users.manage", kind: "act", href: "/orders?dir=buy&po=amended",
+    title: "Supplier PO amendments to review", sub: "Changed after the supplier accepted; open each and mark it seen",
+    count: (db) => db.purchaseOrder.count({ where: { amendments: { some: { reviewedAt: null } } } }),
+  },
+  {
     key: "receive", view: "grn", kind: "watch", href: "/grn", title: "POs to receive", sub: "Released or part-received supplier POs",
     count: (db) => db.purchaseOrder.count({ where: { status: { in: ["APPROVED", "PARTIAL"] } } }),
   },

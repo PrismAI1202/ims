@@ -25,6 +25,15 @@ export async function nextNumber(
 
 // ───────── Purchase orders ─────────
 
+/** The next supplier PO number: PO-YYMMDD-NNN, the day it is raised and a running number within that day (001, 002, …).
+ *  Read inside the transaction that creates the PO, so a batch of POs in one transaction numbers on from each other. */
+export async function nextPoNumber(tx: Pick<Tx, "purchaseOrder">, now = new Date()): Promise<string> {
+  const prefix = `PO-${now.toISOString().slice(2, 10).replace(/-/g, "")}-`;
+  const today = await tx.purchaseOrder.findMany({ where: { poNumber: { startsWith: prefix } }, select: { poNumber: true } });
+  const max = today.reduce((m, p) => Math.max(m, Number(p.poNumber.slice(prefix.length)) || 0), 0);
+  return `${prefix}${String(max + 1).padStart(3, "0")}`;
+}
+
 export interface CreatePoInput {
   supplierId: string;
   segment: "AUTOMOTIVE" | "NON_AUTOMOTIVE";
@@ -49,7 +58,7 @@ export async function createPurchaseOrderIn(tx: Tx, input: CreatePoInput) {
     if (dup) throw new DomainError(`${supplier.name} already has a PO with reference ${externalRef} (${dup.poNumber}).`);
   }
 
-  const poNumber = await nextNumber(tx, "PO", "purchaseOrder");
+  const poNumber = await nextPoNumber(tx);
   const lines = [];
   for (const l of input.lines) {
     if (!(l.qty > 0)) throw new DomainError("PO line quantity must be positive.");

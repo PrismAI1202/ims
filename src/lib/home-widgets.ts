@@ -5,7 +5,7 @@ import type { ViewKey } from "./views";
 // a block only shows when the role also has the screen or permission it draws on.
 
 export type HomeWidgetKey =
-  | "needs-you" | "stock-health" | "quick-actions"
+  | "planner-kpis" | "planner-actions" | "needs-you" | "stock-health" | "quick-actions"
   | "my-machines" | "todays-shipments" | "qc-queue" | "plant-overview" | "approvals";
 
 export interface HomeWidgetDef {
@@ -17,6 +17,8 @@ export interface HomeWidgetDef {
 }
 
 export const HOME_WIDGETS: HomeWidgetDef[] = [
+  { key: "planner-kpis", name: "Today (Planner KPIs)", what: "Overdue deliveries, due this week, material shortages, late POs, items to buy and every machine's load; red tiles are what needs you. Use it in place of Needs you", view: "mrp" },
+  { key: "planner-actions", name: "Quick actions (Planner)", what: "The planner's key actions: customer PO, MRP, supplier PO, month planning, plan, close order. Replaces the screen buttons" },
   { key: "needs-you", name: "Needs you", what: "The role's task inbox: work waiting at each hand-over" },
   { key: "plant-overview", name: "Plant overview", what: "OEE today, top downtime reason and open exceptions", view: "metrics" },
   { key: "approvals", name: "Approvals", what: "Stock counts waiting for a decision", view: "stock", perm: "stock.adjust" },

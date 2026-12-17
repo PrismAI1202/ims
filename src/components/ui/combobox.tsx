@@ -14,9 +14,10 @@ const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
 /** Search-and-pick for long lists (materials, parts, suppliers, lots). Matches any part of the label, value or hint. */
 export function Combobox({ name, label, options, defaultValue = "", placeholder, searchPlaceholder, emptyText, recent = [],
-  recentLabel = "Recent", allLabel = "All", create, required, onChange }: {
+  recentLabel = "Recent", allLabel = "All", create, required, onChange, hideLabel }: {
   name: string; label: string; options: Option[]; defaultValue?: string; placeholder: string; searchPlaceholder: string; emptyText: string;
   recent?: string[]; recentLabel?: string; allLabel?: string; required?: boolean; onChange?: (value: string) => void;
+  hideLabel?: boolean; // the label stays for screen readers, e.g. in a table row under a column heading
   create?: { label: (query: string) => string; onCreate: (query: string) => void };
 }) {
   const id = useId();
@@ -59,7 +60,7 @@ export function Combobox({ name, label, options, defaultValue = "", placeholder,
 
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <label htmlFor={id} className="text-sm font-medium text-ink-2">{label}{required && <span className="text-danger-ink" aria-hidden> *</span>}</label>
+      <label htmlFor={id} className={cn("text-sm font-medium text-ink-2", hideLabel && "sr-only")}>{label}{required && <span className="text-danger-ink" aria-hidden> *</span>}</label>
       <input ref={hidden} type="hidden" name={name} value={value} required={required} aria-label={label} data-trigger={id} />
       {phone ? (
         <>{trigger}<Sheet open={open} onOpenChange={setOpen} title={label}>{list("sheet")}</Sheet></>

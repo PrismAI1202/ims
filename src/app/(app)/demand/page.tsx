@@ -17,6 +17,8 @@ import { canView } from "@/server/auth/permissions";
 import { Plus, Search, Upload } from "lucide-react";
 import Link from "next/link";
 import { Badge, Card, Mono, PageHeader } from "@/components/ui";
+import { poTracker, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
+import { PoTrackerList, StageLegend } from "@/components/po-tracker";
 
 export const instant = false;
 
@@ -51,7 +53,7 @@ async function undo(formData: FormData) {
   });
 }
 
-type Search = { error?: string; ok?: string; q?: string; type?: string; status?: string; view?: string; new?: string };
+type Search = { error?: string; ok?: string; q?: string; type?: string; status?: string; view?: string; new?: string; state?: string; page?: string };
 
 const TYPES = ["FIRM", "SPOT", "FORECAST"] as const;
 const STATUSES = [["", "All"], ["ship", "To ship"], ["overdue", "Overdue"], ["shipped", "Shipped"]] as const;
@@ -63,8 +65,10 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
   const q = sp.q?.trim() || undefined;
   const kind = TYPES.find((t) => t === sp.type);
   const status = STATUSES.find(([k]) => k && k === sp.status)?.[0];
-  const view = sp.view === "list" ? "list" : "timeline";
+  // POs (the tracker) is the default; the line timeline and list are still a tap away, and the side panels open over the timeline.
+  const view = sp.view === "list" ? "list" : sp.view === "timeline" || sp.new ? "timeline" : "po";
   const today = new Date().toISOString().slice(0, 10);
+  if (view === "po") return <PoView sp={sp} q={q} today={today} />;
 
   const orderForm = sp.new === "order" ? await orderFormOptions() : null;
   const [all, imports] = await Promise.all([
@@ -83,7 +87,7 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
     return !status || (status === "ship" ? st === "open" || st === "part" || st === "overdue" : st === status);
   });
 
-  const params = { q, type: kind, status, view: view === "list" ? "list" : undefined };
+  const params = { q, type: kind, status, view };
   const u = (over: Record<string, string | undefined>) => href("/demand", { ...params, ...over });
   const closeHref = href("/demand", params);
   const toShip = (t: string) => rows.filter((l) => l.type === t).reduce((a, l) => a + (t === "FORECAST" ? l.qty : Math.max(l.qty - l.shipped, 0)), 0);
@@ -127,7 +131,7 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
         <div className="order-2 -mx-1 flex w-full gap-2 overflow-x-auto px-1 [scrollbar-width:none] md:w-auto md:max-w-full">
           {seg([{ href: u({ type: undefined }), label: "All types", active: !kind }, ...TYPES.map((t) => ({ href: u({ type: t }), label: t[0] + t.slice(1).toLowerCase(), active: kind === t }))])}
           {seg(STATUSES.map(([k, label]) => ({ href: u({ status: k || undefined }), label, active: (status ?? "") === k })))}
-          {seg([{ href: u({ view: undefined }), label: "Timeline", active: view === "timeline" }, { href: u({ view: "list" }), label: "List", active: view === "list" }])}
+          {seg([{ href: href("/demand", { q }), label: "POs", active: false }, { href: u({ view: "timeline" }), label: "Timeline", active: view === "timeline" }, { href: u({ view: "list" }), label: "List", active: view === "list" }])}
         </div>
       </section>
 
@@ -210,6 +214,54 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
           </Card>
         </SidePanel>
       )}
+    </div>
+  );
+}
+
+const PAGE_SIZE = 25;
+
+/** The PO tracker: every customer PO, worst first, each opening to its parts' delivery weeks. */
+async function PoView({ sp, q, today }: { sp: Search; q?: string; today: string }) {
+  const filter = (TRACKER_FILTERS.find(([f]) => f === sp.state)?.[0] ?? "open") as TrackerFilter;
+  const { rows, counts } = await poTracker({ filter, q });
+  const page = Math.max(1, Math.min(Number(sp.page) || 1, Math.ceil(rows.length / PAGE_SIZE) || 1));
+  const u = (over: Record<string, string | undefined>) => href("/demand", { q, state: filter === "open" ? undefined : filter, ...over });
+  const btnLink = "flex min-h-10 flex-none items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3.5 text-[13px] font-semibold";
+  const seg = (list: { href: string; label: string; active: boolean }[]) => (
+    <nav className="inline-flex shrink-0 rounded-xl border border-border bg-white p-0.5">
+      {list.map((c) => (
+        <Link key={c.label} href={c.href} scroll={false} aria-current={c.active ? "true" : undefined}
+          className={`flex min-h-9 items-center whitespace-nowrap rounded-[10px] px-3 text-[13px] font-semibold ${c.active ? "bg-ink text-white" : "text-ink-2 hover:bg-canvas"}`}>{c.label}</Link>
+      ))}
+    </nav>
+  );
+  return (
+    <div className="space-y-3">
+      <PageHeader eyebrow="SET UP" title="Customer demand" subtitle={`${counts.open.toLocaleString("en-IN")} open PO${counts.open === 1 ? "" : "s"}${counts.overdue ? ` · ${counts.overdue.toLocaleString("en-IN")} overdue` : ""} · what each PO needs and where it stands`}>
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none]">
+          <Link href="/demand/po/new" className={`${btnLink} bg-accent text-white hover:bg-accent-hover`}><Plus size={16} aria-hidden /> New Customer PO</Link>
+          <Link href={href("/demand", { view: "timeline", new: "upload" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}><Upload size={16} aria-hidden /> Upload schedule</Link>
+        </div>
+      </PageHeader>
+      <Flash error={sp.error} ok={sp.ok} />
+      <section aria-label="Filters" className="flex flex-wrap items-center gap-2">
+        <form method="get" action="/demand" role="search" className="flex min-w-0 flex-1 basis-56 gap-1.5">
+          {filter !== "open" && <input type="hidden" name="state" value={filter} />}
+          <label className="relative min-w-0 flex-1">
+            <span className="sr-only">Search PO, customer or part</span>
+            <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
+            <input type="search" name="q" defaultValue={q} placeholder="Search PO number, customer or part…" enterKeyHint="search" autoComplete="off" className="min-h-11 w-full rounded-xl border border-border bg-white pl-9 pr-3 text-sm" />
+          </label>
+          <button className="min-h-11 cursor-pointer rounded-xl bg-ink px-3 text-sm font-semibold text-white">Search</button>
+          {q && <Link href={u({ q: undefined })} className="flex min-h-11 items-center px-1 text-sm font-semibold text-accent">Clear</Link>}
+        </form>
+        <div className="-mx-1 flex w-full gap-2 overflow-x-auto px-1 [scrollbar-width:none] md:w-auto">
+          {seg(TRACKER_FILTERS.map(([f, label]) => ({ href: u({ state: f === "open" ? undefined : f, page: undefined }), label: `${label} ${counts[f].toLocaleString("en-IN")}`, active: f === filter })))}
+          {seg([{ href: u({}), label: "POs", active: true }, { href: href("/demand", { view: "timeline", q }), label: "Timeline", active: false }, { href: href("/demand", { view: "list", q }), label: "List", active: false }])}
+        </div>
+      </section>
+      <StageLegend />
+      <PoTrackerList rows={rows} today={today} page={page} pageSize={PAGE_SIZE} pageHref={(p) => u({ page: String(p) })} />
     </div>
   );
 }

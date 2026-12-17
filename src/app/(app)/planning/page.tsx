@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { can, canView } from "@/server/auth/permissions";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
-import { blockSlot, clearSlot, mondayOf, parseDay, placeJob, planWeek, weekDays } from "@/server/services/planning";
+import { assignSlotPo, blockSlot, clearSlot, mondayOf, nextPoWeek, parseDay, placeJob, planWeek, weekDays } from "@/server/services/planning";
 import { btnCls, btnDangerCls, Flash, inputCls } from "@/components/flash";
 import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
@@ -21,11 +21,21 @@ const colourFor = (part: string, kind: string): [string, string] =>
 async function place(formData: FormData) {
   "use server";
   const user = await requirePermission("plan.manage");
-  const week = String(formData.get("week")), job = String(formData.get("job"));
+  const week = String(formData.get("week")), job = String(formData.get("job")), po = String(formData.get("demandLineId") || "");
+  const back = `/planning?week=${week}&job=${job}${po ? `&po=${po}` : ""}`;
   let warning = "";
-  return runAction(() => `/planning?week=${week}&job=${job}`, () => warning || "Slot booked. It shows on the shop-floor screens at the next sync.", async () => {
-    warning = (await placeJob({ machineId: String(formData.get("machineId")), day: String(formData.get("day")), fgItemId: job, userId: user.id })).warning;
-  }, `/planning?week=${week}&job=${job}`);
+  return runAction(() => back, () => warning || "Slot booked. It shows on the shop-floor screens at the next sync.", async () => {
+    warning = (await placeJob({ machineId: String(formData.get("machineId")), day: String(formData.get("day")), fgItemId: job, demandLineId: po || null, userId: user.id })).warning;
+  }, back);
+}
+
+async function linkPo(formData: FormData) {
+  "use server";
+  await requirePermission("plan.manage");
+  const week = String(formData.get("week")), slotId = String(formData.get("slotId"));
+  return runAction(`/planning?week=${week}&slot=${slotId}`, "PO updated for this day.", async () => {
+    await assignSlotPo(slotId, String(formData.get("demandLineId") || "") || null);
+  }, `/planning?week=${week}&slot=${slotId}`);
 }
 
 async function block(formData: FormData) {
@@ -44,7 +54,7 @@ async function clear(formData: FormData) {
   return runAction(`/planning?week=${week}`, "Slot freed.", async () => { await clearSlot(String(formData.get("slotId"))); });
 }
 
-export default async function PlanningPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; week?: string; job?: string; slot?: string }> }) {
+export default async function PlanningPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; week?: string; job?: string; slot?: string; po?: string }> }) {
   const user = await requireView("planning");
   const sp = await searchParams;
   const now = new Date();
@@ -53,6 +63,10 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
   const manage = can(user, "plan.manage");
   const job = week.jobs.find((j) => j.fgItemId === sp.job);
   const slot = week.slots.find((s) => s.id === sp.slot);
+  const jobWeeks = job ? week.poWeeks[job.fgItemId] ?? [] : [];
+  // The PO week new days go to: the one picked, else the oldest not yet covered by the plan. "none" places without a PO.
+  const poWeek = sp.po === "none" ? undefined : jobWeeks.find((w) => w.id === sp.po) ?? nextPoWeek(jobWeeks);
+  const short = (day: string) => { const d = parseDay(day); return `${d.getUTCDate()} ${d.toLocaleString("en-GB", { month: "short", timeZone: "UTC" })}`; };
   const slotAt = (machineId: string, day: string) => week.slots.find((s) => s.machineId === machineId && s.day === day);
   const today = iso(now);
   const wk = iso(monday);
@@ -64,7 +78,7 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
     <CreateProvider>
       <div className="space-y-4">
         <PageHeader right={manage ? <CreateButton label="Block time" /> : undefined} eyebrow={`PLANNING · WEEK OF ${label(wk).toUpperCase()}`} title="Mould × machine plan"
-          subtitle={job ? `Placing ${job.part} — tap a free slot` : `${week.machines.length} machines · ${week.jobs.length} job${week.jobs.length === 1 ? "" : "s"} to schedule`}>
+          subtitle={job ? `Placing ${job.part}${poWeek ? ` for ${poWeek.po} · due ${short(poWeek.due)}` : ""} — tap a free slot` : `${week.machines.length} machines · ${week.jobs.length} job${week.jobs.length === 1 ? "" : "s"} to schedule`}>
           <div className="flex items-center gap-2 text-sm font-semibold">
             <Link href={nav(prev)} className="flex min-h-10 items-center gap-1 rounded-[10px] border border-border-strong bg-surface text-ink px-3"><ChevronLeft size={16} aria-hidden />Prev</Link>
             <Link href={nav(iso(mondayOf(now)))} className="flex min-h-10 items-center rounded-[10px] border border-border-strong bg-surface text-ink px-3">This week</Link>
@@ -104,6 +118,25 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
               );
             })}
             {week.jobs.length === 0 && <p className="py-2 text-sm text-ink-3">Nothing to schedule. Firm and spot demand with a BOM shows up here once it isn&apos;t already covered by stock.</p>}
+            {job && jobWeeks.length > 0 && (
+              <div className="space-y-1.5 border-t border-line pt-2">
+                <span className="font-mono text-[11px] tracking-[0.06em] text-ink-3">FOR PO WEEK · new days go to</span>
+                {jobWeeks.slice(0, 8).map((w) => {
+                  const on = poWeek?.id === w.id;
+                  return (
+                    <Link key={w.id} href={href("/planning", { week: wk === iso(mondayOf(now)) ? undefined : wk, job: job.fgItemId, po: w.id })} aria-current={on ? "true" : undefined}
+                      className={`flex items-center gap-2 rounded-lg border-2 px-2.5 py-1.5 text-[13px] ${on ? "border-accent" : "border-line"}`}>
+                      <span className="flex min-w-0 flex-1 flex-col"><span className="truncate font-semibold">{w.po} · {w.customer}</span>
+                        <span className={`text-xs ${w.due < today ? "text-danger" : "text-ink-3"}`}>due {short(w.due)} · {w.open.toLocaleString()} open</span></span>
+                      <span className={`text-[11px] font-bold ${w.planned >= w.open ? "text-ok" : "text-ink-3"}`}>{w.planned >= w.open ? "Planned" : w.planned ? `${w.planned.toLocaleString()} planned` : "Not planned"}</span>
+                    </Link>
+                  );
+                })}
+                {jobWeeks.length > 8 && <p className="text-xs text-ink-3">+{jobWeeks.length - 8} later week{jobWeeks.length - 8 > 1 ? "s" : ""}</p>}
+                <Link href={href("/planning", { week: wk === iso(mondayOf(now)) ? undefined : wk, job: job.fgItemId, po: "none" })} aria-current={poWeek ? undefined : "true"}
+                  className={`block rounded-lg border-2 px-2.5 py-1.5 text-[13px] ${poWeek ? "border-line text-ink-3" : "border-accent font-semibold"}`}>No PO (stock build)</Link>
+              </div>
+            )}
             {job && job.days === null && <p className="rounded-lg bg-warn-bg px-3 py-2 text-xs text-warn-ink">{job.mould} has no standard cycle time, so days needed can&apos;t be estimated. Set it under Maintenance → mould settings.</p>}
           </Card>
 
@@ -129,7 +162,7 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
                       if (job && manage) {
                         return (
                           <Form key={d} action={place} className="contents">
-                            <input type="hidden" name="week" value={wk} /><input type="hidden" name="job" value={job.fgItemId} />
+                            <input type="hidden" name="week" value={wk} /><input type="hidden" name="job" value={job.fgItemId} /><input type="hidden" name="demandLineId" value={poWeek?.id ?? ""} />
                             <input type="hidden" name="machineId" value={m.id} /><input type="hidden" name="day" value={d} />
                             <button aria-label={`${m.code} ${label(d)}: place ${job.part} here`} className="h-12 cursor-pointer rounded-md border-[1.5px] border-dashed border-accent bg-[#f4f3ef] text-[10px] font-semibold text-accent">+</button>
                           </Form>
@@ -148,6 +181,20 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
                 <span className="font-mono text-[11px] text-ink-3">{week.machines.find((m) => m.id === slot.machineId)?.code} · {label(slot.day)}</span>
                 <span className="block font-display text-base font-bold">{slot.part}{slot.mould ? ` · ${slot.mould}` : ""}</span>
                 <span className="block text-[13px] text-ink-3">{slot.kind === "JOB" ? `Colour ${slot.colour}` : slot.note || (slot.kind === "PM" ? "Preventive maintenance" : "Trial")}</span>
+                {slot.kind === "JOB" && <span className={`block text-[13px] ${slot.po ? "" : "text-warn-ink"}`}>{slot.po ? `For PO ${slot.po} · due ${short(slot.poDue)}` : "Not linked to a PO"}</span>}
+                {slot.kind === "JOB" && manage && slot.fgItemId && (week.poWeeks[slot.fgItemId]?.length || slot.demandLineId) && (
+                  <Form action={linkPo} className="flex flex-wrap items-end gap-2 pt-1">
+                    <input type="hidden" name="week" value={wk} /><input type="hidden" name="slotId" value={slot.id} />
+                    <label className="min-w-0 flex-1 text-[13px]">Change PO week
+                      <select name="demandLineId" defaultValue={slot.demandLineId ?? ""} className={inputCls}>
+                        <option value="">No PO (stock build)</option>
+                        {slot.demandLineId && !(week.poWeeks[slot.fgItemId] ?? []).some((w) => w.id === slot.demandLineId) && <option value={slot.demandLineId}>{slot.po} · due {short(slot.poDue)}</option>}
+                        {(week.poWeeks[slot.fgItemId] ?? []).map((w) => <option key={w.id} value={w.id}>{w.po} · {w.customer} · due {short(w.due)} · {w.open.toLocaleString()} open</option>)}
+                      </select>
+                    </label>
+                    <button className={`${btnCls} min-h-10 px-4 text-[13px]`}>Save</button>
+                  </Form>
+                )}
                 {slot.kind === "JOB" && canView(user, "bom") && <Link href="/bom" className="inline-block pt-1 text-[13px] font-semibold text-accent">View BOM</Link>}
                 {manage && (
                   <Form action={clear} className="pt-1"><input type="hidden" name="week" value={wk} /><input type="hidden" name="slotId" value={slot.id} />

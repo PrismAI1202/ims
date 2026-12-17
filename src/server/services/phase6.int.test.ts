@@ -3,11 +3,11 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createGrn, createPurchaseOrder, recordQc } from "./inventory";
 import { addGrade, createGroup, decideGrade, listGroups, moveGradeUp } from "./equivalents";
 import { completePm, logRepair, machineReliability, mouldRows, PM_CHECKS } from "./maintenance";
-import { blockSlot, clearSlot, mondayOf, parseDay, placeJob, planWeek } from "./planning";
+import { assignSlotPo, blockSlot, clearSlot, mondayOf, nextPoWeek, parseDay, placeJob, planWeek } from "./planning";
 import { logDowntime } from "./downtime";
 import { computeMetrics } from "./metrics";
 import { getShiftMinutes, setShiftMinutes } from "./settings";
-import { saveBom } from "./production";
+import { plannedPoWeek, saveBom } from "./production";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
@@ -158,6 +158,42 @@ describe("planning", () => {
     await clearSlot(slot.id, db);
     expect((await planWeek(monday, db, NOW)).slots).toHaveLength(0);
     await expect(clearSlot(slot.id, db)).rejects.toThrow(/no longer exists/);
+  });
+
+  it("links plan days to PO weeks and picks the next uncovered week", async () => {
+    const cust = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
+    const mk = (due: string, type: "FIRM" | "FORECAST", fgItemId = ids.fgA, shippedQty = 0) =>
+      db.demandLine.create({ data: { customerId: cust.id, fgItemId, dueDate: parseDay(due), qty: 10000, shippedQty, type, customerRef: "PO-1" } });
+    const w1 = await mk("2026-10-23", "FIRM"), w2 = await mk("2026-10-30", "FIRM");
+    const fc = await mk("2026-11-01", "FORECAST"), partB = await mk("2026-10-30", "FIRM", ids.fgB), done = await mk("2026-10-16", "FIRM", ids.fgA, 10000);
+
+    await expect(placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgA, demandLineId: partB.id }, db)).rejects.toThrow(/different part/);
+    await expect(placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgA, demandLineId: fc.id }, db)).rejects.toThrow(/no longer exists/);
+    await expect(placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgA, demandLineId: done.id }, db)).rejects.toThrow(/already delivered/);
+    await placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgA, demandLineId: w2.id }, db);
+
+    const week = await planWeek(monday, db, NOW);
+    const weeks = week.poWeeks[ids.fgA];
+    expect(weeks.map((w) => [w.id, w.open, w.planned > 0])).toEqual([[w1.id, 10000, false], [w2.id, 10000, true]]); // delivered and forecast lines left out
+    expect(nextPoWeek(weeks).id).toBe(w1.id);
+    expect(week.slots[0]).toMatchObject({ demandLineId: w2.id, po: "PO-1", poDue: "2026-10-30" });
+
+    await assignSlotPo(week.slots[0].id, w1.id, db);
+    expect((await db.planSlot.findUniqueOrThrow({ where: { id: week.slots[0].id } })).demandLineId).toBe(w1.id);
+    await assignSlotPo(week.slots[0].id, null, db);
+    expect((await db.planSlot.findUniqueOrThrow({ where: { id: week.slots[0].id } })).demandLineId).toBeNull();
+    const pm = await blockSlot({ machineId: ids.small, day: "2026-10-22", kind: "PM" }, db);
+    await expect(assignSlotPo(pm.id, w1.id, db)).rejects.toThrow(/Only a job day/);
+  });
+
+  it("a production booking takes the PO week of today's plan day, or last night's", async () => {
+    const cust = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
+    const w1 = await db.demandLine.create({ data: { customerId: cust.id, fgItemId: ids.fgA, dueDate: parseDay("2026-10-30"), qty: 10000, type: "FIRM" } });
+    await placeJob({ machineId: ids.big, day: "2026-10-20", fgItemId: ids.fgA, demandLineId: w1.id }, db);
+    expect(await plannedPoWeek(ids.big, ids.fgA, db, NOW)).toBe(w1.id); // nothing today: the night shift from yesterday
+    await placeJob({ machineId: ids.big, day: "2026-10-21", fgItemId: ids.fgA }, db);
+    expect(await plannedPoWeek(ids.big, ids.fgA, db, NOW)).toBeNull(); // today's day has no PO: that wins
+    expect(await plannedPoWeek(ids.big, ids.fgB, db, NOW)).toBeNull();
   });
 
   it("blocks a machine-day for PM", async () => {

@@ -1,0 +1,65 @@
+import ExcelJS from "exceljs";
+import Papa from "papaparse";
+
+// Files for New Customer PO: the Excel template, and reading an uploaded sheet into plain cell text for lib/customer-po.ts.
+
+export const TEMPLATE_HEADERS = ["part_code", "description", ...Array.from({ length: 12 }, (_, i) => `wk${i + 1}`), "total", "tentative_next_month"];
+const gap = (n: number) => Array<null>(n).fill(null);
+
+export async function customerPoTemplate(): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet("Customer PO");
+  ws.addRow(TEMPLATE_HEADERS).font = { bold: true };
+  ws.addRow(["PART-A", "Example part A", 2500, 2500, 2500, 2500, ...gap(8), 10000, 12000]);
+  ws.addRow(["PART-B", "Example part B", 500, 500, 500, 500, ...gap(8), 2000, null]);
+  ws.columns.forEach((c, i) => { c.width = i === 1 ? 36 : i === 0 ? 16 : 12; });
+  ws.views = [{ state: "frozen", ySplit: 1 }];
+  const help = wb.addWorksheet("How to fill");
+  for (const line of [
+    "One row per part. part_code is our part code (the same number as the customer's material code).",
+    "wk1..wk12: quantity to deliver in each week, counted from the start of the schedule month. Leave unused weeks blank.",
+    "Due dates: wk1 by the 7th, wk2 the 14th, wk3 the 21st, wk4 the 28th, wk5 the month's last day, then a week apart. Change them on the screen if needed.",
+    "total: the customer's confirmed quantity for the month. Optional; if given, the weeks must add up to it.",
+    "tentative_next_month: the customer's tentative quantity for next month. Optional; used for material planning only.",
+    "Replace the two example rows. The schedule month, customer and PO number are chosen on the screen.",
+  ]) help.addRow([line]);
+  help.getColumn(1).width = 110;
+  return Buffer.from(await wb.xlsx.writeBuffer());
+}
+
+/** Plain text of a cell: formula results and rich text read as their shown value. */
+function text(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === "object") {
+    const o = v as { result?: unknown; text?: unknown; richText?: { text: string }[] };
+    if (o.richText) return o.richText.map((r) => r.text).join("");
+    return text(o.result ?? o.text ?? "");
+  }
+  return String(v).trim();
+}
+
+/** Every row of the first sheet (xlsx) or the file (csv) as cell text, header rows included. */
+export async function readCells(buffer: Buffer, fileName: string): Promise<string[][]> {
+  const name = fileName.toLowerCase();
+  if (name.endsWith(".csv") || name.endsWith(".txt")) {
+    const parsed = Papa.parse<string[]>(buffer.toString("utf8").replace(/^﻿/, ""), { skipEmptyLines: "greedy" });
+    return parsed.data.map((r) => r.map((c) => String(c ?? "").trim()));
+  }
+  if (!name.endsWith(".xlsx")) throw new Error("Upload a .xlsx or .csv file.");
+  const wb = new ExcelJS.Workbook();
+  try {
+    await wb.xlsx.load(buffer as unknown as ArrayBuffer);
+  } catch {
+    throw new Error("The Excel file could not be read. Save it as .xlsx and try again.");
+  }
+  const ws = wb.worksheets[0];
+  if (!ws) throw new Error("The Excel file has no sheets.");
+  const rows: string[][] = [];
+  ws.eachRow((r) => {
+    const cells: string[] = [];
+    for (let c = 1; c <= r.cellCount; c++) cells.push(text(r.getCell(c).value));
+    if (cells.some((c) => c !== "")) rows.push(cells);
+  });
+  return rows;
+}

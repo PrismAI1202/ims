@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
-  createGrn, createMaterialRequest, createPurchaseOrder, DomainError, issueStock,
+  createGrn, createMaterialRequest, createPurchaseOrder, DomainError, issueStock, nextPoNumber,
   pickableLots, recordQc, transferStock,
 } from "./inventory";
 import { stockByItem } from "./stock";
@@ -73,6 +73,19 @@ describe("GRN", () => {
     const row = (await stockByItem(db)).find((r) => r.code === "RM1");
     expect(row?.onHand).toBe(0);
     expect(row?.pendingQc).toBe(500);
+  });
+});
+
+describe("PO numbers", () => {
+  it("are PO-YYMMDD-NNN, numbered on within the day they are raised", async () => {
+    const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, "");
+    const before = await db.purchaseOrder.count({ where: { poNumber: { startsWith: `PO-${stamp}-` } } });
+    const a = await createPurchaseOrder({ supplierId, segment: "NON_AUTOMOTIVE", lines: [{ itemId: resinId, qty: 1 }] }, db);
+    const b = await createPurchaseOrder({ supplierId, segment: "NON_AUTOMOTIVE", lines: [{ itemId: resinId, qty: 1 }] }, db);
+    expect(a.poNumber).toBe(`PO-${stamp}-${String(before + 1).padStart(3, "0")}`);
+    expect(b.poNumber).toBe(`PO-${stamp}-${String(before + 2).padStart(3, "0")}`);
+    expect(await nextPoNumber(db)).toBe(`PO-${stamp}-${String(before + 3).padStart(3, "0")}`);
+    expect(await nextPoNumber(db, new Date("2027-03-01T10:00:00Z"))).toBe("PO-270301-001"); // a new day starts again at 001
   });
 });
 
