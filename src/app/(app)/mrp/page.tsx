@@ -1,14 +1,18 @@
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
 import { DownloadLink } from "@/components/download-link";
 import { DomainError } from "@/server/services/inventory";
-import { createPosFromPlan, HORIZON_PRESETS, planMrp } from "@/server/services/mrp";
-import { canView } from "@/server/auth/permissions";
+import { createPosFromPlan, HORIZON_PRESETS, planMrp, type PlanRow } from "@/server/services/mrp";
+import { roundUp } from "@/server/services/mrp-engine";
+import { stockPrices } from "@/server/services/stock-price";
+import { poRequests } from "@/server/services/po-requests";
+import { can as may, canView } from "@/server/auth/permissions";
+import { tellApprovers } from "@/server/po-approval-push";
 import { dateField } from "@/server/line-form";
-import { MrpWorkspace, type MrpRowView } from "@/components/mrp-table";
+import { MrpWorkspace, type MatRow, type MatTab } from "@/components/mrp-table";
 import { TYPE_GROUPS } from "@/lib/item-types";
 import { Flash } from "@/components/flash";
-import Link from "next/link";
-import { Card, PageHeader } from "@/components/ui";
+import { shortRupees } from "@/components/partners/format";
+import { headerBtnCls, PageHeader } from "@/components/ui";
 
 export const instant = false;
 
@@ -16,104 +20,84 @@ const clamp = (v: string | undefined, def: number, min: number, max: number) => 
   const n = Number(v);
   return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : def;
 };
+const typeOf = (v: unknown) => (TYPE_GROUPS.some((g) => g.key === v) ? String(v) : "all");
+const TABS: MatTab[] = ["buy", "make", "enough", "requests"];
 
 async function order(formData: FormData) {
   "use server";
   const user = await requirePermission("mrp.plan");
+  const waits = !may(user, "po.approve"); // the Store Incharge approves what anyone else asks for
   const horizonDays = clamp(String(formData.get("horizon")), 30, 7, 365);
   const scrapPct = clamp(String(formData.get("scrap")), 2, 0, 50);
-  // Come back to the same horizon and the same filters, with only the numbers changed.
-  const type = String(formData.get("type") || ""), onlyAction = formData.get("action") === "1";
-  const back = `/mrp?horizon=${horizonDays}&scrap=${scrapPct}${TYPE_GROUPS.some((g) => g.key === type) ? `&type=${type}` : ""}${onlyAction ? "&action=1" : ""}`;
-  let made: { poNumber: string }[] = [];
-  return runAction(back, () => `Created ${made.map((p) => p.poNumber).join(", ")}. Find ${made.length === 1 ? "it" : "them"} under Orders.`, async () => {
-    const expectedDate = dateField(formData.get("expected"));
+  const type = typeOf(formData.get("type"));
+  const back = `/mrp?horizon=${horizonDays}&scrap=${scrapPct}${type === "all" ? "" : `&type=${type}`}`;
+  let made: { id: string; poNumber: string }[] = [];
+  return runAction(() => `${back}${waits ? "&tab=requests" : ""}`, () => {
+    const list = made.map((p) => p.poNumber).join(", ");
+    return waits ? `Sent to the store incharge for approval: ${list}.` : `Created ${list}. Find ${made.length === 1 ? "it" : "them"} under Orders.`;
+  }, async () => {
     const selections = formData.getAll("item").map(String).map((itemId) => {
       const q = String(formData.get(`qty_${itemId}`) || "");
-      return { itemId, qty: q === "" ? undefined : Number(q), supplierId: String(formData.get(`supplier_${itemId}`) || "") || undefined, expectedDate };
+      return { itemId, qty: q === "" ? undefined : Number(q), supplierId: String(formData.get(`supplier_${itemId}`) || "") || undefined, expectedDate: dateField(formData.get(`expected_${itemId}`)) };
     });
     if (selections.some((s) => s.qty !== undefined && !Number.isFinite(s.qty))) throw new DomainError("A quantity isn't a number.");
     made = await createPosFromPlan({
-      selections, opts: { horizonDays, scrapPct }, userId: user.id,
+      selections, opts: { horizonDays, scrapPct }, userId: user.id, userName: user.name, needsApproval: waits,
       club: formData.get("club") === "1", expedite: formData.get("expedite") === "1", expediteNote: String(formData.get("expediteNote") || ""),
     });
-  });
+    if (waits) tellApprovers(made, user);
+  }, back);
 }
 
-const date = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : "—");
+const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+const listOf = (r: PlanRow): MatRow["list"] => (r.suggested <= 0 ? "enough" : r.buyable ? "buy" : "make");
 
 export default async function MrpPage({
   searchParams,
-}: { searchParams: Promise<{ horizon?: string; scrap?: string; type?: string; action?: string; error?: string; ok?: string }> }) {
+}: { searchParams: Promise<{ horizon?: string; scrap?: string; type?: string; tab?: string; error?: string; ok?: string }> }) {
   const user = await requireView("mrp");
   const sp = await searchParams;
   const horizonDays = clamp(sp.horizon, 30, 7, 365);
   const scrapPct = clamp(sp.scrap, 2, 0, 50);
-  const { rows, horizonEnd, demandLines, demandSpread } = await planMrp({ horizonDays, scrapPct });
-  const spreadAfterWeek = demandSpread.filter((b) => b.key !== "overdue" && b.key !== "week").reduce((a, b) => a + b.lines, 0);
-  const loaded = demandSpread.reduce((a, b) => a + b.lines, 0);
-  const initialGroup = TYPE_GROUPS.some((g) => g.key === sp.type) ? String(sp.type) : "all";
+  const [{ rows, idle }, requests, paid] = await Promise.all([planMrp({ horizonDays, scrapPct }), poRequests(), stockPrices()]);
+  const priceOf = (itemId: string) => { const p = paid.get(itemId); return { avg: p?.stock.avg ?? null, worth: p?.stock.value ?? 0, unpriced: p?.stock.unpriced ?? 0, lastPaid: p?.last ?? null }; };
 
-  const views: MrpRowView[] = rows.map((r) => ({
-    itemId: r.itemId, code: r.code, name: r.name, uom: r.uom, category: r.category, role: r.role, policy: r.policy,
-    gross: r.gross, onHand: r.onHand, onOrder: r.onOrder, inProduction: r.inProduction, plannedDays: r.plannedDays, pendingQc: r.pendingQc,
-    projected: r.projected, suggested: r.suggested, reason: r.reason, inHouse: r.inHouse, buyable: r.buyable,
-    supplier: r.supplier ? { name: r.supplier.name, price: r.supplier.price, leadTimeDays: r.supplier.leadTimeDays } : null,
-    orderBy: r.orderBy ? r.orderBy.toISOString() : null, late: r.late, options: r.options, earliestDue: r.earliestDue ? r.earliestDue.toISOString() : null,
-    minStock: r.minStock, reorderPointLevel: r.reorderPointLevel, maxStock: r.maxStock, safetyStock: r.safetyStock,
-    needBy: r.needBy,
-    demandLines: r.demandLines.map((d) => ({ ...d, dueDate: d.dueDate.toISOString() })),
-    partDrivers: r.partDrivers,
-    openPos: r.openPos.map((p) => ({ ...p, expected: p.expected ? p.expected.toISOString() : null })),
-  }));
-  const can = {
-    demand: canView(user, "demand"), orders: canView(user, "orders"), planning: canView(user, "planning"),
-    quality: canView(user, "quality"), bom: canView(user, "bom"), stock: canView(user, "stock"),
-  };
+  // Most urgent first: what to buy by its order date, what to make by the day it is needed.
+  const urgency = (r: PlanRow) => (r.buyable ? r.orderBy : r.earliestDue)?.getTime() ?? Infinity;
+  const list: MatRow[] = [
+    ...[...rows].sort((a, b) => urgency(a) - urgency(b) || a.code.localeCompare(b.code)).map((r): MatRow => { const need = roundUp(r.gross, r.uom); return {
+      itemId: r.itemId, code: r.code, name: r.name, uom: r.uom, category: r.category, list: listOf(r),
+      have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: r.inProduction, plannedDays: r.plannedDays, pendingQc: r.pendingQc,
+      need, left: r.onHand + r.incoming - need, amount: r.suggested, policy: r.policy,
+      safeLevel: Math.max(r.policy === "KANBAN" ? r.minStock : r.reorderPointLevel, r.safetyStock),
+      needBy: iso(r.earliestDue), options: r.options, rejected: r.rejected && { poId: r.rejected.poId, poNumber: r.rejected.poNumber, reason: r.rejected.reason, by: r.rejected.by }, ...priceOf(r.itemId),
+    }; }),
+    ...idle.map((r): MatRow => ({
+      itemId: r.itemId, code: r.code, name: r.name, uom: r.uom, category: r.category, list: "enough",
+      have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: 0, plannedDays: 0, pendingQc: r.pendingQc,
+      need: 0, left: r.projected, amount: 0, policy: "ROP", safeLevel: 0, needBy: null, options: [], rejected: null, ...priceOf(r.itemId),
+    })),
+  ];
+  const toBuy = rows.filter((r) => listOf(r) === "buy"), late = toBuy.filter((r) => r.late).length;
+  const items = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
+  const headline = toBuy.length === 0 ? "Nothing to buy right now."
+    : `${items(toBuy.length)} to buy. ${late === 0 ? "None are late." : late === toBuy.length ? (late === 1 ? "It is late to order." : `All ${late} are late to order.`) : `${late} ${late === 1 ? "is" : "are"} late to order.`}`;
+  const worth = list.reduce((a, r) => a + r.worth, 0);
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="BUY & RECEIVE" title="MRP plan" subtitle={`Planning to ${date(horizonEnd)} · ${demandLines} demand line${demandLines === 1 ? "" : "s"} in range`} />
-      <p className="max-w-3xl text-sm text-ink-2">
-        What the plan needs in the window, less stock, open POs and the machine plan, worked back through each BOM. Automotive parts hold a strict Kanban minimum; the rest reorder at their reorder point. Open a row to see why.
-      </p>
+      <PageHeader title="Materials to buy" subtitle={`${headline}${worth > 0 ? ` Bought stock in hand cost ${shortRupees(worth)}.` : ""}`}
+        right={<span className={headerBtnCls}><DownloadLink href={`/api/v1/export/mrp?format=xlsx&horizon=${horizonDays}&scrap=${scrapPct}`}>Download Excel</DownloadLink></span>} />
       <Flash error={sp.error} ok={sp.ok} />
-
       <MrpWorkspace
-        rows={views} horizonDays={horizonDays} scrapPct={scrapPct} presets={HORIZON_PRESETS} can={can} today={new Date().toISOString().slice(0, 10)}
-        initialGroup={initialGroup} initialOnlyAction={sp.action === "1"} action={order}
-      >
-      <Card className="space-y-2.5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="font-display text-sm font-bold">When customers need it</h2>
-          {can.demand && <Link href="/demand" className="text-[13px] font-semibold text-accent">Customer demand →</Link>}
-        </div>
-        <ul className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-          {demandSpread.map((b) => (
-            <li key={b.key} className={`rounded-xl px-3 py-2 ${b.key === "overdue" && b.lines > 0 ? "bg-danger-bg" : "bg-canvas"}`}>
-              <div className={`font-display text-lg font-extrabold ${b.key === "overdue" && b.lines > 0 ? "text-danger" : ""}`}>{b.parts.toLocaleString()}</div>
-              <div className="text-xs text-ink-2">{b.label}</div>
-              <div className="text-[11px] text-ink-3">{b.lines} line{b.lines === 1 ? "" : "s"}</div>
-            </li>
-          ))}
-        </ul>
-        {loaded === 0 && <p className="text-xs text-ink-3">No customer demand is loaded. Rows below come from stock policy alone.</p>}
-        {loaded > 0 && spreadAfterWeek === 0 && (
-          <p className="rounded-lg bg-info-bg px-3 py-2 text-xs text-info-ink">
-            All the demand loaded is already overdue or due within a week, so the week, month and quarter figures match: a wider horizon adds nothing until later call-offs are loaded.
-          </p>
-        )}
-        {loaded > 0 && demandSpread[0].lines > 0 && (
-          <p className="text-xs text-ink-3">Overdue lines still count in every horizon: they have to be made, whatever the window.</p>
-        )}
-      </Card>
-
-      <p className="flex gap-4 text-sm font-semibold text-accent print:hidden">
-        <DownloadLink href={`/api/v1/export/mrp?format=xlsx&horizon=${horizonDays}&scrap=${scrapPct}`}>Download Excel</DownloadLink>
-        <DownloadLink href={`/api/v1/export/mrp?format=csv&horizon=${horizonDays}&scrap=${scrapPct}`}>Download CSV</DownloadLink>
-      </p>
-
-      </MrpWorkspace>
+        rows={list} horizonDays={horizonDays} scrapPct={scrapPct} presets={HORIZON_PRESETS} today={new Date().toISOString().slice(0, 10)}
+        initialTab={TABS.find((t) => t === sp.tab) ?? "buy"} initialType={typeOf(sp.type)} action={order}
+        requests={requests.map((r) => ({ ...r, askedAt: r.askedAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null }))}
+        can={{
+          orders: canView(user, "orders"), planning: canView(user, "planning"), quality: canView(user, "quality"), bom: canView(user, "bom"),
+          stock: canView(user, "stock"), masters: canView(user, "masters"), approve: may(user, "po.approve"),
+        }}
+      />
     </div>
   );
 }

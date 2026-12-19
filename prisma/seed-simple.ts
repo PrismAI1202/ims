@@ -19,6 +19,7 @@ import { decidePdi } from "../src/server/services/pdi";
 import { approveScrap } from "../src/server/services/scrap";
 import { requestFirstOff, decideFirstOff } from "../src/server/services/firstoff";
 import { startCount, saveCount, submitCount } from "../src/server/services/stockcount";
+import { fillDummyContacts } from "./dummy-contacts";
 
 const prisma = new PrismaClient();
 const DAY = 86_400_000;
@@ -180,6 +181,7 @@ async function main() {
   await prisma.pmRecord.create({ data: { mouldId: mouldA.id, shotsAtPm: 50000, checks: "Clean vents\nGrease slides", photoRef: "pm-mould-a.jpg", note: "PM at 50,000 shots", userId: prod, createdAt: new Date(Date.now() - 20 * DAY) } });
   await prisma.repairTicket.create({ data: { mouldId: mouldA.id, kind: "REPAIR", summary: "Cooling line leak fixed", downtimeMin: 90, photoRef: "repair-mould-a.jpg", userId: prod, createdAt: new Date(Date.now() - 10 * DAY) } });
 
+  await fillDummyContacts(prisma);
   console.log("Simple sample data loaded: Supplier A/B, Customer A/B, Product A/B/C, RM-1, POs, lots, a production run, a dispatch and more.");
 }
 

@@ -9,12 +9,13 @@ import { PrismaClient } from "@prisma/client";
 import { buildMasters, planDemand, planStockPolicy, type ItemDef } from "./catalog";
 import { simulate, type Row } from "./sim";
 import { makeRng, round } from "./util";
+import { fillDummyContacts } from "../dummy-contacts";
 
 const prisma = new PrismaClient();
 const KEEP = new Set(["User", "AccessRole", "ApiToken", "PushSubscription", "AppSetting", "_prisma_migrations"]);
 const ORDER = [
   "warehouse", "location", "supplier", "customer", "machine", "item", "priceMaster", "mould", "bom", "bomLine", "equivalentGroup", "equivalentGrade",
-  "demandImport", "demandLine", "purchaseOrder", "purchaseOrderLine", "gateEntry", "grn", "grnLine", "lot", "qcInspection", "stockBalance", "stockTransaction",
+  "demandImport", "customerPo", "demandLine", "purchaseOrder", "purchaseOrderLine", "gateEntry", "grn", "grnLine", "lot", "qcInspection", "stockBalance", "stockTransaction",
   "materialRequest", "materialRequestLine", "issueLine", "productionBooking", "bookingConsumption", "productionLotUse", "scrapDisposition", "dispatch", "fgBox",
   "dispatchLine", "returnableLedger", "downtime", "pmRecord", "repairTicket", "planSlot", "stockCount", "stockCountLine", "returnToVendor", "firstOff",
 ] as const;
@@ -94,6 +95,7 @@ async function main() {
     for (let i = 0; i < data.length; i += 4000) await delegates[name].createMany({ data: data.slice(i, i + 4000) });
     console.log(`  ${name.padEnd(22)} ${String(data.length).padStart(7)}`);
   }
+  await fillDummyContacts(prisma);
   console.log(`Loaded in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }
 

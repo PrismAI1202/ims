@@ -64,19 +64,20 @@ export const VIEW_GROUPS: ViewGroup[] = ["OVERVIEW", "SET UP", "BUY & RECEIVE", 
 
 export const VIEWS: ViewDef[] = [
   { key: "process", href: "/process", name: "Process", what: "Live 11-step plant process with what is waiting at each step", group: "OVERVIEW", bar: "#C2410C" },
-  { key: "orders", href: "/orders", name: "Orders", what: "Supplier POs, dispatches and customer orders in one filterable list; raise POs and pick lists", group: "OVERVIEW", bar: "#1D4ED8", actions: ["po.manage", "dispatch.manage"] },
+  { key: "orders", href: "/orders", name: "Orders", what: "Supplier POs, dispatches and customer orders in one filterable list; raise POs and pick lists", group: "OVERVIEW", bar: "#1D4ED8", actions: ["po.manage", "po.approve", "dispatch.manage"] },
   { key: "metrics", href: "/metrics", name: "Metrics", what: "OEE, downtime, rejects, regrind and maintenance KPIs", group: "OVERVIEW", bar: "#1E7A46" },
 
   { key: "masters", href: "/masters", name: "Admin · Masters", what: "Parts and materials: stock levels, supplier prices, stock rules", group: "SET UP", bar: "#0F5C5C", requires: "masters.manage" },
   { key: "settings", href: "/settings", name: "Settings · Roles & users", what: "Roles and what each can see and do, plus the people in each role: add users, reset passwords", group: "SET UP", bar: "#0F5C5C", requires: "users.manage" },
-  { key: "partners", href: "/partners", name: "Customers & suppliers", what: "Every customer and vendor with their orders; add, edit and remove them", group: "SET UP", bar: "#1D4ED8", levels: [
+  { key: "partners", href: "/partners", name: "Customers & suppliers", what: "Who supplies what, how fast they deliver and what they charge; what each customer buys, is owed and pays", group: "SET UP", bar: "#1D4ED8",
+    actions: ["customers.view", "price.buy", "price.sell", "price.approve"], levels: [
     { label: "View", permissions: [] },
     { label: "Edit list", permissions: ["partners.manage"] },
   ] },
   { key: "bom", href: "/bom", name: "BOMs", what: "Blend ratios and inserts per part. Open a BOM for its planned-versus-actual use and the alternate grades of its materials", group: "SET UP", bar: "#C2410C", actions: ["bom.manage", "equivalents.manage", "reports.view"] },
   { key: "demand", href: "/demand", name: "Customer demand", what: "Import customer POs and call-off schedules", group: "SET UP", bar: "#4B5563", requires: "mrp.plan" },
 
-  { key: "mrp", href: "/mrp", name: "MRP plan", what: "Material shortfall from demand, with suggested POs", group: "BUY & RECEIVE", bar: "#4B5563", requires: "mrp.plan" },
+  { key: "mrp", href: "/mrp", name: "Materials to buy", what: "What to buy and make for customer orders, and the supplier orders asked for", group: "BUY & RECEIVE", bar: "#4B5563", requires: "mrp.plan" },
   { key: "grn", href: "/grn", name: "Gate entry & GRN", what: "Vehicle, invoice, lot / heat no., bags and weight", group: "BUY & RECEIVE", bar: "#C2410C", requires: "grn.create" },
 
   { key: "stock", href: "/stock", name: "Stores", what: "Stock and bins, put-away, bin-to-bin transfer, and stock counts with their approval", actions: ["stock.count", "stock.adjust"], group: "STORE & SHOP FLOOR", bar: "#1E7A46", levels: [

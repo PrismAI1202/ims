@@ -148,13 +148,13 @@ describe("a new material is tracked through Stores and can be ordered", () => {
 });
 
 describe("supplier prices on an item", () => {
-  it("creates an item with its supplier, and the price can be changed or removed later", async () => {
+  it("creates an item with its supplier, whose price is not simply overwritten, and can be removed later", async () => {
     const sup = await db.supplier.findFirstOrThrow();
     const item = await createItemWithSupplier({ code: "RM-Q", name: "Quick resin", category: "RM_RESIN", uom: "KG", minStock: 10, reorderPoint: 20, maxStock: 100 }, { supplierId: sup.id, price: 99 }, db);
     expect(Number((await db.priceMaster.findFirstOrThrow({ where: { itemId: item.id } })).price)).toBe(99);
-    await setSupplierPrice(item.id, { supplierId: sup.id, price: 105 }, db);
+    await expect(setSupplierPrice(item.id, { supplierId: sup.id, price: 105 }, db)).rejects.toThrow(/admin approves/);
     expect(await db.priceMaster.count({ where: { itemId: item.id } })).toBe(1);
-    expect(Number((await db.priceMaster.findFirstOrThrow({ where: { itemId: item.id } })).price)).toBe(105);
+    expect(Number((await db.priceMaster.findFirstOrThrow({ where: { itemId: item.id } })).price)).toBe(99);
     await removeSupplierPrice(item.id, sup.id, db);
     expect(await db.priceMaster.count({ where: { itemId: item.id } })).toBe(0);
     await expect(removeSupplierPrice(item.id, sup.id, db)).rejects.toThrow(/isn't listed/);

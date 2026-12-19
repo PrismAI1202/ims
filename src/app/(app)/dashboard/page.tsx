@@ -12,10 +12,10 @@ export const instant = false;
 export default async function Dashboard({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; status?: string }>;
+  searchParams: Promise<{ error?: string; ok?: string; status?: string }>;
 }) {
   const user = await requireUser();
-  const { error, status } = await searchParams;
+  const { error, ok, status } = await searchParams;
 
   // A role whose Home has its own action buttons (Quick actions) does not also get the generic screen buttons.
   const screens = user.home.includes("planner-actions") ? null : <ScreenButtons groups={navFor(user.views)} />;
@@ -27,7 +27,7 @@ export default async function Dashboard({
         title={user.name ?? "Home"}
         subtitle={(user.name ?? "").toLowerCase() === user.roleName.toLowerCase() ? undefined : user.roleName}
       />
-      <Flash error={error} />
+      <Flash error={error} ok={ok} />
       {/* "Needs you" first (what to do now), then the screen buttons (where to go); roles without it get the buttons on top. */}
       {!user.home.includes("needs-you") && screens}
       {user.home.map((key) => {

@@ -10,7 +10,7 @@ import type { HomeProps } from "./types";
 // the icon tile takes the colour of the screen the action opens. `soon` marks a screen that is only a placeholder so far.
 const ACTIONS: { href: string; label: string; sub: string; view: ViewKey; perm?: Permission; icon: LucideIcon; soon?: boolean }[] = [
   { href: "/demand/po/new", label: "New Customer PO", sub: "Paste or upload the schedule, review, confirm", view: "demand", icon: FilePlus2 },
-  { href: "/mrp", label: "MRP", sub: "Stock vs need: what to order, from whom, by when", view: "mrp", icon: Calculator },
+  { href: "/mrp", label: "Materials to buy", sub: "Stock vs need: what to order, from whom, by when", view: "mrp", icon: Calculator },
   { href: "/orders/po/new", label: "New Supplier PO", sub: "Raise a PO to a supplier", view: "orders", perm: "po.manage", icon: ShoppingCart },
   { href: "/planning/month", label: "Month Planning", sub: "Suggested plan from open POs and deadlines", view: "planning", icon: CalendarRange, soon: true },
   { href: "/planning", label: "Plan", sub: "The factory plan: which mould runs where, by day", view: "planning", icon: CalendarDays },

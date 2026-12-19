@@ -40,9 +40,18 @@ const TASKS: TaskDef[] = [
   },
   {
     key: "po-amendments", view: "settings", perm: "users.manage", kind: "act", href: "/orders?dir=buy&po=amended",
-    title: "Supplier PO amendments to review", sub: "Changed after the supplier accepted; open each and mark it seen",
+    title: "Supplier PO changes to review", sub: "Changed after the supplier accepted, or raised at a different price; open each and mark it seen",
     count: (db) => db.purchaseOrder.count({ where: { amendments: { some: { reviewedAt: null } } } }),
   },
+  {
+    key: "prices", view: "partners", perm: "price.approve", kind: "act", href: "/partners/prices", title: "Price changes to approve", sub: "Supplier and customer prices; the old price stays until you decide",
+    count: (db) => db.priceChange.count({ where: { status: "PENDING" } }),
+  },
+  ...(["BUY", "SELL"] as const).map((side): TaskDef => ({
+    key: `prices-rejected-${side.toLowerCase()}`, view: "partners", perm: side === "BUY" ? "price.buy" : "price.sell", kind: "watch", href: "/partners/prices",
+    title: side === "BUY" ? "Your supplier prices rejected this week" : "Your customer prices rejected this week", sub: "The admin's reason is on each",
+    count: (db, { userId, now }) => db.priceChange.count({ where: { side, status: "REJECTED", requestedById: userId, decidedAt: { gte: new Date(now.getTime() - WEEK) } } }),
+  })),
   {
     key: "receive", view: "grn", kind: "watch", href: "/grn", title: "POs to receive", sub: "Released or part-received supplier POs",
     count: (db) => db.purchaseOrder.count({ where: { status: { in: ["APPROVED", "PARTIAL"] } } }),

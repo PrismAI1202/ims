@@ -24,6 +24,7 @@ import { decidePdi } from "../src/server/services/pdi";
 import { approveScrap } from "../src/server/services/scrap";
 import { requestFirstOff, decideFirstOff } from "../src/server/services/firstoff";
 import { startCount, saveCount, submitCount, decideCount } from "../src/server/services/stockcount";
+import { fillDummyContacts } from "./dummy-contacts";
 
 const prisma = new PrismaClient();
 
@@ -515,6 +516,7 @@ export async function loadAllDemo() {
   await loadMasters();
   await loadDemo();
   await loadPlanning();
+  await fillDummyContacts(prisma);
   console.log("Demo ready. Sign in as demo@ims.local (every screen) or <role>@ims.local, password: password123.");
 }
 

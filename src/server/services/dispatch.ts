@@ -1,4 +1,5 @@
 import { allocateShipment } from "./demand";
+import { sellingPrices, sellKey } from "./prices";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { suggestPicks } from "./fifo";
@@ -168,7 +169,12 @@ export async function completeDispatch(input: CompleteInput, db: Db = defaultDb)
       });
       await tx.fgBox.update({ where: { id: b.id }, data: { status: "DISPATCHED" } });
     }
-    for (const l of d.lines) await allocateShipment(tx, d.customerId, l.itemId, l.qty);
+    // The selling price is fixed as the load leaves, so the challan always shows what was charged that day.
+    const prices = await sellingPrices(d.lines.map((l) => ({ customerId: d.customerId, itemId: l.itemId })), tx);
+    for (const l of d.lines) {
+      await allocateShipment(tx, d.customerId, l.itemId, l.qty);
+      await tx.dispatchLine.update({ where: { id: l.id }, data: { unitPrice: prices.get(sellKey(d.customerId, l.itemId))?.price ?? null } });
+    }
     for (const c of crates) {
       const crateItem = crateItems.find((i) => i.id === c.itemId)!;
       // Crates we own come out of stock (oldest first); customer-owned crates are tracked in the ledger only.
@@ -283,9 +289,10 @@ export async function challanData(dispatchId: string, db: Db = defaultDb) {
     },
   });
   const date = d.dispatchedAt ?? d.createdAt;
+  const today = d.dispatchedAt ? new Map<string, { price: number }>() : await sellingPrices(d.lines.map((l) => ({ customerId: d.customerId, itemId: l.itemId })), db);
   const items = d.lines.map((l) => ({
     name: l.item.name, hsnCode: l.item.hsnCode, qty: l.qty, uom: l.item.uom,
-    unitPrice: l.item.unitPrice === null ? null : Number(l.item.unitPrice),
+    unitPrice: l.unitPrice !== null ? Number(l.unitPrice) : today.get(sellKey(d.customerId, l.itemId))?.price ?? null,
   }));
   const eway = buildEwayData({
     dcNumber: d.dcNumber, date, vehicleNumber: d.vehicleNumber, company, items,

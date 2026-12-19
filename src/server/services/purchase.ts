@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
-import { DomainError } from "./inventory";
+import { DomainError, notePoPrices } from "./inventory";
 
 type Db = PrismaClient;
 
@@ -25,23 +25,35 @@ async function loadEditable(db: Db | Parameters<Parameters<Db["$transaction"]>[0
 const received = (po: { lines: { receivedQty: unknown }[] }) => po.lines.some((l) => Number(l.receivedQty) > 0);
 
 // Replaces the lines of an order. Only possible before any goods have been received against it, because
-// GRNs and lots point at the existing lines.
-export async function updatePurchaseOrder(poId: string, lines: PoLineInput[], db: Db = defaultDb) {
+// GRNs and lots point at the existing lines. Pass `askAgain` for someone who may not approve orders (no `po.approve`): changing an
+// approved order then sends it back to the Store Incharge, as PENDING_APPROVAL. Saving without a change leaves it approved.
+export async function updatePurchaseOrder(poId: string, lines: PoLineInput[], db: Db = defaultDb, askAgain?: { name: string }, price?: { reason?: string; by: { id: string; name: string } }) {
   checkLines(lines);
 
   return db.$transaction(async (tx) => {
     const po = await loadEditable(tx, poId);
     if (po.status !== "APPROVED" && po.status !== "DRAFT") throw new DomainError(`${po.poNumber} is ${po.status.toLowerCase()} and can't be edited.`);
     if (po.acceptedAt) throw new DomainError(`${po.poNumber} was accepted by the supplier, so it can't be edited. Amend it instead, with a reason.`);
-    if (received(po)) throw new DomainError(`${po.poNumber} already has goods received; it can no longer be edited. Close it short instead.`);
+    if (received(po)) throw new DomainError(`${po.poNumber} already has goods received, so it can't be edited. Amend it instead, with a reason.`);
     const items = await tx.item.findMany({ where: { id: { in: lines.map((l) => l.itemId) }, active: true } });
     if (items.length !== lines.length) throw new DomainError("A line uses an item that doesn't exist or is inactive.");
 
+    const before = new Map(po.lines.map((l) => [l.itemId, snap(l)]));
+    const changed = lines.length !== po.lines.length || lines.some((l) => { const b = before.get(l.itemId); return !b || !same(b, snap({ ...l, expectedDate: l.expectedDate ?? null })); });
+    if (askAgain && changed && po.status === "APPROVED") {
+      // The old decision was about the old lines. `sentAt` goes too: the supplier must be sent the new version once it is approved.
+      await tx.purchaseOrder.update({
+        where: { id: poId },
+        data: { status: "PENDING_APPROVAL", requestedBy: askAgain.name, decidedAt: null, decidedById: null, decidedBy: null, rejectReason: null, sentAt: null },
+      });
+    }
     await tx.purchaseOrderLine.deleteMany({ where: { poId } });
     await tx.purchaseOrderLine.createMany({
       data: lines.map((l) => ({ poId, itemId: l.itemId, qty: l.qty, price: l.price, expectedDate: l.expectedDate })),
     });
-    return tx.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { lines: true } });
+    const now = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { lines: true } });
+    const priceNoted = await notePoPrices(tx, now, new Map([...before].map(([itemId, l]) => [itemId, l.price])), price?.reason, price?.by ?? {});
+    return { ...now, priceNoted };
   });
 }
 
@@ -55,6 +67,7 @@ export async function cancelPurchaseOrder(poId: string, db: Db = defaultDb, opts
     if (!po) throw new DomainError("Unknown purchase order.");
     if (po.status === "CANCELLED") throw new DomainError(`${po.poNumber} is already cancelled.`);
     if (po.status === "CLOSED") throw new DomainError(`${po.poNumber} is closed.`);
+    if (po.status === "REJECTED") throw new DomainError(`${po.poNumber} was rejected, so there is nothing to cancel.`);
     if (received(po)) throw new DomainError(`${po.poNumber} already has goods received. Use “Close short” to stop waiting for the rest.`);
     if (!po.acceptedAt) return tx.purchaseOrder.update({ where: { id: poId }, data: { status: "CANCELLED" } });
     const why = opts?.reason?.trim() ?? "";
@@ -129,7 +142,8 @@ export async function amendPurchaseOrder(
     const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { lines: { include: { item: true } } } });
     if (!po) throw new DomainError("Unknown purchase order.");
     if (!OPEN.includes(po.status)) throw new DomainError(`${po.poNumber} is ${po.status.toLowerCase()} and can't be amended.`);
-    if (!po.acceptedAt) throw new DomainError(`${po.poNumber} isn't accepted by the supplier yet, so edit it directly.`);
+    // Goods that arrived say the supplier took the order, whether or not anyone recorded it.
+    if (!po.acceptedAt && !received(po)) throw new DomainError(`${po.poNumber} isn't accepted by the supplier yet, so edit it directly.`);
     const items = await tx.item.findMany({ where: { id: { in: lines.map((l) => l.itemId) } } });
     const code = new Map(items.map((i) => [i.id, i.code]));
     if (lines.some((l) => !code.has(l.itemId))) throw new DomainError("A line uses an item that doesn't exist.");

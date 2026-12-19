@@ -64,16 +64,17 @@ export async function listOrders(db: Db = defaultDb): Promise<OrderRow[]> {
 
   for (const p of pos) {
     const active = p.status === "APPROVED" || p.status === "PARTIAL";
+    const waiting = p.status === "PENDING_APPROVAL";
     const late = active && p.lines.some((l) => l.expectedDate && l.expectedDate < today && Number(l.receivedQty) < Number(l.qty));
     rows.push({
       key: `po-${p.id}`, id: p.id, type: "PO", expedite: p.expedite && active, partyId: p.supplierId, segment: p.segment, searchText: [p.externalRef, p.segment === "AUTOMOTIVE" ? "automotive" : "non-automotive"].filter(Boolean).join(" "), ref: p.externalRef ?? undefined,
       stage: supplierStage(p), amendedUnseen: p.amendments.length > 0,
       nextExpected: p.lines.filter((l) => l.expectedDate && Number(l.receivedQty) < Number(l.qty)).map((l) => l.expectedDate!).sort((a, b) => a.getTime() - b.getTime())[0],
-      actions: p.status === "PARTIAL" ? ["closeShort"] : p.status === "APPROVED" && p.lines.every((l) => Number(l.receivedQty) === 0) ? ["edit", "cancel"] : [],
+      actions: p.status === "PARTIAL" ? ["closeShort"] : p.status === "APPROVED" && p.lines.every((l) => Number(l.receivedQty) === 0) ? ["edit", "cancel"] : waiting ? ["cancel"] : [],
       direction: "BUY", number: p.poNumber, party: p.supplier.name,
       kind: p.segment === "AUTOMOTIVE" ? "Automotive PO" : "PO",
-      status: late ? "LATE" : p.status, state: !active ? "closed" : late ? "overdue" : "open",
-      tone: p.status === "CLOSED" ? "ok" : p.status === "CANCELLED" ? "danger" : late || p.status === "PARTIAL" ? "warn" : "info",
+      status: late ? "LATE" : waiting ? "WAITING FOR APPROVAL" : p.status, state: waiting ? "open" : !active ? "closed" : late ? "overdue" : "open",
+      tone: p.status === "CLOSED" ? "ok" : p.status === "CANCELLED" || p.status === "REJECTED" ? "danger" : late || waiting || p.status === "PARTIAL" ? "warn" : "info",
       date: p.createdAt, href: `/purchase/${p.id}`,
       lines: p.lines.map((l) => ({ label: l.item.code, sub: l.item.name, done: Number(l.receivedQty), total: Number(l.qty), uom: l.item.uom })),
     });

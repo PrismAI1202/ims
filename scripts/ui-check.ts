@@ -4,7 +4,7 @@ import { chromium, type Page } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 
 const BASE = process.env.UI_CHECK_URL ?? "http://localhost:3000";
-const PAGES = ["/ui", "/dashboard", "/stock", "/grn", "/quality", "/orders", "/masters", "/demand"];
+const PAGES = ["/ui", "/dashboard", "/stock", "/grn", "/quality", "/orders", "/masters", "/demand", "/partners", "/partners/prices"];
 const WIDTHS = [390, 1280];
 const THEMES = ["light", "dark"] as const;
 const OUT = "ui-check-output";

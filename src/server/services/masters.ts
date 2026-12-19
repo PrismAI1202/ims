@@ -5,6 +5,7 @@ import {
   binPart, customerSchema, itemSchema, locationSchema, machineSchema, mouldSchema, supplierSchema,
 } from "@/lib/schemas/masters";
 import { DomainError } from "./inventory";
+import { removePrices, setFirstPrice, setFirstSellingPrice } from "./prices";
 
 type Db = PrismaClient;
 
@@ -56,7 +57,7 @@ export async function createItemIn(tx: Prisma.TransactionClient, raw: unknown, s
   if (list.length && !BOUGHT(v.category)) throw new DomainError(`${v.category === "FG" ? "Finished goods are made here" : "Regrind is made here"}, so there is no supplier to set.`, ["category"]);
   checkDistinct(list.map((r) => r.supplierId), "supplierId", "A supplier is listed more than once.");
   const item = await guarded("An item", () => tx.item.create({ data: v }));
-  for (const s of list) await upsertSupplierPrice(tx, item.id, s);
+  for (const s of list) await addSupplierPrice(tx, item.id, s);
   return item;
 }
 
@@ -65,7 +66,8 @@ function checkDistinct(ids: string[], field: string, message: string) {
 }
 
 /**
- * Makes the item's suppliers exactly this list: new ones are added, prices are updated, and any supplier left out is removed.
+ * Makes the item's suppliers exactly this list: new ones are added with their first price, and any supplier left out is removed. A
+ * supplier already listed keeps its price: changing one needs a reason and an approval (see prices.ts), so a different price is refused.
  * A bought item can have several (MRP offers the cheapest and the buyer may pick another); finished goods and regrind have none.
  */
 export async function syncItemSuppliers(itemId: string, rows: SupplierPriceInput[], db: Db = defaultDb) {
@@ -77,8 +79,8 @@ export async function syncItemSuppliersIn(tx: Prisma.TransactionClient, itemId: 
   if (!item) throw new DomainError("That item doesn't exist any more.");
   if (rows.length && !BOUGHT(item.category)) throw new DomainError(`${item.code} is made here, so it has no supplier.`);
   checkDistinct(rows.map((r) => r.supplierId), "supplierId", "A supplier is listed more than once.");
-  for (const r of rows) await upsertSupplierPrice(tx, itemId, r);
-  await tx.priceMaster.deleteMany({ where: { itemId, supplierId: { notIn: rows.map((r) => r.supplierId) } } });
+  for (const r of rows) await addSupplierPrice(tx, itemId, r);
+  await removePrices(tx, { itemId, supplierId: { notIn: rows.map((r) => r.supplierId) } });
 }
 
 /**
@@ -94,32 +96,29 @@ export async function syncSupplierCatalogue(supplierId: string, rows: { itemId: 
   const made = items.find((i) => !BOUGHT(i.category));
   if (made) throw new DomainError(`${made.code} is made here, so no supplier can supply it.`, ["itemId"]);
   return db.$transaction(async (tx) => {
-    for (const r of rows) await upsertSupplierPrice(tx, r.itemId, { supplierId, price: r.price });
-    await tx.priceMaster.deleteMany({ where: { supplierId, itemId: { notIn: rows.map((r) => r.itemId) } } });
+    for (const r of rows) await addSupplierPrice(tx, r.itemId, { supplierId, price: r.price });
+    await removePrices(tx, { supplierId, itemId: { notIn: rows.map((r) => r.itemId) } });
   });
 }
 
-async function upsertSupplierPrice(db: Db | Prisma.TransactionClient, itemId: string, s: SupplierPriceInput) {
+async function addSupplierPrice(tx: Prisma.TransactionClient, itemId: string, s: SupplierPriceInput) {
   if (!Number.isFinite(s.price) || s.price < 0) throw new DomainError("The buying price can't be negative.");
-  const sup = await db.supplier.findUnique({ where: { id: s.supplierId } });
+  const sup = await tx.supplier.findUnique({ where: { id: s.supplierId } });
   if (!sup || !sup.active) throw new DomainError("Choose an active supplier.");
-  return db.priceMaster.upsert({
-    where: { itemId_supplierId: { itemId, supplierId: s.supplierId } },
-    update: { price: s.price }, create: { itemId, supplierId: s.supplierId, price: s.price },
-  });
+  return setFirstPrice(tx, itemId, s.supplierId, s.price);
 }
 
-/** Sets (or changes) what a supplier charges for an item. */
+/** Lists a supplier for an item with its first price. Later changes go through proposePrice. */
 export async function setSupplierPrice(itemId: string, s: SupplierPriceInput, db: Db = defaultDb) {
   const item = await db.item.findUnique({ where: { id: itemId } });
   if (!item) throw new DomainError("That item doesn't exist any more.");
   if (!BOUGHT(item.category)) throw new DomainError(`${item.code} is made here, so it has no supplier.`);
-  return upsertSupplierPrice(db, itemId, s);
+  return db.$transaction((tx) => addSupplierPrice(tx, itemId, s));
 }
 
 export async function removeSupplierPrice(itemId: string, supplierId: string, db: Db = defaultDb) {
-  const r = await db.priceMaster.deleteMany({ where: { itemId, supplierId } });
-  if (r.count === 0) throw new DomainError("That supplier isn't listed for this item.");
+  const gone = await db.$transaction((tx) => removePrices(tx, { itemId, supplierId }));
+  if (gone === 0) throw new DomainError("That supplier isn't listed for this item.");
 }
 
 /** Saves the item's details and its supplier list together, so a half-saved item can't happen. */
@@ -140,10 +139,16 @@ export async function updateItem(id: string, raw: unknown, db: Db = defaultDb) {
     shelfLifeDays: v.shelfLifeDays ?? null,
     maxRegrindPct: v.maxRegrindPct ?? null,
     hsnCode: v.hsnCode ?? null,
-    unitPrice: v.unitPrice ?? null,
+    unitPrice: undefined, // never changed here: the first one is set below, later ones are asked for and approved (prices.ts)
   };
+  if (v.unitPrice !== undefined) await setFirstSellingPrice(db, id, v.unitPrice);
   return guarded("An item", () => db.item.update({ where: { id }, data }));
 }
+
+/** Blanked-out optional fields must be sent as null, or Prisma leaves the old value. */
+const cleared = (v: { contactName?: string; phone?: string; email?: string; address?: string; gstin?: string }) => ({
+  contactName: v.contactName ?? null, phone: v.phone ?? null, email: v.email ?? null, address: v.address ?? null, gstin: v.gstin ?? null,
+});
 
 export async function createSupplier(raw: unknown, db: Db = defaultDb) {
   const v = parse(supplierSchema, raw);
@@ -152,7 +157,7 @@ export async function createSupplier(raw: unknown, db: Db = defaultDb) {
 
 export async function updateSupplier(id: string, raw: unknown, db: Db = defaultDb) {
   const v = parse(supplierSchema, raw);
-  return guarded("A supplier", () => db.supplier.update({ where: { id }, data: v }));
+  return guarded("A supplier", () => db.supplier.update({ where: { id }, data: { ...v, ...cleared(v) } }));
 }
 
 export async function createCustomer(raw: unknown, db: Db = defaultDb) {
@@ -162,8 +167,7 @@ export async function createCustomer(raw: unknown, db: Db = defaultDb) {
 
 export async function updateCustomer(id: string, raw: unknown, db: Db = defaultDb) {
   const v = parse(customerSchema, raw);
-  // Blanked-out optional fields must be sent as null, or Prisma leaves the old value.
-  return guarded("A customer", () => db.customer.update({ where: { id }, data: { ...v, gstin: v.gstin ?? null, address: v.address ?? null } }));
+  return guarded("A customer", () => db.customer.update({ where: { id }, data: { ...v, ...cleared(v) } }));
 }
 
 export type RemoveOutcome = "deleted" | "deactivated";
@@ -177,7 +181,7 @@ export async function removeSupplier(id: string, db: Db = defaultDb): Promise<Re
     const s = await tx.supplier.findUnique({ where: { id } });
     if (!s) throw new DomainError("That supplier doesn't exist any more.");
     if (!s.active) throw new DomainError(`${s.name} is already inactive.`);
-    const open = await tx.purchaseOrder.count({ where: { supplierId: id, status: { in: ["APPROVED", "PARTIAL"] } } });
+    const open = await tx.purchaseOrder.count({ where: { supplierId: id, status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } });
     if (open > 0) throw new DomainError(`${s.name} has ${open} open PO${open === 1 ? "" : "s"}. Close or cancel ${open === 1 ? "it" : "them"} first.`);
     const history = (await Promise.all([
       tx.purchaseOrder.count({ where: { supplierId: id } }), tx.returnToVendor.count({ where: { supplierId: id } }), tx.equivalentGrade.count({ where: { supplierId: id } }),

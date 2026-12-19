@@ -232,7 +232,7 @@ export function DemandTimeline({ lines, today, canOpenOrders, canOpenMrp, remove
                 })}
                 <span className="ml-auto flex gap-4">
                   {canOpenOrders && <Link href={`/orders?kind=demand&q=${encodeURIComponent(l.part)}&state=all`} className="font-semibold text-accent">In Orders →</Link>}
-                  {canOpenMrp && <Link href="/mrp" className="font-semibold text-accent">MRP plan →</Link>}
+                  {canOpenMrp && <Link href="/mrp" className="font-semibold text-accent">Materials to buy →</Link>}
                 </span>
               </>
             );

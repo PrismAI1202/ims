@@ -14,7 +14,7 @@ describe("PlannerActions (Quick actions)", () => {
     const links = within(nav).getAllByRole("link");
     expect(links.map((a) => a.textContent?.trim())).toEqual([
       expect.stringContaining("New Customer PO"),
-      expect.stringContaining("MRP"),
+      expect.stringContaining("Materials to buy"),
       expect.stringContaining("New Supplier PO"),
       expect.stringContaining("Month Planning"),
       expect.stringContaining("Plan"),
@@ -30,7 +30,7 @@ describe("PlannerActions (Quick actions)", () => {
     const nav = screen.getByRole("navigation", { name: "Quick actions" });
     expect(within(nav).getByRole("link", { name: /Month Planning/ }).textContent).toMatch(/Coming soon/);
     expect(within(nav).getByRole("link", { name: /Close order/ }).textContent).toMatch(/Coming soon/);
-    expect(within(nav).getByRole("link", { name: /^MRP/ }).textContent).not.toMatch(/Coming soon/);
+    expect(within(nav).getByRole("link", { name: /^Materials to buy/ }).textContent).not.toMatch(/Coming soon/);
   });
 
   it("shows nothing to a role that can open none of these screens", () => {

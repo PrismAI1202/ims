@@ -29,7 +29,9 @@ export function ItemFields({ d = {} }: { d?: Defaults }) {
       <label className={f}>Shelf life (days)<input name="shelfLifeDays" type="number" min="1" defaultValue={d.shelfLifeDays ?? ""} className={inputCls} /></label>
       <label className={f}>Max regrind %<input name="maxRegrindPct" type="number" step="any" min="0" max="100" defaultValue={d.maxRegrindPct ?? ""} className={inputCls} /></label>
       <label className={f}>HSN code<input name="hsnCode" inputMode="numeric" defaultValue={d.hsnCode ?? ""} placeholder="for challan / e-way bill" className={inputCls} /></label>
-      <label className={f}>Unit price (selling)<input name="unitPrice" type="number" step="any" min="0" defaultValue={d.unitPrice ?? ""} className={inputCls} /></label>
+      {d.unitPrice == null
+        ? <label className={f}>Unit price (selling)<input name="unitPrice" type="number" step="any" min="0" className={inputCls} /></label>
+        : <div className={f}>Unit price (selling)<p className="mt-1 flex min-h-12 flex-col justify-center md:min-h-10"><b className="font-mono">₹{d.unitPrice}</b><span className="text-xs text-ink-3">Change it from a customer&apos;s page; an admin approves</span></p></div>}
       <label className={`${f} flex items-end gap-2 pb-2`}>
         <input name="requiresCoa" type="checkbox" defaultChecked={d.requiresCoa} className="size-5 accent-[#c2410c]" /> COA required at GRN
       </label>

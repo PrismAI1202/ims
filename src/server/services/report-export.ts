@@ -4,6 +4,7 @@ import type { Permission } from "@/server/auth/permissions";
 import { returnableBalances } from "./dispatch";
 import type { Table } from "./export-format";
 import { planMrp } from "./mrp";
+import { stockPrices } from "./stock-price";
 import { stockByItem } from "./stock";
 import { varianceReport } from "./production";
 
@@ -53,13 +54,15 @@ export async function buildReport(name: ReportName, p: ReportParams = {}, db: Db
       };
     }
     case "mrp": {
-      const { rows } = await planMrp({ horizonDays: p.horizonDays ?? 60, scrapPct: p.scrapPct ?? 2 }, db);
+      const [{ rows }, paid] = await Promise.all([planMrp({ horizonDays: p.horizonDays ?? 60, scrapPct: p.scrapPct ?? 2 }, db), stockPrices(db)]);
+      const paise = (n: number | null | undefined) => (n == null ? null : Math.round(n * 1e4) / 1e4);
       return {
         title: "MRP plan",
-        columns: ["Item code", "Name", "Role", "Policy", "Needed", "On hand", "On order", "Projected", "Suggested", "UOM", "Supplier", "Price", "Order by", "Late", "Reason"],
+        columns: ["Item code", "Name", "Role", "Policy", "Needed", "On hand", "On order", "Waiting approval", "Projected", "Suggested", "UOM", "Supplier", "Price", "Order by", "Late", "Reason", "Stock average price", "Stock cost", "Last purchase price", "Last purchased"],
         rows: rows.map((r) => [
-          r.code, r.name, r.role, r.policy, Math.round(r.gross * 10) / 10, r.onHand, r.incoming, Math.round(r.projected * 10) / 10, r.suggested, r.uom,
+          r.code, r.name, r.role, r.policy, Math.round(r.gross * 10) / 10, r.onHand, r.incoming - r.waiting, r.waiting, Math.round(r.projected * 10) / 10, r.suggested, r.uom,
           r.supplier?.name ?? "", r.supplier?.price ?? null, day(r.orderBy), r.late ? "Yes" : "", r.reason,
+          paise(paid.get(r.itemId)?.stock.avg), paise(paid.get(r.itemId)?.stock.value), paise(paid.get(r.itemId)?.last?.price), paid.get(r.itemId)?.last?.on ?? "",
         ]),
       };
     }

@@ -80,7 +80,7 @@ export async function processStages(seg: Seg, db: Db = defaultDb, now = new Date
     sched: imports.filter((i) => i.lines.some((l) => l.customer.segment === segment)).slice(0, take).map((i) =>
       E(i.fileName, person(i.userId), i.createdAt, "Imported", [["Rows", n(i.rowCount)], ["Customers", [...new Set(i.lines.map((l) => l.customer.name))].join(", ") || "—"], ["Replaced forecast rows", n(i.replaced)]])),
     mrp: pos.map((p) => E(p.poNumber, person(p.createdById), p.createdAt,
-      p.status === "APPROVED" || p.status === "PARTIAL" ? "Open" : p.status === "CLOSED" ? "Done" : p.status.charAt(0) + p.status.slice(1).toLowerCase(),
+      p.status === "APPROVED" || p.status === "PARTIAL" ? "Open" : p.status === "CLOSED" ? "Done" : p.status === "PENDING_APPROVAL" ? "Waiting" : p.status.charAt(0) + p.status.slice(1).toLowerCase(),
       [["Supplier", p.supplier.name], ["Lines", p.lines.map((l) => `${l.item.code} ${n(l.qty)} ${l.item.uom}`).join(", ")]])),
     gate: gates.map((g) => E(g.entryNumber, person(null, "Security"), g.arrivedAt, g.grns.length ? "Done" : "Waiting",
       [["Vehicle", g.vehicleNumber], ["Invoice", g.invoiceNumber], ["PO", g.po?.poNumber ?? "Not matched"]])),

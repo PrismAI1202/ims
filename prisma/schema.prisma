@@ -30,6 +30,8 @@ enum ItemCategory {
 
 enum PoStatus {
   DRAFT
+  PENDING_APPROVAL // asked for, waiting for the Store Incharge; nothing can be received against it
+  REJECTED // refused, with PurchaseOrder.rejectReason; final, a new request is raised instead
   APPROVED
   PARTIAL
   CLOSED
@@ -81,14 +83,14 @@ enum RequestStatus {
 // ───────── Users & API tokens ─────────
 
 model User {
-  id           String     @id @default(cuid())
-  email        String     @unique
+  id           String             @id @default(cuid())
+  email        String             @unique
   name         String
   passwordHash String
   role         String // AccessRole.key
-  access       AccessRole @relation(fields: [role], references: [key])
-  active       Boolean    @default(true)
-  createdAt    DateTime   @default(now())
+  access       AccessRole         @relation(fields: [role], references: [key])
+  active       Boolean            @default(true)
+  createdAt    DateTime           @default(now())
   tokens       ApiToken[]
   pushes       PushSubscription[]
 }
@@ -122,19 +124,23 @@ model ApiToken {
 // ───────── Masters ─────────
 
 model Customer {
-  id          String             @id @default(cuid())
-  code        String             @unique
-  name        String
-  segment     Segment
-  labelFormat String             @default("GENERIC") // GENERIC | OEM
-  gstin       String?
-  address     String?
-  active      Boolean            @default(true)
-  boxes       FgBox[]
-  dispatches  Dispatch[]
-  returnables ReturnableLedger[]
-  demandLines DemandLine[]
-  customerPos CustomerPo[]
+  id           String             @id @default(cuid())
+  code         String             @unique
+  name         String
+  segment      Segment
+  labelFormat  String             @default("GENERIC") // GENERIC | OEM
+  gstin        String?
+  address      String?
+  active       Boolean            @default(true)
+  boxes        FgBox[]
+  dispatches   Dispatch[]
+  returnables  ReturnableLedger[]
+  demandLines  DemandLine[]
+  customerPos  CustomerPo[]
+  contactName  String?
+  phone        String?
+  email        String?
+  priceChanges PriceChange[]
 }
 
 model Supplier {
@@ -147,6 +153,12 @@ model Supplier {
   pos              PurchaseOrder[]
   prices           PriceMaster[]
   returns          ReturnToVendor[]
+  contactName      String?
+  phone            String?
+  email            String?
+  address          String?
+  gstin            String?
+  priceChanges     PriceChange[]
 }
 
 model Item {
@@ -178,6 +190,7 @@ model Item {
   boms             Bom[]
   bomLines         BomLine[]
   consumption      BookingConsumption[]
+  priceChanges     PriceChange[]
 }
 
 model PriceMaster {
@@ -190,6 +203,50 @@ model PriceMaster {
   validFrom  DateTime @default(now())
 
   @@unique([itemId, supplierId])
+}
+
+enum PriceSide {
+  BUY // what a supplier charges us
+  SELL // what we charge a customer
+}
+
+enum PriceChangeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+// Every price change, asked for with a reason and decided by whoever holds price.approve. Rows are never overwritten: the approved ones
+// are the price history. BUY has a supplier. SELL with a customer is that customer's own price; SELL without one is the part's standard
+// price (Item.unitPrice), charged to customers that have no price of their own. PriceMaster and Item.unitPrice hold the price in force.
+model PriceChange {
+  id            String            @id @default(cuid())
+  side          PriceSide
+  itemId        String
+  item          Item              @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  supplierId    String?
+  supplier      Supplier?         @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  customerId    String?
+  customer      Customer?         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  oldPrice      Decimal?          @db.Decimal(14, 4)
+  newPrice      Decimal           @db.Decimal(14, 4)
+  effectiveFrom DateTime          @db.Date
+  reason        String
+  attachment    String? // the supplier's letter or quotation ("file:...", see storage.ts)
+  status        PriceChangeStatus @default(PENDING)
+  createdAt     DateTime          @default(now())
+  requestedById String?
+  requestedBy   String? // names as they were at the time
+  decidedAt     DateTime?
+  decidedById   String?
+  decidedBy     String?
+  decisionNote  String?
+  appliedAt     DateTime? // when an approved price became the one in force (a future start date waits; see applyDuePrices)
+
+  @@index([itemId, supplierId])
+  @@index([itemId, customerId])
+  @@index([status, effectiveFrom])
 }
 
 model Warehouse {
@@ -333,27 +390,33 @@ model BookingConsumption {
 // ───────── Procurement ─────────
 
 model PurchaseOrder {
-  id          String              @id @default(cuid())
-  poNumber    String              @unique
-  externalRef String? // the supplier-facing or other system's PO number, when POs are also tracked elsewhere
-  supplierId  String
-  supplier    Supplier            @relation(fields: [supplierId], references: [id])
-  segment     Segment             @default(NON_AUTOMOTIVE)
-  status      PoStatus            @default(DRAFT)
-  expedite    Boolean             @default(false) // the supplier is asked to deliver faster than its lead time
+  id           String              @id @default(cuid())
+  poNumber     String              @unique
+  externalRef  String? // the supplier-facing or other system's PO number, when POs are also tracked elsewhere
+  supplierId   String
+  supplier     Supplier            @relation(fields: [supplierId], references: [id])
+  segment      Segment             @default(NON_AUTOMOTIVE)
+  status       PoStatus            @default(DRAFT)
+  expedite     Boolean             @default(false) // the supplier is asked to deliver faster than its lead time
   expediteNote String?
-  createdAt   DateTime            @default(now())
-  createdById String?
+  createdAt    DateTime            @default(now())
+  createdById  String?
+  // The approval step (PENDING_APPROVAL -> APPROVED or REJECTED). Names are kept as they were at the time.
+  requestedBy  String?
+  decidedAt    DateTime?
+  decidedById  String?
+  decidedBy    String?
+  rejectReason String?
   // The supplier side: when the PO went out, and when the supplier confirmed it. Once accepted the lines are locked and a
   // change is a numbered amendment with a reason (PoAmendment), so what was agreed is never overwritten silently.
-  sentAt      DateTime?
-  acceptedAt  DateTime?
-  supplierAck String? // the supplier's own order or acknowledgement number
-  revision    Int                 @default(0)
-  lines       PurchaseOrderLine[]
-  gateEntries GateEntry[]
-  grns        Grn[]
-  amendments  PoAmendment[]
+  sentAt       DateTime?
+  acceptedAt   DateTime?
+  supplierAck  String? // the supplier's own order or acknowledgement number
+  revision     Int                 @default(0)
+  lines        PurchaseOrderLine[]
+  gateEntries  GateEntry[]
+  grns         Grn[]
+  amendments   PoAmendment[]
 
   @@unique([supplierId, externalRef]) // an imported PO can't be loaded twice
 }
@@ -606,6 +669,7 @@ model DispatchLine {
   itemId     String
   item       Item     @relation(fields: [itemId], references: [id])
   qty        Int
+  unitPrice  Decimal? @db.Decimal(14, 4) // the selling price when it left; set on dispatch, so a later price change never alters an old challan
 }
 
 // Customer-owned crates, trolleys and pallets: issued with a dispatch, returned later. Balance = issued - returned.
@@ -645,23 +709,23 @@ model DemandImport {
 }
 
 model DemandLine {
-  id         String        @id @default(cuid())
-  importId   String?
-  import     DemandImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
-  customerId String
-  customer   Customer      @relation(fields: [customerId], references: [id])
-  fgItemId   String
-  fgItem     Item          @relation(fields: [fgItemId], references: [id])
-  dueDate    DateTime      @db.Date
-  qty        Int
-  shippedQty Int           @default(0) // how much of a firm or spot order has gone out on completed dispatches (see allocateShipment)
-  customerRef String? // the customer's own PO number, when the order was entered or loaded with one
+  id           String        @id @default(cuid())
+  importId     String?
+  import       DemandImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
+  customerId   String
+  customer     Customer      @relation(fields: [customerId], references: [id])
+  fgItemId     String
+  fgItem       Item          @relation(fields: [fgItemId], references: [id])
+  dueDate      DateTime      @db.Date
+  qty          Int
+  shippedQty   Int           @default(0) // how much of a firm or spot order has gone out on completed dispatches (see allocateShipment)
+  customerRef  String? // the customer's own PO number, when the order was entered or loaded with one
   customerPoId String? // the Customer PO this line is one week of (New Customer PO); null for older and uploaded lines
-  customerPo   CustomerPo? @relation(fields: [customerPoId], references: [id], onDelete: Cascade)
+  customerPo   CustomerPo?   @relation(fields: [customerPoId], references: [id], onDelete: Cascade)
   planSlots    PlanSlot[]
   lots         Lot[]
-  type       DemandType
-  createdAt  DateTime      @default(now())
+  type         DemandType
+  createdAt    DateTime      @default(now())
 
   @@index([dueDate])
   @@index([customerId, fgItemId, type])
@@ -670,7 +734,7 @@ model DemandLine {
 }
 
 enum CustomerPoStatus {
-  DRAFT     // saved while being entered: the grid lives in `draft`, nothing reaches MRP or the plan
+  DRAFT // saved while being entered: the grid lives in `draft`, nothing reaches MRP or the plan
   CONFIRMED // its weeks are demand lines (FIRM), and the tentative next-month column FORECAST lines
 }
 
@@ -848,19 +912,19 @@ enum PlanKind {
 
 // One machine-day in the weekly mould x machine plan.
 model PlanSlot {
-  id        String   @id @default(cuid())
-  machineId String
-  machine   Machine  @relation(fields: [machineId], references: [id])
-  day       DateTime @db.Date
-  kind      PlanKind @default(JOB)
-  mouldId   String?
-  mould     Mould?   @relation(fields: [mouldId], references: [id])
-  fgItemId  String? // the part being made, for JOB slots
+  id           String      @id @default(cuid())
+  machineId    String
+  machine      Machine     @relation(fields: [machineId], references: [id])
+  day          DateTime    @db.Date
+  kind         PlanKind    @default(JOB)
+  mouldId      String?
+  mould        Mould?      @relation(fields: [mouldId], references: [id])
+  fgItemId     String? // the part being made, for JOB slots
   demandLineId String? // the customer PO week this job is made for (JOB slots); null = not tied to a PO
   demandLine   DemandLine? @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
-  note      String?
-  userId    String?
-  createdAt DateTime @default(now())
+  note         String?
+  userId       String?
+  createdAt    DateTime    @default(now())
 
   @@unique([machineId, day])
   @@index([day])

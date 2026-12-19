@@ -64,12 +64,11 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
   const bar = selectable && sel.length > 0 && bulk.length > 0 ? <BulkBar ids={sel} bulk={bulk} labels={labels} onClear={() => setSel([])} /> : null;
 
   return (
-    <div className="min-w-0 overflow-hidden rounded-[10px] border border-line bg-surface">
+    <div className="min-w-0 overflow-clip rounded-[10px] border border-line bg-surface">
       {toolbar && <div className="flex flex-wrap items-center gap-2 border-b border-line p-3">{toolbar}</div>}
 
       {/* Laptop */}
       <div className="hidden md:block">
-        {bar}
         <div className="overflow-x-auto">
           <table aria-label={caption} className="w-full border-collapse text-sm">
             <thead>
@@ -133,10 +132,10 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
           );
         })}
       </ul>
-      <div className="md:hidden">{bar}</div>
-
       {rows.length === 0 && empty}
       {footer}
+      {/* At the bottom, and in view while scrolling: above the rows it would push them down under the pointer on the first tick. */}
+      {bar && <div className="sticky bottom-[68px] z-10 md:bottom-0">{bar}</div>}
     </div>
   );
 }

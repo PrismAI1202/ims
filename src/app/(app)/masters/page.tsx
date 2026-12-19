@@ -3,6 +3,7 @@ import { Form } from "@/components/form";
 import Link from "next/link";
 import { Plus, Search } from "lucide-react";
 import { db } from "@/server/db";
+import { applyDuePrices } from "@/server/services/prices";
 import { requireView } from "@/server/auth/guard";
 import { btnCls, btnDangerCls, btnSecondaryCls, Flash } from "@/components/flash";
 import { CatalogueRows } from "@/components/catalogue-rows";
@@ -26,6 +27,7 @@ const rowCls = "grid items-center gap-x-4 gap-y-1.5 p-3 md:grid-cols-[minmax(0,2
 
 export default async function MastersPage({ searchParams }: { searchParams: Promise<Search> }) {
   await requireView("masters");
+  await applyDuePrices();
   const sp = await searchParams;
   const q = sp.q?.trim() || undefined;
   const group = TYPE_GROUPS.some((g) => g.key === sp.type) ? String(sp.type) : undefined;

@@ -50,7 +50,7 @@ export function simulate(m: Masters, rng: Rng, users: Users, now: Date): SimResu
   const tables = [
     "purchaseOrder", "purchaseOrderLine", "gateEntry", "grn", "grnLine", "lot", "qcInspection", "stockBalance", "stockTransaction", "materialRequest",
     "materialRequestLine", "issueLine", "productionBooking", "bookingConsumption", "productionLotUse", "scrapDisposition", "fgBox", "dispatch", "dispatchLine",
-    "returnableLedger", "demandImport", "demandLine", "downtime", "pmRecord", "repairTicket", "planSlot", "stockCount", "stockCountLine", "returnToVendor", "firstOff",
+    "returnableLedger", "demandImport", "customerPo", "demandLine", "downtime", "pmRecord", "repairTicket", "planSlot", "stockCount", "stockCountLine", "returnToVendor", "firstOff",
   ] as const;
   const R: Record<string, Row[]> = Object.fromEntries(tables.map((t) => [t, [] as Row[]]));
 
@@ -1018,6 +1018,37 @@ export function simulate(m: Masters, rng: Rng, users: Users, now: Date): SimResu
   for (const lot of lots) for (const [loc, qty] of lot.bal) R.stockBalance.push({ id: nid("bal"), lotId: lot.id, locationId: loc, qty });
   // demand shipped quantities
   for (const ps of PSS) for (const l of ps.lines) if (!l.deleted) l.row.shippedQty = l.shipped;
+
+  // Customer POs: one per customer per monthly schedule import (every PO therefore carries 15+ parts); spot orders join the PO of the month they fall due.
+  {
+    const impAt = new Map(R.demandImport.map((i) => [i.id as string, (i.createdAt as Date).getTime()]));
+    const groups = new Map<string, { customerId: string; importId: string; lines: Row[] }>();
+    for (const r of R.demandLine) if (r.importId) {
+      const k = `${r.importId}|${r.customerId}`;
+      (groups.get(k) ?? groups.set(k, { customerId: r.customerId as string, importId: r.importId as string, lines: [] }).get(k)!).lines.push(r);
+    }
+    const code = new Map(m.customers.map((c) => [c.id as string, String(c.code).slice(-1)]));
+    const byMonth = new Map<string, Row>();
+    for (const g of groups.values()) {
+      const firm = g.lines.filter((l) => l.type === "FIRM");
+      const first = Math.min(...(firm.length ? firm : g.lines).map((l) => (l.dueDate as Date).getTime()));
+      const d = new Date(first), mo = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+      const ym = `${String(mo.getUTCFullYear()).slice(2)}${String(mo.getUTCMonth() + 1).padStart(2, "0")}`;
+      const at = new Date(impAt.get(g.importId) ?? first);
+      const po: Row = {
+        id: nid("cpo"), customerId: g.customerId, poNumber: `PO-${code.get(g.customerId)}-${ym}`, poDate: new Date(Math.floor((at.getTime() + IST) / DAY) * DAY),
+        month: mo, notes: "Monthly schedule: Wk1-Wk4 firm, next month tentative", status: "CONFIRMED", confirmedAt: at, createdAt: at, updatedAt: at,
+      };
+      R.customerPo.push(po);
+      byMonth.set(`${g.customerId}|${mo.getTime()}`, po);
+      for (const l of g.lines) { l.customerPoId = po.id; l.customerRef = po.poNumber; }
+    }
+    for (const r of R.demandLine) if (!r.customerPoId) {
+      const d = r.dueDate as Date, mo = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+      const po = byMonth.get(`${r.customerId}|${mo}`);
+      if (po) { r.customerPoId = po.id; r.customerRef = po.poNumber; }
+    }
+  }
 
   const open = R.demandLine.filter((r) => (r.type as string) !== "FORECAST");
   const late = open.filter((r) => dayOf((r.dueDate as Date).getTime() + IST) < ND - 8 && (r.shippedQty as number) < (r.qty as number));

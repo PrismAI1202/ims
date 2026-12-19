@@ -208,9 +208,25 @@ export function LinesEditor({ lines, options, mode, supplierId, ready, showDate,
   );
 }
 
+/** Asks why when a typed price isn't the supplier's price on file. `was`: the prices already on the PO, which were explained before. */
+function PriceReason({ lines, options, supplierId, was }: { lines: Lines; options: LineOption[]; supplierId: string; was?: Map<string, number> }) {
+  const off = lines.rows.flatMap((r) => {
+    const o = options.find((x) => x.id === r.itemId), file = o?.prices?.[supplierId], typed = num(r.price);
+    return o && file !== undefined && Number.isFinite(typed) && typed !== file && was?.get(o.id) !== typed ? [`${o.code}: ${money(file)} on file, ${money(typed)} here`] : [];
+  });
+  if (!off.length) return null;
+  return (
+    <label className="block rounded-xl border border-warn-ink bg-warn-bg p-3.5 text-[13px] font-semibold">Why is the price different?
+      <span className="mt-0.5 block text-xs font-normal text-ink-2">{off.join(". ")}. Only this PO changes, not the price on file. Admins are told, and the order isn&apos;t held up.</span>
+      <textarea name="priceReason" required minLength={5} maxLength={500} rows={2} placeholder="e.g. Urgent order, supplier charged extra for next-day delivery" className={`${inputCls} py-2 font-normal`} />
+    </label>
+  );
+}
+
 // ───────── New supplier PO ─────────
 
-export function NewPoForm({ action, suppliers, items, pre, today, poNumber }: {
+export function NewPoForm({ action, suppliers, items, pre, today, poNumber, needsApproval = false }: {
+  needsApproval?: boolean; // the store incharge approves it first (see po.approve)
   action: FormAction;
   suppliers: { id: string; name: string; leadTimeDays: number }[]; items: LineOption[];
   pre?: { supplierId?: string; itemId?: string; qty?: string };
@@ -390,6 +406,7 @@ export function NewPoForm({ action, suppliers, items, pre, today, poNumber }: {
           </label>
         )}
         <LinesEditor lines={lines} options={offered} mode="po" supplierId={supplierId} />
+        <PriceReason lines={lines} options={items} supplierId={supplierId} />
         <p className="text-xs text-ink-3">Blank prices use the price master. Every line is expected on the delivery date above.</p>
       </section>
 
@@ -397,7 +414,7 @@ export function NewPoForm({ action, suppliers, items, pre, today, poNumber }: {
         <span className="mr-auto text-[13px] text-ink-2">
           <Mono className="font-semibold text-ink">{poNumber}</Mono> · {filled} line{filled === 1 ? "" : "s"}{supplier ? ` · ${supplier.name}` : ""}
         </span>
-        <button className={`${btnCls} w-full md:w-auto`}>Create &amp; approve PO</button>
+        <button className={`${btnCls} w-full md:w-auto`}>{needsApproval ? "Send for approval" : "Create & approve PO"}</button>
       </div>
     </Form>
   );
@@ -502,6 +519,7 @@ export function EditPoLines({ action, poId, supplierId, items, initial, locked, 
     <Form action={action} className="space-y-4">
       <input type="hidden" name="id" value={poId} />
       <LinesEditor lines={lines} options={items} mode="po" supplierId={supplierId} showDate locked={locked} />
+      {!amend && !locked && <PriceReason lines={lines} options={items} supplierId={supplierId} was={new Map(initial.map((l) => [l.itemId, Number(l.price)]))} />}
       {amend && !locked && (
         <label className="block text-[13px] font-semibold">Reason for the amendment
           <textarea name="reason" required minLength={5} maxLength={500} rows={2} placeholder="e.g. Supplier can only ship 800 this month; customer moved the date"

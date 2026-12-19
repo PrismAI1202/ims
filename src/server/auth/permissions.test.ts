@@ -76,7 +76,7 @@ describe("normalize (saving a role)", () => {
 describe("role home and tabs", () => {
   it("puts the role's first three screens in the phone tab bar", () => {
     expect(tabsFor(role("QA_INSPECTOR").views).map((t) => t.label)).toEqual(["Home", "Quality", "Trace", "BOMs", "More"]);
-    expect(tabsFor(role("STORE_INCHARGE").views).map((t) => t.label)).toEqual(["Home", "Stores", "Orders", "MRP", "More"]);
+    expect(tabsFor(role("STORE_INCHARGE").views).map((t) => t.label)).toEqual(["Home", "Stores", "Orders", "Materials", "More"]);
   });
   it("routes each hand-over to the role that does the next step", () => {
     expect(tasksFor(role("STORE_INCHARGE"))).toEqual(expect.arrayContaining(["gate", "putaway", "issue", "to-buy"]));
@@ -164,6 +164,22 @@ describe("editing customers and suppliers", () => {
     expect(can(role("ADMIN"), "partners.manage")).toBe(true);
     expect(canView(role("PLANNER"), "partners")).toBe(true);
     for (const r of ["STORE_INCHARGE", "QA_INSPECTOR", "PRODUCTION_LEAD", "DISPATCH_OFFICER", "PLANNER"]) expect(can(role(r), "partners.manage")).toBe(false);
+  });
+});
+
+describe("prices and who sees customers", () => {
+  it("lets Store and Planner ask, the Planner alone for customer prices, and only Admin approve", () => {
+    const who = (p: Parameters<typeof can>[1]) => SYSTEM_ROLES.filter((r) => !r.allAccess && can(resolveAccess(r), p)).map((r) => r.key).sort();
+    expect(who("price.buy")).toEqual(["PLANNER", "STORE_INCHARGE"]);
+    expect(who("price.sell")).toEqual(["PLANNER"]);
+    expect(who("price.approve")).toEqual(["ADMIN"]);
+  });
+  it("opens the screen to the Store Incharge without customers", () => {
+    expect(canView(role("STORE_INCHARGE"), "partners")).toBe(true);
+    expect(can(role("STORE_INCHARGE"), "customers.view")).toBe(false);
+    expect(can(role("PLANNER"), "customers.view")).toBe(true);
+    expect(tasksFor(role("STORE_INCHARGE"))).not.toContain("prices");
+    expect(tasksFor(role("ADMIN"))).toContain("prices");
   });
 });
 

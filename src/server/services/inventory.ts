@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient, type QcStatus } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { checkFifo, suggestPicks, type PickableLot } from "./fifo";
+import { applyDuePrices } from "./prices";
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
@@ -42,9 +43,43 @@ export interface CreatePoInput {
   expedite?: boolean; // ask the supplier to deliver faster than its usual lead time
   expediteNote?: string;
   userId?: string;
+  /** Wait for the Store Incharge (`po.approve`) instead of being approved at once. `userName` is shown to them. */
+  needsApproval?: boolean;
+  userName?: string;
+  /** Why a typed price differs from the supplier's price on file. Needed when one does; admins see it (`notePoPrices`). */
+  priceReason?: string;
+  /** An order raised in another tool: its prices are facts, so they aren't questioned. */
+  imported?: boolean;
 }
 
-/** Creates and approves a PO inside a transaction you already have, so a batch of POs can succeed or fail together. */
+const at4 = (n: unknown) => Math.round(Number(n) * 1e4) / 1e4;
+
+/**
+ * A PO may be raised at a price other than the one on file, with a reason. It is kept as revision 0 of the PO's amendments, so an admin
+ * sees it and marks it seen like any other; the order isn't held up and the price on file doesn't change. `was` is the price each item
+ * had on this PO before: a price that was already explained needs no new reason. Returns true when a new reason was recorded.
+ */
+export async function notePoPrices(
+  tx: Tx, po: { id: string; supplierId: string; lines: { itemId: string; qty: unknown; price: unknown; expectedDate: Date | null }[] },
+  was: Map<string, number>, reason: string | undefined, by: { id?: string; name?: string },
+): Promise<boolean> {
+  const file = new Map((await tx.priceMaster.findMany({ where: { supplierId: po.supplierId, itemId: { in: po.lines.map((l) => l.itemId) } }, include: { item: { select: { code: true } } } })).map((p) => [p.itemId, p]));
+  const off = po.lines.filter((l) => { const f = file.get(l.itemId); return f && at4(f.price) !== at4(l.price); });
+  const fresh = off.filter((l) => was.get(l.itemId) !== at4(l.price));
+  const why = reason?.trim() ?? "", key = { poId_revision: { poId: po.id, revision: 0 } };
+  if (!off.length) { await tx.poAmendment.deleteMany({ where: { poId: po.id, revision: 0 } }); return false; }
+  if (fresh.length && why.length < 5) {
+    throw new DomainError(`The price of ${fresh.map((l) => file.get(l.itemId)!.item.code).join(", ")} isn't the supplier's price on file. Say why, so the admin knows.`, ["priceReason"]);
+  }
+  const side = (l: (typeof off)[number], price: unknown) => ({ qty: Number(l.qty), price: Number(price), date: l.expectedDate ? l.expectedDate.toISOString().slice(0, 10) : null });
+  const changes = off.map((l) => ({ itemId: l.itemId, code: file.get(l.itemId)!.item.code, before: side(l, file.get(l.itemId)!.price), after: side(l, l.price) })) as unknown as Prisma.InputJsonValue;
+  if (!fresh.length) { await tx.poAmendment.updateMany({ where: { poId: po.id, revision: 0 }, data: { changes } }); return false; }
+  const data = { reason: why, changes, createdById: by.id ?? null, createdBy: by.name ?? null };
+  await tx.poAmendment.upsert({ where: key, create: { poId: po.id, revision: 0, ...data }, update: { ...data, createdAt: new Date(), reviewedAt: null, reviewedById: null, reviewedBy: null } });
+  return true;
+}
+
+/** Creates a PO (approved, or waiting for approval) inside a transaction you already have, so a batch can succeed or fail together. */
 export async function createPurchaseOrderIn(tx: Tx, input: CreatePoInput) {
   if (input.lines.length === 0) throw new DomainError("A PO needs at least one line.");
   if (new Set(input.lines.map((l) => l.itemId)).size !== input.lines.length) throw new DomainError("Each item may appear once on a PO.");
@@ -58,6 +93,7 @@ export async function createPurchaseOrderIn(tx: Tx, input: CreatePoInput) {
     if (dup) throw new DomainError(`${supplier.name} already has a PO with reference ${externalRef} (${dup.poNumber}).`);
   }
 
+  await applyDuePrices(tx);
   const poNumber = await nextPoNumber(tx);
   const lines = [];
   for (const l of input.lines) {
@@ -70,15 +106,17 @@ export async function createPurchaseOrderIn(tx: Tx, input: CreatePoInput) {
     const expectedDate = l.expectedDate ?? new Date(Date.now() + supplier.leadTimeDays * 86_400_000);
     lines.push({ itemId: l.itemId, qty: l.qty, price, expectedDate });
   }
-  return tx.purchaseOrder.create({
+  const po = await tx.purchaseOrder.create({
     data: {
       poNumber, externalRef, supplierId: input.supplierId, segment: input.segment,
-      createdById: input.userId, status: "APPROVED",
+      createdById: input.userId, requestedBy: input.userName, status: input.needsApproval ? "PENDING_APPROVAL" : "APPROVED",
       expedite: !!input.expedite, expediteNote: input.expedite ? input.expediteNote?.trim() || null : null,
       lines: { create: lines },
     },
     include: { lines: true },
   });
+  if (!input.imported) await notePoPrices(tx, po, new Map(), input.priceReason, { id: input.userId, name: input.userName });
+  return po;
 }
 
 export async function createPurchaseOrder(input: CreatePoInput, db: Db = defaultDb) {
@@ -101,8 +139,8 @@ export async function createGrn(input: CreateGrnInput, db: Db = defaultDb) {
     where: { id: input.poId },
     include: { lines: { include: { item: true } } },
   });
-  if (po.status === "CANCELLED" || po.status === "CLOSED" || po.status === "DRAFT") {
-    throw new DomainError(`PO ${po.poNumber} is ${po.status} and cannot be received against.`);
+  if (po.status !== "APPROVED" && po.status !== "PARTIAL") {
+    throw new DomainError(`PO ${po.poNumber} is ${po.status === "PENDING_APPROVAL" ? "waiting for approval" : po.status} and cannot be received against.`);
   }
   if (input.lines.length === 0) throw new DomainError("Enter at least one received line.");
 

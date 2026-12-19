@@ -97,7 +97,7 @@ function PoRowView({ o, today }: { o: OrderRow; today: Date }) {
   const done = o.lines.reduce((a, l) => a + (l.done ?? 0), 0);
   const total = o.lines.reduce((a, l) => a + l.total, 0);
   const first = o.lines[0];
-  const late = o.nextExpected && o.nextExpected < today && o.state !== "closed";
+  const late = o.nextExpected && o.nextExpected < today && o.state !== "closed" && o.status !== "WAITING FOR APPROVAL";
   return (
     <Link href={o.href ?? "#"} className={`grid items-center gap-x-4 gap-y-1.5 rounded-[14px] bg-white p-3 hover:bg-canvas ${poCols}`}>
       <span className="flex min-w-0 flex-col gap-0.5">
@@ -121,7 +121,7 @@ function PoRowView({ o, today }: { o: OrderRow; today: Date }) {
         {o.amendedUnseen && <Badge tone="warn">Amended</Badge>}
         {o.expedite && <span title="The supplier has been asked to expedite" className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-bold uppercase text-warn-ink"><Zap size={11} aria-hidden /> Expedite</span>}
         {o.stage && <Badge tone={o.stage.startsWith("Accepted") ? "ok" : "neutral"}>{o.stage}</Badge>}
-        {o.state === "closed" || o.status === "PARTIAL" || late ? <Badge tone={o.tone}>{late ? "LATE" : o.status}</Badge> : null}
+        {o.state === "closed" || o.status === "PARTIAL" || o.status === "WAITING FOR APPROVAL" || late ? <Badge tone={o.tone}>{late ? "LATE" : o.status}</Badge> : null}
       </span>
     </Link>
   );

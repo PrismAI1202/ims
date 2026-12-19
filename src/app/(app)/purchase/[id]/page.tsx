@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Check } from "lucide-react";
 import { db } from "@/server/db";
+import { applyDuePrices } from "@/server/services/prices";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import {
@@ -9,9 +10,11 @@ import {
   setPoExpedite, supplierStage, updatePurchaseOrder, type AmendChange, type LineSnap,
 } from "@/server/services/purchase";
 import { pushAfter } from "@/server/push";
+import { tellApprovers, tellPriceOnPo } from "@/server/po-approval-push";
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { EditPoLines, type LineOption } from "@/components/order-lines";
+import { rupees } from "@/lib/price-history";
 import { dateField, readLines } from "@/server/line-form";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
 
@@ -28,9 +31,17 @@ async function postedLines(id: string, formData: FormData) {
 
 async function save(formData: FormData) {
   "use server";
-  await requirePermission("po.manage");
+  const user = await requirePermission("po.manage");
   const id = String(formData.get("id"));
-  return runAction(back(id), "Purchase order updated.", async () => { await updatePurchaseOrder(id, await postedLines(id, formData)); }, back(id));
+  let msg = "Purchase order updated.";
+  return runAction(back(id), () => msg, async () => {
+    const was = await db.purchaseOrder.findUnique({ where: { id }, select: { sentAt: true } });
+    const po = await updatePurchaseOrder(id, await postedLines(id, formData), db, can(user, "po.approve") ? undefined : { name: user.name }, { reason: String(formData.get("priceReason") ?? ""), by: { id: user.id, name: user.name } });
+    if (po.priceNoted) { tellPriceOnPo(po, String(formData.get("priceReason")), user); msg = "Purchase order updated. Admins have been told about the price."; }
+    if (po.status !== "PENDING_APPROVAL") return;
+    msg = `Changed, and sent to the store incharge for approval.${was?.sentAt ? " The supplier has the old version, so ask them to wait." : ""}`;
+    tellApprovers([po], user);
+  }, back(id));
 }
 
 async function amend(formData: FormData) {
@@ -136,6 +147,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const isAdmin = can(user, "users.manage");
   const open = po.status === "APPROVED" || po.status === "PARTIAL";
   const anyReceived = po.lines.some((l) => Number(l.receivedQty) > 0);
+  await applyDuePrices();
   const [items, prices] = canPo && open ? await Promise.all([
     db.item.findMany({ where: { active: true, category: { notIn: ["FG", "REGRIND"] } }, orderBy: { code: "asc" } }),
     db.priceMaster.findMany({ where: { supplierId: po.supplierId } }),
@@ -144,16 +156,29 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const initial = po.lines.map((l) => ({ itemId: l.itemId, qty: String(Number(l.qty)), price: String(Number(l.price)), date: l.expectedDate?.toISOString().slice(0, 10) ?? "" }));
   const stage = supplierStage(po);
   const unseen = po.amendments.filter((a) => !a.reviewedAt).length;
-  const tone = po.status === "CLOSED" ? "ok" : po.status === "CANCELLED" ? "danger" : po.status === "PARTIAL" ? "warn" : "info";
+  const tone = po.status === "CLOSED" ? "ok" : po.status === "CANCELLED" || po.status === "REJECTED" ? "danger" : po.status === "PARTIAL" || po.status === "PENDING_APPROVAL" ? "warn" : "info";
 
   return (
     <div className="space-y-4">
       <PageHeader eyebrow={`SUPPLIER PO · ${po.supplier.name.toUpperCase()}`} title={po.poNumber}
         subtitle={`Raised ${day(po.createdAt)}${po.revision ? ` · revision R${po.revision}` : ""}${po.externalRef ? ` · ref ${po.externalRef}` : ""}`}
-        right={<span className="flex flex-wrap gap-1.5">{stage && <Badge tone={po.acceptedAt ? "ok" : "neutral"}>{stage}</Badge>}<Badge tone={tone}>{po.status}</Badge></span>}>
+        right={<span className="flex flex-wrap gap-1.5">{stage && <Badge tone={po.acceptedAt ? "ok" : "neutral"}>{stage}</Badge>}<Badge tone={tone}>{po.status === "PENDING_APPROVAL" ? "WAITING FOR APPROVAL" : po.status}</Badge></span>}>
         <Link href="/orders?dir=buy" className="text-sm font-semibold">← Supplier POs</Link>
       </PageHeader>
       <Flash error={error} ok={ok} />
+
+      {/* Asked for by the Planner, decided by the Store Incharge (po.approve). Their Approve and Reject buttons belong in the waiting card. */}
+      {po.status === "PENDING_APPROVAL" && (
+        <Card className="flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm"><strong className="block">Waiting for the store incharge to approve</strong><span className="text-ink-3">Asked for {po.requestedBy ? `by ${po.requestedBy} ` : ""}on {day(po.createdAt)}. Don&apos;t send it to the supplier until it is approved.</span></span>
+          {canPo && <Form action={cancel}><input type="hidden" name="id" value={po.id} /><button className={btnSecondaryCls}>Cancel this request</button></Form>}
+        </Card>
+      )}
+      {po.status === "REJECTED" && (
+        <p role="status" className="rounded-[10px] bg-danger-bg px-3 py-2.5 text-sm text-danger-ink">
+          <strong>Rejected{po.decidedBy ? ` by ${po.decidedBy}` : ""}{po.decidedAt ? ` on ${day(po.decidedAt)}` : ""}.</strong> {po.rejectReason ?? "No reason was given."}
+        </p>
+      )}
 
       {/* Where the PO stands with the supplier. Once accepted, the lines are what was agreed and only an amendment changes them. */}
       {(open || po.sentAt) && (
@@ -205,7 +230,10 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
       <Card className="space-y-3">
         <Eyebrow>ORDER LINES{po.revision ? ` · R${po.revision}` : ""}</Eyebrow>
         {canPo && open && !po.acceptedAt && !anyReceived ? (
-          <EditPoLines action={save} poId={po.id} supplierId={po.supplierId} locked={false} items={options} initial={initial} />
+          <>
+            {!can(user, "po.approve") && <p className="text-sm text-ink-3">If you change this order, the store incharge has to approve it again.</p>}
+            <EditPoLines action={save} poId={po.id} supplierId={po.supplierId} locked={false} items={options} initial={initial} />
+          </>
         ) : (
           <>
             <div className="overflow-x-auto">
@@ -226,14 +254,13 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
                 </tbody>
               </table>
             </div>
-            {canPo && open && po.acceptedAt && (
+            {canPo && open && (po.acceptedAt || anyReceived) && (
               <details className="rounded-xl border border-border bg-canvas p-3.5 open:bg-white">
                 <summary className="cursor-pointer text-[13px] font-semibold text-accent">Amend this PO</summary>
-                <p className="mt-2 text-xs text-ink-3">The supplier accepted this PO, so a change is saved as revision R{po.revision + 1} with your reason and every line before and after. A line can&apos;t go below what has been received.</p>
+                <p className="mt-2 text-xs text-ink-3">{po.acceptedAt ? "The supplier accepted this PO" : "Goods have already come in"}, so a change is saved as revision R{po.revision + 1} with your reason and every line before and after. A line can&apos;t go below what has been received.</p>
                 <div className="mt-3"><EditPoLines action={amend} poId={po.id} supplierId={po.supplierId} locked={false} items={options} initial={initial} amend /></div>
               </details>
             )}
-            {canPo && open && !po.acceptedAt && anyReceived && <p className="text-xs text-ink-3">Goods have been received, so the lines can no longer be edited. Close it short to stop waiting for the rest.</p>}
           </>
         )}
       </Card>
@@ -263,7 +290,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
       {po.amendments.length > 0 && (
         <Card className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <Eyebrow>AMENDMENTS</Eyebrow>
+            <Eyebrow>CHANGES</Eyebrow>
             {unseen > 0 && <Badge tone="warn">{unseen} not yet seen by an admin</Badge>}
           </div>
           <ol className="space-y-3">
@@ -272,7 +299,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
               return (
                 <li key={a.id} className="space-y-2 rounded-xl border border-border p-3">
                   <div className="flex flex-wrap items-baseline justify-between gap-2 text-[13px]">
-                    <span><Mono className="font-semibold">R{a.revision}</Mono> · {when(a.createdAt)} · {a.createdBy ?? "Unknown"}</span>
+                    <span>{a.revision === 0 ? <strong>Different price</strong> : <Mono className="font-semibold">R{a.revision}</Mono>} · {when(a.createdAt)} · {a.createdBy ?? "Unknown"}</span>
                     {a.reviewedAt
                       ? <span className="text-xs text-ink-3">Seen by {a.reviewedBy ?? "an admin"} · {when(a.reviewedAt)}</span>
                       : isAdmin ? (
@@ -283,7 +310,8 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
                   <ul className="space-y-0.5 text-xs">
                     {changes.map((c) => (
                       <li key={c.itemId}><Mono className="font-semibold">{c.code}</Mono>{" "}
-                        {!c.before ? <span className="text-ok-ink">added {fmtSnap(c.after)}</span>
+                        {a.revision === 0 && c.before && c.after ? <span>{rupees(c.before.price)} on file, <strong>{rupees(c.after.price)}</strong> on this PO</span>
+                          : !c.before ? <span className="text-ok-ink">added {fmtSnap(c.after)}</span>
                           : !c.after ? <span className="text-danger">removed (was {fmtSnap(c.before)})</span>
                           : <span>{fmtSnap(c.before)} → <strong>{fmtSnap(c.after)}</strong></span>}
                       </li>
