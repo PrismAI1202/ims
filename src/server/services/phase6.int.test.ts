@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { coverPart, ordersOf } from "@/lib/plan-orders";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createGrn, createPurchaseOrder, recordQc } from "./inventory";
 import { addGrade, createGroup, decideGrade, listGroups, moveGradeUp } from "./equivalents";
@@ -203,6 +204,24 @@ describe("planning", () => {
     expect(board.jobs.map((j) => j.fgItemId)).toEqual([ids.fgB]);
     expect(board.ctx.runs).toHaveLength(2);
     expect(board.poWeeks[ids.fgA].map((w) => [w.open, w.left])).toEqual([[4000, 4000], [4000, 4000]]); // waiting jobs could still be replaced
+  });
+
+  it("says which delivery of which PO a job is for, with the PO's totals for the part", async () => {
+    const c = await customer();
+    const line = (due: string, qty: number, shippedQty: number, customerRef: string) => db.demandLine.create({ data: { customerId: c.id, fgItemId: ids.fgA, dueDate: parseDay(due), qty, shippedQty, type: "FIRM", customerRef } });
+    await line("2026-10-10", 1000, 1000, "PO-9/W1"); // sent: not open, but still delivery 1
+    const w2 = await line("2026-10-17", 1000, 400, "PO-9/W2"), w3 = await line("2026-10-24", 1000, 0, "PO-9/W3");
+    await line("2026-10-20", 500, 0, "PO-8");
+    await place({ qty: 900 }); // no PO picked
+    const board = await planBoard("2026-10-21", 3, db, NOW), weeks = board.poWeeks[ids.fgA];
+    expect(weeks.map((w) => [w.poNo, w.nth, w.of, w.ordered, w.sent, w.open, w.poOrdered, w.poSent])).toEqual([
+      ["PO-9", 2, 3, 1000, 400, 600, 3000, 1400], ["PO-8", 1, 1, 500, 0, 500, 500, 0], ["PO-9", 3, 3, 1000, 0, 1000, 3000, 1400],
+    ]);
+    const orders = ordersOf(coverPart(board.ctx, ids.fgA, weeks, board.stock[ids.fgA]), board.ctx.runs[0].id);
+    expect(orders.map((o) => [o.shares.map((s) => [s.delivery.due, s.mine, s.left]), o.left])).toEqual([[[["2026-10-17", 600, 0]], 1000], [[["2026-10-20", 300, 200]], 200]]);
+    expect(board.jobs[0]).toMatchObject({ qty: 1200, planned: 900, due: "2026-10-20", po: "PO-8", orders: 2 }); // the same rule as the list to plan
+    await updateJob({ id: board.ctx.runs[0].id, qty: 900, demandLineId: w3.id }, db, NOW);
+    expect((await planJobs(db, NOW)).jobs[0]).toMatchObject({ qty: 1200, demandLineId: w2.id, orders: 3 });
   });
 
   it("links jobs only to open PO weeks of the same part", async () => {

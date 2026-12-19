@@ -45,6 +45,12 @@ export function setupBetween(prev: PlanRun | null, next: Pick<PlanRun, "mouldId"
   return before && part && before.colourKey !== part.colourKey ? PURGE_MIN : 0;
 }
 
+/** Parts a run still has to make: all of them until moulding starts, then in step with the time left. */
+export function partsLeft(r: PlanRun, now: number): number {
+  const begin = Math.min(r.start + r.setupMin * MIN, r.end - 1);
+  return !r.qty || r.end <= now ? 0 : now <= begin ? r.qty : Math.round((r.qty * (r.end - now)) / (r.end - begin));
+}
+
 /** The run whose mould is in the machine just before `at`. */
 function mouldBefore(runs: PlanRun[], at: number, self?: string): PlanRun | null {
   let best: PlanRun | null = null;

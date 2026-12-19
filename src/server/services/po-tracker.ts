@@ -4,6 +4,7 @@ import { allocatePart, poStatus, type LineProgress, type PartPools, type PoState
 import { storeOfLocation } from "@/lib/stores";
 import { qtyByDay } from "@/lib/machine-plan";
 import { dayStart, plantDay } from "@/lib/plant-time";
+import { basePo, poKeyOf } from "@/lib/po-key";
 import { runOf } from "./planning";
 
 type Db = PrismaClient;
@@ -30,11 +31,6 @@ export const TRACKER_FILTERS: [TrackerFilter, string][] = [["open", "Open"], ["o
 
 const iso = (x: Date) => x.toISOString().slice(0, 10);
 
-/** Older schedules were loaded with one PO number per week ("A2607-0706/W1".."/W4"): those are one PO. */
-export const basePo = (ref: string | null) => (ref ? ref.replace(/\s*\/\s*W(?:K)?\s*\d{1,2}$/i, "").trim() || ref : null);
-
-/** Which PO an order line belongs to: the PO it was entered on, or the customer's own number on older lines. */
-export const poKeyOf = (l: { customerPoId: string | null; customerId: string; customerRef: string | null }) => l.customerPoId ?? `${l.customerId}|${basePo(l.customerRef) ?? ""}`;
 /** The lines that can belong to one PO key. Narrow with poKeyOf afterwards: the database can't join weekly numbers back together. */
 export const whereKey = (key: string) => (key.includes("|") ? { customerId: key.slice(0, key.indexOf("|")), customerPoId: null } : { customerPoId: key });
 

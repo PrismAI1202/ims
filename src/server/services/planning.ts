@@ -5,7 +5,9 @@ import {
   type PlanContext, type PlanPart, type PlanRun,
 } from "@/lib/machine-plan";
 import { checkPlan, MAX_PLAN_ROWS, type PlanSheetRow, type PoLine } from "@/lib/plan-sheet";
+import { coverOrders, jobsOf } from "@/lib/plan-orders";
 import { DAY, dayStart, HOUR, plantDay } from "@/lib/plant-time";
+import { basePo, poKeyOf } from "@/lib/po-key";
 import { DomainError } from "./inventory";
 import { getMouldChangeMin, saveMouldChangeMin } from "./settings";
 
@@ -64,74 +66,69 @@ export async function planContext(db: Tx = defaultDb, now = new Date(), from = n
 }
 
 /** A part that still has parts to plan. `due` is the first order that stock and the plan don't cover yet. */
-export interface PlanJob { fgItemId: string; qty: number; planned: number; due: string; demandLineId: string; customer: string; po: string; orders: number; overdue: boolean }
-/** One open PO week (a firm or spot demand line). */
-export interface PlanPoWeek extends PoLine { customer: string }
+export interface PlanJob { fgItemId: string; qty: number; planned: number; due: string; demandLineId: string; customer: string; po: string | null; orders: number; overdue: boolean }
+/** One open PO week (a firm or spot demand line): delivery `nth` of `of` for this part on its PO. `poOrdered` and `poSent` are the whole PO's, for this part. */
+export interface PlanPoWeek extends PoLine { customer: string; poKey: string; poNo: string | null; ordered: number; sent: number; nth: number; of: number; poOrdered: number; poSent: number }
 
-/** Parts still to plan, earliest due first, and the open PO weeks of every part. Overdue orders count; stock and planned runs cover the oldest first.
+/** Parts still to plan, earliest due first, and the open PO weeks and usable stock of every part. Overdue orders count; lib/plan-orders.ts says what stock and planned runs cover.
  *  `fresh` is the same list as if every job that hasn't started were taken off the plan (Suggest plan, starting over). */
-export async function planJobs(db: Tx = defaultDb, now = new Date()): Promise<{ jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]> }> {
+export async function planJobs(db: Tx = defaultDb, now = new Date()): Promise<{ jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number> }> {
   const today = plantDay(now.getTime());
   const [demand, stock, slots, boms] = await Promise.all([
     db.demandLine.findMany({
       where: { type: { in: ["FIRM", "SPOT"] } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
-      select: { id: true, fgItemId: true, qty: true, shippedQty: true, dueDate: true, customerRef: true, customer: { select: { name: true } }, customerPo: { select: { poNumber: true } } },
+      select: { id: true, fgItemId: true, qty: true, shippedQty: true, dueDate: true, customerRef: true, customerId: true, customerPoId: true, customer: { select: { name: true } }, customerPo: { select: { poNumber: true } } },
     }),
     db.stockBalance.findMany({ where: { qty: { gt: 0 }, lot: { item: { category: "FG" }, qcStatus: "APPROVED" } }, select: { qty: true, lot: { select: { itemId: true } } } }),
     db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, endAt: { gt: now } } }),
     db.bom.findMany({ select: { fgItemId: true } }),
   ]);
   const poWeeks: Record<string, PlanPoWeek[]> = {};
-  for (const d of demand) {
+  const pos = new Map<string, { of: number; ordered: number; sent: number }>(); // per PO and part, delivered weeks included
+  const numbered = demand.map((d) => {
+    const key = poKeyOf(d), at = `${key}:${d.fgItemId}`, po = pos.get(at) ?? { of: 0, ordered: 0, sent: 0 };
+    pos.set(at, po);
+    po.ordered += d.qty; po.sent += d.shippedQty;
+    return { d, key, po, nth: ++po.of };
+  });
+  for (const { d, key, po, nth } of numbered) {
     const open = d.qty - d.shippedQty;
-    if (open > 0) (poWeeks[d.fgItemId] ??= []).push({ id: d.id, po: d.customerPo?.poNumber ?? d.customerRef ?? "—", customer: d.customer.name, due: iso(d.dueDate), open, left: open });
+    if (open > 0) (poWeeks[d.fgItemId] ??= []).push({
+      id: d.id, po: d.customerPo?.poNumber ?? d.customerRef ?? "—", poNo: d.customerPo?.poNumber ?? basePo(d.customerRef), poKey: key, customer: d.customer.name, due: iso(d.dueDate), open, left: open,
+      ordered: d.qty, sent: d.shippedQty, nth, of: po.of, poOrdered: po.ordered, poSent: po.sent,
+    });
   }
   const have = new Map<string, number>();
   const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
   for (const b of stock) add(have, b.lot.itemId, Number(b.qty));
   const toPlan = (counted: typeof slots, note = false): PlanJob[] => {
-    const planned = new Map<string, number>(), linked = new Map<string, number>();
-    for (const s of counted) { // the part of a running job that is still to be made
-      const left = partsLeft(runOf(s), now.getTime());
-      add(planned, s.fgItemId!, left);
-      if (s.demandLineId) add(linked, s.demandLineId, left);
-    }
-    const jobs: PlanJob[] = [];
+    const runs = counted.map(runOf), jobs: PlanJob[] = [];
     for (const { fgItemId } of boms) {
       const weeks = poWeeks[fgItemId];
       if (!weeks) continue;
-      const qty = Math.ceil(weeks.reduce((a, w) => a + w.open, 0) - (have.get(fgItemId) ?? 0) - (planned.get(fgItemId) ?? 0));
-      // Runs made for a PO week cover that one first; the rest of the plan, and stock, go to the oldest.
-      const need = weeks.map((w) => ({ w, left: w.open }));
-      let pool = (have.get(fgItemId) ?? 0) + (planned.get(fgItemId) ?? 0);
-      for (const n of need) { const t = Math.min(n.left, linked.get(n.w.id) ?? 0); n.left -= t; pool -= t; }
-      for (const n of need) { const t = Math.min(n.left, Math.max(pool, 0)); n.left -= t; pool -= t; }
-      if (note) for (const n of need) n.w.left = Math.ceil(n.left);
+      const coming = jobsOf(runs, fgItemId, now.getTime()), planned = coming.reduce((a, j) => a + j.qty, 0);
+      const { lines } = coverOrders(weeks, have.get(fgItemId) ?? 0, coming);
+      if (note) for (const l of lines) l.delivery.left = Math.ceil(l.left);
+      const uncovered = lines.filter((l) => l.left > 0), qty = Math.ceil(uncovered.reduce((a, l) => a + l.left, 0));
       if (qty <= 0) continue;
-      const uncovered = need.filter((n) => n.left > 0);
-      const first = (uncovered[0] ?? need[0]).w;
-      jobs.push({ fgItemId, qty, planned: planned.get(fgItemId) ?? 0, due: first.due, demandLineId: first.id, customer: first.customer, po: first.po, orders: uncovered.length, overdue: first.due < today });
+      const first = uncovered[0].delivery;
+      jobs.push({ fgItemId, qty, planned, due: first.due, demandLineId: first.id, customer: first.customer, po: first.poNo, orders: uncovered.length, overdue: first.due < today });
     }
     return jobs.sort((a, b) => a.due.localeCompare(b.due) || b.qty - a.qty);
   };
   const jobs = toPlan(slots);
   const fresh = toPlan(slots.filter((s) => s.startAt < now), true);
-  return { jobs, fresh, poWeeks };
+  return { jobs, fresh, poWeeks, stock: Object.fromEntries(have) };
 }
 
-const partsLeft = (r: PlanRun, now: number) => {
-  const begin = Math.min(r.start + r.setupMin * 60_000, r.end - 1);
-  return !r.qty || r.end <= now ? 0 : now <= begin ? r.qty : Math.round((r.qty * (r.end - now)) / (r.end - begin));
-};
-
-export interface PlanBoardData { ctx: PlanContext; jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]>; from: string; days: number }
+export interface PlanBoardData { ctx: PlanContext; jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; from: string; days: number }
 
 /** What the Planning screen shows: the runs of these plant days and everything still to come, and the jobs to plan. */
 export async function planBoard(from: string, days: number, db: Db = defaultDb, now = new Date()): Promise<PlanBoardData> {
-  const [ctx, { jobs, fresh, poWeeks }] = await Promise.all([planContext(db, now, new Date(dayStart(from))), planJobs(db, now)]);
+  const [ctx, { jobs, fresh, poWeeks, stock }] = await Promise.all([planContext(db, now, new Date(dayStart(from))), planJobs(db, now)]);
   const used = new Set([...jobs.map((j) => j.fgItemId), ...fresh.map((j) => j.fgItemId), ...ctx.runs.map((r) => r.fgItemId)]);
   const keep = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([id]) => used.has(id)));
-  return { ctx: { ...ctx, parts: keep(ctx.parts) }, jobs, fresh, poWeeks: keep(poWeeks), from, days };
+  return { ctx: { ...ctx, parts: keep(ctx.parts) }, jobs, fresh, poWeeks: keep(poWeeks), stock: keep(stock), from, days };
 }
 
 /** Each machine's hours for the next 7 days: on jobs (mould changes included) and blocked for maintenance or trials. */

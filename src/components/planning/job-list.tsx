@@ -7,16 +7,19 @@ import { Badge, Card } from "@/components/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { bestSpots, mouldingMin, whyNot, type PlanContext, type Spot } from "@/lib/machine-plan";
-import { fmtDate, fmtDuration, fmtMoment } from "@/lib/plant-time";
+import { coverPart, ordersOf } from "@/lib/plan-orders";
+import { fmtDate, fmtDuration, fmtMoment, plantDay } from "@/lib/plant-time";
 import { matches } from "@/lib/url";
-import type { PlanJob } from "@/server/services/planning";
+import type { PlanJob, PlanPoWeek } from "@/server/services/planning";
+import { OrdersFor, poName } from "./orders-for";
 
 const n = (x: number) => x.toLocaleString("en-IN");
 const SHOWN = 30;
+const NEW = "new"; // the job being planned, not on the plan yet
 
 /** The parts still to plan, earliest due first. A picked one opens to its quantity, how long it takes, and the best machines for it. */
-export function JobList({ jobs, ctx, manage, picked, qty, busy, onPick, onQty, onPlace }: {
-  jobs: PlanJob[]; ctx: PlanContext; manage: boolean; picked: string | null; qty: string; busy: boolean;
+export function JobList({ jobs, ctx, poWeeks, stock, demandLink, manage, picked, qty, busy, onPick, onQty, onPlace }: {
+  jobs: PlanJob[]; ctx: PlanContext; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; demandLink: boolean; manage: boolean; picked: string | null; qty: string; busy: boolean;
   onPick: (id: string | null) => void; onQty: (v: string) => void; onPlace: (job: PlanJob, spot: Spot) => void;
 }) {
   const [q, setQ] = useState("");
@@ -41,15 +44,15 @@ export function JobList({ jobs, ctx, manage, picked, qty, busy, onPick, onQty, o
           if (!part) return null;
           return (
             <li key={j.fgItemId} className={cn("rounded-[10px] border", open ? "border-primary bg-primary-soft/40" : "border-line")}>
-              <button type="button" aria-expanded={open} onClick={() => onPick(open ? null : j.fgItemId)} className="flex w-full cursor-pointer items-start justify-between gap-2 rounded-[10px] p-3 text-left">
-                <span className="min-w-0">
-                  <span className="block font-semibold">{part.code}</span>
-                  <span className="block truncate text-[13px] text-ink-2">{n(j.qty)} pcs{part.secPerPart ? `, about ${fmtDuration(mouldingMin(j.qty, part.secPerPart))}` : ""}</span>
-                  <span className="block truncate text-[13px] text-ink-3">{j.customer}</span>
+              <button type="button" aria-expanded={open} onClick={() => onPick(open ? null : j.fgItemId)} className="block w-full cursor-pointer rounded-[10px] p-3 text-left">
+                <span className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate font-semibold">{part.code}</span>
+                  <span className="flex-none whitespace-nowrap"><Badge tone={j.overdue ? "danger" : "neutral"}>{j.overdue ? "Late, due" : "Due"} {fmtDate(j.due)}</Badge></span>
                 </span>
-                <Badge tone={j.overdue ? "danger" : "neutral"}>{j.overdue ? "Late, " : "Due "}{j.overdue ? `due ${fmtDate(j.due)}` : fmtDate(j.due)}</Badge>
+                <span className="mt-0.5 block text-[13px] text-ink-2">{n(j.qty)} pcs{part.secPerPart ? `, about ${fmtDuration(mouldingMin(j.qty, part.secPerPart))}` : ""}</span>
+                <span className="block truncate text-[13px] text-ink-3">{j.customer}, {poName({ poNo: j.po })}{j.orders > 1 ? ` and ${j.orders - 1} more` : ""}</span>
               </button>
-              {open && <Place job={j} ctx={ctx} manage={manage} qty={qty} busy={busy} onQty={onQty} onPlace={onPlace} />}
+              {open && <Place job={j} ctx={ctx} weeks={poWeeks[j.fgItemId]} stock={stock[j.fgItemId]} demandLink={demandLink} manage={manage} qty={qty} busy={busy} onQty={onQty} onPlace={onPlace} />}
             </li>
           );
         })}
@@ -60,16 +63,17 @@ export function JobList({ jobs, ctx, manage, picked, qty, busy, onPick, onQty, o
   );
 }
 
-function Place({ job, ctx, manage, qty, busy, onQty, onPlace }: {
-  job: PlanJob; ctx: PlanContext; manage: boolean; qty: string; busy: boolean; onQty: (v: string) => void; onPlace: (job: PlanJob, spot: Spot) => void;
+function Place({ job, ctx, weeks, stock, demandLink, manage, qty, busy, onQty, onPlace }: {
+  job: PlanJob; ctx: PlanContext; weeks?: PlanPoWeek[]; stock?: number; demandLink: boolean; manage: boolean; qty: string; busy: boolean; onQty: (v: string) => void; onPlace: (job: PlanJob, spot: Spot) => void;
 }) {
   const part = ctx.parts[job.fgItemId];
   const count = Number(qty), valid = Number.isInteger(count) && count > 0;
   const spots = useMemo(() => (valid && part.secPerPart ? bestSpots(ctx, part, count, job.due).slice(0, 3) : []), [ctx, part, count, valid, job.due]);
+  const cover = useMemo(() => (valid ? coverPart(ctx, job.fgItemId, weeks, stock, { id: NEW, demandLineId: job.demandLineId, qty: count }) : null), [ctx, job, weeks, stock, count, valid]);
   const code = new Map(ctx.machines.map((m) => [m.id, m.code]));
   return (
     <div className="space-y-3 border-t border-line p-3 text-sm">
-      <p className="text-ink-2">{part.name}<br /><span className="text-ink-3">Mould {part.mould}{part.minTonnage ? `, ${part.minTonnage} T or bigger` : ""}. Colour {part.colour}. PO {job.po}{job.orders > 1 ? ` and ${job.orders - 1} more` : ""}.</span></p>
+      <p className="text-ink-2">{part.name}<br /><span className="text-ink-3">Mould {part.mould}{part.minTonnage ? `, ${part.minTonnage} T or bigger` : ""}. Colour {part.colour}.</span></p>
       {!part.secPerPart ? <p role="alert" className="rounded-[10px] bg-warn-bg p-2.5 text-warn-ink">{whyNot(part, ctx.machines)}</p> : (
         <>
           {manage && <label className="block text-[13px] font-semibold">Quantity to make<input value={qty} onChange={(e) => onQty(e.target.value)} inputMode="numeric" aria-invalid={!valid || undefined} className={inputCls} /></label>}
@@ -96,6 +100,7 @@ function Place({ job, ctx, manage, qty, busy, onQty, onPlace }: {
           )}
         </>
       )}
+      {cover && <div className="space-y-2 border-t border-line pt-3"><h3 className="font-semibold">What it’s for</h3><OrdersFor orders={ordersOf(cover, NEW)} spare={cover.spare.get(NEW) ?? 0} today={plantDay(ctx.now)} demandLink={demandLink} /></div>}
     </div>
   );
 }

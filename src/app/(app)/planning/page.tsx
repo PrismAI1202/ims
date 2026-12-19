@@ -1,4 +1,4 @@
-import { can } from "@/server/auth/permissions";
+import { can, canView } from "@/server/auth/permissions";
 import { requireView } from "@/server/auth/guard";
 import { planBoard } from "@/server/services/planning";
 import { PlanBoard } from "@/components/planning/board";
@@ -15,5 +15,5 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
   const view: PlanView = sp.view && sp.view in VIEWS ? (sp.view as PlanView) : "3days";
   const valid = sp.from && /^\d{4}-\d{2}-\d{2}$/.test(sp.from) && !Number.isNaN(Date.parse(sp.from));
   const data = await planBoard(valid ? sp.from! : plantDay(now.getTime()), VIEWS[view].days, undefined, now);
-  return <PlanBoard data={data} view={view} manage={can(user, "plan.manage")} flash={{ ok: sp.ok, error: sp.error }} />;
+  return <PlanBoard data={data} view={view} manage={can(user, "plan.manage")} demandLink={canView(user, "demand")} flash={{ ok: sp.ok, error: sp.error }} />;
 }

@@ -5,10 +5,12 @@ import { Flash, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card } from "@/components/ui";
 import { Button } from "@/components/ui/button";
-import { removeRuns, soonest, suggestPlan, type PlanContext, type PlanRun } from "@/lib/machine-plan";
-import { DAY, fmtDate, fmtDuration, fmtMoment, fromInput, MIN, plantDay, toInput } from "@/lib/plant-time";
+import { partsLeft, removeRuns, soonest, suggestPlan, type PlanContext, type PlanRun } from "@/lib/machine-plan";
+import { DAY, dueEnd, fmtDate, fmtDuration, fmtMoment, fromInput, MIN, plantDay, toInput } from "@/lib/plant-time";
+import { ordersOf, type Cover } from "@/lib/plan-orders";
 import type { NewJob, PlanBoardData, PlanPoWeek } from "@/server/services/planning";
 import { blockAction, changeTimeAction, moveAction, removeAction, savePlanAction, updateAction, type PlanResult } from "@/app/(app)/planning/actions";
+import { deliveryName, OrdersFor, poName } from "./orders-for";
 
 export type Send = (action: () => Promise<PlanResult>, done?: () => void) => void;
 interface Base { ctx: PlanContext; send: Send; busy: boolean; error: string | null; onClose: () => void }
@@ -16,7 +18,7 @@ const n = (x: number) => x.toLocaleString("en-IN");
 const label = "block text-[13px] font-semibold";
 
 /** One run: what it is, how its time adds up, and changing it. Everything the mouse can do on the board can be done here. */
-export function RunPanel({ run, poWeeks, late, clash, manage, ctx, send, busy, error, onClose }: Base & { run: PlanRun; poWeeks: PlanPoWeek[]; late: string | null; clash?: string; manage: boolean }) {
+export function RunPanel({ run, poWeeks, cover, late, clash, manage, demandLink, ctx, send, busy, error, onClose }: Base & { run: PlanRun; poWeeks: PlanPoWeek[]; cover?: Cover<PlanPoWeek>; late: string | null; clash?: string; manage: boolean; demandLink: boolean }) {
   const part = run.fgItemId ? ctx.parts[run.fgItemId] : undefined;
   const machine = ctx.machines.find((m) => m.id === run.machineId);
   const [qty, setQty] = useState(String(run.qty ?? "")), [po, setPo] = useState(run.demandLineId ?? "");
@@ -24,16 +26,31 @@ export function RunPanel({ run, poWeeks, late, clash, manage, ctx, send, busy, e
   const done = run.end <= ctx.now, running = !done && run.start < ctx.now;
   const title = run.kind === "JOB" ? part?.code ?? "Job" : run.kind === "PM" ? "Maintenance" : "Trial";
   const at = fromInput(start), count = Number(qty);
+  const left = partsLeft(run, ctx.now), orders = cover ? ordersOf(cover, run.id) : [];
   return (
     <SidePanel narrow title={title} subtitle={`${machine?.code ?? "Retired machine"}${part ? `, ${part.name}` : ""}`} onClose={onClose}>
       <div className="space-y-4">
         <Flash error={error ?? undefined} />
-        <Card className="space-y-2 text-sm">
-          <div className="flex flex-wrap gap-2">
-            <Badge tone={running ? "info" : "neutral"}>{done ? "Finished" : running ? "Running now" : "Waiting"}</Badge>
-            {late && <Badge tone="danger">Due {fmtDate(late)}, finishes late</Badge>}
-            {clash && <Badge tone="danger">Mould {part?.mould} is also on {clash} then</Badge>}
-          </div>
+        <div className="flex flex-wrap gap-2">
+          <Badge tone={running ? "info" : "neutral"}>{done ? "Finished" : running ? "Running now" : "Waiting"}</Badge>
+          {late && <Badge tone="danger">Due {fmtDate(late)}, finishes late</Badge>}
+          {clash && <Badge tone="danger">Mould {part?.mould} is also on {clash} then</Badge>}
+        </div>
+        {run.kind === "JOB" && (
+          <Card className="space-y-3">
+            <div>
+              <h3 className="font-semibold">What it’s for</h3>
+              {!done && cover && <p className="text-[13px] text-ink-3">
+                {running ? `Making ${n(run.qty ?? 0)} pcs, about ${n(left)} still to make. ` : `Making ${n(run.qty ?? 0)} pcs. `}
+                {!run.demandLineId ? "No PO is picked, so they go to the orders due first."
+                  : !orders.some((o) => o.shares.some((s) => s.delivery.id === run.demandLineId)) && "The delivery picked for it is already covered, so they go to the orders due first."}
+              </p>}
+            </div>
+            {done ? <p className="text-sm text-ink-2">This job has finished. Its parts count as stock once production is booked and QC has passed them.</p>
+              : cover && <OrdersFor orders={orders} spare={cover.spare.get(run.id) ?? 0} today={plantDay(ctx.now)} demandLink={demandLink} mine={running ? "Still to come" : "This job"} late={(due) => run.end > dueEnd(due)} />}
+          </Card>
+        )}
+        <Card className="text-sm">
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
             <dt className="text-ink-3">Starts</dt><dd>{fmtMoment(run.start)}</dd>
             {run.kind === "JOB" && <><dt className="text-ink-3">Mould change</dt><dd>{run.setupMin ? fmtDuration(run.setupMin) : "None, the mould is already in"}</dd></>}
@@ -50,9 +67,9 @@ export function RunPanel({ run, poWeeks, late, clash, manage, ctx, send, busy, e
               <label className={label}>Quantity<input value={qty} onChange={(e) => setQty(e.target.value)} inputMode="numeric" className={inputCls} /></label>
               <label className={label}>For customer PO
                 <select value={po} onChange={(e) => setPo(e.target.value)} className={inputCls}>
-                  <option value="">No PO (for stock)</option>
+                  <option value="">No PO picked (goes to the orders due first)</option>
                   {run.demandLineId && !poWeeks.some((w) => w.id === run.demandLineId) && <option value={run.demandLineId}>Current PO (delivered)</option>}
-                  {poWeeks.map((w) => <option key={w.id} value={w.id}>{w.po}, {w.customer}, due {fmtDate(w.due)}, {n(w.open)} open</option>)}
+                  {poWeeks.map((w) => <option key={w.id} value={w.id}>{poName(w)}, {w.customer}, {deliveryName(w).toLowerCase()}, due {fmtDate(w.due)}, {n(w.open)} open</option>)}
                 </select>
               </label>
               <Button type="submit" loading={busy} disabled={!(Number.isInteger(count) && count > 0)}>Save changes</Button>
