@@ -1,5 +1,6 @@
 "use server";
 
+import { checkAssembly } from "@/server/services/assembly";
 import { db } from "@/server/db";
 import { requirePermission, runAction } from "@/server/auth/guard";
 import { DomainError, recordQc } from "@/server/services/inventory";
@@ -52,7 +53,7 @@ export async function decideInward(formData: FormData) {
     if (decision === "REJECTED") {
       pushAfter({ view: "quality", perm: "rtv.manage", exceptUserId: user.id }, { title: "Lot rejected", body: `${lot.lotNumber} failed inward QC. Send it back to the supplier.`, url: qualityHref("rtv"), tag: "rtv" });
     } else if (!formData.get("bin") || lot.countDifference !== null) {
-      pushAfter({ view: "stock", perm: "stock.transfer", exceptUserId: user.id }, { title: "Lot to put away", body: `${lot.lotNumber} is released. Move it to a bin.`, url: "/stock?view=bins", tag: "putaway" });
+      pushAfter({ view: "stock", perm: "stock.transfer", exceptUserId: user.id }, { title: "Lot to put away", body: `${lot.lotNumber} is released. Count it and put it in a bin.`, url: "/stock?store=rm&view=staging", tag: "putaway" });
     }
   });
 }
@@ -73,6 +74,20 @@ export async function decideFinal(formData: FormData) {
   const release = formData.get("decision") === "release";
   return runAction(qualityHref("pdi"), release ? "Lot released for dispatch." : "Lot put on hold.", async () => {
     await decidePdi({ lotNumber: String(formData.get("lot")), release, remarks: String(formData.get("remarks") || ""), userId: user.id });
+  });
+}
+
+export async function checkAssembled(formData: FormData) {
+  const user = await requirePermission("pdi.release");
+  let msg = "";
+  return runAction(`${qualityHref("pdi")}#assembly`, () => msg, async () => {
+    const good = Number(formData.get("good") || 0), bad = Number(formData.get("bad") || 0), from = String(formData.get("lot"));
+    const r = await checkAssembly({ lotNumber: from, good, bad, reason: String(formData.get("reason") || ""), toCode: String(formData.get("bin") || "") || undefined, userId: user.id });
+    msg = [
+      good > 0 && `${good} good part${good === 1 ? "" : "s"} moved to ${r.bin}, ready to pack${r.lotNumber === from ? "" : ` as lot ${r.lotNumber}. Print its label`}.`,
+      bad > 0 && `${bad} bad part${bad === 1 ? "" : "s"} taken out of stock.`, r.left > 0 && `${r.left} still at assembly.`,
+    ].filter(Boolean).join(" ");
+    if (good > 0) pushAfter({ view: "fg", perm: "fg.pack", exceptUserId: user.id }, { title: "Parts ready to pack", body: `${good} of ${r.lotNumber} passed after assembly, in ${r.bin}.`, url: "/fg?tab=pack", tag: "pack" });
   });
 }
 

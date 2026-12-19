@@ -12,7 +12,7 @@ import { decideSheet, saveSheet, startSheet, submitSheet } from "./count-actions
 export async function CountsTab({ user, back = "/stock?view=bins" }: { user: HomeUser; back?: string }) {
   const counting = can(user, "stock.count"), approving = can(user, "stock.adjust");
   const [bins, open, waiting] = await Promise.all([
-    counting ? db.location.findMany({ where: { active: true }, orderBy: { code: "asc" } }) : [],
+    counting ? db.location.findMany({ where: { active: true, type: { not: "ASSEMBLY" } }, orderBy: { code: "asc" } }) : [],
     db.stockCount.findMany({
       where: { status: "OPEN" }, orderBy: { createdAt: "asc" },
       include: { location: true, lines: { include: { lot: { include: { item: true } } }, orderBy: { lot: { lotNumber: "asc" } } } },

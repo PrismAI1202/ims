@@ -109,7 +109,7 @@ export async function receiveReturn(input: ReceiveReturnInput, db: Db = defaultD
   });
 }
 
-// ───────── WIP: send to FG, send for assembly ─────────
+// ───────── WIP: send to FG (assembly is in assembly.ts) ─────────
 
 async function wipBalance(db: Db, lotNumber: string, fromCode: string) {
   const [lot, from] = await Promise.all([
@@ -129,27 +129,6 @@ export async function sendToFg(input: { lotNumber: string; fromCode: string; toC
   if (!to) throw new DomainError(`Unknown bin ${input.toCode}.`, ["toCode"]);
   if (storeOfLocation(to) !== "FG") throw new DomainError(`${to.code} isn't an FG bin.`, ["toCode"]);
   return transferStock({ lotNumber: input.lotNumber.trim(), fromCode: input.fromCode.trim(), toCode: to.code, qty: input.qty, userId: input.userId }, db);
-}
-
-export const ASSEMBLY = "ASSEMBLY";
-
-/** Sends moulded parts out of WIP to assembly. They leave stock on an ISSUE row marked ASSEMBLY, with where they went. */
-export async function sendForAssembly(input: { lotNumber: string; fromCode: string; qty: number; note?: string; userId?: string }, db: Db = defaultDb) {
-  if (!(input.qty > 0)) throw new DomainError("Quantity must be above 0.", ["qty"]);
-  const { lot, from } = await wipBalance(db, input.lotNumber, input.fromCode);
-  if (lot.qcStatus !== "APPROVED" && lot.qcStatus !== "DEVIATED") throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus.toLowerCase()} and can't go out.`);
-  return db.$transaction(async (tx) => {
-    const [bal, boxed] = await Promise.all([
-      tx.stockBalance.findUnique({ where: { lotId_locationId: { lotId: lot.id, locationId: from.id } } }),
-      tx.fgBox.aggregate({ _sum: { qty: true }, where: { lotId: lot.id, locationId: from.id, status: "IN_STOCK" } }),
-    ]);
-    const free = Number(bal?.qty ?? 0) - (boxed._sum.qty ?? 0);
-    if (!bal || input.qty > free + 1e-9) throw new DomainError(`Only ${Math.max(free, 0)} of ${lot.lotNumber} in ${from.code} can go out.`, ["qty"]);
-    await tx.stockBalance.update({ where: { id: bal.id }, data: { qty: { decrement: input.qty } } });
-    await tx.stockTransaction.create({
-      data: { type: "ISSUE", lotId: lot.id, locationId: from.id, qty: -input.qty, refType: ASSEMBLY, userId: input.userId, note: input.note?.trim() || undefined },
-    });
-  });
 }
 
 // ───────── What each store holds ─────────
@@ -266,7 +245,7 @@ export interface OpenSlip {
 export async function openIssueSlips(db: Db = defaultDb, now = new Date()): Promise<OpenSlip[]> {
   const since = new Date(now.getTime() - 14 * DAY);
   const recent = await db.issueLine.findMany({
-    where: { issuedAt: { gte: since } }, orderBy: { issuedAt: "desc" },
+    where: { issuedAt: { gte: since }, lot: { item: { category: { not: "CONSUMABLE" } } } }, orderBy: { issuedAt: "desc" },
     include: { lot: { include: { item: true } }, requestLine: { select: { request: { select: { requestNumber: true, machineId: true } } } } },
   });
   if (recent.length === 0) return [];

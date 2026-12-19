@@ -985,7 +985,7 @@ export function simulate(m: Masters, rng: Rng, users: Users, now: Date): SimResu
     const [machineId, ds] = key.split("|");
     const d = Number(ds);
     if (d >= ND) continue;
-    slotRows.set(key, { id: nid("pls"), machineId, day: dateOnly(d), kind: v.kind, mouldId: v.mould?.m.id ?? null, fgItemId: v.ps?.p.item.id ?? null, note: v.kind === "PM" ? "Preventive maintenance" : v.kind === "TRIAL" ? "New mould trial" : null, userId: users.planner, createdAt: new Date(tOf(Math.max(0, d - 3), 16)) });
+    slotRows.set(key, { id: nid("pls"), machineId, startAt: new Date(tOf(d, 0)), endAt: new Date(tOf(d + 1, 0)), qty: v.ps ? Math.round(shiftOutput(v.ps.p) * 3) : null, kind: v.kind, mouldId: v.mould?.m.id ?? null, fgItemId: v.ps?.p.item.id ?? null, note: v.kind === "PM" ? "Preventive maintenance" : v.kind === "TRIAL" ? "New mould trial" : null, userId: users.planner, createdAt: new Date(tOf(Math.max(0, d - 3), 16)) });
   }
   // the coming two weeks: running jobs continue, then the most urgent parts
   buildCandidates(ND - 1);
@@ -1003,7 +1003,7 @@ export function simulate(m: Masters, rng: Rng, users: Users, now: Date): SimResu
         daysLeft = Math.max(1, Math.ceil(Math.min(c.ps.p.monthQty[6] || 20_000, 5 * shiftOutput(c.ps.p)) / (shiftOutput(c.ps.p) * 3)));
       }
       const key = `${ms.m.id}|${d}`;
-      slotRows.set(key, { id: nid("pls"), machineId: ms.m.id, day: dateOnly(d), kind: "JOB", mouldId: jobPs.p.mould.id, fgItemId: jobPs.p.item.id, note: null, userId: users.planner, createdAt: new Date(nowMs - rng.int(1, 40) * 3_600_000) });
+      slotRows.set(key, { id: nid("pls"), machineId: ms.m.id, startAt: new Date(tOf(d, 0)), endAt: new Date(tOf(d + 1, 0)), qty: Math.round(shiftOutput(jobPs.p) * 3), kind: "JOB", mouldId: jobPs.p.mould.id, fgItemId: jobPs.p.item.id, note: null, userId: users.planner, createdAt: new Date(nowMs - rng.int(1, 40) * 3_600_000) });
       daysLeft--;
       if (daysLeft <= 0) { mouldPlanned.delete(jobPs.p.mould.id); jobPs = null; }
     }

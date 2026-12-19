@@ -13,7 +13,7 @@ export interface KpiInputs {
   shortMaterials: number;        // materials the next 7 days of demand and plan need more of than stock + open POs
   latePos: number;               // supplier POs with a line past its expected date and not fully received
   toBuy: { count: number; belowMin: number }; // at or below reorder point even after open POs and QC; how many below Min
-  machines: MachineWeek[];       // this week, per active machine
+  machines: MachineWeek[];       // the next 7 days, per active machine
 }
 
 export type KpiKey = "overdue" | "due-week" | "short" | "late-po" | "to-buy" | "machines";
@@ -69,7 +69,7 @@ export function buildPlannerKpis(inp: KpiInputs): Kpi[] {
       tone: inp.toBuy.belowMin ? "danger" : inp.toBuy.count ? "warn" : "ok", needsYou: inp.toBuy.belowMin > 0,
     },
     {
-      key: "machines", label: "Machine load this week", value: `${load.pct}%`, href: "/planning",
+      key: "machines", label: "Machine load, next 7 days", value: `${load.pct}%`, href: "/planning",
       sub: `${load.idle} of ${inp.machines.length} machines idle`, tone: "info", needsYou: false,
     },
   ];

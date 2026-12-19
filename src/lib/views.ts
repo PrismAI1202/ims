@@ -75,7 +75,7 @@ export const VIEWS: ViewDef[] = [
     { label: "Edit list", permissions: ["partners.manage"] },
   ] },
   { key: "bom", href: "/bom", name: "BOMs", what: "Blend ratios and inserts per part. Open a BOM for its planned-versus-actual use and the alternate grades of its materials", group: "SET UP", bar: "#C2410C", actions: ["bom.manage", "equivalents.manage", "reports.view"] },
-  { key: "demand", href: "/demand", name: "Customer demand", what: "Import customer POs and call-off schedules", group: "SET UP", bar: "#4B5563", requires: "mrp.plan" },
+  { key: "demand", href: "/demand", name: "Customer demand", what: "What each customer ordered and when it is due; upload demand and forecast", group: "SET UP", bar: "#4B5563", requires: "mrp.plan" },
 
   { key: "mrp", href: "/mrp", name: "Materials to buy", what: "What to buy and make for customer orders, and the supplier orders asked for", group: "BUY & RECEIVE", bar: "#4B5563", requires: "mrp.plan" },
   { key: "grn", href: "/grn", name: "Gate entry & GRN", what: "Vehicle, invoice, lot / heat no., bags and weight", group: "BUY & RECEIVE", bar: "#C2410C", requires: "grn.create" },
@@ -97,7 +97,7 @@ export const VIEWS: ViewDef[] = [
     { tab: "pack", label: "Pack & label", what: "Pack good parts into customer boxes and print the labels", permission: "fg.pack" },
     { tab: "crates", label: "Crates", what: "Returnable crates and trolleys issued to and returned by customers", permission: "crates.manage" },
   ] },
-  { key: "planning", href: "/planning", name: "Planning", what: "Which mould runs on which machine, by day", group: "STORE & SHOP FLOOR", bar: "#4B5563", actions: ["plan.manage"] },
+  { key: "planning", href: "/planning", name: "Planning", what: "Which job runs on which machine, and when", group: "STORE & SHOP FLOOR", bar: "#4B5563", actions: ["plan.manage"] },
   { key: "maintenance", href: "/maintenance", name: "Maintenance", what: "Machines and moulds: shot life, PM, repairs, MTBF / MTTR; add, edit and remove them", group: "STORE & SHOP FLOOR", bar: "#7A4E14", actions: ["maintenance.manage", "equipment.manage"] },
 
   { key: "quality", href: "/quality", name: "Quality", what: "Inward QC, scrap decisions, final inspection, first-off and returns to supplier: each role sees only its own tabs", group: "QUALITY", bar: "#1D4ED8", tabs: [

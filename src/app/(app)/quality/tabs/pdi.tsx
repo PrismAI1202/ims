@@ -4,12 +4,15 @@ import { ago } from "@/server/services/home";
 import { btnCls, btnWarnCls } from "@/components/flash";
 import { Badge, Card, Mono, ScrollArea } from "@/components/ui";
 import { decideFinal } from "../actions";
+import { AssemblyCheck } from "./assembly";
 
 export async function PdiTab() {
   const lots = await pdiQueue();
   const now = new Date();
   return (
     <div className="space-y-4">
+      <AssemblyCheck />
+      <h2 className="text-base font-semibold">Final inspection</h2>
       <p className="max-w-3xl text-sm text-ink-2">
         Finished-goods lots can be packed and labelled straight away, but dispatch can only load boxes from a lot you have released. Put a lot on hold if the sample fails.
       </p>

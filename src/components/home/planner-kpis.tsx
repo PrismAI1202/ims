@@ -44,7 +44,7 @@ export function PlannerKpisView({ kpis, load }: { kpis: Kpi[]; load: MachineLoad
       {load.rows.length > 0 && (
         <Card className="space-y-2">
           <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-sm font-semibold">Machines this week</h3>
+            <h3 className="text-sm font-semibold">Machines, next 7 days</h3>
             <Link href="/planning" className="flex items-center gap-0.5 text-xs font-semibold text-accent">Open plan <ChevronRight size={14} aria-hidden /></Link>
           </div>
           <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2 xl:grid-cols-3" aria-label="Machine load">

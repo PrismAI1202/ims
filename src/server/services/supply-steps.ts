@@ -27,7 +27,7 @@ export function supplySteps(row: SupplyRow, s: Supply): SupplyStep[] {
   const steps: SupplyStep[] = [];
   const item = encodeURIComponent(row.code);
   if (s.toPutAway > 0) {
-    steps.push({ kind: "putaway", label: `${n(s.toPutAway)} to put away`, todo: true, links: [{ view: "stock", href: `/stock?view=bins&item=${item}` }] });
+    steps.push({ kind: "putaway", label: `${n(s.toPutAway)} to put away`, todo: true, links: [{ view: "stock", href: `/stock?view=staging&item=${item}` }] });
   }
   if (row.pendingQc > 0) {
     steps.push({ kind: "qc", label: `${n(row.pendingQc)} in QC`, todo: false, links: [{ view: "quality", perm: "qc.inspect", href: "/quality?tab=inward" }] });
@@ -60,4 +60,5 @@ export function supplySteps(row: SupplyRow, s: Supply): SupplyStep[] {
   return steps;
 }
 
-export const needsPo = (row: SupplyRow, s: Supply) => supplySteps(row, s).some((x) => x.kind === "raise-po");
+/** For the planner's list: consumables are the store incharge's to restock (services/consumables.ts). */
+export const needsPo = (row: SupplyRow, s: Supply) => row.category !== "CONSUMABLE" && supplySteps(row, s).some((x) => x.kind === "raise-po");

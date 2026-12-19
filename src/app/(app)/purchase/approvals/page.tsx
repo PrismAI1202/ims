@@ -9,6 +9,7 @@ import { tellPlanner } from "@/server/po-approval-push";
 import { stockByItem, supplyByItem } from "@/server/services/stock";
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
+import { SortTable } from "@/components/data-table";
 import { Badge, Card, Mono, PageHeader, ScrollArea } from "@/components/ui";
 
 export const instant = false;
@@ -89,12 +90,14 @@ export default async function PoApprovalsPage({ searchParams }: { searchParams: 
                     <span className="text-xs text-ink-3">Asked for {day(p.createdAt)}{p.requestedBy ? ` by ${p.requestedBy}` : ""} · ₹{n(value)} · lead time {p.supplier.leadTimeDays} days</span>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <SortTable className="w-full text-sm">
                       <thead><tr className="text-left text-xs text-ink-3"><th className="py-1 pr-3 font-semibold">Item</th><th className="pr-3 font-semibold">Ordering</th><th className="pr-3 font-semibold">On hand</th><th className="pr-3 font-semibold">Other open POs</th><th className="pr-3 font-semibold">Min / ROP</th><th className="font-semibold">Wanted by</th></tr></thead>
                       <tbody>
                         {p.lines.map((l) => {
                           const s = stockOf.get(l.itemId);
-                          const others = Math.max((supply.get(l.itemId)?.openPoQty ?? 0) - (Number(l.qty) - Number(l.receivedQty)), 0);
+                          // Approved orders still to come, plus anything else asked for; this order is in requestedQty, so only that part is taken off.
+                          const sup = supply.get(l.itemId);
+                          const others = (sup?.openPoQty ?? 0) + Math.max((sup?.requestedQty ?? 0) - (Number(l.qty) - Number(l.receivedQty)), 0);
                           const covered = s && s.onHand + others > s.reorderPoint;
                           return (
                             <tr key={l.id} className="border-t border-line">
@@ -108,7 +111,7 @@ export default async function PoApprovalsPage({ searchParams }: { searchParams: 
                           );
                         })}
                       </tbody>
-                    </table>
+                    </SortTable>
                   </div>
                   {p.amendments[0] && (
                     <p className="rounded-[10px] bg-warn-bg px-3 py-2 text-sm text-warn-ink"><strong>Different price.</strong> A price on this order isn&apos;t the supplier&apos;s price on file. Reason given: {p.amendments[0].reason}</p>

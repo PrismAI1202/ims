@@ -258,7 +258,7 @@ type Loc = { id: string; code: string; rack: string; shelf: string; bin: string;
 
 /** Why a bin can't be taken out of the layout right now, or null when it is empty and idle. */
 async function blocker(db: Db | Prisma.TransactionClient, l: Loc): Promise<string | null> {
-  if (l.type === "STAGING") return `${l.code} is the staging area and can't be removed.`;
+  if (l.type !== "STORAGE") return l.type === "STAGING" ? `${l.code} is the staging area and can't be removed.` : "The assembly place can't be removed.";
   const [stock, boxes, counts] = await Promise.all([
     db.stockBalance.count({ where: { locationId: l.id, qty: { gt: 0 } } }),
     db.fgBox.count({ where: { locationId: l.id, status: "IN_STOCK" } }),
@@ -295,7 +295,7 @@ export async function removeRack(rack: string, db: Db = defaultDb) {
   return db.$transaction(async (tx) => {
     const bins = await tx.location.findMany({ where: { rack: name, active: true } });
     if (bins.length === 0) throw new DomainError(`Rack ${name} doesn't exist any more.`);
-    if (bins.some((b) => b.type === "STAGING")) throw new DomainError("The staging area can't be removed.");
+    if (bins.some((b) => b.type !== "STORAGE")) throw new DomainError("The staging and assembly areas can't be removed.");
     const stuck = (await Promise.all(bins.map((b) => blocker(tx, b).then((why) => (why ? b.code : null))))).filter((c): c is string => !!c);
     if (stuck.length) throw new DomainError(`Rack ${name} can't be removed yet: ${stuck.join(", ")} ${stuck.length === 1 ? "is" : "are"} not empty.`);
     for (const b of bins) await drop(tx, b);
@@ -309,7 +309,7 @@ async function renameRows(db: Db, where: Prisma.LocationWhereInput, change: Part
   return db.$transaction(async (tx) => {
     const rows = await tx.location.findMany({ where, orderBy: { code: "asc" } });
     if (rows.length === 0) throw new DomainError(none);
-    if (rows.some((r) => r.type === "STAGING")) throw new DomainError("The staging area can't be renamed.");
+    if (rows.some((r) => r.type !== "STORAGE")) throw new DomainError("The staging and assembly areas can't be renamed.");
     const next = rows.map((r) => { const n = { rack: r.rack, shelf: r.shelf, bin: r.bin, ...change }; return { r, ...n, code: `${n.rack}-${n.shelf}-${n.bin}` }; });
     if (next.every((n) => n.code === n.r.code)) throw new DomainError("That is already the name.");
     const taken = await tx.location.findMany({ where: { code: { in: next.map((n) => n.code) }, id: { notIn: rows.map((r) => r.id) } } });
@@ -372,19 +372,17 @@ export async function updateMould(id: string, raw: unknown, db: Db = defaultDb) 
   }));
 }
 
-const startOfToday = () => new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z");
-
 /**
  * Takes a machine out of the list. One that was never used is deleted; one with bookings, stops, plans or first-offs is retired
- * (hidden from pickers, history kept) and its moulds are set free. Refused while it has upcoming plan slots.
+ * (hidden from pickers, history kept) and its moulds are set free. Refused while it has upcoming plan runs.
  */
 export async function removeMachine(id: string, db: Db = defaultDb): Promise<RemoveOutcome> {
   return db.$transaction(async (tx) => {
     const m = await tx.machine.findUnique({ where: { id } });
     if (!m) throw new DomainError("That machine doesn't exist any more.");
     if (!m.active) throw new DomainError(`${m.code} is already retired.`);
-    const planned = await tx.planSlot.count({ where: { machineId: id, day: { gte: startOfToday() } } });
-    if (planned > 0) throw new DomainError(`${m.code} has ${planned} planned day${planned === 1 ? "" : "s"} coming up. Clear ${planned === 1 ? "it" : "them"} on Planning first.`);
+    const planned = await tx.planSlot.count({ where: { machineId: id, endAt: { gt: new Date() } } });
+    if (planned > 0) throw new DomainError(`${m.code} has ${planned} planned job${planned === 1 ? "" : "s"} coming up. Clear ${planned === 1 ? "it" : "them"} on Planning first.`);
     const history = (await Promise.all([
       tx.productionBooking.count({ where: { machineId: id } }), tx.downtime.count({ where: { machineId: id } }),
       tx.planSlot.count({ where: { machineId: id } }), tx.firstOff.count({ where: { machineId: id } }),
@@ -399,7 +397,7 @@ export async function removeMachine(id: string, db: Db = defaultDb): Promise<Rem
   });
 }
 
-/** The same for a mould. Refused while any BOM runs on it (move those parts to another mould first) or it has upcoming plan slots. */
+/** The same for a mould. Refused while any BOM runs on it (move those parts to another mould first) or it has upcoming plan runs. */
 export async function removeMould(id: string, db: Db = defaultDb): Promise<RemoveOutcome> {
   return db.$transaction(async (tx) => {
     const m = await tx.mould.findUnique({ where: { id }, include: { boms: { include: { fgItem: true } } } });
@@ -409,8 +407,8 @@ export async function removeMould(id: string, db: Db = defaultDb): Promise<Remov
       const parts = m.boms.map((b) => b.fgItem.code);
       throw new DomainError(`${m.code} is used by the BOM${parts.length === 1 ? "" : "s"} for ${parts.slice(0, 4).join(", ")}${parts.length > 4 ? "…" : ""}. Move ${parts.length === 1 ? "it" : "them"} to another mould first.`);
     }
-    const planned = await tx.planSlot.count({ where: { mouldId: id, day: { gte: startOfToday() } } });
-    if (planned > 0) throw new DomainError(`${m.code} has ${planned} planned day${planned === 1 ? "" : "s"} coming up. Clear ${planned === 1 ? "it" : "them"} on Planning first.`);
+    const planned = await tx.planSlot.count({ where: { mouldId: id, endAt: { gt: new Date() } } });
+    if (planned > 0) throw new DomainError(`${m.code} has ${planned} planned job${planned === 1 ? "" : "s"} coming up. Clear ${planned === 1 ? "it" : "them"} on Planning first.`);
     const history = (await Promise.all([
       tx.downtime.count({ where: { mouldId: id } }), tx.pmRecord.count({ where: { mouldId: id } }),
       tx.repairTicket.count({ where: { mouldId: id } }), tx.planSlot.count({ where: { mouldId: id } }),

@@ -2,8 +2,10 @@ import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { STORES, storeOfLocation } from "@/lib/stores";
 import { buildStoreKpis, materialBars, materialFor, poBars, type BomIn, type NeedBar, type PoLineIn, type StoreKpi } from "@/lib/store-home";
-import { partsPerDay } from "./planning";
-import { getShiftMinutes } from "./settings";
+import { consumableRows } from "./consumables";
+import { qtyBetween } from "@/lib/machine-plan";
+import { dayStart, plantDay } from "@/lib/plant-time";
+import { runOf } from "./planning";
 import { stockByItem, supplyByItem } from "./stock";
 import { openIssueSlips, stagingTasks } from "./stores";
 
@@ -19,6 +21,7 @@ export interface StoreHome {
   kpis: StoreKpi[];
   cards: { fg: NeedBar[]; wip: NeedBar[]; rm: NeedBar[] };
   posToApprove: number;
+  toCount: number; toRestock: number; // consumables not counted today, and those to order
   wipQty: number;
 }
 
@@ -29,15 +32,15 @@ export interface StoreHome {
 export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<StoreHome> {
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const end = new Date(today.getTime() + 7 * DAY);
-  const [stock, supply, fgBalances, boms, slots, demand, mrToIssue, slips, staging, shiftMinutes, posToApprove] = await Promise.all([
+  const [stock, supply, fgBalances, boms, slots, demand, mrToIssue, slips, staging, posToApprove, consumables] = await Promise.all([
     stockByItem(db),
     supplyByItem(db),
     db.stockBalance.findMany({
-      where: { qty: { gt: 0 }, location: { type: "STORAGE" }, lot: { item: { category: "FG" }, qcStatus: { in: ["APPROVED", "DEVIATED"] } } },
+      where: { qty: { gt: 0 }, location: { type: { in: ["STORAGE", "ASSEMBLY"] } }, lot: { item: { category: "FG" }, qcStatus: { in: ["APPROVED", "DEVIATED"] } } },
       select: { qty: true, location: { select: { type: true, rack: true, store: true } }, lot: { select: { itemId: true } } },
     }),
     db.bom.findMany({ include: { mould: true, lines: true, fgItem: { select: { code: true } } } }),
-    db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, day: { gte: today, lt: end } }, include: { mould: true } }),
+    db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, endAt: { gt: now }, startAt: { lt: end } } }),
     db.demandLine.findMany({
       where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { lt: end } },
       include: { customer: { select: { name: true } }, customerPo: { select: { poNumber: true } }, fgItem: { select: { code: true } } },
@@ -45,14 +48,14 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     db.materialRequest.count({ where: { status: { in: ["OPEN", "PARTIAL"] } } }),
     openIssueSlips(db, now),
     stagingTasks(db),
-    getShiftMinutes(db),
     db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
+    consumableRows(db, now),
   ]);
 
   // Finished parts by store: WIP (moulded, after first QC) and FG (moved for dispatch).
-  const fg = new Map<string, number>(), wip = new Map<string, number>();
+  const fg = new Map<string, number>(), wip = new Map<string, number>(), assembly = new Map<string, number>();
   for (const b of fgBalances) {
-    const m = storeOfLocation(b.location) === "WIP" ? wip : fg;
+    const m = b.location.type === "ASSEMBLY" ? assembly : storeOfLocation(b.location) === "WIP" ? wip : fg;
     m.set(b.lot.itemId, (m.get(b.lot.itemId) ?? 0) + Number(b.qty));
   }
 
@@ -62,18 +65,20 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     cavities: b.mould.cavities, partWeightG: Number(b.partWeightG), runnerWeightG: Number(b.mould.runnerWeightG ?? 0),
     lines: b.lines.map((l) => ({ itemId: l.itemId, kind: l.kind, pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart) })),
   });
+  const endOfToday = dayStart(plantDay(now.getTime())) + DAY;
   const planned = new Map<string, number>();
   const todayNeed = new Map<string, number>(), weekNeed = new Map<string, number>();
   const forParts = new Map<string, Set<string>>();
   for (const s of slots) {
-    const parts = partsPerDay(s.mould?.cavities ?? 0, s.mould?.idealCycleSec == null ? null : Number(s.mould.idealCycleSec), shiftMinutes) ?? 0;
+    const parts = qtyBetween(runOf(s), now.getTime(), end.getTime());
+    const partsToday = qtyBetween(runOf(s), now.getTime(), endOfToday);
     if (!s.fgItemId || parts <= 0) continue;
     planned.set(s.fgItemId, (planned.get(s.fgItemId) ?? 0) + parts);
     const bom = bomOf.get(s.fgItemId);
     if (!bom) continue;
     for (const [itemId, q] of materialFor(asBom(bom), parts)) {
       weekNeed.set(itemId, (weekNeed.get(itemId) ?? 0) + q);
-      if (s.day.getTime() === today.getTime()) todayNeed.set(itemId, (todayNeed.get(itemId) ?? 0) + q);
+      if (partsToday > 0) todayNeed.set(itemId, (todayNeed.get(itemId) ?? 0) + (q * partsToday) / parts);
       (forParts.get(itemId) ?? forParts.set(itemId, new Set()).get(itemId)!).add(bom.fgItem.code);
     }
   }
@@ -84,7 +89,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     poLabel: d.customerPo?.poNumber ?? d.customerRef ?? `${d.type === "SPOT" ? "Spot" : "Order"} ${d.fgItem.code}`,
     customer: d.customer.name, partId: d.fgItemId, partCode: d.fgItem.code, due: d.dueDate, toShip: d.qty - d.shippedQty,
   }));
-  const bars = poBars(lines, { fg, wip, planned });
+  const bars = poBars(lines, { fg, wip, assembly, planned });
 
   const materials = stock.filter((r) => MATERIAL_CATEGORIES.has(r.category));
   const rm = materialBars(materials.map((r) => ({
@@ -96,5 +101,5 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     rm: materials.filter((r) => RM_CATEGORIES.has(r.category)).map((r) => ({ itemId: r.itemId, uom: r.uom, onHand: r.onHand, minStock: r.minStock, reorderPoint: r.reorderPoint })),
     todayNeed, wipPos: bars.posToRelease, mrToIssue, slipsOut: slips.length, staging,
   });
-  return { kpis, cards: { fg: bars.fg, wip: bars.wip, rm }, posToApprove, wipQty: [...wip.values()].reduce((a, b) => a + b, 0) };
+  return { kpis, cards: { fg: bars.fg, wip: bars.wip, rm }, posToApprove, toCount: consumables.filter((c) => !c.countedToday).length, toRestock: consumables.filter((c) => c.order > 0).length, wipQty: [...wip.values()].reduce((a, b) => a + b, 0) };
 }

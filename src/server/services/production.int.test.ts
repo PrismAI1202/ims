@@ -111,12 +111,12 @@ describe("bookProduction", () => {
     expect((await pickableLots(ids.rgPP, db))[0].available).toBe(8);
   });
 
-  it("tags the finished-goods lot with the PO week of today's plan day", async () => {
+  it("tags the finished-goods lot with the PO week of the job running now", async () => {
     const bom = await saveBom(goodBom(), db);
     const cust = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
     const line = await db.demandLine.create({ data: { customerId: cust.id, fgItemId: ids.fg, dueDate: new Date("2027-01-07"), qty: 10000, type: "FIRM" } });
-    const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
-    await db.planSlot.create({ data: { machineId: ids.machine, day: today, kind: "JOB", mouldId: ids.mould, fgItemId: ids.fg, demandLineId: line.id } });
+    const hour = 3_600_000;
+    await db.planSlot.create({ data: { machineId: ids.machine, startAt: new Date(Date.now() - hour), endAt: new Date(Date.now() + hour), kind: "JOB", mouldId: ids.mould, fgItemId: ids.fg, demandLineId: line.id } });
     const { fgLotId } = await bookProduction({ ...booking(), bomId: bom.id, machineId: ids.machine }, db);
     expect((await db.lot.findUniqueOrThrow({ where: { id: fgLotId! } })).demandLineId).toBe(line.id);
   });

@@ -3,7 +3,11 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createGrn, createPurchaseOrder, recordQc } from "./inventory";
 import { addGrade, createGroup, decideGrade, listGroups, moveGradeUp } from "./equivalents";
 import { completePm, logRepair, machineReliability, mouldRows, PM_CHECKS } from "./maintenance";
-import { assignSlotPo, blockSlot, clearSlot, mondayOf, nextPoWeek, parseDay, placeJob, planWeek } from "./planning";
+import { blockMachine, closePlanGaps, importPlan, machineHours, moveJob, parseDay, placeJobs, planBoard, planContext, planJobs, removeJob, setMouldChange, updateJob } from "./planning";
+import { BLANK_ROW, readPlanRows } from "@/lib/plan-sheet";
+import { readCells } from "./customer-po-file";
+import { planWorkbook } from "./plan-file";
+import { HOUR } from "@/lib/plant-time";
 import { logDowntime } from "./downtime";
 import { computeMetrics } from "./metrics";
 import { getShiftMinutes, setShiftMinutes } from "./settings";
@@ -127,79 +131,133 @@ describe("maintenance", () => {
 });
 
 describe("planning", () => {
-  const monday = parseDay("2026-10-19");
+  // FG-A: 4 cavities at 20 s = 5 s a part, so 6,120 parts take 10 h at 85%. FG-B: 2 cavities at 30 s = 15 s, so 2,040 take 10 h.
+  const T = NOW.getTime();
+  const at = (h: number) => T + h * HOUR;
+  const place = (o: Partial<Parameters<typeof placeJobs>[0][number]> = {}) => placeJobs([{ machineId: ids.big, fgItemId: ids.fgA, qty: 6120, start: at(1), ...o }], {}, db, NOW);
+  const runs = async () => (await db.planSlot.findMany({ orderBy: { startAt: "asc" } })).map((s) => ({ ...s, from: (s.startAt.getTime() - T) / HOUR, to: (s.endAt.getTime() - T) / HOUR }));
+  const customer = () => db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
 
-  it("refuses a mould on a press that is too small and a double booking", async () => {
-    await expect(placeJob({ machineId: ids.small, day: "2026-10-20", fgItemId: ids.fgA }, db)).rejects.toThrow(/needs at least 150 T/);
-    await placeJob({ machineId: ids.big, day: "2026-10-20", fgItemId: ids.fgA }, db);
-    await expect(placeJob({ machineId: ids.big, day: "2026-10-20", fgItemId: ids.fgA }, db)).rejects.toThrow(/already booked/);
+  it("plans mould change + quantity x time per part, and refuses a machine that is too small or a mould with no cycle time", async () => {
+    await expect(place({ machineId: ids.small })).rejects.toThrow(/needs at least 150 T/);
+    await expect(place({ qty: 0 })).rejects.toThrow(/whole number above 0/);
+    await place();
+    expect(await runs()).toMatchObject([{ from: 1, to: 12, setupMin: 60, qty: 6120 }]);
+    await db.mould.update({ where: { id: ids.mouldB }, data: { idealCycleSec: null } });
+    await expect(place({ fgItemId: ids.fgB })).rejects.toThrow(/MD-B has no cycle time/);
   });
 
-  it("warns about a colour change from the day before", async () => {
-    await placeJob({ machineId: ids.big, day: "2026-10-20", fgItemId: ids.fgA }, db);
-    const r = await placeJob({ machineId: ids.big, day: "2026-10-21", fgItemId: ids.fgB }, db);
-    expect(r.warning).toMatch(/Colour change Black → Grey/);
-    const same = await placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgB }, db);
-    expect(same.warning).toBe("");
+  it("queues, moves, changes and removes jobs, saving every knock-on time", async () => {
+    await place(); // 1-12
+    await place({ fgItemId: ids.fgB, qty: 2040, start: at(5) }); // busy: after it, 12-23
+    await place({ qty: 6120, start: at(30) }); // 30-41
+    let r = await runs();
+    expect(r.map((x) => [x.from, x.to, x.setupMin])).toEqual([[1, 12, 60], [12, 23, 60], [30, 41, 60]]);
+    await updateJob({ id: r[0].id, qty: 3060, demandLineId: null }, db, NOW);
+    expect((await runs()).map((x) => [x.from, x.to])).toEqual([[1, 7], [7, 18], [30, 41]]);
+    await removeJob(r[1].id, db, NOW);
+    r = await runs();
+    expect(r.map((x) => [x.from, x.to, x.setupMin])).toEqual([[1, 7, 60], [30, 40, 0]]); // same mould now: no change
+    await closePlanGaps(null, db, NOW);
+    expect((await runs()).map((x) => [x.from, x.to])).toEqual([[0, 6], [6, 16]]);
+    await expect(moveJob({ id: r[0].id, machineId: ids.small, start: at(1) }, db, NOW)).rejects.toThrow(/needs at least 150 T/);
+    await moveJob({ id: r[0].id, machineId: ids.big, start: at(50) }, db, NOW);
+    expect((await runs()).map((x) => x.id)).toEqual([r[1].id, r[0].id]);
+    await expect(removeJob("gone", db, NOW)).rejects.toThrow(/no longer on the plan/);
   });
 
-  it("lists jobs from firm demand less stock and frees a slot again", async () => {
-    const cust = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
-    await db.demandLine.create({ data: { customerId: cust.id, fgItemId: ids.fgA, dueDate: parseDay("2026-10-30"), qty: 40000, type: "FIRM" } });
-    await db.demandLine.create({ data: { customerId: cust.id, fgItemId: ids.fgB, dueDate: parseDay("2026-10-30"), qty: 5000, type: "FORECAST" } });
-    let week = await planWeek(monday, db, NOW);
-    expect(week.jobs.map((j) => j.part)).toEqual(["FG-A"]); // forecast is not planned
-    expect(week.jobs[0]).toMatchObject({ days: 3, planned: 0, left: 3, colour: "Black", minTonnage: 150 });
-
-    await placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgA }, db);
-    week = await planWeek(monday, db, NOW);
-    expect(week.jobs[0].left).toBe(2);
-    const slot = week.slots[0];
-    await clearSlot(slot.id, db);
-    expect((await planWeek(monday, db, NOW)).slots).toHaveLength(0);
-    await expect(clearSlot(slot.id, db)).rejects.toThrow(/no longer exists/);
+  it("uses the mould change setting, or a mould's own time, and works waiting jobs out again", async () => {
+    await place();
+    await expect(setMouldChange(-1, db, NOW)).rejects.toThrow(/between 0 and 1,440/);
+    await setMouldChange(90, db, NOW);
+    expect((await runs())[0]).toMatchObject({ setupMin: 90, from: 1, to: 12.5 });
+    await db.mould.update({ where: { id: ids.mouldA }, data: { changeMin: 30 } });
+    await place({ start: at(100) });
+    expect((await planContext(db, NOW)).changeMin).toBe(90);
+    expect((await runs())[0].setupMin).toBe(30);
   });
 
-  it("links plan days to PO weeks and picks the next uncovered week", async () => {
-    const cust = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
-    const mk = (due: string, type: "FIRM" | "FORECAST", fgItemId = ids.fgA, shippedQty = 0) =>
-      db.demandLine.create({ data: { customerId: cust.id, fgItemId, dueDate: parseDay(due), qty: 10000, shippedQty, type, customerRef: "PO-1" } });
-    const w1 = await mk("2026-10-23", "FIRM"), w2 = await mk("2026-10-30", "FIRM");
-    const fc = await mk("2026-11-01", "FORECAST"), partB = await mk("2026-10-30", "FIRM", ids.fgB), done = await mk("2026-10-16", "FIRM", ids.fgA, 10000);
-
-    await expect(placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgA, demandLineId: partB.id }, db)).rejects.toThrow(/different part/);
-    await expect(placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgA, demandLineId: fc.id }, db)).rejects.toThrow(/no longer exists/);
-    await expect(placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgA, demandLineId: done.id }, db)).rejects.toThrow(/already delivered/);
-    await placeJob({ machineId: ids.big, day: "2026-10-22", fgItemId: ids.fgA, demandLineId: w2.id }, db);
-
-    const week = await planWeek(monday, db, NOW);
-    const weeks = week.poWeeks[ids.fgA];
-    expect(weeks.map((w) => [w.id, w.open, w.planned > 0])).toEqual([[w1.id, 10000, false], [w2.id, 10000, true]]); // delivered and forecast lines left out
-    expect(nextPoWeek(weeks).id).toBe(w1.id);
-    expect(week.slots[0]).toMatchObject({ demandLineId: w2.id, po: "PO-1", poDue: "2026-10-30" });
-
-    await assignSlotPo(week.slots[0].id, w1.id, db);
-    expect((await db.planSlot.findUniqueOrThrow({ where: { id: week.slots[0].id } })).demandLineId).toBe(w1.id);
-    await assignSlotPo(week.slots[0].id, null, db);
-    expect((await db.planSlot.findUniqueOrThrow({ where: { id: week.slots[0].id } })).demandLineId).toBeNull();
-    const pm = await blockSlot({ machineId: ids.small, day: "2026-10-22", kind: "PM" }, db);
-    await expect(assignSlotPo(pm.id, w1.id, db)).rejects.toThrow(/Only a job day/);
+  it("keeps a machine free for maintenance and moves jobs after it", async () => {
+    await place();
+    await blockMachine({ machineId: ids.big, start: at(2), hours: 4, kind: "PM" }, db, NOW);
+    const r = await runs();
+    expect(r.map((x) => [x.kind, x.from, x.to])).toEqual([["PM", 2, 6], ["JOB", 6, 17]]);
+    await expect(blockMachine({ machineId: ids.big, start: at(3), hours: 1, kind: "TRIAL" }, db, NOW)).rejects.toThrow(/already on that machine/);
+    await expect(updateJob({ id: r[0].id, qty: 5, demandLineId: null }, db, NOW)).rejects.toThrow(/Only a job/);
+    const load = (await machineHours(db, NOW)).find((m) => m.code === "M-07")!;
+    expect(load).toEqual({ code: "M-07", jobHours: 11, blockedHours: 4 });
   });
 
-  it("a production booking takes the PO week of today's plan day, or last night's", async () => {
-    const cust = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
-    const w1 = await db.demandLine.create({ data: { customerId: cust.id, fgItemId: ids.fgA, dueDate: parseDay("2026-10-30"), qty: 10000, type: "FIRM" } });
-    await placeJob({ machineId: ids.big, day: "2026-10-20", fgItemId: ids.fgA, demandLineId: w1.id }, db);
-    expect(await plannedPoWeek(ids.big, ids.fgA, db, NOW)).toBe(w1.id); // nothing today: the night shift from yesterday
-    await placeJob({ machineId: ids.big, day: "2026-10-21", fgItemId: ids.fgA }, db);
-    expect(await plannedPoWeek(ids.big, ids.fgA, db, NOW)).toBeNull(); // today's day has no PO: that wins
-    expect(await plannedPoWeek(ids.big, ids.fgB, db, NOW)).toBeNull();
+  it("lists what is left to plan by due date, overdue first, less stock and planned parts", async () => {
+    const c = await customer();
+    const line = (fgItemId: string, due: string, qty: number, type: "FIRM" | "FORECAST" = "FIRM") => db.demandLine.create({ data: { customerId: c.id, fgItemId, dueDate: parseDay(due), qty, type, customerRef: "PO-1" } });
+    const late = await line(ids.fgB, "2026-10-10", 1000), a1 = await line(ids.fgA, "2026-10-30", 4000), a2 = await line(ids.fgA, "2026-11-06", 4000);
+    await line(ids.fgA, "2026-12-30", 9999, "FORECAST");
+    expect((await planJobs(db, NOW)).jobs).toMatchObject([
+      { fgItemId: ids.fgB, qty: 1000, overdue: true, demandLineId: late.id }, { fgItemId: ids.fgA, qty: 8000, due: "2026-10-30", demandLineId: a1.id, orders: 2, overdue: false },
+    ]);
+    await place({ qty: 4000, demandLineId: a1.id });
+    expect((await planJobs(db, NOW)).jobs[1]).toMatchObject({ qty: 4000, planned: 4000, demandLineId: a2.id });
+    await place({ qty: 4000, demandLineId: a2.id });
+    const board = await planBoard("2026-10-21", 3, db, NOW);
+    expect(board.jobs.map((j) => j.fgItemId)).toEqual([ids.fgB]);
+    expect(board.ctx.runs).toHaveLength(2);
+    expect(board.poWeeks[ids.fgA].map((w) => [w.open, w.left])).toEqual([[4000, 4000], [4000, 4000]]); // waiting jobs could still be replaced
   });
 
-  it("blocks a machine-day for PM", async () => {
-    await blockSlot({ machineId: ids.big, day: "2026-10-23", kind: "PM" }, db);
-    await expect(placeJob({ machineId: ids.big, day: "2026-10-23", fgItemId: ids.fgA }, db)).rejects.toThrow(/already booked/);
-    expect(mondayOf(NOW).toISOString().slice(0, 10)).toBe("2026-10-19");
+  it("links jobs only to open PO weeks of the same part", async () => {
+    const c = await customer();
+    const mk = (fgItemId: string, o = {}) => db.demandLine.create({ data: { customerId: c.id, fgItemId, dueDate: parseDay("2026-10-30"), qty: 10000, type: "FIRM" as const, ...o } });
+    const ok = await mk(ids.fgA), other = await mk(ids.fgB), fc = await mk(ids.fgA, { type: "FORECAST" }), done = await mk(ids.fgA, { shippedQty: 10000 });
+    await expect(place({ demandLineId: other.id })).rejects.toThrow(/different part/);
+    await expect(place({ demandLineId: fc.id })).rejects.toThrow(/no longer exists/);
+    await expect(place({ demandLineId: done.id })).rejects.toThrow(/already delivered/);
+    await place({ demandLineId: ok.id });
+    const [r] = await runs();
+    await updateJob({ id: r.id, qty: r.qty!, demandLineId: null }, db, NOW);
+    expect((await runs())[0].demandLineId).toBeNull();
+  });
+
+  it("a production booking takes the PO week of the running job, or the one just finished", async () => {
+    const c = await customer();
+    const w = await db.demandLine.create({ data: { customerId: c.id, fgItemId: ids.fgA, dueDate: parseDay("2026-10-30"), qty: 10000, type: "FIRM" } });
+    await place({ demandLineId: w.id }); // runs 1-12 h from now
+    const after = (h: number) => plannedPoWeek(ids.big, ids.fgA, db, new Date(at(h)));
+    expect([await after(0), await after(5), await after(20), await after(40)]).toEqual([null, w.id, w.id, null]);
+  });
+
+  it("saves a plan from Excel, replacing what it covers, and saves nothing when a row is wrong", async () => {
+    await place({ fgItemId: ids.fgB, qty: 2040 });
+    const row = { ...BLANK_ROW, machine: "M-07", part: "FG-A", qty: "6120" };
+    await expect(importPlan({ rows: [row, { ...row, machine: "M-01" }], replace: true }, db, NOW)).rejects.toThrow(/Row 2: M-01 is 80 T/);
+    expect(await runs()).toHaveLength(1);
+    expect(await importPlan({ rows: [row, { ...row, part: "FG-B", qty: "2040" }], replace: true }, db, NOW)).toEqual({ added: 2, removed: 1 });
+    expect((await runs()).map((x) => [x.fgItemId, x.from, x.to])).toEqual([[ids.fgA, 0, 11], [ids.fgB, 11, 22]]);
+    expect(await importPlan({ rows: [row], replace: false }, db, NOW)).toEqual({ added: 1, removed: 0 });
+    expect((await runs())[2]).toMatchObject({ from: 22, to: 33 });
+  });
+
+  it("downloads the waiting jobs as a file that uploads again to the same plan", async () => {
+    await place();
+    await place({ fgItemId: ids.fgB, qty: 2040, start: at(40) });
+    await blockMachine({ machineId: ids.small, start: at(5), hours: 2.5, kind: "PM", note: "Oil" }, db, NOW);
+    const before = await runs();
+    const { file, name } = await planWorkbook(db, NOW);
+    expect(name).toBe("machine-plan-2026-10-21.xlsx");
+    const { rows, error } = readPlanRows(await readCells(file, name, true));
+    expect(error).toBeUndefined();
+    expect(rows).toMatchObject([{ machine: "M-01", part: "PM", hours: "2.5", note: "Oil" }, { machine: "M-07", part: "FG-A", qty: "6120", start: "21/10/2026 16:30" }, { part: "FG-B" }]);
+    expect(await importPlan({ rows, replace: true }, db, NOW)).toEqual({ added: 3, removed: 3 });
+    const key = (r: (typeof before)[number]) => [r.machineId, r.kind, r.qty, r.from, r.to, r.setupMin];
+    expect((await runs()).map(key)).toEqual(before.map(key));
+  });
+
+  it("starting over clears waiting jobs but keeps the running one and maintenance", async () => {
+    await db.planSlot.create({ data: { machineId: ids.big, startAt: new Date(at(-2)), endAt: new Date(at(3)), kind: "JOB", qty: 100, fgItemId: ids.fgA, mouldId: ids.mouldA } });
+    await place({ fgItemId: ids.fgB, qty: 2040 });
+    await blockMachine({ machineId: ids.big, start: at(60), hours: 2, kind: "PM" }, db, NOW);
+    await placeJobs([{ machineId: ids.big, fgItemId: ids.fgA, qty: 6120, start: at(3) }], { clear: true }, db, NOW);
+    expect((await runs()).map((x) => [x.kind, x.fgItemId, x.from, x.to])).toEqual([["JOB", ids.fgA, -2, 3], ["JOB", ids.fgA, 3, 13], ["PM", null, 60, 62]]);
   });
 });
 

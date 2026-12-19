@@ -5,7 +5,7 @@ import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { customerPage, customerRows, supplierPage, supplierRows } from "@/server/services/partners";
-import { poTracker, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
+import { poTracker, summaryOf, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
 import { ENOUGH_DELIVERIES, periodDays, type OnTime, type Usual } from "@/lib/partner-stats";
 import { itemType } from "@/lib/item-types";
 import { matches } from "@/lib/url";
@@ -13,7 +13,7 @@ import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash } from "@/components/flash";
 import { CatalogueRows } from "@/components/catalogue-rows";
 import { PartnerTimeline, type TimelineOrder } from "@/components/partner-timeline";
-import { PoTrackerList, StageLegend } from "@/components/po-tracker";
+import { PoTrackerList } from "@/components/po-tracker";
 import { SearchBar } from "@/components/search-bar";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, Chips, Mono, PageHeader, ScrollArea, SectionTitle, SegmentedTabs, type Tone } from "@/components/ui";
@@ -178,7 +178,6 @@ async function Customer({ user, id, days, sp }: { user: User; id: string; days: 
   const view = sp.v === "dispatches" || sp.v === "timeline" ? sp.v : "pos";
   const state = (TRACKER_FILTERS.find(([f]) => f === sp.state)?.[0] ?? "open") as TrackerFilter;
   const pos = view === "pos" ? await poTracker({ customerId: id, filter: state }) : null;
-  const PAGE = 25, page = pos ? Math.max(1, Math.min(Number(sp.page) || 1, Math.ceil(pos.rows.length / PAGE) || 1)) : 1;
   const crates = p.crates.reduce((a, x) => a + x.qty, 0);
   const due = view === "timeline" ? await db.demandLine.findMany({ where: { customerId: id, type: { in: ["FIRM", "SPOT"] } }, orderBy: { dueDate: "asc" }, include: { fgItem: { select: { code: true, name: true } } } }) : [];
   const timeline: TimelineOrder[] = [
@@ -219,8 +218,7 @@ async function Customer({ user, id, days, sp }: { user: User; id: string; days: 
         {pos && (
           <>
             <Chips chips={TRACKER_FILTERS.map(([f, label]) => ({ href: f === "open" ? here : `${here}&state=${f}`, label, n: pos.counts[f], active: f === state }))} />
-            <StageLegend />
-            <PoTrackerList rows={pos.rows} today={new Date().toISOString().slice(0, 10)} page={page} pageSize={PAGE} pageHref={(n) => `${here}${state === "open" ? "" : `&state=${state}`}&page=${n}`} />
+            <PoTrackerList key={state} rows={pos.rows.map(summaryOf)} today={new Date().toISOString().slice(0, 10)} />
           </>
         )}
         {view === "dispatches" && (p.dispatches.length === 0 ? <p className="text-sm text-ink-3">No dispatches yet.</p> : (

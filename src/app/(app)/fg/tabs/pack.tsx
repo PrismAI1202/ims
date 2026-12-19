@@ -1,6 +1,7 @@
 import { Form } from "@/components/form";
 import Link from "next/link";
 import { db } from "@/server/db";
+import { storeOfLocation } from "@/lib/stores";
 import { unboxedQty } from "@/server/services/fg";
 import { btnCls, inputCls } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
@@ -21,7 +22,9 @@ export async function PackTab({ q, status }: { q?: string; status?: string }) {
       orderBy: { createdAt: "desc" }, take: 200, include: { lot: { include: { item: true } }, customer: true },
     }),
   ]);
-  const sources = (await Promise.all(balances.map(async (b) => ({
+  // Only what is in the FG store: parts in WIP or at assembly aren't ready to pack.
+  const packable = balances.filter((b) => b.location.type !== "ASSEMBLY" && storeOfLocation(b.location) !== "WIP");
+  const sources = (await Promise.all(packable.map(async (b) => ({
     key: `${b.lot.lotNumber}|${b.location.code}`, lot: b.lot.lotNumber, part: b.lot.item.code, bin: b.location.code,
     free: await unboxedQty(db, b.lotId, b.locationId),
   })))).filter((s) => s.free > 0);
@@ -37,7 +40,7 @@ export async function PackTab({ q, status }: { q?: string; status?: string }) {
         {sources.length > 0 && <CreateButton label="Create boxes" />}
       </div>
       {sources.length === 0 ? (
-        <p className="rounded-xl bg-warn-bg p-3 text-sm text-warn-ink">No unboxed finished goods. Book production first.</p>
+        <p className="rounded-xl bg-warn-bg p-3 text-sm text-warn-ink">Nothing to pack. Parts can be packed once they are in the FG store.</p>
       ) : (
         <CreatePanel><Card>
           <Form action={pack} className="grid gap-3 md:grid-cols-4">

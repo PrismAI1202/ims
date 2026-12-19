@@ -3,6 +3,8 @@ import { Form } from "@/components/form";
 import Link from "next/link";
 import { Plus, Search } from "lucide-react";
 import { db } from "@/server/db";
+import { SortLink } from "@/components/sort-link";
+import { parseSort, sortParam, sortRows, type SortBy } from "@/lib/sort";
 import { applyDuePrices } from "@/server/services/prices";
 import { requireView } from "@/server/auth/guard";
 import { btnCls, btnDangerCls, btnSecondaryCls, Flash } from "@/components/flash";
@@ -17,7 +19,7 @@ import { ItemFields } from "./item-fields";
 
 export const instant = false;
 
-type Search = { q?: string; type?: string; status?: string; sup?: string; item?: string; new?: string; error?: string; ok?: string };
+type Search = { by?: string; q?: string; type?: string; status?: string; sup?: string; item?: string; new?: string; error?: string; ok?: string };
 
 const BOUGHT = (category: string) => category !== "FG" && category !== "REGRIND";
 // Customer-owned returnables (stock not tracked) are never bought, so they have no supplier to list.
@@ -45,7 +47,13 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
   const matchesGroup = (i: (typeof items)[number]) => !group || itemType(i.category).group === group;
   const lacking = (i: (typeof items)[number]) => i.active && BUYS(i) && i.prices.length === 0;
   const shown = byStatus(base).filter((i) => matchesGroup(i) && (!noSupplier || lacking(i)));
-  const params = { q, type: group, status: status === "active" ? undefined : status, sup: noSupplier ? "none" : undefined };
+  type Item = (typeof items)[number];
+  const listSort: SortBy<Item> = {
+    item: { of: (i) => i.code, first: "asc" }, unit: { of: (i) => i.uom, first: "asc" }, stock: { of: (i) => (BUYS(i) || i.category === "FG" ? Number(i.reorderPoint) : null), first: "desc" },
+    suppliers: { of: (i) => (BUYS(i) ? i.prices.length : null), first: "asc" }, status: { of: (i) => (i.active ? 0 : 1), first: "asc" },
+  };
+  const by = parseSort(sp.by, listSort), rows = by ? sortRows(shown, listSort[by.key].of, by.dir) : shown;
+  const params = { by: sortParam(by), q, type: group, status: status === "active" ? undefined : status, sup: noSupplier ? "none" : undefined };
   const u = (over: Record<string, string | undefined>) => href("/masters", { ...params, ...over });
   const closeHref = href("/masters", params);
   const groupCount = (g: string) => byStatus(base).filter((i) => itemType(i.category).group === g).length;
@@ -106,11 +114,13 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
 
       {/* The list is the only part that scrolls; the header row stays pinned to its top. */}
       <div role="region" aria-label="Items" tabIndex={0} className="min-h-0 overflow-y-auto overscroll-contain rounded-[14px] bg-white [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:outline-accent md:flex-1">
-        <div className={`sticky top-0 z-10 hidden bg-canvas px-0 text-xs font-semibold text-ink-3 md:grid ${rowCls}`} aria-hidden>
-          <span>Item</span><span>Unit</span><span>Stock levels</span><span>Suppliers</span><span className="text-right">Status</span>
+        <div className={`sticky top-0 z-10 hidden bg-canvas px-0 text-xs font-semibold text-ink-3 md:grid ${rowCls}`}>
+          {[["item", "Item"], ["unit", "Unit"], ["stock", "Stock levels"], ["suppliers", "Suppliers"], ["status", "Status"]].map(([k, label]) => (
+            <SortLink key={k} label={label} col={k} now={by} by={listSort} hrefFor={(sort) => u({ by: sort })} className={k === "status" ? "md:justify-self-end" : "justify-self-start"} />
+          ))}
         </div>
         <ul className="divide-y divide-line">
-          {shown.map((i) => {
+          {rows.map((i) => {
             const t = itemType(i.category);
             const bought = BUYS(i);
             return (

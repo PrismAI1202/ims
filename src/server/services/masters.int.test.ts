@@ -216,11 +216,11 @@ describe("other masters", () => {
       await expect(removeMould(mould.id, db)).rejects.toThrow(/used by the BOM for FG-EQ/);
 
       const other = await createMould({ code: "mld-d", name: "Planned mould", cavities: "1" }, db);
-      await db.planSlot.create({ data: { machineId: m.id, day: new Date(day(2)), kind: "JOB", mouldId: other.id } });
-      await expect(removeMachine(m.id, db)).rejects.toThrow(/1 planned day coming up/);
-      await expect(removeMould(other.id, db)).rejects.toThrow(/1 planned day coming up/);
+      await db.planSlot.create({ data: { machineId: m.id, startAt: new Date(day(2)), endAt: new Date(day(3)), kind: "JOB", mouldId: other.id } });
+      await expect(removeMachine(m.id, db)).rejects.toThrow(/1 planned job coming up/);
+      await expect(removeMould(other.id, db)).rejects.toThrow(/1 planned job coming up/);
       await db.planSlot.deleteMany();
-      await db.planSlot.create({ data: { machineId: m.id, day: new Date(day(-5)), kind: "JOB", mouldId: other.id } }); // a past plan is only history
+      await db.planSlot.create({ data: { machineId: m.id, startAt: new Date(day(-5)), endAt: new Date(day(-4)), kind: "JOB", mouldId: other.id } }); // a past plan is only history
       await expect(removeMould(other.id, db)).resolves.toBe("deactivated");
       await expect(removeMachine(m.id, db)).resolves.toBe("deactivated");
     });

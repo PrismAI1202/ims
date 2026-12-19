@@ -1,22 +1,18 @@
-import Link from "next/link";
-import { ChevronDown, Play } from "lucide-react";
-import type { PoRow, WeekCell } from "@/server/services/po-tracker";
+"use client";
+
+import { useState } from "react";
+import { ChevronRight, Play } from "lucide-react";
+import type { PartRow, PoSummary, WeekCell } from "@/server/services/po-tracker";
 import type { PoState } from "@/lib/po-progress";
-import { Badge, Mono } from "@/components/ui";
+import type { SortBy } from "@/lib/sort";
+import { Badge } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
+import { DataTable, type Column } from "@/components/ui/data-table";
+import { btnSecondaryCls } from "@/components/flash";
+import { useSort } from "@/components/use-sort";
 
-// PO tracker: one row per customer PO with a stage bar; open it for each part's delivery weeks. Server-rendered (<details>), so a
-// list of hundreds of POs costs no JavaScript.
-
-export const STAGES = [
-  { key: "delivered", label: "Delivered", color: "var(--ok)" },
-  { key: "packed", label: "Packed", color: "#0F5C5C" },
-  { key: "qcPassed", label: "QC passed", color: "var(--primary)" },
-  { key: "waitingQc", label: "Waiting QC", color: "#E0A851" },
-  { key: "planned", label: "On the plan", color: "var(--primary-soft, #DBE6FF)" },
-  { key: "notPlanned", label: "Not planned", color: "var(--surface-sunken, #ECEEF1)" },
-] as const;
-type StageKey = (typeof STAGES)[number]["key"];
+// Customer POs as a table: what is still to deliver, what is ready for it, and how late it is. A row opens to the PO's parts, which are
+// fetched then, so a list of hundreds of POs stays light. Used on Customer demand, Orders and a customer's page.
 
 const STATUS: Record<PoState, { label: string; tone: "danger" | "warn" | "ok" | "info" | "neutral" }> = {
   overdue: { label: "Overdue", tone: "danger" }, "at-risk": { label: "At risk", tone: "warn" }, "on-track": { label: "On track", tone: "info" },
@@ -25,141 +21,154 @@ const STATUS: Record<PoState, { label: string; tone: "danger" | "warn" | "ok" | 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const day = (iso: string) => `${Number(iso.slice(8, 10))} ${MON[Number(iso.slice(5, 7)) - 1]}`;
 const n = (x: number) => x.toLocaleString("en-IN");
+const daysLate = (due: string, today: string) => Math.round((Date.parse(today) - Date.parse(due)) / 86_400_000);
+const PAGE = 25;
+const LABELS = { selected: (k: number) => `${k} selected`, clear: "Clear", selectAll: "Select all", selectRow: (id: string) => `Select ${id}` };
+/** Shown only on a phone card, where there is no column title to say what the figure is. */
+const On = ({ children }: { children: React.ReactNode }) => <span className="text-ink-3 md:hidden">{children} </span>;
+const Qty = ({ v, label, tone }: { v: number; label: string; tone?: string }) => <><On>{label}</On>{v ? <span className={tone}>{n(v)}</span> : <span className="text-ink-3">—</span>}</>;
 
-/** A bar split by stage, widths by quantity. */
-function StageBar({ parts, total, className }: { parts: Record<StageKey, number>; total: number; className?: string }) {
-  return (
-    <span aria-hidden className={cn("flex h-2.5 overflow-hidden rounded-[5px] bg-surface-sunken", className)}>
-      {STAGES.map((s) => parts[s.key] > 0 && (
-        <span key={s.key} style={{ width: `${(parts[s.key] / Math.max(total, 1)) * 100}%`, background: s.color }}
-          className={s.key === "planned" ? "border-y border-primary/60" : undefined} />
-      ))}
-    </span>
-  );
+function Due({ date, today, label = "Due" }: { date: string | null; today: string; label?: string }) {
+  if (!date) return <><On>{label}</On><span className="text-ink-3">—</span></>;
+  const late = daysLate(date, today);
+  return <span className="inline-block leading-tight"><On>{label}</On>{day(date)}{late > 0 && <span className="ml-1 text-xs font-semibold text-danger-ink md:ml-0 md:block">{n(late)} day{late === 1 ? "" : "s"} late</span>}</span>;
 }
 
-export function StageLegend() {
-  return (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-ink-3">
-      {STAGES.map((s) => (
-        <span key={s.key} className="inline-flex items-center gap-1.5">
-          <span className={cn("inline-block size-3 rounded-[3px]", s.key === "planned" && "border border-primary/60")} style={{ background: s.color }} />{s.label}
-        </span>
-      ))}
-      <span className="inline-flex items-center gap-1"><Play size={11} className="text-ok-ink" aria-hidden /> moulding now</span>
-    </span>
-  );
-}
+const poColumns = (today: string, openKey: string | null): Column<PoSummary>[] => [
+  {
+    key: "po", header: "Customer PO", card: "code",
+    cell: (r) => (
+      <span className="flex items-center gap-2 py-1.5">
+        <ChevronRight size={16} aria-hidden className={cn("hidden flex-none text-ink-3 transition-transform md:block", openKey === r.key && "rotate-90")} />
+        <span className="min-w-0"><span className="block font-mono font-semibold">{r.poNumber ?? "No PO number"}</span>
+          {r.machines.length > 0 && <span title={r.machines.join(", ")} className="flex items-center gap-1 font-sans text-xs font-semibold text-ok-ink"><Play size={10} aria-hidden /> Moulding now</span>}</span>
+      </span>
+    ),
+  },
+  { key: "customer", header: "Customer", card: "title", cell: (r) => r.customer },
+  { key: "due", header: "Next due", card: "meta", cell: (r) => <Due date={r.nextDue} today={today} /> },
+  { key: "left", header: "Left to send", card: "meta", align: "right", cell: (r) => <><On>Left</On><b>{r.left ? n(r.left) : "—"}</b></> },
+  { key: "partsLeft", header: "Parts left", card: "meta", align: "right", cell: (r) => <><On>Parts left</On>{r.partsLeft} <span className="text-xs text-ink-3">of {r.parts}</span></> },
+  { key: "ready", header: "Ready to send", card: "meta", align: "right", cell: (r) => <Qty v={r.ready} label="Ready" tone="font-semibold text-ok-ink" /> },
+  { key: "qc", header: "Waiting QC", card: "meta", align: "right", cell: (r) => <Qty v={r.waitingQc} label="Waiting QC" tone="text-warn-ink" /> },
+  { key: "wip", header: "In WIP", card: "meta", align: "right", cell: (r) => <><Qty v={r.wip + r.assembly} label="In WIP" />{r.assembly > 0 && <span className="text-xs text-ink-3 md:block"> {n(r.assembly)} at assembly</span>}</> },
+  { key: "planned", header: "On the plan", card: "meta", align: "right", cell: (r) => <Qty v={r.planned} label="On the plan" /> },
+  { key: "notPlanned", header: "Not planned", card: "meta", align: "right", cell: (r) => <Qty v={r.notPlanned} label="Not planned" tone="font-semibold text-danger-ink" /> },
+  { key: "ordered", header: "Ordered", card: "meta", align: "right", cell: (r) => <Qty v={r.qty} label="Ordered" /> },
+  { key: "status", header: "Status", card: "badge", cell: (r) => <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge> },
+];
+const RANK: PoState[] = ["overdue", "at-risk", "on-track", "not-started", "delivered"];
+const poSort: SortBy<PoSummary> = {
+  po: { of: (r) => r.poNumber, first: "asc" }, customer: { of: (r) => r.customer, first: "asc" }, due: { of: (r) => r.nextDue, first: "asc" }, left: { of: (r) => r.left, first: "desc" },
+  partsLeft: { of: (r) => r.partsLeft, first: "desc" }, ready: { of: (r) => r.ready, first: "desc" }, qc: { of: (r) => r.waitingQc, first: "desc" }, wip: { of: (r) => r.wip + r.assembly, first: "desc" }, planned: { of: (r) => r.planned, first: "desc" },
+  notPlanned: { of: (r) => r.notPlanned, first: "desc" }, ordered: { of: (r) => r.qty, first: "desc" }, status: { of: (r) => RANK.indexOf(r.status), first: "asc" },
+};
 
-/** One delivery week of one part: the bar and, in words, where it stands. */
-function Week({ w, today }: { w: WeekCell; today: string }) {
-  const done = w.delivered >= w.qty;
-  const late = !done && w.dueDate < today;
-  const lines: [string, string][] = [];
-  if (done) lines.push(["text-ok-ink font-semibold", "✓ Delivered"]);
-  else {
-    if (w.delivered) lines.push(["text-ok-ink", `${n(w.delivered)} delivered`]);
-    if (w.packed) lines.push(["text-ink-2", `${n(w.packed)} packed`]);
-    if (w.qcPassed) lines.push(["text-ink-2", `${n(w.qcPassed)} QC passed`]);
-    if (w.waitingQc) lines.push(["text-warn-ink", `${n(w.waitingQc)} waiting QC`]);
-    if (w.planned) lines.push([w.readyBy && w.readyBy > w.dueDate ? "text-danger-ink font-semibold" : "text-info-ink", `${n(w.planned)} planned · ready ${day(w.readyBy!)}`]);
-    if (w.notPlanned) lines.push(["text-ink-3", `${n(w.notPlanned)} not planned`]);
-  }
+type Loaded = { parts?: PartRow[]; error?: string };
+
+export function PoTrackerList({ rows, today }: { rows: PoSummary[]; today: string }) {
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [limit, setLimit] = useState(PAGE);
+  const [loaded, setLoaded] = useState<Record<string, Loaded>>({});
+  const { sorted, columns, picker, sort } = useSort(rows, poColumns(today, openKey), poSort);
+
+  const load = async (key: string) => {
+    setLoaded((s) => ({ ...s, [key]: s[key]?.parts ? s[key] : {} })); // what was there stays up while it is fetched again
+    let got: Loaded;
+    try {
+      const res = await fetch(`/api/v1/customer-po?po=${encodeURIComponent(key)}`);
+      const body = await res.json();
+      got = res.ok ? { parts: body } : { error: body.error };
+    } catch { got = { error: "Couldn't load the parts. Check your connection." }; }
+    setLoaded((s) => ({ ...s, [key]: got }));
+  };
+  const toggle = (r: PoSummary) => {
+    if (openKey === r.key) return setOpenKey(null);
+    setOpenKey(r.key);
+    void load(r.key);
+  };
+
+  if (rows.length === 0) return <p className="rounded-[10px] border border-line bg-surface p-6 text-center text-sm text-ink-3">No POs match. Try another filter, or log one with New Customer PO.</p>;
   return (
-    <div className={cn("min-w-[9.5rem] space-y-1 rounded-lg border p-2", late ? "border-danger-ink bg-danger-bg/40" : "border-line bg-surface")}>
-      <div className="flex items-baseline justify-between gap-2 text-xs">
-        <span className={cn("font-semibold", late ? "text-danger-ink" : "text-ink-2")}>{day(w.dueDate)}{w.type === "SPOT" && " · spot"}</span>
-        <Mono className="text-ink-3">{n(w.qty)}</Mono>
-      </div>
-      <StageBar parts={w} total={w.qty} />
-      <ul className="space-y-0.5 text-[11px] leading-tight">
-        {lines.map(([cls, t]) => <li key={t} className={cls}>{t}</li>)}
-        {!done && w.linked > 0 && <li className="text-ink-3">{w.linked >= w.toDo ? "All" : n(w.linked)} from plan days for this PO</li>}
-        {w.mouldingNow.length > 0 && <li className="flex items-center gap-1 font-semibold text-ok-ink"><Play size={10} aria-hidden /> Moulding now on {w.mouldingNow.join(", ")}</li>}
-      </ul>
+    <div>
+      {picker}
+      <DataTable rows={sorted.slice(0, limit)} rowId={(r) => r.key} columns={columns} sort={sort} caption="Customer POs" labels={LABELS} onOpen={toggle}
+        detail={(r) => (openKey === r.key ? <PoDetail po={r} got={loaded[r.key] ?? {}} today={today} onRetry={() => void load(r.key)} /> : null)}
+        footer={rows.length > limit && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3 py-2 text-sm text-ink-3">
+            <span>Showing {limit} of {n(rows.length)} POs</span><button type="button" onClick={() => setLimit(limit + PAGE)} className={btnSecondaryCls}>Show more</button>
+          </div>
+        )} />
     </div>
   );
 }
 
-export function PoTrackerList({ rows, today, page, pageSize, pageHref }: {
-  rows: PoRow[]; today: string; page: number; pageSize: number; pageHref: (page: number) => string;
-}) {
-  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
-  const shown = rows.slice((page - 1) * pageSize, page * pageSize);
-  if (rows.length === 0) return <p className="rounded-[14px] bg-surface p-6 text-center text-sm text-ink-3">No POs match. Try another filter, or log one with New Customer PO.</p>;
+const leftOf = (p: PartRow) => p.qty - p.delivered;
+const nextOf = (p: PartRow) => p.weeks.find((w) => w.delivered < w.qty)?.dueDate ?? null;
+const total = (p: PartRow, k: "packed" | "qcPassed" | "waitingQc" | "assembly" | "wip" | "planned" | "notPlanned") => p.weeks.reduce((a, w) => a + w[k], 0);
+
+/** Where the rest of a part is, in words. */
+function Stands({ p }: { p: PartRow }) {
+  if (leftOf(p) === 0) return <span className="font-semibold text-ok-ink">✓ All delivered</span>;
+  const planned = total(p, "planned"), by = p.weeks.map((w) => w.readyBy).filter((x): x is string => !!x).sort().at(-1), tooLate = p.weeks.some((w) => w.readyBy && w.readyBy > w.dueDate);
+  const machines = [...new Set(p.weeks.flatMap((w) => w.mouldingNow))];
+  const bits: [string, string][] = ([
+    ["text-ok-ink", total(p, "packed"), "packed"], ["text-ok-ink", total(p, "qcPassed"), "passed QC"], ["text-warn-ink", total(p, "waitingQc"), "waiting QC"],
+    ["text-ink-2", total(p, "assembly"), "at assembly"], ["text-ink-2", total(p, "wip"), "in WIP"],
+    [tooLate ? "text-danger-ink" : "text-ink-2", planned, `on the plan${by ? `, ready ${day(by)}` : ""}`], ["font-semibold text-danger-ink", total(p, "notPlanned"), "not planned"],
+  ] as [string, number, string][]).filter(([, q]) => q > 0).map(([cls, q, what]) => [cls, `${n(q)} ${what}`]);
+  return (
+    <span className="flex flex-col py-1.5 text-[13px] leading-snug">
+      {bits.map(([cls, t]) => <span key={t} className={cls}>{t}</span>)}
+      {machines.length > 0 && <span className="flex items-center gap-1 font-semibold text-ok-ink"><Play size={10} aria-hidden /> Moulding now on {machines.join(", ")}</span>}
+    </span>
+  );
+}
+
+/** One delivery date of a part: done, or how much of it is left. */
+function Delivery({ w, today }: { w: WeekCell; today: string }) {
+  const left = w.qty - w.delivered, late = left > 0 && w.dueDate < today;
+  return (
+    <span className={cn("inline-flex items-baseline gap-1.5 rounded-md border px-1.5 py-0.5 text-xs", late ? "border-danger-ink/40 bg-danger-bg text-danger-ink" : left ? "border-line bg-surface text-ink-2" : "border-line bg-ok-bg text-ok-ink")}>
+      <span className="font-semibold">{day(w.dueDate)}{w.type === "SPOT" && " (spot)"}</span><span className="tabular-nums">{left ? (w.delivered ? `${n(left)} left of ${n(w.qty)}` : n(w.qty)) : `✓ ${n(w.qty)}`}</span>
+    </span>
+  );
+}
+
+const partSort: SortBy<PartRow> = {
+  part: { of: (p) => p.code, first: "asc" }, next: { of: nextOf, first: "asc" }, left: { of: leftOf, first: "desc" }, sent: { of: (p) => p.delivered, first: "desc" }, ordered: { of: (p) => p.qty, first: "desc" },
+  stands: { of: (p) => total(p, "notPlanned"), first: "desc" },
+};
+
+function PoDetail({ po, got, today, onRetry }: { po: PoSummary; got: Loaded; today: string; onRetry: () => void }) {
+  const [all, setAll] = useState(false);
+  const parts = got.parts ?? [], unfinished = parts.filter((p) => leftOf(p) > 0);
+  const some = !all && unfinished.length > 0 && unfinished.length < parts.length;
+  const columns: Column<PartRow>[] = [
+    { key: "part", header: "Part", card: "title", cell: (p) => <span className="block py-1.5"><span className="block font-mono text-[13px] font-semibold">{p.code}</span><span className="block max-w-64 truncate text-xs font-normal text-ink-3" title={p.name}>{p.name}</span></span> },
+    { key: "next", header: "Next due", card: "meta", cell: (p) => <Due date={nextOf(p)} today={today} /> },
+    { key: "left", header: "Left to send", card: "meta", align: "right", cell: (p) => <><On>Left</On><b>{leftOf(p) ? n(leftOf(p)) : "—"}</b></> },
+    { key: "stands", header: "Where the rest is", card: "meta", cell: (p) => <Stands p={p} /> },
+    { key: "sent", header: "Delivered", card: "meta", align: "right", cell: (p) => <Qty v={p.delivered} label="Delivered" /> },
+    { key: "ordered", header: "Ordered", card: "meta", align: "right", cell: (p) => <Qty v={p.qty} label="Ordered" /> },
+    { key: "dates", header: "Delivery dates", card: "meta", cell: (p) => <span className="flex flex-wrap gap-1 whitespace-nowrap py-1.5 md:min-w-72">{p.weeks.map((w) => <Delivery key={w.id} w={w} today={today} />)}</span> },
+  ];
+  const table = useSort(some ? unfinished : parts, columns, partSort);
+  if (got.error) return <p role="alert" className="flex flex-wrap items-center gap-3 p-2 text-sm text-danger-ink">{got.error}<button type="button" onClick={onRetry} className={btnSecondaryCls}>Try again</button></p>;
+  if (!got.parts) return <p role="status" className="p-2 text-sm text-ink-3">Loading the parts…</p>;
   return (
     <div className="space-y-2">
-      <ul className="space-y-2" aria-label="Customer POs">
-        {shown.map((po) => {
-          const pct = po.qty ? Math.floor((po.delivered / po.qty) * 100) : 0; // down: 3,996 of 4,000 is not "100%"
-          const dates = [...new Set(po.parts.flatMap((p) => p.weeks.map((w) => w.dueDate)))].sort();
-          return (
-            <li key={po.key}>
-              <details className="group rounded-[14px] border border-line bg-surface">
-                <summary className="grid cursor-pointer list-none grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 p-3 md:grid-cols-[minmax(14rem,1.2fr)_minmax(12rem,2fr)_auto] [&::-webkit-details-marker]:hidden">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <ChevronDown size={16} aria-hidden className="flex-none text-ink-3 transition-transform group-open:rotate-180" />
-                    <span className="min-w-0">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <Mono className="font-semibold">{po.poNumber ?? "No PO number"}</Mono>
-                        <Badge tone={STATUS[po.status].tone}>{STATUS[po.status].label}</Badge>
-                        {po.mouldingNow.length > 0 && <span className="inline-flex items-center gap-1 text-xs font-semibold text-ok-ink"><Play size={11} aria-hidden /> {po.mouldingNow.join(", ")}</span>}
-                      </span>
-                      <span className="block truncate text-xs text-ink-3">
-                        {po.customer} · {po.parts.length} part{po.parts.length === 1 ? "" : "s"} · {n(po.qty)} pcs
-                        {po.nextDue ? ` · next due ${day(po.nextDue)}` : ` · last due ${day(po.lastDue)}`}
-                      </span>
-                    </span>
-                  </span>
-                  <span className="order-3 col-span-2 md:order-none md:col-span-1">
-                    <StageBar parts={po} total={po.qty} className="h-3" />
-                    <span className="mt-1 flex flex-wrap gap-x-3 text-[11px] text-ink-3">
-                      {STAGES.filter((s) => po[s.key] > 0).map((s) => <span key={s.key}>{n(po[s.key])} {s.label.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}</span>)}
-                    </span>
-                  </span>
-                  <span className="text-right"><span className="block font-display text-xl font-extrabold leading-none">{pct}%</span><span className="text-[11px] text-ink-3">delivered</span></span>
-                </summary>
-                <div className="space-y-2 border-t border-line p-3">
-                  {(po.poDate || po.notes || po.forecast > 0) && (
-                    <p className="text-xs text-ink-3">
-                      {po.poDate && <>PO date {day(po.poDate)}</>}{po.notes && <> · {po.notes}</>}{po.forecast > 0 && <> · tentative next month {n(po.forecast)} pcs (material planning only)</>}
-                    </p>
-                  )}
-                  <div className="overflow-x-auto">
-                    <table className="w-full border-separate border-spacing-x-1.5 border-spacing-y-1.5 text-sm">
-                      <thead><tr className="text-left text-xs text-ink-3"><th className="sticky left-0 z-10 bg-surface pr-2 font-semibold">Part</th>{dates.map((d) => <th key={d} className="font-semibold">Due {day(d)}</th>)}</tr></thead>
-                      <tbody>
-                        {po.parts.map((p) => (
-                          <tr key={p.fgItemId} className="align-top">
-                            <td className="sticky left-0 z-10 min-w-[11rem] bg-surface pr-2">
-                              <Mono className="font-semibold">{p.code}</Mono>
-                              <span className="block max-w-[14rem] truncate text-xs text-ink-3">{p.name}</span>
-                              <span className="block text-xs text-ink-3">{n(p.delivered)} of {n(p.qty)} delivered{p.forecast ? ` · ${n(p.forecast)} tentative` : ""}</span>
-                            </td>
-                            {dates.map((d) => {
-                              const w = p.weeks.find((x) => x.dueDate === d);
-                              return <td key={d}>{w ? <Week w={w} today={today} /> : null}</td>;
-                            })}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </details>
-            </li>
-          );
-        })}
-      </ul>
-      {pages > 1 && (
-        <nav aria-label="Pages" className="flex items-center justify-between text-sm">
-          <span className="text-ink-3">{(page - 1) * pageSize + 1}–{Math.min(page * pageSize, rows.length)} of {n(rows.length)} POs</span>
-          <span className="flex gap-2">
-            {page > 1 && <Link href={pageHref(page - 1)} scroll={false} className="font-semibold text-accent">← Previous</Link>}
-            {page < pages && <Link href={pageHref(page + 1)} scroll={false} className="font-semibold text-accent">Next →</Link>}
-          </span>
-        </nav>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-ink-2">
+        <span>
+          {n(po.delivered)} of {n(po.qty)} delivered{po.poDate && `. PO date ${day(po.poDate)}`}{po.forecast > 0 && `. Next month, not firm yet: ${n(po.forecast)}`}
+          {po.notes && <span className="block text-xs text-ink-3">{po.notes}</span>}
+        </span>
+        {unfinished.length > 0 && unfinished.length < parts.length && (
+          <button type="button" aria-pressed={all} onClick={() => setAll(!all)} className="min-h-10 cursor-pointer font-semibold text-accent">{all ? `Show only the ${unfinished.length} not finished` : `Show all ${parts.length} parts`}</button>
+        )}
+      </div>
+      {table.sorted.length > 1 && table.picker}
+      <DataTable rows={table.sorted} rowId={(p) => p.fgItemId} columns={table.columns} sort={table.sort} caption={`Parts on ${po.poNumber ?? "this PO"}`} labels={LABELS} />
     </div>
   );
 }

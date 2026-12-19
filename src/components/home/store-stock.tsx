@@ -98,9 +98,9 @@ export async function StoreStock(): Promise<React.ReactNode> {
       <Eyebrow>Store stock · next 7 days</Eyebrow>
       <div className="flex snap-x gap-3 overflow-x-auto pb-1 xl:overflow-visible">
         <StoreCard title="FG" sub="Customer POs due: finished parts in the FG store" href="/stock?store=fg" linkLabel="FG store"
-          bars={cards.fg} haveLabel="in FG" comingLabel="in WIP, to send" empty="No customer PO is due in the next 7 days." />
+          bars={cards.fg} haveLabel="in FG" comingLabel="in WIP or at assembly" empty="No customer PO is due in the next 7 days." />
         <StoreCard title="WIP" sub="Customer POs due: parts made, and moulding planned" href="/stock?store=wip&view=send" linkLabel="Send to FG"
-          bars={cards.wip} haveLabel="made (WIP + FG)" comingLabel="on the machine plan" empty="No customer PO is due in the next 7 days." />
+          bars={cards.wip} haveLabel="made (WIP, assembly, FG)" comingLabel="on the machine plan" empty="No customer PO is due in the next 7 days." />
         <StoreCard title="RM · BOP · MB · Consumables · PKG" sub="What the machine plan draws, tightest first" href="/stock?store=rm" linkLabel="RM store"
           bars={cards.rm} haveLabel="on hand" comingLabel="on raised POs" empty="Nothing is on the machine plan for the next 7 days." />
       </div>

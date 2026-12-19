@@ -246,7 +246,7 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
             <div className="flex items-start justify-between gap-3 border-b border-shell-line p-4">
               <span className="flex flex-col">
                 <span className="font-mono text-[17px] font-semibold">{selected.code}</span>
-                <span className="text-xs text-on-shell-2">{selected.type === "STAGING" ? "Staging area" : `Rack ${selected.rack} · shelf ${selected.shelf} · bin ${selected.bin}`}</span>
+                <span className="text-xs text-on-shell-2">{selected.type === "STAGING" ? "Staging area" : selected.type === "ASSEMBLY" ? "Out for assembly" : `Rack ${selected.rack} · shelf ${selected.shelf} · bin ${selected.bin}`}</span>
               </span>
               <Link href={closeHref} scroll={false} aria-label="Close" className="flex size-10 items-center justify-center rounded-lg bg-shell-2"><X size={18} aria-hidden /></Link>
             </div>
@@ -284,7 +284,7 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
                         ? <Link href={qcHref(b.lot.lotNumber)} className="inline-block text-xs font-semibold underline">Do QC and count for this lot →</Link>
                         : <p className="text-xs text-on-shell-2">Waiting for QC. QA counts and inspects it, then it can be stored.</p>)}
                       {onBox > 0 && <div className="text-xs text-on-shell-2">{onBox.toLocaleString()} {b.lot.item.uom} are in labelled boxes and stay here.</div>}
-                      {!canMove || selected.type === "STAGING" ? null : blocked ? (
+                      {!canMove || selected.type !== "STORAGE" ? null : blocked ? (
                         <p className="text-xs text-on-shell-2">This lot is {b.lot.qcStatus.replace("_", " ").toLowerCase()} and cannot be moved.</p>
                       ) : max <= 0 ? null : (
                         <MoveLotForm action={transfer} lotNumber={b.lot.lotNumber} fromCode={selected.code} back={here}

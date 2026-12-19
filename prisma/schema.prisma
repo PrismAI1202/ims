@@ -77,6 +77,7 @@ enum ReturnSource {
 enum LocationType {
   STAGING
   STORAGE
+  ASSEMBLY // parts out for assembly: still ours, not ready to send (services/assembly.ts)
 }
 
 enum TxnType {
@@ -212,6 +213,7 @@ model Item {
   bomLines         BomLine[]
   consumption      BookingConsumption[]
   priceChanges     PriceChange[]
+  dayCounts        ConsumableCount[]
 }
 
 model PriceMaster {
@@ -321,6 +323,7 @@ model Mould {
   // Performance and planning: standard cycle time and the smallest press this mould can run on.
   idealCycleSec   Decimal?       @db.Decimal(7, 2)
   minTonnage      Int?
+  changeMin       Int? // minutes to take the old mould out and fit this one; null = the plant's default (AppSetting mouldChangeMin)
   // Maintenance: shots = openingShots + shots booked in production; a PM is due every pmIntervalShots.
   openingShots    Int            @default(0)
   lifeShots       Int            @default(1000000)
@@ -945,23 +948,27 @@ enum PlanKind {
 }
 
 // One machine-day in the weekly mould x machine plan.
+// One run on a machine: from startAt to endAt, with the mould change inside it (lib/machine-plan.ts works the times out).
 model PlanSlot {
   id           String      @id @default(cuid())
   machineId    String
   machine      Machine     @relation(fields: [machineId], references: [id])
-  day          DateTime    @db.Date
+  startAt      DateTime
+  endAt        DateTime
+  setupMin     Int         @default(0) // mould change or purge at the start, inside startAt..endAt
+  qty          Int? // parts to make, for JOB runs
   kind         PlanKind    @default(JOB)
   mouldId      String?
   mould        Mould?      @relation(fields: [mouldId], references: [id])
-  fgItemId     String? // the part being made, for JOB slots
-  demandLineId String? // the customer PO week this job is made for (JOB slots); null = not tied to a PO
+  fgItemId     String? // the part being made, for JOB runs
+  demandLineId String? // the customer PO week this job is made for (JOB runs); null = not tied to a PO
   demandLine   DemandLine? @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
   note         String?
   userId       String?
   createdAt    DateTime    @default(now())
 
-  @@unique([machineId, day])
-  @@index([day])
+  @@index([machineId, startAt])
+  @@index([endAt])
 }
 
 // Small key/value settings (e.g. shift length in minutes).
@@ -1008,6 +1015,19 @@ model StockCountLine {
   countedQty Decimal?   @db.Decimal(14, 3) // null until entered
 
   @@unique([countId, lotId])
+}
+
+// The day-end count of a consumable: counted less than the system means that much was used.
+model ConsumableCount {
+  id          String   @id @default(cuid())
+  itemId      String
+  item        Item     @relation(fields: [itemId], references: [id])
+  systemQty   Decimal  @db.Decimal(14, 3)
+  countedQty  Decimal  @db.Decimal(14, 3)
+  countedById String?
+  createdAt   DateTime @default(now())
+
+  @@index([itemId, createdAt])
 }
 
 // ───────── Returns to supplier ─────────

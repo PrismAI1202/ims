@@ -4,6 +4,7 @@ import { storeByKind, storeDef, storeOfCategory, storeOfLocation, STORES, type S
 import { stagingFor } from "@/server/services/stores";
 import { PageHeader } from "@/components/ui";
 import { StoresTabs, storeSections } from "@/components/stores-tabs";
+import { DayCountSection, RestockSection } from "./consumables-sections";
 import { BinsSection } from "./bins-section";
 import { LogSection } from "./log-section";
 import { ReturnsSection } from "./returns-section";
@@ -25,8 +26,10 @@ async function inferStore(sp: Search): Promise<StoreDef> {
     const kind = loc && storeOfLocation(loc);
     if (kind) return storeByKind(kind);
   }
-  if (sp.item) {
-    const item = await db.item.findUnique({ where: { code: sp.item }, select: { id: true, category: true } });
+  // A search for an exact item code (a scan, or "See it in Stores") opens that item's store too.
+  const code = sp.item ?? sp.q?.trim();
+  if (code) {
+    const item = await db.item.findUnique({ where: { code }, select: { id: true, category: true } });
     if (item) {
       if (item.category !== "FG") return storeByKind(storeOfCategory(item.category));
       // A part sits in WIP or FG: open the store that holds most of it.
@@ -64,6 +67,8 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
       {section === "bins" && <BinsSection user={user} store={store} sp={sp} />}
       {section === "returns" && <ReturnsSection user={user} store={store} error={sp.error} ok={sp.ok} open={sp.new === "1"} />}
       {section === "send" && <SendSection user={user} store={store} error={sp.error} ok={sp.ok} />}
+      {section === "count" && <DayCountSection user={user} error={sp.error} ok={sp.ok} />}
+      {section === "restock" && <RestockSection user={user} error={sp.error} ok={sp.ok} />}
       {section === "log" && <LogSection store={store} q={sp.q?.trim() || undefined} />}
     </div>
   );

@@ -7,18 +7,18 @@ import { importDemand, orderFormOptions, undoImport } from "@/server/services/de
 import { MAX_UPLOAD_BYTES, parseDemandRows, readSpreadsheet } from "@/server/services/demand-import";
 import { DomainError } from "@/server/services/inventory";
 import { btnCls, Flash, inputCls } from "@/components/flash";
-import { href, matches } from "@/lib/url";
+import { href } from "@/lib/url";
 import { SidePanel } from "@/components/side-panel";
-import { DemandTimeline, type TimelineLine } from "@/components/demand-timeline";
+import { DemandTimeline } from "@/components/demand-timeline";
 import { NewCustomerOrderForm } from "@/components/order-lines";
 import { addCustomerOrder, removeCustomerOrderLine } from "../orders/customer-order-actions";
-import { standingOf, STANDING } from "@/lib/demand-standing";
 import { canView } from "@/server/auth/permissions";
 import { Plus, Search, Upload } from "lucide-react";
 import Link from "next/link";
-import { Badge, Card, Mono, PageHeader } from "@/components/ui";
-import { poTracker, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
-import { PoTrackerList, StageLegend } from "@/components/po-tracker";
+import { Card, Mono, PageHeader } from "@/components/ui";
+import { poTracker, summaryOf, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
+import { PoTrackerList } from "@/components/po-tracker";
+import { DEMAND_STATUSES, DEMAND_TYPES, demandFilter, demandLines, timelineTree } from "@/server/services/demand-view";
 
 export const instant = false;
 
@@ -53,45 +53,27 @@ async function undo(formData: FormData) {
   });
 }
 
-type Search = { error?: string; ok?: string; q?: string; type?: string; status?: string; view?: string; new?: string; state?: string; page?: string };
-
-const TYPES = ["FIRM", "SPOT", "FORECAST"] as const;
-const STATUSES = [["", "All"], ["ship", "To ship"], ["overdue", "Overdue"], ["shipped", "Shipped"]] as const;
-const TYPE_TONE = { FIRM: "info", FORECAST: "neutral", SPOT: "warn" } as const;
+type Search = { error?: string; ok?: string; q?: string; type?: string; status?: string; view?: string; new?: string; state?: string; };
 
 export default async function DemandPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireView("demand");
   const sp = await searchParams;
   const q = sp.q?.trim() || undefined;
-  const kind = TYPES.find((t) => t === sp.type);
-  const status = STATUSES.find(([k]) => k && k === sp.status)?.[0];
-  // POs (the tracker) is the default; the line timeline and list are still a tap away, and the side panels open over the timeline.
-  const view = sp.view === "list" ? "list" : sp.view === "timeline" || sp.new ? "timeline" : "po";
+  const filter = demandFilter(sp), kind = filter.type, status = filter.status === "ship" ? undefined : filter.status;
+  // POs is the default; the timeline is a tap away, and the side panels open over it.
+  const view = sp.view === "timeline" || sp.new ? "timeline" : "po";
   const today = new Date().toISOString().slice(0, 10);
   if (view === "po") return <PoView sp={sp} q={q} today={today} />;
 
   const orderForm = sp.new === "order" ? await orderFormOptions() : null;
-  const [all, imports] = await Promise.all([
-    db.demandLine.findMany({ orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }], take: 1000, include: { customer: true, fgItem: true } }),
+  const [shown, imports] = await Promise.all([
+    demandLines(filter),
     sp.new === "uploads" ? db.demandImport.findMany({ orderBy: { createdAt: "desc" }, take: 12 }) : Promise.resolve([]),
   ]);
-  const rows = all.map((l): TimelineLine => ({
-    id: l.id, customer: l.customer.name, customerId: l.customerId, segment: l.customer.segment, part: l.fgItem.code, partName: l.fgItem.name,
-    due: l.dueDate.toISOString().slice(0, 10), qty: l.qty, shipped: l.shippedQty, type: l.type, ref: l.customerRef,
-  }));
-  const standing = (l: TimelineLine) => standingOf(l, today);
-  const shown = rows.filter((l) => {
-    if (kind && l.type !== kind) return false;
-    if (!matches(q, l.customer, l.part, l.partName, l.type, l.ref)) return false;
-    const st = standing(l);
-    return !status || (status === "ship" ? st === "open" || st === "part" || st === "overdue" : st === status);
-  });
-
   const params = { q, type: kind, status, view };
   const u = (over: Record<string, string | undefined>) => href("/demand", { ...params, ...over });
   const closeHref = href("/demand", params);
-  const toShip = (t: string) => rows.filter((l) => l.type === t).reduce((a, l) => a + (t === "FORECAST" ? l.qty : Math.max(l.qty - l.shipped, 0)), 0);
-  const overdue = rows.filter((l) => standing(l) === "overdue").length;
+  const left = (t: string) => shown.filter((l) => l.type === t).reduce((a, l) => a + Math.max(l.qty - (t === "FORECAST" ? 0 : l.shipped), 0), 0).toLocaleString("en-IN");
   const canUpload = true; // the page itself needs the planning permission (requireView)
 
   const seg = (list: { href: string; label: string; active: boolean }[]) => (
@@ -105,12 +87,12 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
   const btnLink = "flex min-h-10 flex-none items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3.5 text-[13px] font-semibold";
 
   return (
-    // Laptop: one screen, only the timeline or list scrolls. Phone: the page scrolls with the filter bar pinned.
+    // Laptop: one screen, only the timeline scrolls. Phone: the page scrolls with the filter bar pinned.
     <div className="flex flex-col gap-3 md:h-[calc(100dvh-7.5rem)] md:min-h-96">
-      <PageHeader eyebrow="SET UP" title="Customer demand" subtitle={`${rows.length} line${rows.length === 1 ? "" : "s"}${overdue ? ` · ${overdue} overdue` : ""} · feeds the MRP plan`}>
+      <PageHeader eyebrow="SET UP" title="Customer demand" subtitle="What each customer is waiting for, and when it is due">
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none]">
           <Link href={href("/demand", { ...params, new: "order" })} scroll={false} className={`${btnLink} bg-accent text-white hover:bg-accent-hover`}><Plus size={16} aria-hidden /> New customer order</Link>
-          {canUpload && <Link href={href("/demand", { ...params, new: "upload" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}><Upload size={16} aria-hidden /> Upload schedule</Link>}
+          {canUpload && <Link href={href("/demand", { ...params, new: "upload" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}><Upload size={16} aria-hidden /> Upload demand and forecast</Link>}
           <Link href={href("/demand", { ...params, new: "uploads" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}>Recent uploads</Link>
         </div>
       </PageHeader>
@@ -129,44 +111,21 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
           {q && <Link href={u({ q: undefined })} className="flex min-h-11 items-center px-1 text-sm font-semibold text-accent">Clear</Link>}
         </form>
         <div className="order-2 -mx-1 flex w-full gap-2 overflow-x-auto px-1 [scrollbar-width:none] md:w-auto md:max-w-full">
-          {seg([{ href: u({ type: undefined }), label: "All types", active: !kind }, ...TYPES.map((t) => ({ href: u({ type: t }), label: t[0] + t.slice(1).toLowerCase(), active: kind === t }))])}
-          {seg(STATUSES.map(([k, label]) => ({ href: u({ status: k || undefined }), label, active: (status ?? "") === k })))}
-          {seg([{ href: href("/demand", { q }), label: "POs", active: false }, { href: u({ view: "timeline" }), label: "Timeline", active: view === "timeline" }, { href: u({ view: "list" }), label: "List", active: view === "list" }])}
+          {seg([{ href: u({ type: undefined }), label: "All types", active: !kind }, ...DEMAND_TYPES.map((t) => ({ href: u({ type: t }), label: t[0] + t.slice(1).toLowerCase(), active: kind === t }))])}
+          {seg(DEMAND_STATUSES.map(([k, label]) => ({ href: u({ status: k === "ship" ? undefined : k }), label, active: filter.status === k })))}
+          {seg([{ href: href("/demand", { q }), label: "POs", active: false }, { href: u({ view: "timeline" }), label: "Timeline", active: true }])}
         </div>
       </section>
 
       <div className="flex flex-none flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-ink-3">
         <span>
-          Showing {shown.length} of {rows.length} · to ship: <b className="text-ink-2">{toShip("FIRM").toLocaleString()}</b> firm, <b className="text-ink-2">{toShip("SPOT").toLocaleString()}</b> spot · <b className="text-ink-2">{toShip("FORECAST").toLocaleString()}</b> forecast
+          {shown.length.toLocaleString("en-IN")} order line{shown.length === 1 ? "" : "s"}. To send: <b className="text-ink-2">{left("FIRM")}</b> firm, <b className="text-ink-2">{left("SPOT")}</b> spot. Forecast: <b className="text-ink-2">{left("FORECAST")}</b>.
+          {(filter.status === "shipped" || filter.status === "all") && " Shipped orders are shown for 90 days."}
         </span>
         <span className="flex gap-3 font-semibold text-accent print:hidden"><DownloadLink href="/api/v1/export/demand?format=xlsx">Excel</DownloadLink><DownloadLink href="/api/v1/export/demand?format=csv">CSV</DownloadLink></span>
       </div>
 
-      {view === "timeline" ? (
-        <DemandTimeline lines={shown} today={today} canOpenOrders={canView(user, "orders")} canOpenMrp={canView(user, "mrp")} removeAction={removeCustomerOrderLine} backHref={closeHref} />
-      ) : (
-        <div role="region" aria-label="Demand lines" tabIndex={0} className="min-h-0 overflow-auto overscroll-contain rounded-[14px] bg-white focus-visible:outline-2 focus-visible:outline-accent md:flex-1">
-          <table className="w-full text-sm [&_td]:border-t [&_td]:border-line [&_td]:p-3 [&_th]:sticky [&_th]:top-0 [&_th]:z-10 [&_th]:bg-canvas [&_th]:p-3 [&_th]:text-left [&_th]:text-xs [&_th]:font-semibold [&_th]:text-ink-3">
-            <thead><tr><th>Due</th><th>Customer</th><th>Customer PO</th><th>Part</th><th className="text-right!">Qty</th><th className="text-right!">Shipped</th><th>Type</th><th>Status</th></tr></thead>
-            <tbody>
-              {shown.map((l) => {
-                const st = standing(l);
-                return (
-                  <tr key={l.id}>
-                    <td><Mono className="text-xs">{l.due}</Mono></td><td>{l.customer}</td><td><Mono className="text-xs">{l.ref ?? "—"}</Mono></td><td><Mono className="font-semibold">{l.part}</Mono></td>
-                    <td className="text-right"><Mono>{l.qty.toLocaleString()}</Mono></td>
-                    <td className="text-right"><Mono>{l.type === "FORECAST" ? "—" : l.shipped.toLocaleString()}</Mono></td>
-                    <td><Badge tone={TYPE_TONE[l.type]}>{l.type}</Badge></td>
-                    <td>{st === "forecast" ? <span className="text-xs text-ink-3">Forecast</span>
-                      : <Badge tone={st === "shipped" ? "ok" : st === "overdue" ? "danger" : st === "part" ? "info" : "neutral"}>{st === "overdue" && l.shipped > 0 ? "Part shipped · overdue" : STANDING[st].label}</Badge>}</td>
-                  </tr>
-                );
-              })}
-              {shown.length === 0 && <tr><td className="text-ink-3" colSpan={8}>{rows.length === 0 ? "No demand yet. Add a customer order or upload a schedule." : "No demand matches these filters."}</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      )}
+      <DemandTimeline key={`${q}|${kind}|${status}`} customers={timelineTree(shown, today)} query={new URLSearchParams(Object.entries({ q, type: kind, status }).filter((e): e is [string, string] => !!e[1])).toString()} today={today} canOpenOrders={canView(user, "orders")} canOpenMrp={canView(user, "mrp")} removeAction={removeCustomerOrderLine} backHref={closeHref} />
 
       {sp.new === "order" && orderForm && (
         <SidePanel title="New customer order" subtitle="The customer's PO: a line for each part, each with its own due date" closeHref={closeHref}>
@@ -177,11 +136,11 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
         </SidePanel>
       )}
       {sp.new === "upload" && (
-        <SidePanel title="Upload a schedule" subtitle="Rolling forecasts, firm weekly schedules and spot orders" closeHref={closeHref}>
+        <SidePanel title="Upload demand and forecast" subtitle="One file with firm orders, spot orders and forecast" closeHref={closeHref}>
           <Flash error={sp.error} />
           <Card className="space-y-4">
             <Form action={upload} className="space-y-3">
-              <label className="block text-[13px] font-semibold">Schedule file (.csv or .xlsx, up to 5 MB)
+              <label className="block text-[13px] font-semibold">Demand and forecast file (.csv or .xlsx, up to 5 MB)
                 <input name="file" type="file" accept=".csv,.xlsx" required className={`${inputCls} py-2.5 file:mr-3`} />
               </label>
               <label className="flex items-start gap-2 text-sm">
@@ -193,7 +152,7 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
             <div className="space-y-1.5 rounded-xl bg-canvas p-3.5 text-xs text-ink-2">
               <div className="flex flex-wrap items-center justify-between gap-2"><b className="text-[13px] text-ink">The file</b><DownloadLink href="/api/v1/demand-template"><span className="font-semibold text-accent">Download a template</span></DownloadLink></div>
               <p>Columns: <b>customer_code</b>, <b>part_code</b>, <b>due_date</b>, <b>qty</b>, <b>type</b> (FORECAST, FIRM or SPOT; blank means FIRM), and optionally <b>po_ref</b> (the customer&apos;s own PO number).</p>
-              <p>Dates are read day-first (05/11/2026 is 5 November). A file with any bad row is rejected as a whole and every problem is listed with its row number, so nothing half-loads. The MRP plan uses these lines to work out what to make and buy.</p>
+              <p>Dates are read day-first (05/11/2026 is 5 November). A file with any bad row is rejected as a whole and every problem is listed with its row number, so nothing half-loads. Materials to buy uses these lines to work out what to make and buy.</p>
             </div>
           </Card>
         </SidePanel>
@@ -218,13 +177,10 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
   );
 }
 
-const PAGE_SIZE = 25;
-
-/** The PO tracker: every customer PO, worst first, each opening to its parts' delivery weeks. */
+/** The PO tracker: every customer PO, most urgent first, each opening to its parts. */
 async function PoView({ sp, q, today }: { sp: Search; q?: string; today: string }) {
   const filter = (TRACKER_FILTERS.find(([f]) => f === sp.state)?.[0] ?? "open") as TrackerFilter;
   const { rows, counts } = await poTracker({ filter, q });
-  const page = Math.max(1, Math.min(Number(sp.page) || 1, Math.ceil(rows.length / PAGE_SIZE) || 1));
   const u = (over: Record<string, string | undefined>) => href("/demand", { q, state: filter === "open" ? undefined : filter, ...over });
   const btnLink = "flex min-h-10 flex-none items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3.5 text-[13px] font-semibold";
   const seg = (list: { href: string; label: string; active: boolean }[]) => (
@@ -237,10 +193,10 @@ async function PoView({ sp, q, today }: { sp: Search; q?: string; today: string 
   );
   return (
     <div className="space-y-3">
-      <PageHeader eyebrow="SET UP" title="Customer demand" subtitle={`${counts.open.toLocaleString("en-IN")} open PO${counts.open === 1 ? "" : "s"}${counts.overdue ? ` · ${counts.overdue.toLocaleString("en-IN")} overdue` : ""} · what each PO needs and where it stands`}>
+      <PageHeader eyebrow="SET UP" title="Customer demand" subtitle={`${counts.open.toLocaleString("en-IN")} open PO${counts.open === 1 ? "" : "s"}${counts.overdue ? ` · ${counts.overdue.toLocaleString("en-IN")} overdue` : ""}`}>
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none]">
           <Link href="/demand/po/new" className={`${btnLink} bg-accent text-white hover:bg-accent-hover`}><Plus size={16} aria-hidden /> New Customer PO</Link>
-          <Link href={href("/demand", { view: "timeline", new: "upload" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}><Upload size={16} aria-hidden /> Upload schedule</Link>
+          <Link href={href("/demand", { view: "timeline", new: "upload" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}><Upload size={16} aria-hidden /> Upload demand and forecast</Link>
         </div>
       </PageHeader>
       <Flash error={sp.error} ok={sp.ok} />
@@ -256,12 +212,11 @@ async function PoView({ sp, q, today }: { sp: Search; q?: string; today: string 
           {q && <Link href={u({ q: undefined })} className="flex min-h-11 items-center px-1 text-sm font-semibold text-accent">Clear</Link>}
         </form>
         <div className="-mx-1 flex w-full gap-2 overflow-x-auto px-1 [scrollbar-width:none] md:w-auto">
-          {seg(TRACKER_FILTERS.map(([f, label]) => ({ href: u({ state: f === "open" ? undefined : f, page: undefined }), label: `${label} ${counts[f].toLocaleString("en-IN")}`, active: f === filter })))}
-          {seg([{ href: u({}), label: "POs", active: true }, { href: href("/demand", { view: "timeline", q }), label: "Timeline", active: false }, { href: href("/demand", { view: "list", q }), label: "List", active: false }])}
+          {seg(TRACKER_FILTERS.map(([f, label]) => ({ href: u({ state: f === "open" ? undefined : f }), label: `${label} ${counts[f].toLocaleString("en-IN")}`, active: f === filter })))}
+          {seg([{ href: u({}), label: "POs", active: true }, { href: href("/demand", { view: "timeline", q }), label: "Timeline", active: false }])}
         </div>
       </section>
-      <StageLegend />
-      <PoTrackerList rows={rows} today={today} page={page} pageSize={PAGE_SIZE} pageHref={(p) => u({ page: String(p) })} />
+      <PoTrackerList key={`${filter}|${q}`} rows={rows.map(summaryOf)} today={today} />
     </div>
   );
 }

@@ -4,7 +4,9 @@ import type { ReturnSource } from "@prisma/client";
 import { requirePermission, runAction } from "@/server/auth/guard";
 import { DomainError, transferStock } from "@/server/services/inventory";
 import { addBin, removeBin, removeRack, renameBin, renameRack, renameShelf } from "@/server/services/masters";
-import { countAndStore, receiveReturn, sendForAssembly, sendToFg } from "@/server/services/stores";
+import { backToWip, sendForAssembly } from "@/server/services/assembly";
+import { saveDayCount } from "@/server/services/consumables";
+import { countAndStore, receiveReturn, sendToFg } from "@/server/services/stores";
 import { pushAfter } from "@/server/push";
 import { RETURN_SOURCES } from "@/lib/stores";
 
@@ -64,8 +66,23 @@ export async function sendToFgAction(formData: FormData) {
 
 export async function sendForAssemblyAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
-  return runAction(backOf(formData), "Sent for assembly.", async () => {
+  return runAction(backOf(formData), "Sent for assembly. QA checks the parts when they are assembled.", async () => {
     await sendForAssembly({ lotNumber: text(formData, "lotNumber"), fromCode: text(formData, "fromCode"), qty: num(formData, "qty"), note: text(formData, "note"), userId: user.id });
+    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Parts sent for assembly", body: `${num(formData, "qty")} of ${text(formData, "lotNumber")}. Check them once they are assembled.`, url: "/quality?tab=pdi#assembly", tag: "assembly" });
+  });
+}
+
+/** Parts sent to assembly by mistake. */
+export async function backToWipAction(formData: FormData) {
+  const user = await requirePermission("stock.transfer");
+  return runAction(backOf(formData), "Back in the WIP store.", async () => { await backToWip({ lotNumber: text(formData, "lotNumber"), userId: user.id }); });
+}
+
+export async function dayCountAction(formData: FormData) {
+  const user = await requirePermission("stock.count");
+  return runAction("/stock?store=consumables&view=count", "Count saved. Anything missing was taken as used.", async () => {
+    const lines = formData.getAll("item").map(String).filter((id) => text(formData, `count_${id}`) !== "");
+    await saveDayCount(lines.map((itemId) => ({ itemId, counted: num(formData, `count_${itemId}`), seen: num(formData, `seen_${itemId}`) })), user.id);
   });
 }
 

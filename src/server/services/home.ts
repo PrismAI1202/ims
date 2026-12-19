@@ -22,7 +22,7 @@ export function ago(then: Date, now: Date): string {
 export interface MachineCard {
   id: string; code: string; tonnage: number | null;
   mould: string | null;
-  plan: { label: string; note: string } | null; // today's plan slot
+  plan: { label: string; note: string } | null; // running now, or next in the coming 24 hours
   last: { number: string; part: string; shots: number; good: number; reject: number; when: string } | null;
   downtimeMin: number; // minutes stopped today
   lastStop: { reason: string; minutes: number; when: string } | null;
@@ -34,7 +34,8 @@ export async function machineCards(db: Db = defaultDb, now = new Date()): Promis
   const today = parseDay(iso(now));
   const [machines, slots, downs] = await Promise.all([
     db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" }, include: { moulds: { where: { active: true }, orderBy: { code: "asc" }, take: 1 } } }),
-    db.planSlot.findMany({ where: { day: today }, include: { mould: true } }),
+    // what is running now, else the next job in the coming 24 hours
+    db.planSlot.findMany({ where: { endAt: { gt: now }, startAt: { lt: new Date(now.getTime() + DAY) } }, orderBy: { startAt: "asc" }, include: { mould: true } }),
     db.downtime.findMany({ where: { day: { gte: new Date(today.getTime() - 7 * DAY) } }, orderBy: { createdAt: "desc" } }),
   ]);
   const parts = new Map((await db.item.findMany({ where: { id: { in: slots.map((s) => s.fgItemId).filter((x): x is string => !!x) } }, select: { id: true, code: true } })).map((i) => [i.id, i.code]));

@@ -11,13 +11,15 @@ export interface StagePools {
   packed: Map<string, number>; // boxed and not yet shipped, by customer
   qcPassed: number;            // final inspection passed (or not needed), not yet boxed
   waitingQc: number;           // made, waiting final inspection or on hold
+  assembly?: number;           // moulded, out for assembly
+  wip?: number;                // moulded, still in the WIP store
   planned: PlannedDay[];       // sorted by day
 }
 export interface PartPools extends StagePools {
   linked?: Map<string, StagePools>; // tagged to one delivery line by the plan; not part of the shared pools above
 }
 export interface LineProgress {
-  delivered: number; packed: number; qcPassed: number; waitingQc: number; planned: number; notPlanned: number;
+  delivered: number; packed: number; qcPassed: number; waitingQc: number; assembly: number; wip: number; planned: number; notPlanned: number;
   toDo: number;                // qty still to ship
   linked: number;              // of packed..planned, how much came from stock and plan days tagged to this line
   readyBy: string | null;      // last plan day this line draws on
@@ -29,7 +31,7 @@ const iso = (x: Date) => x.toISOString().slice(0, 10);
 /** Credits one part's pools to its open delivery lines, oldest due first. Lines of every customer and PO for the part go in. */
 export function allocatePart(lines: LineIn[], pools: PartPools, today: Date): Map<string, LineProgress> {
   const todayIso = iso(today);
-  const copy = (s: StagePools): StagePools => ({ packed: new Map(s.packed), qcPassed: s.qcPassed, waitingQc: s.waitingQc, planned: s.planned.map((d) => ({ ...d })) });
+  const copy = (s: StagePools): Required<StagePools> => ({ packed: new Map(s.packed), qcPassed: s.qcPassed, waitingQc: s.waitingQc, assembly: s.assembly ?? 0, wip: s.wip ?? 0, planned: s.planned.map((d) => ({ ...d })) });
   const shared = copy(pools);
   const sorted = [...lines].sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime() || a.id.localeCompare(b.id));
   const out = new Map<string, LineProgress>();
@@ -37,17 +39,19 @@ export function allocatePart(lines: LineIn[], pools: PartPools, today: Date): Ma
   for (const l of sorted) {
     const toDo = Math.max(l.qty - l.shipped, 0);
     left.set(l.id, toDo);
-    out.set(l.id, { delivered: Math.min(l.shipped, l.qty), packed: 0, qcPassed: 0, waitingQc: 0, planned: 0, notPlanned: 0, toDo, linked: 0, readyBy: null, mouldingNow: [] });
+    out.set(l.id, { delivered: Math.min(l.shipped, l.qty), packed: 0, qcPassed: 0, waitingQc: 0, assembly: 0, wip: 0, planned: 0, notPlanned: 0, toDo, linked: 0, readyBy: null, mouldingNow: [] });
   }
 
   // Takes what `from` can give towards line `l`, stage by stage.
-  const credit = (l: LineIn, from: StagePools) => {
+  const credit = (l: LineIn, from: Required<StagePools>) => {
     const p = out.get(l.id)!;
     let want = left.get(l.id)!;
     const take = (have: number) => Math.max(0, Math.min(want, have));
     const box = take(from.packed.get(l.customerId) ?? 0); p.packed += box; want -= box; from.packed.set(l.customerId, (from.packed.get(l.customerId) ?? 0) - box);
     const qc = take(from.qcPassed); p.qcPassed += qc; want -= qc; from.qcPassed -= qc;
     const wq = take(from.waitingQc); p.waitingQc += wq; want -= wq; from.waitingQc -= wq;
+    const as = take(from.assembly); p.assembly += as; want -= as; from.assembly -= as;
+    const wi = take(from.wip); p.wip += wi; want -= wi; from.wip -= wi;
     for (const day of from.planned) {
       if (want <= 0) break;
       const t = take(day.qty);
@@ -69,6 +73,8 @@ export function allocatePart(lines: LineIn[], pools: PartPools, today: Date): Ma
     for (const [c, n] of rest.packed) if (n > 0) shared.packed.set(c, (shared.packed.get(c) ?? 0) + n);
     shared.qcPassed += rest.qcPassed;
     shared.waitingQc += rest.waitingQc;
+    shared.assembly += rest.assembly;
+    shared.wip += rest.wip;
     shared.planned.push(...rest.planned.filter((d) => d.qty > 0));
   }
   shared.planned.sort((a, b) => a.day.localeCompare(b.day));
@@ -89,6 +95,6 @@ export function poStatus(weeks: (Omit<LineProgress, "toDo" | "mouldingNow" | "li
   if (open.length === 0) return "delivered";
   if (open.some((w) => w.dueDate < t)) return "overdue";
   if (open.some((w) => (w.readyBy && w.readyBy > w.dueDate) || (w.notPlanned > 0 && w.dueDate <= soon))) return "at-risk";
-  if (weeks.every((w) => w.delivered + w.packed + w.qcPassed + w.waitingQc + w.planned === 0)) return "not-started";
+  if (weeks.every((w) => w.delivered + w.packed + w.qcPassed + w.waitingQc + w.assembly + w.wip + w.planned === 0)) return "not-started";
   return "on-track";
 }

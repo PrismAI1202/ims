@@ -16,8 +16,10 @@ import {
   filterOrders, listOrders, orderParties, paginate,
   type OrderFilters, type OrderRow, type OrderStateFilter,
 } from "@/server/services/orders";
-import { poTracker, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
-import { PoTrackerList, StageLegend } from "@/components/po-tracker";
+import { poTracker, summaryOf, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
+import { PoTrackerList } from "@/components/po-tracker";
+import { SortLink } from "@/components/sort-link";
+import { parseSort, sortParam, sortRows, type SortBy } from "@/lib/sort";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
 import { href } from "@/lib/url";
@@ -80,17 +82,24 @@ async function importCustomerFile(formData: FormData) {
 }
 
 type Search = {
-  dir?: string; view?: string; kind?: string; state?: string; party?: string; seg?: string; from?: string; to?: string; q?: string; sort?: string; page?: string;
+  dir?: string; view?: string; kind?: string; state?: string; party?: string; seg?: string; from?: string; to?: string; q?: string; sort?: string; by?: string; page?: string;
   po?: string; new?: string; item?: string; qty?: string; error?: string; ok?: string;
 };
 
 const STATES: OrderStateFilter[] = ["active", "overdue", "closed"];
 const day = (d: Date) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 const short = (d: Date) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+const ratio = (o: OrderRow) => o.lines.reduce((a, l) => a + (l.done ?? 0), 0) / Math.max(o.lines.reduce((a, l) => a + l.total, 0), 1);
+const STATE_RANK = { overdue: 0, open: 1, closed: 2 } as const;
+const orderSort: SortBy<OrderRow> = {
+  number: { of: (o) => o.number, first: "asc" }, party: { of: (o) => o.party, first: "asc" }, done: { of: ratio, first: "asc" }, qty: { of: (o) => o.lines.reduce((a, l) => a + l.total, 0), first: "desc" },
+  expected: { of: (o) => (o.state !== "closed" && o.nextExpected ? o.nextExpected.getTime() : null), first: "asc" }, status: { of: (o) => `${STATE_RANK[o.state]}${o.status}${o.stage ?? ""}`, first: "asc" }, date: { of: (o) => o.date.getTime(), first: "asc" },
+};
 const iso = (s: string | undefined) => (s && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined);
-const TRACK_PAGE = 25;
 
 const poCols = "md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.5fr)_6.5rem_minmax(9rem,auto)]";
+
+const dcCols = "md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.5fr)_minmax(7rem,auto)]";
 
 /** A supplier PO: number, supplier, what is coming and how much has arrived, when the rest is due, and where it stands. */
 function PoRowView({ o, today }: { o: OrderRow; today: Date }) {
@@ -132,7 +141,7 @@ function DispatchRow({ o, linkable }: { o: OrderRow; linkable: boolean }) {
   const done = o.lines.every((l) => l.done !== undefined) ? o.lines.reduce((a, l) => a + (l.done ?? 0), 0) : undefined;
   const total = o.lines.reduce((a, l) => a + l.total, 0);
   const first = o.lines[0];
-  const cls = "grid items-center gap-x-4 gap-y-1.5 rounded-[14px] bg-white p-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_minmax(0,1.5fr)_auto]";
+  const cls = `grid items-center gap-x-4 gap-y-1.5 rounded-[14px] bg-white p-3 ${dcCols}`;
   const body = (
     <>
       <span className="flex flex-col gap-0.5"><Mono className="truncate text-[14px] font-semibold">{o.number}</Mono><span className="text-xs text-ink-3">{day(o.date)}</span></span>
@@ -179,25 +188,27 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     kind: listKind, state, amended,
     party: sp.party || undefined,
     segment: sp.seg === "AUTOMOTIVE" || sp.seg === "NON_AUTOMOTIVE" ? sp.seg : undefined,
-    from: iso(sp.from), to: iso(sp.to), q: sp.q?.trim() || undefined, sort: sp.sort === "old" ? "old" : "new",
+    from: iso(sp.from), to: iso(sp.to), q: sp.q?.trim() || undefined, sort: "new",
   };
+  // Newest first until a column title (or Sort, on a phone) is used. Old links say sort=old.
+  const by = parseSort(sp.by ?? (sp.sort === "old" ? "date" : undefined), orderSort);
   const params = {
     dir: side === "out" ? "sell" : undefined, view: side === "out" && outView === "dispatches" ? "dispatches" : undefined,
     state: sp.state === "all" ? "all" : state === "overdue" || state === "closed" ? state : undefined,
     po: f.amended ? "amended" : undefined,
-    party: f.party, seg: f.segment, from: f.from, to: f.to, q: f.q, sort: f.sort === "old" ? "old" : undefined,
+    party: f.party, seg: f.segment, from: f.from, to: f.to, q: f.q, by: sortParam(by),
   };
   const u = (over: Record<string, string | undefined>) => href("/orders", { ...params, ...over, page: undefined });
 
   const sideRows = filterOrders(all, { kind: listKind });
-  const filtered = filterOrders(all, f);
+  const matched = filterOrders(all, f), filtered = by ? sortRows(matched, orderSort[by.key].of, by.dir) : matched;
   const page = paginate(filtered, Number(sp.page));
   const noState = filterOrders(all, { ...f, state: undefined });
   const nActive = noState.filter((o) => o.state !== "closed").length;
   const nOverdue = noState.filter((o) => o.state === "overdue").length;
   const nClosed = noState.filter((o) => o.state === "closed").length;
   const nAmended = sideRows.filter((o) => o.amendedUnseen).length;
-  const extra = [f.party, f.segment, f.from, f.to, f.sort === "old" ? "old" : undefined].filter(Boolean).length;
+  const extra = [f.party, f.segment, f.from, f.to].filter(Boolean).length;
   const filtersOn = extra + (f.q ? 1 : 0) + (f.amended ? 1 : 0) + (sp.state && sp.state !== "active" ? 1 : 0);
   const parties = orderParties(sideRows);
 
@@ -339,7 +350,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
                 <label className="text-[13px]">From date<input type="date" name="from" defaultValue={f.from ?? ""} className={inputCls} /></label>
                 <label className="text-[13px]">To date<input type="date" name="to" defaultValue={f.to ?? ""} className={inputCls} /></label>
                 <label className="text-[13px]">Sort
-                  <select name="sort" defaultValue={f.sort} className={inputCls}><option value="new">Newest first</option><option value="old">Oldest first</option></select>
+                  <select name="by" defaultValue={sortParam(by) ?? ""} className={inputCls}>
+                    <option value="">Newest first</option><option value="date">Oldest first</option><option value="party">{side === "in" ? "Supplier" : "Customer"}, A to Z</option>
+                    {side === "in" && <><option value="expected">Expected soonest</option><option value="done">Least received</option></>}<option value="-qty">Biggest quantity</option><option value="status">Status</option>
+                    {by && !["date", "party", "expected", "done", "-qty", "status"].includes(sortParam(by)!) && <option value={sortParam(by)}>As sorted now</option>}
+                  </select>
                 </label>
                 <div className="flex items-end gap-2">
                   <button className={btnCls}>Apply</button>
@@ -354,9 +369,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
             {filtersOn > 0 && <Link href={sideHref(side) + (side === "out" ? "&view=dispatches" : "")} className="font-semibold text-accent">Clear filters</Link>}
           </div>
 
-          {side === "in" && page.total > 0 && (
-            <div className={`hidden gap-x-4 px-3 text-[11px] font-bold uppercase tracking-wide text-ink-3 md:grid ${poCols}`}>
-              <span>PO</span><span>Supplier</span><span>Received / ordered</span><span>Expected</span><span className="text-right">With supplier</span>
+          {page.total > 0 && (
+            <div className={`hidden gap-x-4 px-3 text-xs font-semibold text-ink-3 md:grid ${side === "in" ? poCols : dcCols}`}>
+              {(side === "in" ? [["number", "PO"], ["party", "Supplier"], ["done", "Received / ordered"], ["expected", "Expected"], ["status", "With supplier"]] : [["number", "Dispatch"], ["party", "Customer"], ["qty", "Parts"], ["status", "Status"]]).map(([k, label], i, l) => (
+                <SortLink key={k} label={label} col={k} now={by} by={orderSort} hrefFor={(sort) => u({ by: sort })} className={i === l.length - 1 ? "md:justify-self-end" : "justify-self-start"} />
+              ))}
             </div>
           )}
           <div className="space-y-2">
@@ -405,9 +422,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               {seg(TRACKER_FILTERS.map(([k, label]) => ({ href: t({ state: k === "open" ? undefined : k }), label, n: track.counts[k], active: k === trackFilter })), "PO status")}
             </div>
           </section>
-          <StageLegend />
-          <PoTrackerList rows={track.rows} today={new Date().toISOString().slice(0, 10)} page={Math.max(1, Number(sp.page) || 1)} pageSize={TRACK_PAGE}
-            pageHref={(n) => href("/orders", { ...trackParams, page: n > 1 ? String(n) : undefined })} />
+          <PoTrackerList key={`${trackFilter}|${sp.q}|${sp.party}`} rows={track.rows.map(summaryOf)} today={new Date().toISOString().slice(0, 10)} />
         </>
       )}
 
@@ -439,7 +454,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         </SidePanel>
       )}
       {panel === "import" && side === "out" && (
-        <SidePanel title="Import customer orders" subtitle="Customer POs and call-off schedules from a spreadsheet" closeHref={closeHref}>
+        <SidePanel title="Import customer orders" subtitle="Firm orders, spot orders and forecast from a spreadsheet" closeHref={closeHref}>
           <Flash error={sp.error} />
           <Card>
             <Form action={importCustomerFile} className="space-y-3">

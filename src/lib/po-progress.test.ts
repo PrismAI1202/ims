@@ -17,7 +17,7 @@ describe("allocatePart", () => {
       TODAY,
     );
     expect(out.get("w1")).toMatchObject({ delivered: 2500, packed: 0, qcPassed: 0, toDo: 0 });
-    expect(out.get("w2")).toMatchObject({ delivered: 0, packed: 1000, qcPassed: 1500, waitingQc: 0, planned: 0, notPlanned: 0 });
+    expect(out.get("w2")).toMatchObject({ delivered: 0, packed: 1000, qcPassed: 1500, waitingQc: 0, assembly: 0, wip: 0, planned: 0, notPlanned: 0 });
     expect(out.get("w3")).toMatchObject({ waitingQc: 800, planned: 1700, readyBy: "2026-12-17", mouldingNow: ["M-1"], notPlanned: 0 });
     expect(out.get("w4")).toMatchObject({ planned: 300, readyBy: "2026-12-17", mouldingNow: [], notPlanned: 2200 });
   });
@@ -49,6 +49,11 @@ describe("allocatePart", () => {
     expect(out.get("old")).toMatchObject({ packed: 250, planned: 600, linked: 0, notPlanned: 150 });
   });
 
+  it("uses parts at assembly and in WIP before the plan, without calling them ready", () => {
+    const p = allocatePart([line("a", "C1", "2026-12-21", 100)], pools({ qcPassed: 10, assembly: 30, wip: 40, planned: [{ day: "2026-12-18", qty: 50, machine: "M-1" }] }), TODAY).get("a");
+    expect(p).toMatchObject({ qcPassed: 10, assembly: 30, wip: 40, planned: 20, notPlanned: 0 });
+  });
+
   it("packed boxes only count for the customer they were packed for", () => {
     const out = allocatePart([line("a", "C1", "2026-12-07", 100), line("b", "C2", "2026-12-08", 100)], pools({ packed: new Map([["C2", 100]]) }), TODAY);
     expect(out.get("a")).toMatchObject({ packed: 0, notPlanned: 100 });
@@ -63,7 +68,7 @@ describe("allocatePart", () => {
 });
 
 describe("poStatus", () => {
-  const p = (o: Partial<Parameters<typeof poStatus>[0][number]>) => ({ dueDate: "2026-12-21", qty: 100, delivered: 0, packed: 0, qcPassed: 0, waitingQc: 0, planned: 0, notPlanned: 100, readyBy: null, ...o });
+  const p = (o: Partial<Parameters<typeof poStatus>[0][number]>) => ({ dueDate: "2026-12-21", qty: 100, delivered: 0, packed: 0, qcPassed: 0, waitingQc: 0, assembly: 0, wip: 0, planned: 0, notPlanned: 100, readyBy: null, ...o });
   it("delivered when everything is shipped", () => expect(poStatus([p({ delivered: 100, notPlanned: 0 })], TODAY)).toBe("delivered"));
   it("overdue when a past-due week is not fully shipped", () => expect(poStatus([p({ dueDate: "2026-12-10", packed: 100, notPlanned: 0 })], TODAY)).toBe("overdue"));
   it("at risk when the plan finishes after the due date, or a week due within 14 days is not planned", () => {

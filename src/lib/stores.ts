@@ -6,7 +6,7 @@ export type StoreKind = "RM" | "CONSUMABLES" | "PKG" | "REGRIND" | "WIP" | "FG";
 export type StoreKey = "rm" | "consumables" | "pkg" | "regrind" | "wip" | "fg";
 
 /** The parts of one store's tab. Receive and Issue open their own pages; the rest are sections of /stock. */
-export type StoreSection = "stock" | "staging" | "bins" | "receive" | "issue" | "returns" | "send" | "log";
+export type StoreSection = "stock" | "staging" | "bins" | "receive" | "issue" | "returns" | "send" | "log" | "count" | "restock";
 
 export interface StoreDef {
   key: StoreKey;
@@ -26,7 +26,7 @@ export const STORES: StoreDef[] = [
   },
   {
     key: "consumables", kind: "CONSUMABLES", label: "Consumables", name: "Consumables store", what: "Shop-floor consumables",
-    categories: ["CONSUMABLE"], sections: ["stock", "staging", "bins", "receive", "issue"],
+    categories: ["CONSUMABLE"], sections: ["stock", "count", "restock", "staging", "bins", "receive", "issue"],
   },
   {
     key: "pkg", kind: "PKG", label: "PKG", name: "Packaging store", what: "Boxes, polybags, crates",
@@ -49,6 +49,7 @@ export const STORES: StoreDef[] = [
 export const SECTION_LABEL: Record<StoreSection, string> = {
   stock: "Stock", staging: "Staging", bins: "Bins", receive: "Receive (GRN)", issue: "MR & issue slips",
   returns: "Returns in", send: "Send to FG / assembly", log: "In & out log",
+  count: "Day-end count", restock: "Restock",
 };
 
 export const storeDef = (key: string | undefined): StoreDef => STORES.find((s) => s.key === key) ?? STORES[0];
@@ -63,7 +64,7 @@ export function sectionHref(store: StoreKey, section: StoreSection): string {
 
 /** The store a rack belongs to: as set on its bins, else read from its name (F = FG, G = regrind, P = packaging, W = WIP, C1 = consumables). */
 export function storeOfLocation(l: { type: string; rack: string; store?: string | null }): StoreKind | null {
-  if (l.type === "STAGING") return null;
+  if (l.type !== "STORAGE") return null; // staging, and the place parts out for assembly are kept at
   if (l.store) return l.store as StoreKind;
   if (/^F\d*$/.test(l.rack)) return "FG";
   if (/^G\d*$/.test(l.rack)) return "REGRIND";

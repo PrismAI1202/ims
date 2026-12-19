@@ -141,6 +141,28 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
   outline-offset: 0;
 }
 
+/* A column title that sorts its table (components/data-table.tsx). The arrow is decoration: aria-sort says it to a screen reader. */
+th[data-sortable] {
+  cursor: pointer;
+  user-select: none;
+}
+th[data-sortable]:hover,
+th[data-sortable][aria-sort] {
+  color: var(--ink);
+}
+th[data-sortable]::after {
+  content: " ↕" / "";
+  opacity: 0.4;
+}
+th[data-sortable][aria-sort="ascending"]::after {
+  content: " ↑" / "";
+  opacity: 1;
+}
+th[data-sortable][aria-sort="descending"]::after {
+  content: " ↓" / "";
+  opacity: 1;
+}
+
 /* Phones: DataTable rows become cards. Labels come from the column headers (components/data-table.tsx). */
 @media (max-width: 47.999rem) {
   .stack-table,

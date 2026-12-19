@@ -1,3 +1,4 @@
+import { storeOfLocation } from "@/lib/stores";
 import { Prisma, type PrismaClient, type QcStatus } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { checkFifo, suggestPicks, type PickableLot } from "./fifo";
@@ -324,6 +325,9 @@ export async function transferStock(input: TransferInput, db: Db = defaultDb) {
     ]);
     if (!from) throw new DomainError(`Unknown bin ${input.fromCode}.`);
     if (!to) throw new DomainError(`Unknown bin ${input.toCode}.`);
+
+    // Parts go to assembly and come back checked through services/assembly.ts; a plain move may only undo a wrong send.
+    if (to.type === "ASSEMBLY" || (from.type === "ASSEMBLY" && storeOfLocation(to) !== "WIP")) throw new DomainError("Parts at assembly are moved by the check after assembly, in Quality.");
 
     // Parts already inside labelled boxes are reserved for dispatch and must stay put.
     const boxed = (await tx.fgBox.aggregate({

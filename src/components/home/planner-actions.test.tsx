@@ -28,7 +28,7 @@ describe("PlannerActions (Quick actions)", () => {
   it("marks the actions that are not built yet as coming soon", () => {
     render(<PlannerActions user={userFor("PLANNER")} />);
     const nav = screen.getByRole("navigation", { name: "Quick actions" });
-    expect(within(nav).getByRole("link", { name: /Month Planning/ }).textContent).toMatch(/Coming soon/);
+    expect(within(nav).getByRole("link", { name: /Month Planning/ }).textContent).not.toMatch(/Coming soon/);
     expect(within(nav).getByRole("link", { name: /Close order/ }).textContent).toMatch(/Coming soon/);
     expect(within(nav).getByRole("link", { name: /^Materials to buy/ }).textContent).not.toMatch(/Coming soon/);
   });

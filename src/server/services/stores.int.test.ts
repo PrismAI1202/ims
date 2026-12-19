@@ -1,7 +1,13 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createGrn, createPurchaseOrder, issueOnSlip, issueStock } from "./inventory";
-import { countAndStore, openIssueSlips, receiveReturn, sendForAssembly, sendToFg, stagingFor, storeHoldings } from "./stores";
+import { countAndStore, openIssueSlips, receiveReturn, sendToFg, stagingFor, storeHoldings } from "./stores";
+import { atAssembly, backToWip, checkAssembly, sendForAssembly } from "./assembly";
+import { consumableRows, saveDayCount } from "./consumables";
+import { packBoxes } from "./fg";
+import { pdiQueue } from "./pdi";
+import { poTracker } from "./po-tracker";
+import { stockByItem } from "./stock";
 import { defaultBin } from "./store-bins";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
@@ -138,7 +144,88 @@ describe("WIP", () => {
     await sendForAssembly({ lotNumber: "LOT-W", fromCode: "W1-01-01", qty: 30, note: "Line 2" }, db);
     expect((await storeHoldings("FG", db))[0].qty).toBe(60);
     expect((await storeHoldings("WIP", db))[0].qty).toBe(10);
-    const t = await db.stockTransaction.findFirstOrThrow({ where: { refType: "ASSEMBLY" } });
-    expect([t.type, Number(t.qty), t.note]).toEqual(["ISSUE", -30, "Line 2"]);
+    expect(await atAssembly(db)).toMatchObject([{ lotNumber: "LOT-W", code: "FG-1", qty: 30, note: "Line 2" }]);
+    // Still ours: the plan counts all 100, so nothing is made or bought twice.
+    expect((await stockByItem(db)).find((r) => r.code === "FG-1")?.onHand).toBe(100);
+  });
+});
+
+describe("after assembly", () => {
+  const out = async (qty: number, extra: object = { pdiStatus: "PENDING" }) => {
+    await lotIn("LOT-W", ids.part, ids.wip, 100, { supplierLotNo: "PB-1", demandLineId: ids.week, ...extra });
+    await sendForAssembly({ lotNumber: "LOT-W", fromCode: "W1-01-01", qty }, db);
+  };
+
+  it("counts parts as in WIP and at assembly, and as ready only once QA has passed them", async () => {
+    await out(60);
+    const po = async () => (await poTracker({}, db)).rows[0];
+    expect(await po()).toMatchObject({ wip: 40, assembly: 60, qcPassed: 0, waitingQc: 0, notPlanned: 0 });
+    await checkAssembly({ lotNumber: "LOT-W", good: 50, bad: 4, reason: "Cracked clip", toCode: "F1-01-01" }, db);
+    expect(await po()).toMatchObject({ wip: 40, assembly: 6, qcPassed: 50, notPlanned: 4 });
+  });
+
+  it("gives the passed parts a lot of their own while the rest of the lot waits, and releases the lot when all of it is through", async () => {
+    await out(100);
+    const first = await checkAssembly({ lotNumber: "LOT-W", good: 30, bad: 0 }, db);
+    expect(first).toMatchObject({ bin: "F1-01-01", left: 70 });
+    expect(first.lotNumber).not.toBe("LOT-W");
+    expect(await db.lot.findUniqueOrThrow({ where: { lotNumber: first.lotNumber } })).toMatchObject({ pdiStatus: "RELEASED", supplierLotNo: "PB-1", demandLineId: ids.week });
+    expect(await db.lot.findUniqueOrThrow({ where: { lotNumber: "LOT-W" } })).toMatchObject({ pdiStatus: "PENDING" });
+    expect(await pdiQueue(db)).toHaveLength(0); // what is at assembly is checked there, not in the final inspection list
+    const last = await checkAssembly({ lotNumber: "LOT-W", good: 69, bad: 1, reason: "Scratched" }, db);
+    expect(last).toEqual({ lotNumber: "LOT-W", bin: "F1-01-01", left: 0 });
+    expect(await db.lot.findUniqueOrThrow({ where: { lotNumber: "LOT-W" } })).toMatchObject({ pdiStatus: "RELEASED" });
+    const scrap = await db.stockTransaction.findFirstOrThrow({ where: { type: "SCRAP" } });
+    expect([Number(scrap.qty), scrap.note]).toEqual([-1, "Scratched"]);
+    expect((await stockByItem(db)).find((r) => r.code === "FG-1")?.onHand).toBe(99);
+  });
+
+  it("checks the figures, and lets a wrong send come back", async () => {
+    await out(10);
+    await expect(checkAssembly({ lotNumber: "LOT-W", good: 9, bad: 2, reason: "Bent" }, db)).rejects.toThrow(/Only 10/);
+    await expect(checkAssembly({ lotNumber: "LOT-W", good: 8, bad: 2 }, db)).rejects.toThrow(/what is wrong/);
+    await expect(checkAssembly({ lotNumber: "LOT-W", good: 8, bad: 0, toCode: "R1-01-01" }, db)).rejects.toThrow(/FG store/);
+    expect(await backToWip({ lotNumber: "LOT-W" }, db)).toBe("W1-01-01");
+    expect((await storeHoldings("WIP", db))[0].qty).toBe(100);
+  });
+
+  it("won't pack from WIP or assembly, or send a held lot out", async () => {
+    await out(10);
+    const customerId = (await db.customer.findFirstOrThrow()).id;
+    for (const binCode of ["W1-01-01", "ASSEMBLY"]) await expect(packBoxes({ lotNumber: "LOT-W", binCode, customerId, qtyPerBox: 5, boxCount: 1 }, db)).rejects.toThrow(/WIP store or at assembly/);
+    await db.lot.updateMany({ data: { pdiStatus: "HOLD" } });
+    await expect(sendForAssembly({ lotNumber: "LOT-W", fromCode: "W1-01-01", qty: 5 }, db)).rejects.toThrow(/on hold/);
+  });
+});
+
+describe("consumables", () => {
+  const DAY = 86_400_000, now = new Date("2026-12-20T13:00:00Z");
+  const gloves = async (qty: number, extra: object = {}) => {
+    const item = await db.item.create({ data: { code: "GLV", name: "Gloves", category: "CONSUMABLE", uom: "NOS", ...extra } });
+    await lotIn("LOT-G1", item.id, ids.rm, qty / 2, { receivedAt: new Date(now.getTime() - 10 * DAY) });
+    await lotIn("LOT-G2", item.id, ids.rm, qty / 2, { receivedAt: new Date(now.getTime() - 5 * DAY) });
+    return item.id;
+  };
+  const row = async () => (await consumableRows(db, now))[0];
+
+  it("takes what is missing as used, oldest stock first, and says when to restock", async () => {
+    const itemId = await gloves(200);
+    expect(await row()).toMatchObject({ inBins: 200, perDay: 0, lasts: null, order: 0, countedToday: false });
+    await saveDayCount([{ itemId, counted: 80, seen: 200 }], undefined, db, now);
+    // 120 used in 10 days = 12 a day; 80 lasts 6 days, less than a 7 day delivery and 3 spare days.
+    expect(await row()).toMatchObject({ inBins: 80, perDay: 12, lasts: 6, countedToday: true });
+    expect((await row()).order).toBe(364); // 12 a day for 37 days, less the 80 in stock
+    const left = await db.stockBalance.findMany({ where: { lot: { itemId } }, include: { lot: true }, orderBy: { lot: { lotNumber: "asc" } } });
+    expect(left.map((b) => Number(b.qty))).toEqual([0, 80]);
+  });
+
+  it("puts a wrong count right, but won't make up stock", async () => {
+    const itemId = await gloves(100);
+    await saveDayCount([{ itemId, counted: 9, seen: 100 }], undefined, db, now);
+    await saveDayCount([{ itemId, counted: 90, seen: 9 }], undefined, db, now);
+    expect(await row()).toMatchObject({ inBins: 90, perDay: 1 });
+    await expect(saveDayCount([{ itemId, counted: 120, seen: 90 }], undefined, db, now)).rejects.toThrow(/20 NOS more GLV/);
+    await expect(saveDayCount([{ itemId, counted: 50, seen: 100 }], undefined, db, now)).rejects.toThrow(/changed while you were counting/);
+    expect((await row()).inBins).toBe(90); // nothing half saved
   });
 });

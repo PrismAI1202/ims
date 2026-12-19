@@ -13,7 +13,8 @@ import { packBoxes } from "../src/server/services/fg";
 import { createDispatch, scanBox, completeDispatch, recordReturnable } from "../src/server/services/dispatch";
 import { importDemand } from "../src/server/services/demand";
 import { addGrade, createGroup, decideGrade } from "../src/server/services/equivalents";
-import { blockSlot, mondayOf, placeJob } from "../src/server/services/planning";
+import { blockMachine, mondayOf, placeJobs } from "../src/server/services/planning";
+import { dayStart, HOUR } from "../src/lib/plant-time";
 import { returnToVendor } from "../src/server/services/rtv";
 import { decidePdi } from "../src/server/services/pdi";
 import { approveScrap } from "../src/server/services/scrap";
@@ -171,9 +172,9 @@ async function main() {
   const monday = mondayOf(new Date());
   const dayOf = (i: number) => new Date(monday.getTime() + i * DAY).toISOString().slice(0, 10);
   for (const [m, d, fg] of [[m1.id, 7, "PROD-A"], [m1.id, 8, "PROD-A"], [m2.id, 7, "PROD-B"], [m2.id, 8, "PROD-B"], [m2.id, 9, "PROD-C"]] as const) {
-    await placeJob({ machineId: m, day: dayOf(d), fgItemId: await item(fg), userId: admin });
+    await placeJobs([{ machineId: m, start: dayStart(dayOf(d)) + 6 * HOUR, fgItemId: await item(fg), qty: 5000 }], { userId: admin });
   }
-  await blockSlot({ machineId: m1.id, day: dayOf(9), kind: "PM", note: "Machine 1 service", userId: admin });
+  await blockMachine({ machineId: m1.id, start: dayStart(dayOf(9)) + 9 * HOUR, hours: 8, kind: "PM", note: "Machine 1 service", userId: admin });
 
   // ── Maintenance history ──
   const mouldA = await prisma.mould.findUniqueOrThrow({ where: { code: "MD-A" } });
