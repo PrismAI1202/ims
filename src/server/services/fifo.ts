@@ -17,9 +17,13 @@ export function sortForPicking<T extends PickableLot>(lots: T[]): T[] {
     } else if (b.expiryDate) {
       return 1;
     }
-    return a.receivedAt.getTime() - b.receivedAt.getTime();
+    return a.receivedAt.getTime() - b.receivedAt.getTime() || a.lotNumber.localeCompare(b.lotNumber); // packs of one lot: P01 first
   });
 }
+
+/** Same age for picking: the same expiry (or none) and the same receipt, as the packs split from one lot are. */
+const sameAge = (a: PickableLot, b: PickableLot) =>
+  (a.expiryDate?.getTime() ?? null) === (b.expiryDate?.getTime() ?? null) && a.receivedAt.getTime() === b.receivedAt.getTime();
 
 export interface Suggestion {
   lotId: string;
@@ -48,5 +52,7 @@ export function checkFifo(
   const ordered = sortForPicking(lots.filter((l) => l.available > 0));
   const first = ordered[0];
   if (!first || first.lotId === scannedLotId) return { ok: true };
+  const scanned = ordered.find((l) => l.lotId === scannedLotId);
+  if (scanned && sameAge(scanned, first)) return { ok: true };
   return { ok: false, shouldPick: first };
 }

@@ -87,11 +87,11 @@ const TASKS: TaskDef[] = [
     count: (db) => db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { qcStatus: { in: ["APPROVED", "DEVIATED"] } } } }),
   },
   {
-    key: "issue", view: "requests", perm: "stock.issue", kind: "act", href: "/requests", title: "Requests to issue", sub: "Open shop-floor requisitions, FIFO lot shown",
+    key: "issue", view: "requests", perm: "stock.issue", kind: "act", href: "/issue-desk", title: "MR slips to issue", sub: "Open shop-floor MR slips, FIFO lot shown",
     count: (db) => db.materialRequest.count({ where: OPEN_REQUEST }),
   },
   {
-    key: "my-requests", view: "requests", perm: "request.create", kind: "watch", href: "/requests", title: "Your requests not yet issued", sub: "Waiting on stores",
+    key: "my-requests", view: "requests", perm: "request.create", kind: "watch", href: "/issue-desk", title: "Your MR slips not yet issued", sub: "Waiting on stores",
     count: (db, { userId }) => db.materialRequest.count({ where: { ...OPEN_REQUEST, requestedById: userId } }),
   },
   {

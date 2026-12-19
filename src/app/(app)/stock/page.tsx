@@ -1,12 +1,12 @@
+import { redirect } from "next/navigation";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { storeByKind, storeDef, storeOfCategory, storeOfLocation, STORES, type StoreDef, type StoreKey, type StoreSection } from "@/lib/stores";
-import { stagingFor } from "@/server/services/stores";
+import { stagingCounts } from "@/server/services/stores";
 import { PageHeader } from "@/components/ui";
-import { StoresTabs, storeSections } from "@/components/stores-tabs";
+import { openingSection, StoresTabs, storeSections } from "@/components/stores-tabs";
 import { BinsSection } from "./bins-section";
 import { LogSection } from "./log-section";
-import { ReturnsSection } from "./returns-section";
 import { SendSection } from "./send-section";
 import { StagingSection } from "./staging-section";
 import { StockSection } from "./stock-section";
@@ -14,7 +14,7 @@ import { StockSection } from "./stock-section";
 export const instant = false;
 
 type Search = {
-  store?: string; view?: string; error?: string; ok?: string; status?: string; cat?: string; bin?: string; item?: string; q?: string; edit?: string; new?: string;
+  store?: string; view?: string; error?: string; ok?: string; status?: string; cat?: string; bin?: string; item?: string; q?: string; edit?: string; new?: string; label?: string; move?: string; to?: string;
 };
 
 /** Old links carry no store: a bin opens the store it is in, an item the store it is kept in; otherwise RM. */
@@ -40,29 +40,30 @@ async function inferStore(sp: Search): Promise<StoreDef> {
 }
 
 /**
- * Stores: one tab per store (RM, Consumables, PKG, Regrind, WIP, FG), and in each the store's own work: its stock, the staging
- * backlog to count and store, its bins, and what only that store does (returns in, send to FG / assembly, the FG log). Receiving
- * and issuing keep their own pages (/grn, /requests), reached from the same tabs.
+ * Stores: one tab per store (RM, Consumables, PKG, Regrind, WIP, FG), each with what waits in its staging, and in each the store's
+ * own work: the staging backlog to count, label and bin, its stock, its bins, and what only that store does (release WIP to FG or
+ * assembly, the FG in / out log). Receiving keeps its own page (/grn), reached from the same tabs; issuing is the Issue desk.
  */
 export default async function StockPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireView("stock");
   const sp = await searchParams;
   const store = await inferStore(sp);
-  const view = sp.view === "counts" ? "bins" : sp.view; // stock counts are part of the bin map
+  if (sp.view === "issue") redirect("/issue-desk");
+  // Old addresses: stock counts are part of the bin map; returns in are received from Staging, and regrind in store is its Stock.
+  const view = sp.view === "counts" ? "bins" : sp.view === "returns" ? (store.kind === "REGRIND" ? "stock" : "staging") : sp.view;
   const open = storeSections(store.key as StoreKey, user);
-  const section: StoreSection = open.includes(view as StoreSection) ? (view as StoreSection) : sp.bin ? "bins" : "stock";
-  // The number on Staging: lots QA released, waiting for the store to count and store them.
-  const staged = store.sections.includes("staging") ? (await stagingFor(store.kind)).filter((r) => r.qc === "APPROVED" || r.qc === "DEVIATED").length : 0;
+  const staged = await stagingCounts();
+  const first = openingSection(store.key as StoreKey, staged[store.kind]);
+  const section: StoreSection = open.includes(view as StoreSection) ? (view as StoreSection) : sp.bin ? "bins" : open.includes(first) ? first : open[0] ?? "stock";
 
   return (
     <div className="space-y-4">
       <PageHeader eyebrow={`STORES · ${store.name.toUpperCase()}`} title="Stores" subtitle={store.what}>
-        <StoresTabs store={store.key} section={section} user={user} counts={{ staging: staged }} />
+        <StoresTabs store={store.key} section={section} user={user} staged={staged} counts={{ staging: staged[store.kind] }} />
       </PageHeader>
       {section === "stock" && <StockSection user={user} store={store} sp={sp} />}
-      {section === "staging" && <StagingSection user={user} store={store} error={sp.error} ok={sp.ok} />}
+      {section === "staging" && <StagingSection user={user} store={store} sp={sp} />}
       {section === "bins" && <BinsSection user={user} store={store} sp={sp} />}
-      {section === "returns" && <ReturnsSection user={user} store={store} error={sp.error} ok={sp.ok} open={sp.new === "1"} />}
       {section === "send" && <SendSection user={user} store={store} error={sp.error} ok={sp.ok} />}
       {section === "log" && <LogSection store={store} q={sp.q?.trim() || undefined} />}
     </div>

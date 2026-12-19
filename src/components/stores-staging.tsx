@@ -1,0 +1,163 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import type { FormAction } from "@/lib/action-result";
+import type { StageTrack } from "@/lib/staging";
+import { btnCls, inputCls } from "@/components/flash";
+import { Form } from "@/components/form";
+import { Badge, Card, Mono } from "@/components/ui";
+import { DataTable, type Column } from "@/components/ui/data-table";
+import { TypeTag } from "@/components/mrp-table";
+import { cn } from "@/components/ui/cn";
+
+// Staging on the Stores page, in the planner's table: one row per lot with where it is on its way into a bin, how long it has waited
+// and the next step. Released lots can be ticked and counted and labelled together.
+
+const n = (x: number) => (Math.round(x * 1000) / 1000).toLocaleString("en-IN");
+
+export interface StagingItem {
+  lotNumber: string; from: string; fromSub: string; itemCode: string; itemName: string; category: string; uom: string; qty: number;
+  stage: StageTrack; waiting: { label: string; late: boolean };
+  next: { kind: "count" | "qc" | "approve" | "rtv" | "wait"; label: string; href?: string };
+}
+
+function Track({ t }: { t: StageTrack }) {
+  return (
+    <span className="flex items-center gap-1" aria-label={`${t.steps[t.at]}: ${t.note}`} title={t.note}>
+      {t.steps.map((s, i) => (
+        <span key={s} className="flex items-center gap-1">
+          <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-semibold",
+            i < t.at ? "bg-ok-bg text-ok-ink" : i === t.at ? (t.blocked ? "bg-danger-bg text-danger-ink" : "bg-warn-bg text-warn-ink") : "bg-surface-sunken text-ink-3")}>{s}</span>
+          {i < t.steps.length - 1 && <span aria-hidden className="text-[10px] text-ink-3">›</span>}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export function StagingTable({ rows, base, canStore }: { rows: StagingItem[]; base: string; canStore: boolean }) {
+  const router = useRouter();
+  const countable = new Set(rows.filter((r) => r.next.kind === "count").map((r) => r.lotNumber));
+  const label = (lots: string[]) => router.push(`${base}&label=${lots.map(encodeURIComponent).join(",")}`, { scroll: false });
+  const columns: Column<StagingItem>[] = [
+    { key: "lot", header: "Lot · from", card: "code", cell: (r) => <span className="flex flex-col py-1.5"><Mono className="font-semibold">{r.lotNumber}</Mono><span className="text-xs font-normal text-ink-3">{r.from}{r.fromSub ? ` · ${r.fromSub}` : ""}</span></span> },
+    {
+      key: "item", header: "Item", card: "title",
+      cell: (r) => <span className="flex items-center gap-2"><TypeTag category={r.category} /><span className="flex flex-col"><span className="font-semibold">{r.itemCode}</span><span className="max-w-56 truncate text-xs font-normal text-ink-3">{r.itemName}</span></span></span>,
+    },
+    { key: "qty", header: "Qty", align: "right", card: "meta", cell: (r) => <span className="font-mono">{n(r.qty)} <span className="text-xs text-ink-3">{r.uom}</span></span> },
+    { key: "stage", header: "Stage", card: "meta", cell: (r) => <Track t={r.stage} /> },
+    { key: "wait", header: "Waiting", card: "meta", cell: (r) => <span className={cn(r.waiting.late && "font-semibold text-warn-ink")}>{r.waiting.label}</span> },
+    {
+      key: "next", header: "Next step", align: "right", card: "badge",
+      cell: (r) => r.next.kind === "count" && canStore
+        ? <button type="button" onClick={(e) => { e.stopPropagation(); label([r.lotNumber]); }} className={cn(btnCls, "min-h-9! px-3! text-[13px]")}>{r.next.label}</button>
+        : r.next.href ? <Link href={r.next.href} onClick={(e) => e.stopPropagation()} className="text-[13px] font-semibold text-accent">{r.next.label} →</Link>
+        : <Badge tone={r.next.kind === "rtv" ? "danger" : "warn"}>{r.next.label}</Badge>,
+    },
+  ];
+  return (
+    <DataTable rows={rows} rowId={(r) => r.lotNumber} columns={columns} caption="Lots in staging" selectable={canStore && countable.size > 0}
+      bulk={[{ label: "Count & label selected", primary: true, onRun: (ids) => { const ok = ids.filter((id) => countable.has(id)); if (ok.length) label(ok); } }]}
+      labels={{ selected: (k) => `${k} lot${k === 1 ? "" : "s"} selected`, clear: "Clear", selectAll: "Select every lot shown", selectRow: (id) => `Select ${id}` }}
+      empty={<p className="p-6 text-center text-sm text-ink-3">Nothing in staging. Received lots and returns wait here until they are counted, labelled and binned.</p>} />
+  );
+}
+
+export const COUNT_REASONS = ["Short supplied by supplier", "Damaged in transit", "Excess supplied", "Recount later", "Other…"];
+
+export interface LabelLot {
+  lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; qty: number; pack: number;
+  supplier: string; make: string | null; receivedAt: string; bins: { code: string; label: string }[]; suggested: string | null;
+}
+
+const packsOf = (qty: number, size: number) => (!(qty > 0) ? 0 : !(size > 0) || size >= qty - 1e-9 ? 1 : Math.ceil(qty / size - 1e-9));
+
+/** Count & label: per lot, the count against the GRN, one label per pack and the bin; a lot whose count differs goes for approval. */
+export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back: string; action: FormAction }) {
+  const [counted, setCounted] = useState<Record<string, string>>({});
+  const [packs, setPacks] = useState<Record<string, string>>({});
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const views = lots.map((l) => {
+    const c = Number(counted[l.lotNumber] ?? l.qty), size = Number(packs[l.lotNumber] ?? l.pack);
+    const diff = Math.round((c - l.qty) * 1000) / 1000;
+    const k = packsOf(c, size);
+    const full = size > 0 && size < c ? Math.floor((c + 1e-9) / size) : 0;
+    const rest = Math.round((c - full * size) * 1000) / 1000;
+    const split = k <= 1 ? `1 label of ${n(c)} ${l.uom}` : `${full} × ${n(size)}${rest > 1e-9 ? ` + 1 × ${n(rest)}` : ""} ${l.uom}`;
+    return { l, c, size, diff, k, split };
+  });
+  const labels = views.filter((v) => v.diff === 0).reduce((a, v) => a + v.k, 0);
+  const held = views.filter((v) => v.diff !== 0).length;
+  const first = views.find((v) => v.diff === 0);
+
+  return (
+    <Form action={action} className="space-y-4">
+      <input type="hidden" name="back" value={back} />
+      {views.map(({ l, c, size, diff, k, split }) => (
+        <Card key={l.lotNumber} className="space-y-3">
+          <input type="hidden" name="lotNumber" value={l.lotNumber} />
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <span className="flex items-center gap-2.5">
+              <TypeTag category={l.category} />
+              <span className="flex flex-col"><span className="font-semibold">{l.itemCode} <span className="font-normal text-ink-3">{l.itemName}</span></span>
+                <span className="text-xs text-ink-3"><Mono>{l.lotNumber}</Mono> · {l.supplier}{l.make ? ` · make ${l.make}` : ""}</span></span>
+            </span>
+            <Badge tone={diff === 0 ? "ok" : diff < 0 ? "danger" : "warn"}>{diff === 0 ? "Matches" : diff < 0 ? `Short ${n(-diff)} ${l.uom}` : `Excess ${n(diff)} ${l.uom}`}</Badge>
+          </div>
+          <div className="grid gap-3 md:grid-cols-4">
+            <div className="text-[13px] font-semibold">Expected<div className="mt-1 flex min-h-11 items-center font-mono font-normal">{n(l.qty)} {l.uom}</div></div>
+            <label className="text-[13px] font-semibold">Counted ({l.uom})
+              <input name={`counted_${l.lotNumber}`} type="number" step="any" min="0" required value={counted[l.lotNumber] ?? String(l.qty)}
+                onChange={(e) => setCounted((s) => ({ ...s, [l.lotNumber]: e.target.value }))} className={`${inputCls} font-mono`} />
+            </label>
+            <label className="text-[13px] font-semibold">Pack size per label
+              <input name={`pack_${l.lotNumber}`} type="number" step="any" min="0.001" required value={packs[l.lotNumber] ?? String(l.pack)}
+                onChange={(e) => setPacks((s) => ({ ...s, [l.lotNumber]: e.target.value }))} className={`${inputCls} font-mono`} />
+            </label>
+            <label className="text-[13px] font-semibold">Put away in
+              <select name={`bin_${l.lotNumber}`} required defaultValue={l.suggested ?? undefined} className={inputCls}>
+                {l.bins.map((b) => <option key={b.code} value={b.code}>{b.label}</option>)}
+              </select>
+            </label>
+          </div>
+          {diff === 0 ? (
+            <p className="text-xs text-ink-3">{k} label{k === 1 ? "" : "s"}: {split}.{k > 1 ? " The lot is split into packs, each with its own lot number, traced back to this one." : ""}</p>
+          ) : (
+            <div className="space-y-2 rounded-[10px] bg-warn-bg px-3 py-2 text-warn-ink">
+              <p className="text-[13px] font-semibold">Counted {n(c)} against {n(l.qty)}. The difference goes to the approver; the lot stays in staging until it is decided.</p>
+              <label className="block text-[13px] font-semibold">Reason for difference
+                <select name={`reason_${l.lotNumber}`} required value={reasons[l.lotNumber] ?? ""} onChange={(e) => setReasons((s) => ({ ...s, [l.lotNumber]: e.target.value }))} className={`${inputCls} bg-surface font-normal`}>
+                  <option value="" disabled>Pick one</option>
+                  {COUNT_REASONS.map((r) => <option key={r}>{r}</option>)}
+                </select>
+              </label>
+              {reasons[l.lotNumber] === "Other…" && <label className="block text-[13px] font-semibold">Say why<input name={`reasonNote_${l.lotNumber}`} required minLength={3} maxLength={200} className={`${inputCls} bg-surface font-normal`} /></label>}
+            </div>
+          )}
+          {l.bins.length === 0 && <p className="text-sm text-danger-ink">This store has no bins yet. Add a rack under Bins · Edit layout.</p>}
+          {size > 0 && size < c && k > 200 && <p className="text-sm text-danger-ink">That is {k} labels; use a bigger pack size.</p>}
+        </Card>
+      ))}
+
+      {first && (
+        <Card className="space-y-2">
+          <h3 className="text-sm font-semibold">Label preview</h3>
+          <div className="mx-auto w-64 space-y-1 rounded-md border-2 border-ink bg-white p-3 text-center text-black">
+            <div className="font-mono text-base font-semibold">{first.k > 1 ? `${first.l.lotNumber}-P01` : first.l.lotNumber}</div>
+            <div aria-hidden className="mx-auto h-10 w-48 bg-[repeating-linear-gradient(90deg,#000_0_2px,transparent_2px_4px,#000_4px_5px,transparent_5px_8px)]" />
+            <div className="text-sm font-semibold">{first.l.itemCode}{first.k > 1 ? " · pack 1" : ""}</div>
+            <div className="text-xs">{n(first.k > 1 ? Math.min(first.size, first.c) : first.c)} {first.l.uom} · {first.l.receivedAt.slice(0, 10)} · {first.l.supplier}{first.l.make ? ` · ${first.l.make}` : ""}</div>
+          </div>
+        </Card>
+      )}
+
+      <div className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-surface p-4 md:-bottom-6 md:-mx-6 md:-mb-6 md:px-6">
+        <span className="mr-auto text-sm">{held ? `${held} lot${held === 1 ? "" : "s"} go${held === 1 ? "es" : ""} for approval` : `${lots.length} lot${lots.length === 1 ? "" : "s"}`}</span>
+        <button className={btnCls}>{labels > 0 ? `Generate ${labels} label${labels === 1 ? "" : "s"} & put away` : "Send for approval"}</button>
+      </div>
+    </Form>
+  );
+}

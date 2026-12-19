@@ -19,7 +19,7 @@ export async function InwardTab({ q, lot }: { q?: string; lot?: string }) {
     db.location.findMany({ where: { type: "STORAGE", active: true }, orderBy: { code: "asc" } }),
     // Received lots only (production makes its own FG and regrind lots), with the inspection that decided them.
     db.lot.findMany({
-      where: { qcStatus: { not: "PENDING_QC" }, grnLineId: { not: null } }, orderBy: { receivedAt: "desc" }, take: 100,
+      where: { qcStatus: { not: "PENDING_QC" }, grnLineId: { not: null }, parentLotId: null }, orderBy: { receivedAt: "desc" }, take: 100,
       include: { item: true, grnLine: { include: { grn: true } }, inspections: { orderBy: { inspectedAt: "desc" }, take: 1 } },
     }),
   ]);

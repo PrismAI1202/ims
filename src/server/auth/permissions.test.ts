@@ -76,7 +76,7 @@ describe("normalize (saving a role)", () => {
 describe("role home and tabs", () => {
   it("puts the role's first three screens in the phone tab bar", () => {
     expect(tabsFor(role("QA_INSPECTOR").views).map((t) => t.label)).toEqual(["Home", "Quality", "Trace", "BOMs", "More"]);
-    expect(tabsFor(role("STORE_INCHARGE").views).map((t) => t.label)).toEqual(["Home", "Stores", "Orders", "Materials", "More"]);
+    expect(tabsFor(role("STORE_INCHARGE").views).map((t) => t.label)).toEqual(["Home", "Stores", "Issue", "Orders", "More"]); // the Issue desk is a main screen
   });
   it("routes each hand-over to the role that does the next step", () => {
     expect(tasksFor(role("STORE_INCHARGE"))).toEqual(expect.arrayContaining(["gate", "putaway", "issue", "to-buy"]));
@@ -202,7 +202,7 @@ describe("Home widgets per role", () => {
     expect(role("PRODUCTION_LEAD").home).toEqual(["my-machines", "needs-you", "quick-actions"]);
     expect(role("QA_INSPECTOR").home).toEqual(["qc-queue", "needs-you"]);
     expect(role("ADMIN").home[0]).toBe("plant-overview");
-    expect(role("STORE_INCHARGE").home).toEqual(["store-kpis", "store-stock", "store-actions"]);
+    expect(role("STORE_INCHARGE").home).toEqual(["store-kpis", "store-actions", "store-stock"]);
     expect(role("QA_INSPECTOR").home).not.toContain("stock-health");
   });
   it("hides a block the role has no screen or permission for, and falls back to the task inbox", () => {
@@ -270,20 +270,18 @@ describe("merged screens: what each role does in them", () => {
   });
 });
 
-describe("Material requests in the menus", () => {
+describe("Issue desk in the menus", () => {
   const names = (r: string) => navFor(role(r).views).flatMap((g) => g.items.map((i) => i.name));
-  it("is only a Stores tab (like Gate entry & GRN) for a role that has Stores, and a menu entry for one that does not", () => {
-    expect(names("STORE_INCHARGE")).toContain("Stores");
-    expect(names("STORE_INCHARGE")).not.toContain("Material requests");
-    expect(names("PRODUCTION_LEAD")).toContain("Material requests"); // no Stores to reach it from
-    expect(menuViews(["stock", "requests", "grn"])).toEqual(["stock"]); // Gate entry & GRN is a Stores tab too
+  it("is its own menu entry for stores and production; Gate entry & GRN stays a Stores tab", () => {
+    expect(names("STORE_INCHARGE")).toEqual(expect.arrayContaining(["Stores", "Issue desk"]));
+    expect(names("PRODUCTION_LEAD")).toContain("Issue desk");
+    expect(menuViews(["stock", "requests", "grn"])).toEqual(["stock", "requests"]); // Gate entry & GRN is a Stores tab
     expect(menuViews(["grn", "trace"])).toEqual(["grn", "trace"]); // without Stores it keeps its own entry
     expect(names("STORE_INCHARGE")).not.toContain("Gate entry & GRN");
-    expect(role("STORE_INCHARGE").views).toContain("requests"); // access itself is unchanged
   });
-  it("lights Stores while on the requests page", () => {
-    expect(litPath("/requests", ["/grn", "/stock"])).toBe("/stock");
-    expect(litPath("/requests", ["/requests", "/stock"])).toBe("/requests");
+  it("lights Stores while on the GRN page, and the Issue desk on its own", () => {
+    expect(litPath("/grn", ["/issue-desk", "/stock"])).toBe("/stock");
+    expect(litPath("/issue-desk", ["/issue-desk", "/stock"])).toBe("/issue-desk");
   });
 });
 

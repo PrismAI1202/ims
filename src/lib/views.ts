@@ -80,16 +80,16 @@ export const VIEWS: ViewDef[] = [
   { key: "mrp", href: "/mrp", name: "Materials to buy", what: "What to buy and make for customer orders, and the supplier orders asked for", group: "BUY & RECEIVE", bar: "#4B5563", requires: "mrp.plan" },
   { key: "grn", href: "/grn", name: "Gate entry & GRN", what: "Vehicle, invoice, lot / heat no., bags and weight", group: "BUY & RECEIVE", bar: "#C2410C", requires: "grn.create" },
 
+  { key: "requests", href: "/issue-desk", name: "Issue desk", what: "MR slips from the shop floor, issued FIFO from every store on one issue slip, and what comes back checked in", group: "STORE & SHOP FLOOR", bar: "#1E7A46",
+    hubNote: "One flow with different owners: tick the steps this role takes part in. The screen shows only those steps.", tabs: [
+    { tab: "request", label: "Raise requisitions", what: "Raise MR slips for a machine (production)", permission: "request.create" },
+    { tab: "issue", label: "Issue FIFO to machines", what: "Issue MR slips FIFO, with supplier and make on the slip (stores)", permission: "stock.issue" },
+    { tab: "return", label: "Return unused material", what: "Check what is left of an issue slip back into its store (stores)", permission: "material.return" },
+  ] },
   { key: "stock", href: "/stock", name: "Stores", what: "Stock and bins, put-away, bin-to-bin transfer, and stock counts with their approval", actions: ["stock.count", "stock.adjust"], group: "STORE & SHOP FLOOR", bar: "#1E7A46", levels: [
     { label: "View", permissions: [] },
     { label: "Move stock", permissions: ["stock.transfer"] },
     { label: "Edit layout", permissions: ["stock.transfer", "bins.manage"] },
-  ] },
-  { key: "requests", href: "/requests", name: "Material requests", what: "One flow from the shop floor and stores: raise a requisition, issue it FIFO, take back what is not used", group: "STORE & SHOP FLOOR", bar: "#1E7A46",
-    hubNote: "One flow with different owners: tick the steps this role takes part in. The screen shows only those steps.", tabs: [
-    { tab: "request", label: "Raise requisitions", what: "Ask stores for material for a machine (production)", permission: "request.create" },
-    { tab: "issue", label: "Issue FIFO to machines", what: "Pick the oldest lot and issue it against a requisition (stores)", permission: "stock.issue" },
-    { tab: "return", label: "Return unused material", what: "Put leftover material back into the same lot (production, stores)", permission: "material.return" },
   ] },
   { key: "scan", href: "/scan", name: "Offline scanner", what: "Scan to issue, transfer or load with no signal; reached from the steps that scan, never from the menu", group: "STORE & SHOP FLOOR", bar: "#15171A" },
   { key: "production", href: "/production", name: "Production", what: "Hourly booking, downtime with reason codes, runner and regrind", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", requires: "production.book", actions: ["downtime.log"] },

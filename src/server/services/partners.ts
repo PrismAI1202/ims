@@ -96,7 +96,7 @@ export async function supplierPage(id: string, days: number, db: Db = defaultDb,
     // Only a change someone asked for: the opening row says when the history began, not when the price did.
     db.priceChange.findMany({ where: { side: "BUY", supplierId: id, status: "APPROVED", appliedAt: { not: null }, requestedById: { not: null } }, orderBy: { effectiveFrom: "asc" }, select: { itemId: true, effectiveFrom: true } }),
     db.lot.findMany({
-      where: { receivedAt: { gte: from }, grnLine: { poLine: { po: { supplierId: id } } } },
+      where: { receivedAt: { gte: from }, parentLotId: null, grnLine: { poLine: { po: { supplierId: id } } } },
       select: { receivedQty: true, qcStatus: true, grnLine: { select: { grnId: true, poLine: { select: { price: true } } } } },
     }),
     db.returnToVendor.findMany({ where: { supplierId: id, createdAt: { gte: from } }, select: { qty: true, unitPrice: true } }),

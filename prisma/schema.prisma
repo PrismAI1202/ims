@@ -508,7 +508,7 @@ model GrnLine {
   grn      Grn               @relation(fields: [grnId], references: [id], onDelete: Cascade)
   poLineId String
   poLine   PurchaseOrderLine @relation(fields: [poLineId], references: [id])
-  lot      Lot?
+  lots     Lot[] // the received lot, then the packs it was split into
 }
 
 model Lot {
@@ -516,8 +516,13 @@ model Lot {
   lotNumber     String             @unique // internal, printed on QR tag
   itemId        String
   item          Item               @relation(fields: [itemId], references: [id])
-  grnLineId     String?            @unique
+  grnLineId     String? // the GRN line it came in on; packs split from a lot at count & label share their parent's
   grnLine       GrnLine?           @relation(fields: [grnLineId], references: [id])
+  // A pack split from a received lot at count & label ("sack 3 of 80"): its own lot for FIFO, issue and trace, under its parent.
+  parentLotId   String?
+  parentLot     Lot?               @relation("LotPacks", fields: [parentLotId], references: [id], onDelete: Restrict)
+  packs         Lot[]              @relation("LotPacks")
+  packNo        Int?
   supplierLotNo String // manufacturer lot / heat number
   make          String? // manufacturer or brand, when the supplier is a trader
   bags          Int?
@@ -548,6 +553,8 @@ model Lot {
   returns       ReturnToVendor[]
 
   @@index([itemId, qcStatus, receivedAt])
+  @@index([grnLineId])
+  @@index([parentLotId])
 }
 
 model QcInspection {
@@ -628,6 +635,7 @@ model IssueLine {
   lot                Lot                 @relation(fields: [lotId], references: [id])
   qty                Decimal             @db.Decimal(14, 3)
   fifoOverrideReason String?
+  varianceReason     String? // issued off the BOM (more or less than asked, or regrind in the blend), and why
   slipNumber         String? // the issue slip it went out on: IS-YYMMDD-NNN, shared by the lines issued together
   clientUuid         String?             @unique
   issuedById         String?

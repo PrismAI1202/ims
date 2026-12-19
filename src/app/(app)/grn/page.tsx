@@ -13,6 +13,7 @@ import { matches } from "@/lib/url";
 import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
 import { Badge, Card, DataTable, Eyebrow, Mono, PageHeader } from "@/components/ui";
 import { StoresTabs } from "@/components/stores-tabs";
+import { stagingCounts } from "@/server/services/stores";
 import { storeDef, STORES, type StoreKey } from "@/lib/stores";
 
 export const instant = false;
@@ -82,14 +83,14 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
     : null;
   const recent = await db.grn.findMany({
     orderBy: { createdAt: "desc" }, take: 100,
-    include: { po: true, gateEntry: true, lines: { include: { lot: true } } },
+    include: { po: true, gateEntry: true, lines: { include: { lots: { where: { parentLotId: null }, take: 1 } } } },
   });
 
   return (
     <CreateProvider defaultOpen={!!selected}>
     <div className="space-y-4">
       <PageHeader right={<CreateButton label="New GRN" />} eyebrow="INWARD" title="Gate entry & GRN" subtitle="Receive the truck here, then QC the lots in staging">
-        <StoresTabs store={(store?.key ?? "rm") as StoreKey} section="receive" user={user} />
+        <StoresTabs store={(store?.key ?? "rm") as StoreKey} section="receive" user={user} staged={await stagingCounts()} />
       </PageHeader>
       <Flash error={error} ok={ok} />
 
@@ -151,7 +152,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
           <th>GRN</th><th>PO</th><th>Vehicle / Invoice</th><th>COA</th><th>Lots (pending QC → QC queue)</th>
         </tr></thead>
         <tbody>
-          {recent.filter((g) => matches(q, g.grnNumber, g.po.poNumber, g.gateEntry?.vehicleNumber, g.gateEntry?.invoiceNumber, ...g.lines.map((l) => l.lot?.lotNumber))).map((g) => (
+          {recent.filter((g) => matches(q, g.grnNumber, g.po.poNumber, g.gateEntry?.vehicleNumber, g.gateEntry?.invoiceNumber, ...g.lines.map((l) => l.lots[0]?.lotNumber))).map((g) => (
             <tr key={g.id}>
               <td className="font-semibold"><Mono>{g.grnNumber}</Mono></td>
               <td><Mono>{g.po.poNumber}</Mono></td>
@@ -159,9 +160,9 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
               <td><CoaRef value={g.coaUrl} /></td>
               <td>
                 <div className="flex flex-wrap gap-1">
-                  {g.lines.map((l) => l.lot && (
-                    <Badge key={l.id} tone={l.lot.qcStatus === "APPROVED" ? "ok" : l.lot.qcStatus === "REJECTED" ? "danger" : "warn"}>
-                      {l.lot.lotNumber} · {l.lot.qcStatus}
+                  {g.lines.map((l) => l.lots[0] && (
+                    <Badge key={l.id} tone={l.lots[0].qcStatus === "APPROVED" ? "ok" : l.lots[0].qcStatus === "REJECTED" ? "danger" : "warn"}>
+                      {l.lots[0].lotNumber} · {l.lots[0].qcStatus}
                     </Badge>
                   ))}
                 </div>

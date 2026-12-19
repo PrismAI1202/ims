@@ -391,9 +391,40 @@ export interface IssueInput {
   locationCode: string;
   qty: number;
   fifoOverrideReason?: string;
+  /** Why this goes off the BOM: more than the request (beyond whole packs). Logged on the slip. */
+  varianceReason?: string;
   clientUuid?: string;
   userId?: string;
   slipNumber?: string; // lines issued together share one slip; left out, the issue gets a slip of its own
+}
+
+// ───────── Regrind in the blend ─────────
+
+export interface RegrindRule { bomFor: string; regrindItemIds: string[]; share: number; regrindPct: number }
+
+/**
+ * Whether a resin line of a material request may take regrind, and how much: the BOM of the job its machine runs that day (machine
+ * plan) must blend this resin with that regrind. `share` is the regrind's part of resin + regrind in the BOM (20 of 80 + 20 = 0.2).
+ */
+export async function regrindRule(tx: Tx | Db, requestLineId: string): Promise<RegrindRule | null> {
+  const line = await tx.materialRequestLine.findUnique({ where: { id: requestLineId }, select: { itemId: true, request: { select: { machineId: true, createdAt: true } } } });
+  if (!line?.request.machineId) return null;
+  const day = (d: Date) => new Date(`${d.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const slots = await tx.planSlot.findMany({
+    where: { machineId: line.request.machineId, kind: "JOB", fgItemId: { not: null }, day: { in: [day(line.request.createdAt), day(new Date())] } },
+    orderBy: { day: "asc" }, select: { fgItemId: true },
+  });
+  for (const slot of slots) {
+    const bom = await tx.bom.findUnique({ where: { fgItemId: slot.fgItemId! }, include: { fgItem: { select: { code: true } }, lines: true } });
+    const resin = bom?.lines.find((l) => l.kind === "RESIN" && l.itemId === line.itemId);
+    const regrind = bom?.lines.filter((l) => l.kind === "REGRIND") ?? [];
+    if (!bom || !resin || regrind.length === 0) continue;
+    const regPct = regrind.reduce((a, l) => a + Number(l.pct ?? 0), 0);
+    const resinPct = Number(resin.pct ?? 0);
+    if (!(regPct > 0) || !(resinPct + regPct > 0)) continue;
+    return { bomFor: bom.fgItem.code, regrindItemIds: regrind.map((l) => l.itemId), share: regPct / (resinPct + regPct), regrindPct: regPct };
+  }
+  return null;
 }
 
 /** The next issue slip number: IS-YYMMDD-NNN, the day and a running number within it. */
@@ -415,27 +446,73 @@ export async function issueStock(input: IssueInput, db: Db = defaultDb) {
   return db.$transaction(async (tx) => issueStockIn(tx, input));
 }
 
-/** Issues several lines of one request on one issue slip, all or nothing. */
+/**
+ * Issues an MR slip on one issue slip, all or nothing. A line may take several lots (oldest first, alternates, regrind). Per line:
+ * the total may go up to whole packs over the request, and beyond that only with a variance reason; regrind on a resin line stays
+ * within the BOM's share of the blend.
+ */
 export async function issueOnSlip(lines: Omit<IssueInput, "slipNumber" | "clientUuid">[], db: Db = defaultDb) {
   if (lines.length === 0) throw new DomainError("Enter at least one line to issue.");
   if (lines.some((l) => !(l.qty > 0))) throw new DomainError("Quantities must be positive.", ["qty"]);
   return db.$transaction(async (tx) => {
     const slipNumber = await nextSlipNumber(tx);
-    for (const l of lines) await issueStockIn(tx, { ...l, slipNumber });
+    const lotOf = new Map((await tx.lot.findMany({ where: { lotNumber: { in: lines.map((l) => l.lotNumber) } }, include: { item: { select: { category: true } } } })).map((l) => [l.lotNumber, l]));
+    const byLine = new Map<string, typeof lines>();
+    for (const l of lines) byLine.set(l.requestLineId, [...(byLine.get(l.requestLineId) ?? []), l]);
+
+    for (const [lineId, picks] of byLine) {
+      const line = await tx.materialRequestLine.findUniqueOrThrow({
+        where: { id: lineId }, include: { item: { select: { code: true, packSize: true, uom: true } }, issues: { include: { lot: { include: { item: { select: { category: true } } } } } } },
+      });
+      const total = picks.reduce((a, p) => a + p.qty, 0);
+      const remaining = Number(line.qty) - Number(line.issuedQty);
+      const packSize = line.item.packSize === null ? null : Number(line.item.packSize);
+      const cap = issueCap(remaining, packSize);
+      const reason = picks.map((p) => p.varianceReason?.trim()).find(Boolean);
+      if (total > cap + 1e-9 && !reason) {
+        throw new DomainError(`${line.item.code}: ${fmt(total)} ${line.item.uom} is more than the request (${fmt(remaining)} left${cap > remaining ? `, ${fmt(cap)} in whole packs` : ""}). Give a reason to issue off the BOM.`, [`variance_${lineId}`]);
+      }
+      const isRegrind = (p: (typeof picks)[number]) => lotOf.get(p.lotNumber)?.item.category === "REGRIND" && lotOf.get(p.lotNumber)?.itemId !== line.itemId;
+      const slipReg = picks.filter(isRegrind).reduce((a, p) => a + p.qty, 0);
+      if (slipReg > 0) {
+        const rule = await regrindRule(tx, lineId);
+        const priorTotal = line.issues.reduce((a, i) => a + Number(i.qty), 0);
+        const priorReg = line.issues.filter((i) => i.lot.itemId !== line.itemId).reduce((a, i) => a + Number(i.qty), 0);
+        const allowed = rule ? rule.share * (priorTotal + total) : 0;
+        if (rule && priorReg + slipReg > allowed + 1e-9) {
+          throw new DomainError(`${line.item.code}: regrind would be ${Math.round(((priorReg + slipReg) / (priorTotal + total)) * 100)}% of the blend; the ${rule.bomFor} BOM allows ${Math.round(rule.share * 100)}% (${fmt(allowed - priorReg)} ${line.item.uom} on this slip).`, [`line_${lineId}`]);
+        }
+      }
+      // Oldest first, regrind last, so each lot meets FIFO against what is left when its turn comes.
+      const ordered = [...picks].sort((a, b) => Number(isRegrind(a)) - Number(isRegrind(b))
+        || (lotOf.get(a.lotNumber)?.receivedAt.getTime() ?? 0) - (lotOf.get(b.lotNumber)?.receivedAt.getTime() ?? 0) || a.lotNumber.localeCompare(b.lotNumber));
+      for (const p of ordered) await issueStockIn(tx, { ...p, slipNumber, varianceReason: reason }, { lineChecked: true });
+    }
     return { slipNumber };
   });
 }
 
-async function issueStockIn(tx: Tx, input: IssueInput) {
+const fmt = (x: number) => (Math.round(x * 1000) / 1000).toLocaleString("en-IN");
+
+async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boolean } = {}) {
   if (!(input.qty > 0)) throw new DomainError("Quantity must be positive.");
   if (input.clientUuid) {
     const seen = await tx.issueLine.findUnique({ where: { clientUuid: input.clientUuid } });
     if (seen) return { replayed: true as const };
   }
   const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } } } });
-  const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber } });
+  const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber }, include: { item: { select: { code: true, category: true } } } });
   if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
-  if (lot.itemId !== line.itemId) throw new DomainError("Scanned lot is a different item than requested.");
+  // Regrind may stand in for part of a resin when the BOM the machine runs blends them (the share is checked per slip).
+  const regrind = lot.itemId !== line.itemId && lot.item.category === "REGRIND";
+  if (lot.itemId !== line.itemId) {
+    const rule = regrind ? await regrindRule(tx, line.id) : null;
+    if (!regrind) throw new DomainError("Scanned lot is a different item than requested.");
+    if (!rule || !rule.regrindItemIds.includes(lot.itemId)) {
+      throw new DomainError(`${lot.item.code} can't go on this line: the job on this machine today has no BOM that blends it with this resin.`);
+    }
+    if (!opts.lineChecked) throw new DomainError("Issue regrind together with the resin on the MR slip, so its share of the blend can be checked.");
+  }
   if (lot.qcStatus !== "APPROVED" && lot.qcStatus !== "DEVIATED") {
     throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus} and cannot be issued.`);
   }
@@ -443,7 +520,7 @@ async function issueStockIn(tx: Tx, input: IssueInput) {
   // Sacks aren't opened at the store: up to whole packs may go out, and what the machine doesn't use comes back as a return.
   const packSize = line.item.packSize === null ? null : Number(line.item.packSize);
   const cap = issueCap(remaining, packSize);
-  if (input.qty > cap + 1e-9) {
+  if (!opts.lineChecked && input.qty > cap + 1e-9 && !input.varianceReason?.trim()) {
     throw new DomainError(cap > remaining
       ? `Only ${remaining} ${line.item.uom} left on this request line; up to ${cap} (whole packs of ${packSize}) may go out.`
       : `Only ${remaining} left to issue on this request line.`, ["qty"]);
@@ -453,14 +530,14 @@ async function issueStockIn(tx: Tx, input: IssueInput) {
   const supplierId = lot.grnLineId
     ? (await tx.grnLine.findUnique({ where: { id: lot.grnLineId }, select: { grn: { select: { po: { select: { supplierId: true } } } } } }))?.grn.po.supplierId
     : undefined;
-  if (supplierId) {
+  if (supplierId && !regrind) {
     const grades = await tx.equivalentGrade.findMany({ where: { supplierId, group: { itemId: line.itemId } }, select: { gradeName: true, status: true } });
     if (grades.length > 0 && !grades.some((g) => g.status === "APPROVED")) {
       throw new DomainError(`Lot ${lot.lotNumber} is grade ${grades[0].gradeName}, which QA hasn't approved for this material. Issue an approved grade.`);
     }
   }
 
-  const lots = await pickableLots(line.itemId, tx);
+  const lots = await pickableLots(lot.itemId, tx);
   const fifo = checkFifo(lots, lot.id);
   if (!fifo.ok && !input.fifoOverrideReason?.trim()) {
     throw new DomainError(`FIFO/FEFO: lot ${fifo.shouldPick.lotNumber} must be issued first (or give an override reason).`, ["override"]);
@@ -482,6 +559,7 @@ async function issueStockIn(tx: Tx, input: IssueInput) {
     data: {
       requestLineId: line.id, lotId: lot.id, qty: input.qty,
       fifoOverrideReason: fifo.ok ? undefined : input.fifoOverrideReason,
+      varianceReason: input.varianceReason?.trim() || undefined,
       clientUuid: input.clientUuid, issuedById: input.userId,
       slipNumber: input.slipNumber ?? await nextSlipNumber(tx),
     },

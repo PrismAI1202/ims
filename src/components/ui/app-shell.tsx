@@ -85,7 +85,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
           {groups.map((g) => (
             <div key={g.name} className="flex flex-col gap-0.5">
               <div className="px-3 pb-1 text-xs font-semibold uppercase tracking-[0.04em] text-ink-3">{g.name}</div>
-              {g.items.map((n) => <RailLink key={n.href} href={n.href} label={n.name} icon={n.view} on={n.href === lit} />)}
+              {g.items.map((n) => <RailLink key={n.href} href={n.href} label={n.name} icon={n.view} on={n.href === lit} badge={n.badge} />)}
             </div>
           ))}
         </nav>
@@ -143,11 +143,12 @@ function ThemeItems({ labels }: { labels: ShellLabels["themes"] }) {
   );
 }
 
-function RailLink({ href, label, icon, on }: { href: string; label: string; icon?: string; on: boolean }) {
+function RailLink({ href, label, icon, on, badge }: { href: string; label: string; icon?: string; on: boolean; badge?: number }) {
   return (
     <Link href={href} aria-current={on ? "page" : undefined}
       className={cn("flex min-h-10 items-center gap-2.5 rounded-md px-3 text-[15px] font-medium text-ink-2 hover:bg-surface-sunken", on && "bg-primary-soft font-semibold text-ink")}>
       {createElement(iconFor(icon), { size: 18, "aria-hidden": true, className: "flex-none" })}<span className="truncate">{label}</span>
+      {badge ? <span className="ml-auto min-w-5 rounded-full bg-danger px-1.5 text-center font-mono text-[11px] font-bold leading-5 text-white"><span className="sr-only">, waiting: </span>{badge}</span> : null}
     </Link>
   );
 }

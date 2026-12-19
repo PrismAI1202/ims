@@ -122,6 +122,23 @@ export function ListRow({
   );
 }
 
+/**
+ * A page's views as underlined tabs (the design's store views: "Staging · 3", Stock, Bins): a hairline under the row, the open one
+ * underlined in ink. Links, so a view survives a reload.
+ */
+export function ViewTabs({ label, tabs }: { label: string; tabs: { href: string; label: string; active: boolean; n?: number }[] }) {
+  return (
+    <nav aria-label={label} className="flex flex-wrap gap-x-5 border-b border-line">
+      {tabs.map((t) => (
+        <Link key={t.href} href={t.href} scroll={false} aria-current={t.active ? "page" : undefined}
+          className={`-mb-px flex min-h-11 items-center border-b-2 px-0.5 text-[14px] ${t.active ? "border-ink font-semibold text-ink" : "border-transparent font-medium text-ink-2 hover:text-ink"}`}>
+          {t.label}{t.n ? ` · ${t.n}` : ""}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
 /** Segmented control made of links (server-friendly). */
 export function SegmentedTabs({
   tabs,
