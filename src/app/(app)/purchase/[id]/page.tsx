@@ -18,6 +18,7 @@ import { EditPoLines, type LineOption } from "@/components/order-lines";
 import { rupees } from "@/lib/price-history";
 import { dateField, readLines } from "@/server/line-form";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
+import { SortTable } from "@/components/data-table";
 
 export const instant = false;
 
@@ -280,7 +281,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
         ) : (
           <>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[36rem] text-[13px]">
+              <SortTable className="w-full min-w-[36rem] text-[13px]">
                 <thead className="text-left text-xs text-ink-3">
                   <tr><th className="py-1.5 pr-3 font-semibold">Item</th><th className="py-1.5 pr-3 text-right font-semibold">Ordered</th><th className="py-1.5 pr-3 text-right font-semibold">Received</th><th className="py-1.5 pr-3 text-right font-semibold">Price</th><th className="py-1.5 font-semibold">Expected</th></tr>
                 </thead>
@@ -295,7 +296,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </SortTable>
             </div>
             {canPo && open && (po.acceptedAt || anyReceived) && (
               <details className="rounded-xl border border-border bg-canvas p-3.5 open:bg-white">

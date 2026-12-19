@@ -12,7 +12,7 @@ export function tellApprovers(pos: { id: string; poNumber: string }[], by: { id:
   if (pos.length === 0) return;
   pushAfter({ view: "orders", perm: "po.approve", exceptUserId: by.id }, {
     title: pos.length === 1 ? `${pos[0].poNumber} needs your approval` : `${pos.length} supplier orders need your approval`,
-    body: `Asked for by ${by.name}`, url: pos.length === 1 ? `/purchase/${pos[0].id}` : "/orders?kind=po", tag: "po-approval",
+    body: `Asked for by ${by.name}`, url: pos.length === 1 ? `/purchase/${pos[0].id}` : "/purchase/approvals", tag: "po-approval",
   });
 }
 

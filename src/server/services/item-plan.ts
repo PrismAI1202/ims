@@ -3,7 +3,7 @@ import { db as defaultDb } from "@/server/db";
 import { remainingQty } from "./demand";
 import { DomainError } from "./inventory";
 import { materialFor } from "./mrp-engine";
-import { basePo } from "./po-tracker";
+import { basePo } from "@/lib/po-key";
 import { applyDuePrices } from "./prices";
 import { itemPurchases, type ItemPurchases } from "./stock-price";
 

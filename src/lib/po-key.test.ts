@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basePo } from "./po-tracker";
+import { basePo } from "./po-key";
 
 describe("basePo", () => {
   it("joins a PO number loaded once per week back into one PO", () => {

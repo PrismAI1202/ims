@@ -119,7 +119,7 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
           <label className="block text-[13px] font-semibold">PO date
             <input name="poDate" type="date" required defaultValue={initial.poDate} className={inputCls} />
           </label>
-          <label className="block text-[13px] font-semibold">Schedule month
+          <label className="block text-[13px] font-semibold">Delivery month
             <input name="month" type="month" required value={month} onChange={(e) => setMonth(e.target.value)} className={inputCls} />
           </label>
           <label className="block text-[13px] font-semibold md:col-span-3">Notes from the customer <span className="font-normal text-ink-3">(optional)</span>

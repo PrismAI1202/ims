@@ -62,3 +62,17 @@ export async function itemPurchases(itemId: string, db: Db = defaultDb, now = ne
     series: [...Map.groupBy(purchases, (p) => p.supplierId)].map(([id, ps]) => ({ id, name: ps[0].supplier, points: steps([...ps].reverse().map((p) => ({ date: p.on, price: p.price, source: "po" as const, label: p.poNumber }))) })),
   };
 }
+
+export interface OnOrder { value: number; items: number; orders: number }
+
+/** What is still to arrive from suppliers at the prices on those orders: `sent` is approved, `waiting` still needs the Store Incharge. */
+export async function onOrderValue(db: Db = defaultDb): Promise<{ sent: OnOrder; waiting: OnOrder }> {
+  const lines = await db.purchaseOrderLine.findMany({
+    where: { po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, select: { itemId: true, poId: true, qty: true, receivedQty: true, price: true, po: { select: { status: true } } },
+  });
+  const sum = (waiting: boolean): OnOrder => {
+    const open = lines.filter((l) => (l.po.status === "PENDING_APPROVAL") === waiting && Number(l.qty) > Number(l.receivedQty));
+    return { value: open.reduce((a, l) => a + (Number(l.qty) - Number(l.receivedQty)) * Number(l.price), 0), items: new Set(open.map((l) => l.itemId)).size, orders: new Set(open.map((l) => l.poId)).size };
+  };
+  return { sent: sum(false), waiting: sum(true) };
+}

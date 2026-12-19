@@ -128,28 +128,31 @@ const byShort = (bars: NeedBar[]) => bars.map((b, i) => ({ b, i })).sort((x, y) 
  * as coming. WIP: parts made (WIP + FG), with the moulding planned in the next 7 days as coming. A PO "needs release from WIP"
  * when the FG store can't cover it and WIP holds parts for it.
  */
-export function poBars(lines: PoLineIn[], stock: { fg: Map<string, number>; wip: Map<string, number>; planned: Map<string, number> }, top = 5): PoBars {
+export function poBars(lines: PoLineIn[], stock: { fg: Map<string, number>; wip: Map<string, number>; assembly?: Map<string, number>; planned: Map<string, number> }, top = 5): PoBars {
   const fgGot = allocate(lines, stock.fg);
   const short = lines.map((l) => ({ ...l, toShip: l.toShip - (fgGot.get(l) ?? 0) }));
   const wipGot = allocate(short, stock.wip);
   const shortAfterWip = short.map((l, i) => ({ ...l, toShip: l.toShip - (wipGot.get(short[i]) ?? 0) }));
-  const planGot = allocate(shortAfterWip, stock.planned);
+  const asmGot = allocate(shortAfterWip, stock.assembly ?? new Map());
+  const shortAfterAsm = shortAfterWip.map((l) => ({ ...l, toShip: l.toShip - (asmGot.get(l) ?? 0) }));
+  const planGot = allocate(shortAfterAsm, stock.planned);
 
-  const pos = new Map<string, { label: string; customer: string; due: Date; parts: Set<string>; need: number; fg: number; wip: number; plan: number }>();
+  const pos = new Map<string, { label: string; customer: string; due: Date; parts: Set<string>; need: number; fg: number; wip: number; asm: number; plan: number }>();
   lines.forEach((l, i) => {
-    const p = pos.get(l.poKey) ?? pos.set(l.poKey, { label: l.poLabel, customer: l.customer, due: l.due, parts: new Set(), need: 0, fg: 0, wip: 0, plan: 0 }).get(l.poKey)!;
+    const p = pos.get(l.poKey) ?? pos.set(l.poKey, { label: l.poLabel, customer: l.customer, due: l.due, parts: new Set(), need: 0, fg: 0, wip: 0, asm: 0, plan: 0 }).get(l.poKey)!;
     p.parts.add(l.partCode);
     if (l.due < p.due) p.due = l.due;
     p.need += l.toShip;
     p.fg += fgGot.get(l) ?? 0;
     p.wip += wipGot.get(short[i]) ?? 0;
-    p.plan += planGot.get(shortAfterWip[i]) ?? 0;
+    p.asm += asmGot.get(shortAfterWip[i]) ?? 0;
+    p.plan += planGot.get(shortAfterAsm[i]) ?? 0;
   });
   const list = [...pos.entries()].sort((a, b) => a[1].due.getTime() - b[1].due.getTime());
   const day = (d: Date) => d.toISOString().slice(5, 10).split("-").reverse().join("/");
   const sub = (p: (typeof list)[number][1]) => `${p.customer} · ${[...p.parts].slice(0, 2).join(", ")}${p.parts.size > 2 ? ` +${p.parts.size - 2}` : ""} · due ${day(p.due)}`;
-  const fg = byShort(list.map(([k, p]) => ({ key: k, label: p.label, sub: sub(p), need: p.need, have: p.fg, coming: p.wip, uom: "pcs" })));
-  const wip = byShort(list.map(([k, p]) => ({ key: k, label: p.label, sub: sub(p), need: p.need, have: p.fg + p.wip, coming: p.plan, uom: "pcs" })));
+  const fg = byShort(list.map(([k, p]) => ({ key: k, label: p.label, sub: sub(p), need: p.need, have: p.fg, coming: p.wip + p.asm, uom: "pcs" })));
+  const wip = byShort(list.map(([k, p]) => ({ key: k, label: p.label, sub: sub(p), need: p.need, have: p.fg + p.wip + p.asm, coming: p.plan, uom: "pcs" })));
   return {
     fg: fg.slice(0, top), wip: wip.slice(0, top),
     posToRelease: list.filter(([, p]) => p.wip > 0 && p.fg < p.need).length,

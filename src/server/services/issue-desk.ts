@@ -38,7 +38,7 @@ export async function mrSlips(db: Db = defaultDb, now = new Date()): Promise<MrS
     return {
       id: r.id, number: r.requestNumber, status: r.status as MrSlipRow["status"], raisedAt: r.createdAt.toISOString(), waitedMin: waited,
       late: open && waited > LATE_MIN, machine: r.machineId ? code.get(r.machineId) ?? null : null,
-      job: r.machineId ? jobs.get(`${r.machineId}|${dayOf(r.createdAt)}`) ?? null : null,
+      job: r.machineId ? jobs.get(askKey(r.machineId, r.createdAt)) ?? null : null,
       lines: r.lines.map((l) => ({ code: l.item.code, name: l.item.name, category: l.item.category, store: storeOfCategory(l.item.category), qty: Number(l.qty), issued: Number(l.issuedQty), uom: l.item.uom })),
       slips: [...new Set(r.lines.flatMap((l) => l.issues.map((i) => i.slipNumber).filter((s): s is string => !!s)))],
     };
@@ -46,21 +46,34 @@ export async function mrSlips(db: Db = defaultDb, now = new Date()): Promise<MrS
   return [...rows.filter((r) => r.status !== "ISSUED"), ...rows.filter((r) => r.status === "ISSUED").reverse()];
 }
 
-const dayOf = (d: Date) => d.toISOString().slice(0, 10);
+const askKey = (machineId: string, at: Date) => `${machineId}|${at.getTime()}`;
 
-/** What each machine runs on a day: "CAP-38 · CPO-77", from the machine plan. */
+/**
+ * What each machine was running when an MR slip was raised: "CAP-38 · CPO-77", from the machine plan. The run covering that moment
+ * wins; otherwise the next run that started within a day after it (a slip raised just before a mould change).
+ */
 async function jobsOn(db: Db, asks: { machineId: string; at: Date }[]): Promise<Map<string, string>> {
   if (asks.length === 0) return new Map();
-  const days = [...new Set(asks.map((a) => dayOf(a.at)))].map((d) => new Date(`${d}T00:00:00.000Z`));
+  const times = asks.map((a) => a.at.getTime());
   const slots = await db.planSlot.findMany({
-    where: { kind: "JOB", machineId: { in: [...new Set(asks.map((a) => a.machineId))] }, day: { in: days } },
+    where: {
+      kind: "JOB", machineId: { in: [...new Set(asks.map((a) => a.machineId))] },
+      endAt: { gt: new Date(Math.min(...times)) }, startAt: { lt: new Date(Math.max(...times) + 86_400_000) },
+    },
     include: { demandLine: { select: { customerRef: true, customerPo: { select: { poNumber: true } } } } },
+    orderBy: { startAt: "asc" },
   });
   const parts = new Map((await db.item.findMany({ where: { id: { in: slots.flatMap((s) => (s.fgItemId ? [s.fgItemId] : [])) } }, select: { id: true, code: true } })).map((i) => [i.id, i.code]));
-  return new Map(slots.map((s) => {
+  const out = new Map<string, string>();
+  for (const a of asks) {
+    const t = a.at.getTime();
+    const mine = slots.filter((s) => s.machineId === a.machineId);
+    const s = mine.find((x) => x.startAt.getTime() <= t && x.endAt.getTime() > t) ?? mine.find((x) => x.startAt.getTime() > t && x.startAt.getTime() < t + 86_400_000);
+    if (!s) continue;
     const po = s.demandLine?.customerPo?.poNumber ?? s.demandLine?.customerRef;
-    return [`${s.machineId}|${dayOf(s.day)}`, [s.fgItemId ? parts.get(s.fgItemId) : null, po].filter(Boolean).join(" · ")];
-  }));
+    out.set(askKey(a.machineId, a.at), [s.fgItemId ? parts.get(s.fgItemId) : null, po].filter(Boolean).join(" · "));
+  }
+  return out;
 }
 
 // ───────── Issuing one MR slip ─────────
@@ -82,7 +95,7 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
   const r = await db.materialRequest.findUnique({ where: { id: requestId }, include: { lines: { include: { item: true } } } });
   if (!r || r.status === "ISSUED") return null;
   const machine = r.machineId ? (await db.machine.findUnique({ where: { id: r.machineId }, select: { code: true } }))?.code ?? null : null;
-  const job = r.machineId ? (await jobsOn(db, [{ machineId: r.machineId, at: r.createdAt }])).get(`${r.machineId}|${dayOf(r.createdAt)}`) ?? null : null;
+  const job = r.machineId ? (await jobsOn(db, [{ machineId: r.machineId, at: r.createdAt }])).get(askKey(r.machineId, r.createdAt)) ?? null : null;
   const open = r.lines.filter((l) => Number(l.issuedQty) < Number(l.qty) - 1e-9);
 
   const lines = await Promise.all(open.map(async (l): Promise<IssueLineView> => {

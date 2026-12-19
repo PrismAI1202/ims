@@ -109,14 +109,12 @@ export interface BookProductionInput {
   userId?: string;
 }
 
-/** The PO week the plan put on this machine for this part today, or yesterday for a night shift past midnight. */
+/** The PO week of the job for this part on this machine: the one running now, else the last that ended in the past day. */
 export async function plannedPoWeek(machineId: string, fgItemId: string, db: Db = defaultDb, now = new Date()): Promise<string | null> {
-  const today = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
-  const slots = await db.planSlot.findMany({
-    where: { machineId, fgItemId, kind: "JOB", day: { in: [today, new Date(today.getTime() - 86_400_000)] } },
-    orderBy: { day: "desc" },
+  const run = await db.planSlot.findFirst({
+    where: { machineId, fgItemId, kind: "JOB", startAt: { lte: now }, endAt: { gt: new Date(now.getTime() - 86_400_000) } }, orderBy: { startAt: "desc" },
   });
-  return slots[0]?.demandLineId ?? null;
+  return run?.demandLineId ?? null;
 }
 
 export async function bookProduction(input: BookProductionInput, db: Db = defaultDb) {

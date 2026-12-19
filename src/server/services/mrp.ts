@@ -3,11 +3,11 @@ import { db as defaultDb } from "@/server/db";
 import { DomainError, createPurchaseOrder } from "./inventory";
 import { orderByDate, runMrp, type MrpBom, type MrpRow } from "./mrp-engine";
 import { stockByItem } from "./stock";
-import { partsPerDay } from "./planning";
+import { qtyBetween } from "@/lib/machine-plan";
+import { runOf } from "./planning";
 import { remainingQty } from "./demand";
 import { applyDuePrices } from "./prices";
 import { groupForPos } from "@/lib/po-groups";
-import { getShiftMinutes } from "./settings";
 
 type Db = PrismaClient;
 
@@ -66,14 +66,13 @@ const DAY_MS = 86_400_000;
 async function loadInputs(db: Db, today: Date, maxDays: number) {
   const startOfToday = new Date(today.toISOString().slice(0, 10));
   const horizonEnd = new Date(startOfToday.getTime() + maxDays * DAY_MS);
-  const [stock, openPo, boms, demandAll, itemRows, slots, shiftMinutes, rejectedLines] = await Promise.all([
+  const [stock, openPo, boms, demandAll, itemRows, slots, rejectedLines] = await Promise.all([
     stockByItem(db),
     db.purchaseOrderLine.findMany({ where: { po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, include: { po: { include: { supplier: true } } } }),
     db.bom.findMany({ include: { mould: true, lines: true } }),
     db.demandLine.findMany({ where: { dueDate: { lte: horizonEnd } }, include: { customer: true } }),
     db.item.findMany({ where: { active: true } }),
-    db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, day: { gte: startOfToday, lte: horizonEnd } }, include: { mould: true } }),
-    getShiftMinutes(db),
+    db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, endAt: { gt: today }, startAt: { lt: new Date(horizonEnd.getTime() + DAY_MS) } } }),
     db.purchaseOrderLine.findMany({ where: { po: { status: "REJECTED" } }, include: { po: true }, orderBy: { po: { createdAt: "asc" } } }),
   ]);
   // A rejection matters until the item is asked for again.
@@ -90,7 +89,7 @@ async function loadInputs(db: Db, today: Date, maxDays: number) {
   }
   // Only what is still to ship counts: a completed order has been made and sent, and must not be planned again.
   const demand = demandAll.filter((d) => remainingQty(d) > 0).map((d) => ({ ...d, qty: remainingQty(d) }));
-  return { startOfToday, stock, openPo, boms, demand, itemRows, slots, shiftMinutes, rejected };
+  return { now: today, startOfToday, stock, openPo, boms, demand, itemRows, slots, rejected };
 }
 type Inputs = Awaited<ReturnType<typeof loadInputs>>;
 
@@ -108,10 +107,10 @@ function rowsFor(inp: Inputs, days: number, scrapPct: number) {
 
   const made = new Map<string, { parts: number; days: number }>();
   for (const sl of inp.slots) {
-    if (!sl.fgItemId || sl.day.getTime() > horizonEnd.getTime()) continue;
-    const per = partsPerDay(sl.mould?.cavities ?? 0, sl.mould?.idealCycleSec === null || sl.mould?.idealCycleSec === undefined ? null : Number(sl.mould.idealCycleSec), inp.shiftMinutes);
+    if (!sl.fgItemId || sl.startAt.getTime() >= horizonEnd.getTime() + DAY_MS) continue;
+    const parts = qtyBetween(runOf(sl), inp.now.getTime(), horizonEnd.getTime() + DAY_MS); // only what is still to be made
     const cur = made.get(sl.fgItemId) ?? { parts: 0, days: 0 };
-    cur.parts += per ?? 0; cur.days += 1;
+    cur.parts += parts; cur.days += 1;
     made.set(sl.fgItemId, cur);
   }
 

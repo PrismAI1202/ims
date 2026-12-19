@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DomainError } from "./inventory";
 
@@ -16,6 +16,20 @@ export async function getShiftMinutes(db: Db = defaultDb): Promise<number> {
 export async function setShiftMinutes(minutes: number, db: Db = defaultDb) {
   if (!Number.isInteger(minutes) || minutes < 60 || minutes > 720) throw new DomainError("A shift must be between 60 and 720 minutes.");
   await db.appSetting.upsert({ where: { key: "shiftMinutes" }, update: { value: String(minutes) }, create: { key: "shiftMinutes", value: String(minutes) } });
+}
+
+export const DEFAULT_MOULD_CHANGE_MIN = 60;
+
+/** Minutes to take one mould out of a machine and fit the next, for moulds without a time of their own. */
+export async function getMouldChangeMin(db: Db | Prisma.TransactionClient = defaultDb): Promise<number> {
+  const n = Number((await db.appSetting.findUnique({ where: { key: "mouldChangeMin" } }))?.value ?? NaN);
+  return Number.isInteger(n) && n >= 0 ? n : DEFAULT_MOULD_CHANGE_MIN;
+}
+
+/** Use `setMouldChange` in planning.ts, which also works the plan out again. */
+export async function saveMouldChangeMin(minutes: number, db: Db | Prisma.TransactionClient = defaultDb) {
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) throw new DomainError("Mould change time must be between 0 and 1,440 whole minutes.", ["minutes"]);
+  await db.appSetting.upsert({ where: { key: "mouldChangeMin" }, update: { value: String(minutes) }, create: { key: "mouldChangeMin", value: String(minutes) } });
 }
 
 // Plant rules an admin can switch on or off under Settings. Stored as "1" / "0" in AppSetting.

@@ -22,5 +22,5 @@ export const itemType = (category: string): ItemTypeStyle =>
 /** The filter chips, in the order a planner thinks about them. */
 export const TYPE_GROUPS: { key: string; label: string }[] = [
   { key: "FG", label: "FG · finished goods" }, { key: "RM", label: "RM · resin" }, { key: "MB", label: "MB · masterbatch" },
-  { key: "BOP", label: "BOP · inserts" }, { key: "PKG", label: "PKG · packaging" }, { key: "RG", label: "RG · regrind" },
+  { key: "BOP", label: "BOP · inserts" }, { key: "PKG", label: "PKG · packaging" }, { key: "RG", label: "RG · regrind" }, { key: "CON", label: "CON · consumables" },
 ];

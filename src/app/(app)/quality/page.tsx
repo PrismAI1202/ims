@@ -1,3 +1,4 @@
+import { atAssembly } from "@/server/services/assembly";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { pendingScrap } from "@/server/services/scrap";
@@ -26,7 +27,7 @@ export default async function Quality({
   const counts: Record<QualityTab, () => Promise<number>> = {
     inward: () => db.lot.count({ where: { qcStatus: "PENDING_QC" } }),
     scrap: async () => (await pendingScrap()).length,
-    pdi: async () => (await pdiQueue()).filter((l) => l.status === "PENDING").length,
+    pdi: async () => { const [lots, out] = await Promise.all([pdiQueue(), atAssembly()]); return lots.filter((l) => l.status === "PENDING").length + out.length; },
     firstoff: () => db.firstOff.count({ where: { status: "PENDING" } }),
     rtv: async () => (await rejectedLots()).length,
   };

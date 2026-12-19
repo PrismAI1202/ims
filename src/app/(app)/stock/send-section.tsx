@@ -1,12 +1,13 @@
 import { db } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { storeOfLocation, type StoreDef } from "@/lib/stores";
-import { ASSEMBLY, storeHoldings } from "@/server/services/stores";
+import { atAssembly } from "@/server/services/assembly";
+import { storeHoldings } from "@/server/services/stores";
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { Badge, Card, Eyebrow, Mono, ScrollArea } from "@/components/ui";
 import type { HomeUser } from "@/components/home/types";
-import { sendForAssemblyAction, sendToFgAction } from "./actions";
+import { backToWipAction, sendForAssemblyAction, sendToFgAction } from "./actions";
 
 const DAY = 86_400_000;
 const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 });
@@ -21,13 +22,13 @@ export async function SendSection({ user, store, error, ok }: { user: HomeUser; 
   const back = `/stock?store=${store.key}&view=send`;
   const now = new Date();
   const end = new Date(now.getTime() + 7 * DAY);
-  const [wip, fgStock, bins, demand, picking, recent] = await Promise.all([
+  const [wip, fgStock, bins, demand, picking, out] = await Promise.all([
     storeHoldings("WIP"),
     storeHoldings("FG"),
     db.location.findMany({ where: { type: "STORAGE", active: true }, orderBy: { code: "asc" } }),
     db.demandLine.findMany({ where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { lt: end } }, select: { fgItemId: true, qty: true, shippedQty: true, dueDate: true } }),
     db.dispatchLine.findMany({ where: { dispatch: { status: "LOADING" } }, select: { itemId: true, qty: true, dispatch: { select: { dcNumber: true } } } }),
-    db.stockTransaction.findMany({ where: { refType: ASSEMBLY }, orderBy: { createdAt: "desc" }, take: 10, include: { lot: { include: { item: true } }, location: true } }),
+    atAssembly(),
   ]);
   const fgBins = bins.filter((b) => storeOfLocation(b) === "FG");
   const inFg = new Map(fgStock.map((r) => [r.itemId, r.qty]));
@@ -112,13 +113,16 @@ export async function SendSection({ user, store, error, ok }: { user: HomeUser; 
       </ScrollArea>
 
       <section id="assembly" className="scroll-mt-4 space-y-2">
-        <Eyebrow>SENT FOR ASSEMBLY · LATEST</Eyebrow>
-        {recent.length === 0 ? <Card><p className="text-sm text-ink-3">Nothing has gone to assembly yet. Use “Send for assembly” on a WIP lot above.</p></Card> : (
+        <Eyebrow>AT ASSEMBLY</Eyebrow>
+        <p className="max-w-3xl text-sm text-ink-2">These parts still count as ours. When they are assembled, QA checks them: good parts go to the FG store, bad parts leave stock.</p>
+        {out.length === 0 ? <Card><p className="text-sm text-ink-3">Nothing is at assembly. Use “Send for assembly” on a WIP lot above.</p></Card> : (
           <ul className="divide-y divide-line overflow-hidden rounded-[14px] bg-white text-sm">
-            {recent.map((t) => (
-              <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-                <span><Mono className="font-semibold">{t.lot.lotNumber}</Mono> {t.lot.item.code} <span className="text-ink-3">from {t.location?.code} · {t.createdAt.toISOString().slice(0, 10)}{t.note ? ` · ${t.note}` : ""}</span></span>
-                <Mono>{n(-Number(t.qty))} pcs</Mono>
+            {out.map((t) => (
+              <li key={t.lotNumber} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                <span><Mono className="font-semibold">{t.lotNumber}</Mono> {t.code} <span className="text-ink-3">sent {t.since.toISOString().slice(0, 10)}{t.note ? `, ${t.note}` : ""}</span></span>
+                <span className="flex items-center gap-3"><Mono>{n(t.qty)} pcs</Mono>
+                  {canMove && <Form action={backToWipAction}><input type="hidden" name="back" value={back} /><input type="hidden" name="lotNumber" value={t.lotNumber} /><button className={btnSecondaryCls}>Back to WIP</button></Form>}
+                </span>
               </li>
             ))}
           </ul>

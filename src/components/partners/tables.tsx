@@ -6,6 +6,8 @@ import { Phone } from "lucide-react";
 import { Badge } from "@/components/ui";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { TypeTag } from "@/components/mrp-table";
+import { useSort } from "@/components/use-sort";
+import type { SortBy } from "@/lib/sort";
 import { ENOUGH_DELIVERIES, type OnTime, type Usual } from "@/lib/partner-stats";
 import { rupees } from "@/lib/price-history";
 import type { CustomerPart, CustomerRow, SupplierItem, SupplierRow } from "@/server/services/partners";
@@ -21,32 +23,18 @@ const None = () => <Muted>—</Muted>;
 /** Shown only on a phone card, where there is no column header to say what the figure is. */
 const On = ({ children }: { children: React.ReactNode }) => <span className="text-ink-3 md:hidden">{children} </span>;
 
-type SortBy<T> = Record<string, { of: (r: T) => number | string | null; first: "asc" | "desc" }>;
-
 function SortedTable<T extends object>({ rows, columns, sortBy, initial, caption, empty, rowId, hrefOf, more }: {
   rows: T[]; columns: Column<T>[]; sortBy: SortBy<T>; initial: string; caption: string; empty: string; rowId: (r: T) => string; hrefOf: (r: T) => string; more?: string;
 }) {
   const router = useRouter();
-  const [sort, setSort] = useState({ key: initial, dir: sortBy[initial].first });
+  const { sorted, columns: cols, picker, sort } = useSort(rows, columns, sortBy, initial);
   const [all, setAll] = useState(false);
   const cut = !!more && !all && rows.length > FIRST;
-  const of = sortBy[sort.key].of;
-  const sorted = [...rows].sort((a, b) => {
-    const x = of(a), y = of(b);
-    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1; // nothing to compare: always last
-    const c = typeof x === "string" ? x.localeCompare(String(y)) : x - Number(y);
-    return sort.dir === "asc" ? c : -c;
-  });
   return (
     <>
-      <label className="mb-2 flex items-center gap-2 text-sm text-ink-3 md:hidden">Sort by
-        <select value={sort.key} onChange={(e) => setSort({ key: e.target.value, dir: sortBy[e.target.value].first })} className="min-h-11 flex-1 rounded-lg border border-border-strong bg-surface px-2 text-base text-ink">
-          {columns.filter((c) => c.key in sortBy).map((c) => <option key={c.key} value={c.key}>{c.header}</option>)}
-        </select>
-      </label>
+      {picker}
       <DataTable rows={cut ? sorted.slice(0, FIRST) : sorted} rowId={rowId} caption={caption} labels={LABELS} onOpen={(r) => router.push(hrefOf(r), { scroll: false })}
-        columns={columns.map((c) => ({ ...c, sortable: c.key in sortBy }))}
-        sort={{ ...sort, onSort: (key) => setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: sortBy[key].first })) }}
+        columns={cols} sort={sort}
         empty={<p className="p-4 text-sm text-ink-3">{empty}</p>} />
       {more && rows.length > FIRST && <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="mt-2 min-h-11 w-full cursor-pointer rounded-lg border border-border-strong bg-surface px-3 text-sm font-semibold md:min-h-9 md:w-auto">{all ? `Show the first ${FIRST}` : `Show all ${rows.length} ${more}`}</button>}
     </>

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowUp, Check, ChevronRight } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronRight } from "lucide-react";
 import { buttonClass } from "./button";
 import { cn } from "./cn";
 
@@ -51,11 +51,12 @@ function BulkBar({ ids, bulk, labels, onClear }: { ids: string[]; bulk: BulkActi
   );
 }
 
-export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable = false, bulk = [], labels, sort, toolbar, footer, empty }: {
+export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable = false, bulk = [], labels, sort, toolbar, footer, empty, detail }: {
   rows: T[]; rowId: (row: T) => string; columns: Column<T>[]; caption: string; onOpen?: (row: T) => void;
   selectable?: boolean; bulk?: BulkAction[]; labels: Labels;
   sort?: { key: string; dir: "asc" | "desc"; onSort: (key: string) => void };
   toolbar?: React.ReactNode; footer?: React.ReactNode; empty?: React.ReactNode;
+  detail?: (row: T) => React.ReactNode; // what an opened row shows under itself; nothing when it is closed
 }) {
   const [sel, setSel] = useState<string[]>([]);
   const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
@@ -82,7 +83,7 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
                         c.align === "right" ? "text-right" : "text-left", sorted && "text-ink")}>
                       {c.sortable && sort ? (
                         <button type="button" onClick={() => sort.onSort(c.key)} className="inline-flex items-center gap-1 uppercase">
-                          {c.header}{sorted && (sort.dir === "asc" ? <ArrowUp size={14} aria-hidden /> : <ArrowDown size={14} aria-hidden />)}
+                          {c.header}{!sorted ? <ArrowUpDown size={13} aria-hidden className="opacity-40" /> : sort.dir === "asc" ? <ArrowUp size={14} aria-hidden /> : <ArrowDown size={14} aria-hidden />}
                         </button>
                       ) : c.header}
                     </th>
@@ -94,13 +95,17 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
               {rows.map((r) => {
                 const id = rowId(r);
                 const on = sel.includes(id);
+                const more = detail?.(r);
                 return (
-                  <tr key={id} onClick={onOpen ? () => onOpen(r) : undefined} {...openKeys(onOpen, r)} className={cn("border-b border-line last:border-b-0", on && "bg-primary-soft", onOpen && "cursor-pointer hover:bg-surface-sunken")}>
+                  <Fragment key={id}>
+                  <tr onClick={onOpen ? () => onOpen(r) : undefined} {...openKeys(onOpen, r)} className={cn("border-b border-line last:border-b-0", on && "bg-primary-soft", onOpen && "cursor-pointer hover:bg-surface-sunken")}>
                     {selectable && <td className="px-1"><Tick on={on} label={labels.selectRow(id)} onToggle={() => toggle(id)} /></td>}
                     {columns.map((c) => (
                       <td key={c.key} className={cn("h-10 whitespace-nowrap px-3", c.align === "right" && "text-right tabular-nums", c.mono && "font-mono font-medium")}>{c.cell(r)}</td>
                     ))}
                   </tr>
+                  {more && <tr className="border-b border-line bg-surface-sunken last:border-b-0"><td colSpan={columns.length + (selectable ? 1 : 0)} className="p-3">{more}</td></tr>}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -113,8 +118,10 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
         {rows.map((r) => {
           const id = rowId(r);
           const on = sel.includes(id);
+          const more = detail?.(r);
           return (
-            <li key={id} onClick={onOpen ? () => onOpen(r) : undefined} {...openKeys(onOpen, r)}
+            <Fragment key={id}>
+            <li onClick={onOpen ? () => onOpen(r) : undefined} {...openKeys(onOpen, r)}
               className={cn("flex items-center gap-2 border-b border-line px-3 py-3", on && "bg-primary-soft", onOpen && "cursor-pointer")}>
               {selectable && <Tick on={on} label={labels.selectRow(id)} onToggle={() => toggle(id)} />}
               <div className="min-w-0 flex-1">
@@ -127,8 +134,10 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
                   {byCard("meta").map((c) => <span key={c.key} className={cn(c.align === "right" && "font-medium text-ink-2 tabular-nums")}>{c.cell(r)}</span>)}
                 </div>
               </div>
-              {onOpen && <ChevronRight size={20} aria-hidden className="flex-none text-ink-3" />}
+              {onOpen && <ChevronRight size={20} aria-hidden className={cn("flex-none text-ink-3", more && "rotate-90")} />}
             </li>
+            {more && <li className="border-b border-line bg-surface-sunken p-2">{more}</li>}
+            </Fragment>
           );
         })}
       </ul>

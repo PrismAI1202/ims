@@ -9,11 +9,11 @@ import type { HomeProps } from "./types";
 // The Planner's key actions, in the order the planner works. Same card as the Home screen buttons (screen-buttons.tsx);
 // the icon tile takes the colour of the screen the action opens. `soon` marks a screen that is only a placeholder so far.
 const ACTIONS: { href: string; label: string; sub: string; view: ViewKey; perm?: Permission; icon: LucideIcon; soon?: boolean }[] = [
-  { href: "/demand/po/new", label: "New Customer PO", sub: "Paste or upload the schedule, review, confirm", view: "demand", icon: FilePlus2 },
+  { href: "/demand/po/new", label: "New Customer PO", sub: "Paste or upload the order, review, confirm", view: "demand", icon: FilePlus2 },
   { href: "/mrp", label: "Materials to buy", sub: "Stock vs need: what to order, from whom, by when", view: "mrp", icon: Calculator },
   { href: "/orders/po/new", label: "New Supplier PO", sub: "Raise a PO to a supplier", view: "orders", perm: "po.manage", icon: ShoppingCart },
-  { href: "/planning/month", label: "Month Planning", sub: "Suggested plan from open POs and deadlines", view: "planning", icon: CalendarRange, soon: true },
-  { href: "/planning", label: "Plan", sub: "The factory plan: which mould runs where, by day", view: "planning", icon: CalendarDays },
+  { href: "/planning/month", label: "Month Planning", sub: "The next 30 days on every machine", view: "planning", icon: CalendarRange },
+  { href: "/planning", label: "Plan", sub: "Which job runs on which machine, and when", view: "planning", icon: CalendarDays },
   { href: "/orders/close", label: "Close order", sub: "Upload the customer's proof of delivery", view: "orders", icon: FileCheck2, soon: true },
 ];
 

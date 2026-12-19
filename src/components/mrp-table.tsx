@@ -7,10 +7,14 @@ import { itemType, TYPE_GROUPS } from "@/lib/item-types";
 import { addDays } from "@/lib/lead-time";
 import { avgRupees } from "@/lib/price-history";
 import { shortRupees } from "@/components/partners/format";
+import type { ConsumableRow } from "@/server/services/consumables";
+import type { OnOrder } from "@/server/services/stock-price";
+import { ConsumablesTable } from "@/components/consumables-table";
 import type { FormAction } from "@/lib/action-result";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Badge, Mono } from "@/components/ui";
 import { DataTable, type Column } from "@/components/ui/data-table";
+import { useSort } from "@/components/use-sort";
 import { ItemPlanPanel } from "@/components/item-plan-panel";
 import { CreateOrdersPanel } from "@/components/create-orders-panel";
 
@@ -34,7 +38,8 @@ export interface RequestRow {
   decidedAt: string | null; decidedBy: string | null; reason: string | null; value: number; lines: { itemId: string; code: string; qty: number; uom: string }[];
 }
 export interface MatCan { orders: boolean; planning: boolean; quality: boolean; bom: boolean; stock: boolean; masters: boolean; approve: boolean }
-export type MatTab = "buy" | "make" | "enough" | "requests";
+export type MatTab = "buy" | "make" | "enough" | "consumables" | "requests";
+export interface Money { sent: OnOrder; waiting: OnOrder }
 
 export const num = (v: number) => (Math.round(v * 10) / 10).toLocaleString("en-US");
 export const money = (v: number) => `₹${v.toLocaleString("en-IN", { maximumFractionDigits: v < 100 ? 2 : 0 })}`;
@@ -54,14 +59,37 @@ export function TypeTag({ category }: { category: string }) {
 
 const PAGE = 50;
 const fieldCls = `${inputCls} bg-surface font-normal`;
-const EMPTY: Record<Exclude<MatTab, "requests">, string> = {
+type ItemTab = Exclude<MatTab, "requests" | "consumables">;
+const EMPTY: Record<ItemTab, string> = {
   buy: "Nothing to buy. Stock and open orders cover the plan.",
   make: "Nothing to make. Stock and the machine plan cover the orders.",
   enough: "No items here.",
 };
 
-export function MrpWorkspace({ rows, requests, horizonDays, scrapPct, presets, can, today, initialTab, initialType, action }: {
-  rows: MatRow[]; requests: RequestRow[]; horizonDays: number; scrapPct: number; presets: readonly { days: number; label: string }[]; can: MatCan; today: string;
+/** The money in one line: what is in stock, what is already ordered, and what the plan still asks for (at the prices shown in the list). */
+function MoneyTiles({ rows, money: m, period, priceOf, qtyOf }: { rows: MatRow[]; money: Money; period: string; priceOf: (r: MatRow) => number | null; qtyOf: (r: MatRow) => number }) {
+  const items = (n: number) => `${n.toLocaleString("en-IN")} item${n === 1 ? "" : "s"}`;
+  const stock = rows.filter((r) => r.worth > 0), buy = rows.filter((r) => r.list === "buy"), noPrice = buy.filter((r) => priceOf(r) === null).length;
+  const tiles: [string, number, string][] = [
+    ["Stock in hand", stock.reduce((a, r) => a + r.worth, 0), `${items(stock.length)}, at what we paid`],
+    ["Ordered, not yet received", m.sent.value, `${items(m.sent.items)} on ${m.sent.orders} order${m.sent.orders === 1 ? "" : "s"}${m.waiting.orders ? `. ${shortRupees(m.waiting.value)} more waiting for approval` : ""}`],
+    [`Still to buy, ${period}`, buy.reduce((a, r) => a + qtyOf(r) * (priceOf(r) ?? 0), 0), `${items(buy.length)}, estimate${noPrice ? `. ${noPrice} without a price not counted` : ""}`],
+  ];
+  return (
+    <dl className="grid gap-3 sm:grid-cols-3">
+      {tiles.map(([label, value, note]) => (
+        <div key={label} className="rounded-[10px] border border-line bg-surface px-4 py-3">
+          <dt className="text-[13px] font-medium text-ink-2">{label}</dt>
+          <dd className="font-display text-2xl font-bold tabular-nums">{shortRupees(value)}</dd>
+          <dd className="text-xs text-ink-3">{note}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function MrpWorkspace({ rows, requests, consumables, money: onOrder, horizonDays, scrapPct, presets, can, today, initialTab, initialType, action }: {
+  rows: MatRow[]; requests: RequestRow[]; consumables: ConsumableRow[]; money: Money; horizonDays: number; scrapPct: number; presets: readonly { days: number; label: string }[]; can: MatCan; today: string;
   initialTab: MatTab; initialType: string; action: FormAction;
 }) {
   const [tab, setTab] = useState<MatTab>(initialTab);
@@ -95,7 +123,7 @@ export function MrpWorkspace({ rows, requests, horizonDays, scrapPct, presets, c
   const qtyOf = (r: MatRow) => qty[r.itemId] ?? String(r.amount);
   const show = (t: MatTab) => { setTab(t); setLimit(PAGE); };
 
-  const count = (t: MatTab) => (t === "requests" ? requests.filter((r) => r.status !== "APPROVED").length : rows.filter((r) => r.list === t).length);
+  const count = (t: MatTab) => (t === "consumables" ? consumables.filter((c) => c.order > 0).length : t === "requests" ? requests.filter((r) => r.status !== "APPROVED").length : rows.filter((r) => r.list === t).length);
   const words = q.trim().toLowerCase();
   const inTab = rows.filter((r) => r.list === tab);
   const types = TYPE_GROUPS.filter((g) => g.key === type || inTab.some((r) => itemType(r.category).group === g.key));
@@ -120,11 +148,12 @@ export function MrpWorkspace({ rows, requests, horizonDays, scrapPct, presets, c
   const have = figure("have", "Have", (r) => num(r.have));
   const need = figure("need", "Need", (r) => num(r.need));
   const small = (t: string) => <span className="text-xs text-ink-3 md:block"> {t}</span>;
-  const avg = figure("avg", "Stock price", (r) => (r.avg === null ? <span className="text-ink-3">—</span> : <>{avgRupees(r.avg)}{small(`${shortRupees(r.worth)} in all`)}</>));
+  const avg = figure("avg", "Average price", (r) => (r.avg === null ? <span className="text-ink-3">—</span> : avgRupees(r.avg)));
+  const worth = figure("worth", "Stock value", (r) => (r.worth > 0 ? shortRupees(r.worth) : <span className="text-ink-3">—</span>));
   const lastPaid = figure("last", "Last price", (r) => (!r.lastPaid ? <span className="text-ink-3">—</span> : <>{avgRupees(r.lastPaid.price)}{small(shortDay(r.lastPaid.on))}</>));
   const amount = (header: string) => figure("amount", header, (r) => <><b>{num(Number(qtyOf(r)) || 0)}</b> <span className="text-xs text-ink-3">{r.uom}</span></>);
-  const columns: Record<Exclude<MatTab, "requests">, Column<MatRow>[]> = {
-    buy: [item, have, avg, lastPaid, need, amount("Buy"), {
+  const columns: Record<ItemTab, Column<MatRow>[]> = {
+    buy: [item, have, lastPaid, avg, worth, need, amount("Buy"), {
       key: "by", header: "Order by", card: "badge",
       cell: (r) => {
         const by = orderByOf(r, supplierOf(r), today);
@@ -136,18 +165,27 @@ export function MrpWorkspace({ rows, requests, horizonDays, scrapPct, presets, c
       key: "by", header: "Needed by", card: "badge",
       cell: (r) => (!r.needBy ? "—" : r.needBy < today ? <span className="inline-flex items-center gap-2">{shortDay(r.needBy)}<Badge tone="danger">Late</Badge></span> : shortDay(r.needBy)),
     }],
-    enough: [item, have, avg, lastPaid, need, figure("left", "Left", (r) => num(r.left)), {
+    enough: [item, have, lastPaid, avg, worth, need, figure("left", "Left", (r) => num(r.left)), {
       key: "note", header: "", card: "badge", cell: (r) => (r.waiting > 0 ? <Badge tone="warn">Waiting for approval</Badge> : r.onOrder > 0 ? <Badge tone="info">On the way</Badge> : null),
     }],
   };
+
+  const dueOf = (r: MatRow) => (tab === "buy" ? orderByOf(r, supplierOf(r), today)?.date ?? null : r.needBy);
+  const { sorted, columns: cols, picker, sort } = useSort<MatRow>(found, tab === "requests" || tab === "consumables" ? [] : columns[tab], {
+    item: { of: (r) => r.code, first: "asc" }, have: { of: (r) => r.have, first: "desc" }, avg: { of: (r) => r.avg, first: "desc" }, last: { of: (r) => r.lastPaid?.price ?? null, first: "desc" },
+    worth: { of: (r) => r.worth || null, first: "desc" }, need: { of: (r) => r.need, first: "desc" }, amount: { of: (r) => Number(qtyOf(r)) || 0, first: "desc" }, left: { of: (r) => r.left, first: "asc" }, by: { of: dueOf, first: "asc" },
+  });
 
   const again = (ids: string[]) => { show("buy"); setOrdering(ids); };
   const opened = openId ? byId.get(openId) : undefined;
 
   return (
     <div className="space-y-4">
-      <div role="tablist" aria-label="Lists" className="grid grid-cols-2 gap-1 rounded-[10px] bg-surface-sunken p-1 md:grid-cols-4">
-        {([["buy", "To buy"], ["make", "To make"], ["enough", "Enough stock"], ["requests", "Order requests"]] as const).map(([k, label]) => (
+      <MoneyTiles rows={rows} money={onOrder} period={presets.find((p) => p.days === horizonDays)?.label.toLowerCase() ?? `next ${horizonDays} days`}
+        priceOf={(r) => supplierOf(r)?.price ?? r.lastPaid?.price ?? null} qtyOf={(r) => Number(qtyOf(r)) || 0} />
+
+      <div role="tablist" aria-label="Lists" className="grid grid-cols-2 gap-1 rounded-[10px] bg-surface-sunken p-1 md:grid-cols-5">
+        {([["buy", "To buy"], ["make", "To make"], ["enough", "Enough stock"], ["consumables", "Consumables"], ["requests", "Order requests"]] as const).map(([k, label]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => show(k)}
             className={`flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-[14px] ${tab === k ? "bg-surface font-semibold text-ink shadow-sm" : "font-medium text-ink-2"}`}>
             {label} <span className="font-mono text-xs text-ink-3">{count(k)}</span>
@@ -157,6 +195,11 @@ export function MrpWorkspace({ rows, requests, horizonDays, scrapPct, presets, c
 
       {tab === "requests" ? (
         <Requests rows={requests} can={can} canAskAgain={(id) => byId.get(id)?.list === "buy"} onAgain={again} />
+      ) : tab === "consumables" ? (
+        <div className="space-y-3">
+          <p className="text-sm text-ink-2">The store incharge buys these, from how much is used each day.</p>
+          <ConsumablesTable rows={consumables} canOrder={false} />
+        </div>
       ) : (
         <>
           <div className="flex flex-wrap items-end gap-3">
@@ -172,8 +215,9 @@ export function MrpWorkspace({ rows, requests, horizonDays, scrapPct, presets, c
             <PlanFor horizonDays={horizonDays} scrapPct={scrapPct} presets={presets} keep={`${tab === "buy" ? "" : `&tab=${tab}`}${type === "all" ? "" : `&type=${type}`}`} />
           </div>
 
+          {found.length > 1 && picker}
           <DataTable
-            key={tab} rows={found.slice(0, limit)} rowId={(r) => r.itemId} columns={columns[tab]} caption={{ buy: "Items to buy", make: "Items to make", enough: "Items with enough stock" }[tab]}
+            key={tab} rows={sorted.slice(0, limit)} rowId={(r) => r.itemId} columns={cols} sort={sort} caption={{ buy: "Items to buy", make: "Items to make", enough: "Items with enough stock" }[tab]}
             onOpen={(r) => setOpenId(r.itemId)} selectable={tab === "buy" && found.length > 0}
             bulk={[{ label: "Create orders", primary: true, onRun: (ids) => setOrdering(ids) }]}
             labels={{ selected: (n) => `${n} item${n === 1 ? "" : "s"} selected`, clear: "Clear", selectAll: "Select every item shown", selectRow: (id) => `Select ${byId.get(id)?.code ?? "item"}` }}

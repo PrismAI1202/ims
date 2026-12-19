@@ -17,7 +17,7 @@ const TEMPLATE: Record<Seg, string[]> = {
 };
 
 const STAGE: Record<string, Omit<ProcessStage, "key" | "entries">> = {
-  sched: { view: "demand", name: "Customer schedule", role: "Planner", owners: ["Planner", "Admin"], color: "#4B5563", rule: "CSV / Excel import", proofs: [], link: "/demand", linkLabel: "Customer demand",
+  sched: { view: "demand", name: "Customer demand", role: "Planner", owners: ["Planner", "Admin"], color: "#4B5563", rule: "CSV / Excel import", proofs: [], link: "/demand", linkLabel: "Customer demand",
     desc: "Rolling forecasts, firm weekly call-offs and spot POs are imported and tagged by customer, which decides the rules every later step applies." },
   mrp: { view: "orders", perm: "po.manage", name: "MRP & PO release", role: "Planner", owners: ["Planner", "Store Incharge", "Admin"], color: "#4B5563", rule: "Equivalents allowed", proofs: [], link: "/orders?kind=po", linkLabel: "Supplier POs",
     desc: "Net requirement is worked out from live stock, safety stock and active BOMs. A PO is then released to the chosen vendor." },
@@ -29,7 +29,7 @@ const STAGE: Record<string, Omit<ProcessStage, "key" | "entries">> = {
     desc: "QA checks the supplier certificate of analysis. Mandatory before GRN release for automotive lots." },
   qc: { view: "quality", perm: "qc.inspect", name: "QC hold / release", role: "QA Inspector", owners: ["QA Inspector", "Admin"], color: "#1D4ED8", rule: "MFI · moisture", proofs: [], link: "/quality?tab=inward", linkLabel: "Inward QC",
     desc: "The lot stays on hold until the test results pass. Release adds the lot to the FIFO queue; reject or deviation needs a reason." },
-  store: { view: "stock", name: "Bin put-away", role: "Store Incharge", owners: ["Store Incharge", "Admin"], color: "#1E7A46", rule: "Rack-Shelf-Bin", proofs: [], link: "/stock?view=bins", linkLabel: "Stores bin map",
+  store: { view: "stock", name: "Bin put-away", role: "Store Incharge", owners: ["Store Incharge", "Admin"], color: "#1E7A46", rule: "Rack-Shelf-Bin", proofs: [], link: "/stock?store=rm&view=staging", linkLabel: "Count and store",
     desc: "Released material is placed into Rack-Shelf-Bin locations so pickers are guided straight to the oldest lot." },
   issue: { view: "requests", perm: "stock.issue", name: "FIFO issue to floor", role: "Store Incharge", owners: ["Store Incharge", "Admin"], color: "#1E7A46", rule: "Lot scan", proofs: [], link: "/issue-desk", linkLabel: "Issue desk",
     desc: "Shop-floor requisitions are filled oldest lot first. Scanning a newer lot is blocked unless a reason is given." },

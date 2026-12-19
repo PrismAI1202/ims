@@ -12,7 +12,6 @@ const db = new PrismaClient({ datasourceUrl: url });
 afterAll(() => db.$disconnect());
 
 let ids: Record<string, string>;
-const today = () => new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
@@ -45,7 +44,7 @@ const lotIn = async (lotNumber: string, itemId: string, locationId: string, qty:
 const request = (qty: number, machine = true) => db.materialRequest.create({
   data: { requestNumber: `MR-${Math.random().toString(36).slice(2, 7)}`, machineId: machine ? ids.machine : null, lines: { create: [{ itemId: ids.resin, qty }] } }, include: { lines: true },
 });
-const planToday = () => db.planSlot.create({ data: { machineId: ids.machine, day: today(), kind: "JOB", mouldId: ids.mould, fgItemId: ids.part } });
+const planToday = () => db.planSlot.create({ data: { machineId: ids.machine, startAt: new Date(Date.now() - 4 * 3_600_000), endAt: new Date(Date.now() + 8 * 3_600_000), kind: "JOB", mouldId: ids.mould, fgItemId: ids.part } });
 
 describe("count & label into packs", () => {
   it("splits a counted lot into one child lot per pack, in the bin, with the ledger balanced", async () => {

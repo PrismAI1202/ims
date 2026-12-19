@@ -3,7 +3,8 @@ import { DownloadLink } from "@/components/download-link";
 import { DomainError } from "@/server/services/inventory";
 import { createPosFromPlan, HORIZON_PRESETS, planMrp, type PlanRow } from "@/server/services/mrp";
 import { roundUp } from "@/server/services/mrp-engine";
-import { stockPrices } from "@/server/services/stock-price";
+import { consumableRows } from "@/server/services/consumables";
+import { onOrderValue, stockPrices } from "@/server/services/stock-price";
 import { poRequests } from "@/server/services/po-requests";
 import { can as may, canView } from "@/server/auth/permissions";
 import { tellApprovers } from "@/server/po-approval-push";
@@ -11,7 +12,6 @@ import { dateField } from "@/server/line-form";
 import { MrpWorkspace, type MatRow, type MatTab } from "@/components/mrp-table";
 import { TYPE_GROUPS } from "@/lib/item-types";
 import { Flash } from "@/components/flash";
-import { shortRupees } from "@/components/partners/format";
 import { headerBtnCls, PageHeader } from "@/components/ui";
 
 export const instant = false;
@@ -21,7 +21,7 @@ const clamp = (v: string | undefined, def: number, min: number, max: number) => 
   return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : def;
 };
 const typeOf = (v: unknown) => (TYPE_GROUPS.some((g) => g.key === v) ? String(v) : "all");
-const TABS: MatTab[] = ["buy", "make", "enough", "requests"];
+const TABS: MatTab[] = ["buy", "make", "enough", "consumables", "requests"];
 
 async function order(formData: FormData) {
   "use server";
@@ -59,7 +59,7 @@ export default async function MrpPage({
   const sp = await searchParams;
   const horizonDays = clamp(sp.horizon, 30, 7, 365);
   const scrapPct = clamp(sp.scrap, 2, 0, 50);
-  const [{ rows, idle }, requests, paid] = await Promise.all([planMrp({ horizonDays, scrapPct }), poRequests(), stockPrices()]);
+  const [{ rows, idle }, requests, paid, money, consumables] = await Promise.all([planMrp({ horizonDays, scrapPct }), poRequests(), stockPrices(), onOrderValue(), consumableRows()]);
   const priceOf = (itemId: string) => { const p = paid.get(itemId); return { avg: p?.stock.avg ?? null, worth: p?.stock.value ?? 0, unpriced: p?.stock.unpriced ?? 0, lastPaid: p?.last ?? null }; };
 
   // Most urgent first: what to buy by its order date, what to make by the day it is needed.
@@ -72,7 +72,7 @@ export default async function MrpPage({
       safeLevel: Math.max(r.policy === "KANBAN" ? r.minStock : r.reorderPointLevel, r.safetyStock),
       needBy: iso(r.earliestDue), options: r.options, rejected: r.rejected && { poId: r.rejected.poId, poNumber: r.rejected.poNumber, reason: r.rejected.reason, by: r.rejected.by }, ...priceOf(r.itemId),
     }; }),
-    ...idle.map((r): MatRow => ({
+    ...idle.filter((r) => r.category !== "CONSUMABLE").map((r): MatRow => ({
       itemId: r.itemId, code: r.code, name: r.name, uom: r.uom, category: r.category, list: "enough",
       have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: 0, plannedDays: 0, pendingQc: r.pendingQc,
       need: 0, left: r.projected, amount: 0, policy: "ROP", safeLevel: 0, needBy: null, options: [], rejected: null, ...priceOf(r.itemId),
@@ -82,15 +82,14 @@ export default async function MrpPage({
   const items = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
   const headline = toBuy.length === 0 ? "Nothing to buy right now."
     : `${items(toBuy.length)} to buy. ${late === 0 ? "None are late." : late === toBuy.length ? (late === 1 ? "It is late to order." : `All ${late} are late to order.`) : `${late} ${late === 1 ? "is" : "are"} late to order.`}`;
-  const worth = list.reduce((a, r) => a + r.worth, 0);
 
   return (
     <div className="space-y-4">
-      <PageHeader title="Materials to buy" subtitle={`${headline}${worth > 0 ? ` Bought stock in hand cost ${shortRupees(worth)}.` : ""}`}
+      <PageHeader title="Materials to buy" subtitle={headline}
         right={<span className={headerBtnCls}><DownloadLink href={`/api/v1/export/mrp?format=xlsx&horizon=${horizonDays}&scrap=${scrapPct}`}>Download Excel</DownloadLink></span>} />
       <Flash error={sp.error} ok={sp.ok} />
       <MrpWorkspace
-        rows={list} horizonDays={horizonDays} scrapPct={scrapPct} presets={HORIZON_PRESETS} today={new Date().toISOString().slice(0, 10)}
+        rows={list} money={money} consumables={consumables} horizonDays={horizonDays} scrapPct={scrapPct} presets={HORIZON_PRESETS} today={new Date().toISOString().slice(0, 10)}
         initialTab={TABS.find((t) => t === sp.tab) ?? "buy"} initialType={typeOf(sp.type)} action={order}
         requests={requests.map((r) => ({ ...r, askedAt: r.askedAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null }))}
         can={{

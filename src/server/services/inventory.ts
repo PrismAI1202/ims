@@ -1,3 +1,4 @@
+import { storeOfLocation } from "@/lib/stores";
 import { Prisma, type PrismaClient, type QcStatus } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { checkFifo, suggestPicks, type PickableLot } from "./fifo";
@@ -325,6 +326,9 @@ export async function transferStock(input: TransferInput, db: Db = defaultDb) {
     if (!from) throw new DomainError(`Unknown bin ${input.fromCode}.`);
     if (!to) throw new DomainError(`Unknown bin ${input.toCode}.`);
 
+    // Parts go to assembly and come back checked through services/assembly.ts; a plain move may only undo a wrong send.
+    if (to.type === "ASSEMBLY" || (from.type === "ASSEMBLY" && storeOfLocation(to) !== "WIP")) throw new DomainError("Parts at assembly are moved by the check after assembly, in Quality.");
+
     // Parts already inside labelled boxes are reserved for dispatch and must stay put.
     const boxed = (await tx.fgBox.aggregate({
       _sum: { qty: true }, where: { lotId: lot.id, locationId: from.id, status: "IN_STOCK" },
@@ -403,16 +407,16 @@ export interface IssueInput {
 export interface RegrindRule { bomFor: string; regrindItemIds: string[]; share: number; regrindPct: number }
 
 /**
- * Whether a resin line of a material request may take regrind, and how much: the BOM of the job its machine runs that day (machine
- * plan) must blend this resin with that regrind. `share` is the regrind's part of resin + regrind in the BOM (20 of 80 + 20 = 0.2).
+ * Whether a resin line of a material request may take regrind, and how much: the BOM of the job its machine runs (machine plan) must blend this resin with that regrind. `share` is the regrind's part of resin + regrind in the BOM (20 of 80 + 20 = 0.2).
  */
 export async function regrindRule(tx: Tx | Db, requestLineId: string): Promise<RegrindRule | null> {
   const line = await tx.materialRequestLine.findUnique({ where: { id: requestLineId }, select: { itemId: true, request: { select: { machineId: true, createdAt: true } } } });
   if (!line?.request.machineId) return null;
-  const day = (d: Date) => new Date(`${d.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  // Runs on that machine from when the slip was raised until now (machine plan), the latest first: that is what the material goes into.
+  const now = new Date();
   const slots = await tx.planSlot.findMany({
-    where: { machineId: line.request.machineId, kind: "JOB", fgItemId: { not: null }, day: { in: [day(line.request.createdAt), day(new Date())] } },
-    orderBy: { day: "asc" }, select: { fgItemId: true },
+    where: { machineId: line.request.machineId, kind: "JOB", fgItemId: { not: null }, startAt: { lte: now }, endAt: { gt: line.request.createdAt } },
+    orderBy: { startAt: "desc" }, select: { fgItemId: true },
   });
   for (const slot of slots) {
     const bom = await tx.bom.findUnique({ where: { fgItemId: slot.fgItemId! }, include: { fgItem: { select: { code: true } }, lines: true } });

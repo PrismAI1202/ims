@@ -49,7 +49,7 @@ async function checkHeader(input: PoInput, db: Db | Prisma.TransactionClient) {
   if (!poNumber) throw new DomainError("Enter the customer's PO number.", ["poNumber"]);
   if (poNumber.length > 40) throw new DomainError("The PO number is too long (40 characters at most).", ["poNumber"]);
   if (!DAY.test(input.poDate ?? "") || Number.isNaN(asDate(input.poDate).getTime())) throw new DomainError("Give the PO date.", ["poDate"]);
-  if (!MONTH.test(input.month ?? "")) throw new DomainError("Choose the schedule month.", ["month"]);
+  if (!MONTH.test(input.month ?? "")) throw new DomainError("Choose the delivery month.", ["month"]);
   const customer = await db.customer.findUnique({ where: { id: input.customerId } });
   if (!customer || !customer.active) throw new DomainError("Choose an active customer.", ["customerId"]);
   const other = await db.customerPo.findFirst({ where: { customerId: input.customerId, poNumber, NOT: input.id ? { id: input.id } : undefined } });

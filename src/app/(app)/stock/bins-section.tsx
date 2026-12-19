@@ -290,7 +290,7 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
                     <Eyebrow>{moving ? "MOVE FROM" : "SELECTED BIN"}</Eyebrow>
                     <span className="font-mono text-xl font-medium">{shown.code}</span>
                     <span className="text-[13px] text-ink-3">
-                      {shown.type === "STAGING" ? "Staging area"
+                      {shown.type === "STAGING" ? "Staging area" : shown.type === "ASSEMBLY" ? "Out for assembly"
                         : shownBalances.length === 0 ? "Empty · available for put away"
                         : `${itemsIn(shown.id).join(", ")} · ${shownBalances.length} lot${shownBalances.length === 1 ? "" : "s"} · ${leftPct(shown.id)}% of what was put in still here`}
                     </span>
