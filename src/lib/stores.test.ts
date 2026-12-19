@@ -28,7 +28,7 @@ describe("which store a bin and an item belong to", () => {
     expect(storeDef("rm").sections).toEqual(["staging", "stock", "bins", "receive"]);
     expect(storeDef("fg").sections).toEqual(["log", "stock", "bins"]);
     expect(sectionHref("wip", "send")).toBe("/stock?store=wip&view=send");
-    expect(sectionHref("fg", "stock")).toBe("/stock?store=fg");
+    expect(sectionHref("fg", "stock")).toBe("/stock?store=fg&view=stock"); // named, or a store with lots waiting opens on Staging
     expect(storeDef("nope").key).toBe("rm");
   });
 });

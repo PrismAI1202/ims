@@ -26,9 +26,9 @@ export interface StockSearch { status?: string; cat?: string; q?: string; error?
  */
 export async function StockSection({ user, store, sp }: { user: HomeUser; store: StoreDef; sp: StockSearch }) {
   const search = sp.q?.trim() || undefined;
-  const base = `/stock?store=${store.key}`;
+  const base = `/stock?store=${store.key}&view=stock`; // named: a store with lots waiting otherwise opens on Staging
   const scan = { mode: "locate" as const, title: "Scan a lot, box or bin", hint: "A bin label opens that bin; a lot tag or box label opens the bin it is in." };
-  const bar = <SearchBar q={search} scan={scan} placeholder={`Search the ${store.name.toLowerCase()}`} keep={{ store: store.key }} clearHref={base} />;
+  const bar = <SearchBar q={search} scan={scan} placeholder={`Search the ${store.name.toLowerCase()}`} keep={{ store: store.key, view: "stock" }} clearHref={base} />;
 
   if (store.kind === "REGRIND") {
     return <div className="space-y-4"><Flash error={sp.error} ok={sp.ok} />{bar}<RegrindLots user={user} store={store} search={search} /></div>;
@@ -50,7 +50,7 @@ export async function StockSection({ user, store, sp }: { user: HomeUser; store:
   const cat = cats.includes(sp.cat ?? "") ? sp.cat! : "";
   const st = ORDER.find((s) => s === sp.status) ?? "ALL";
   const q = (over: { status?: string; cat?: string }) => {
-    const p = new URLSearchParams({ store: store.key });
+    const p = new URLSearchParams({ store: store.key, view: "stock" });
     if (search) p.set("q", search);
     const s2 = over.status ?? (st === "ALL" ? "" : st), c2 = over.cat ?? cat;
     if (s2) p.set("status", s2);
@@ -78,7 +78,7 @@ export async function StockSection({ user, store, sp }: { user: HomeUser; store:
         ]} />
         {cats.length > 1 && <Chips chips={[{ href: q({ cat: "" }), label: "Every type", active: !cat }, ...cats.map((c) => ({ href: q({ cat: c }), label: itemType(c).name, active: c === cat }))]} />}
       </div>
-      <ScrollArea label={`${store.name} stock`}><LevelTable rows={shown} binHref={`${base}&view=bins`} canBuy={canView(user, "orders") && can(user, "po.manage")} regrind={false} /></ScrollArea>
+      <ScrollArea label={`${store.name} stock`}><LevelTable rows={shown} binHref={`/stock?store=${store.key}&view=bins`} canBuy={canView(user, "orders") && can(user, "po.manage")} regrind={false} /></ScrollArea>
       <p className="text-xs text-ink-3">Lowest first. After today = on hand less what today&apos;s machine plan takes by its BOMs.</p>
     </div>
   );
@@ -107,13 +107,13 @@ async function PartsStock({ user, store, sp, search, bar }: { user: HomeUser; st
     onHand: r.qty, need: need.get(r.itemId)?.qty ?? 0, pending: r.lots.filter((l) => l.pdi === "PENDING" || l.pdi === "HOLD").reduce((a, l) => a + l.qty, 0),
     bins: [...new Set(r.lots.flatMap((l) => l.bins))].sort(),
   })).sort((a, b) => (b.need - b.onHand) - (a.need - a.onHand) || a.code.localeCompare(b.code));
-  const base = `/stock?store=${store.key}`;
+  const base = `/stock?store=${store.key}&view=stock`; // named: a store with lots waiting otherwise opens on Staging
   return (
     <div className="space-y-4">
       <Flash error={sp.error} ok={sp.ok} />
       {bar}
       <ScrollArea label={`${store.name} stock`}>
-        <PartsTable rows={rows} store={store.kind as "WIP" | "FG"} binHref={`${base}&view=bins`} back={base} flag={flagToPlanner}
+        <PartsTable rows={rows} store={store.kind as "WIP" | "FG"} binHref={`/stock?store=${store.key}&view=bins`} back={base} flag={flagToPlanner}
           can={{ release: can(user, "stock.transfer"), dispatch: canView(user, "orders") && can(user, "dispatch.manage") }} />
       </ScrollArea>
       <p className="text-xs text-ink-3">Shortest first. Need = customer POs due in the next 7 days (overdue included) still to ship.</p>

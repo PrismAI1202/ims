@@ -105,13 +105,13 @@ export async function StoreStock(): Promise<React.ReactNode> {
     <section className="space-y-2" aria-label="Store stock">
       <Eyebrow>Store stock · next 7 days</Eyebrow>
       <div className="flex snap-x gap-3 overflow-x-auto pb-1 xl:overflow-visible">
-        <StoreCard title="FG" sub="Customer POs due: finished parts in the FG store" href="/stock?store=fg" linkLabel={`All ${totals.posDue} FG POs`}
+        <StoreCard title="FG" sub="Customer POs due: finished parts in the FG store" href="/stock?store=fg&view=stock" linkLabel={`All ${totals.posDue} FG POs`}
           count={{ n: totals.posDue, what: `PO${totals.posDue === 1 ? "" : "s"} due`, short: totals.fgShort }}
           bars={cards.fg} haveLabel="in FG" comingLabel="in WIP or at assembly" empty="No customer PO is due in the next 7 days." />
         <StoreCard title="WIP" sub="Customer POs due: parts made, and moulding planned" href="/stock?store=wip&view=send" linkLabel="Release from WIP"
           count={{ n: totals.posDue, what: `PO${totals.posDue === 1 ? "" : "s"} due`, short: totals.wipShort }}
           bars={cards.wip} haveLabel="made (WIP, assembly, FG)" comingLabel="on the machine plan" empty="No customer PO is due in the next 7 days." />
-        <StoreCard title="RM · BOP · MB · Consumables · PKG" sub="What the machine plan draws, tightest first" href="/stock?store=rm" linkLabel="RM store"
+        <StoreCard title="RM · BOP · MB · Consumables · PKG" sub="What the machine plan draws, tightest first" href="/stock?store=rm&view=stock" linkLabel="RM store"
           count={{ n: totals.rmNeeded, what: "needed", short: totals.rmShort.length }}
           bars={cards.rm} haveLabel="on hand" comingLabel="on raised POs" empty="Nothing is on the machine plan for the next 7 days."
           footer={totals.rmShort.length > 0 && (

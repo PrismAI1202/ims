@@ -19,20 +19,27 @@ const n = (x: number) => (Math.round(x * 1000) / 1000).toLocaleString("en-IN");
 
 export interface StagingItem {
   lotNumber: string; from: string; fromSub: string; itemCode: string; itemName: string; category: string; uom: string; qty: number;
-  stage: StageTrack; waiting: { label: string; late: boolean };
+  stage: StageTrack; links: (string | null)[]; waiting: { label: string; late: boolean };
   next: { kind: "count" | "qc" | "approve" | "rtv" | "wait"; label: string; href?: string };
 }
 
-function Track({ t }: { t: StageTrack }) {
+/** The stage track; a step with a link opens its record (the PO, the GRN, the lot's inward QC, Count & label). */
+function Track({ t, links }: { t: StageTrack; links: (string | null)[] }) {
   return (
     <span className="flex items-center gap-1" aria-label={`${t.steps[t.at]}: ${t.note}`} title={t.note}>
-      {t.steps.map((s, i) => (
+      {t.steps.map((s, i) => {
+        const cls = cn("rounded px-1.5 py-0.5 text-[11px] font-semibold",
+          i < t.at ? "bg-ok-bg text-ok-ink" : i === t.at ? (t.blocked ? "bg-danger-bg text-danger-ink" : "bg-warn-bg text-warn-ink") : "bg-surface-sunken text-ink-3");
+        const href = links[i];
+        return (
         <span key={s} className="flex items-center gap-1">
-          <span className={cn("rounded px-1.5 py-0.5 text-[11px] font-semibold",
-            i < t.at ? "bg-ok-bg text-ok-ink" : i === t.at ? (t.blocked ? "bg-danger-bg text-danger-ink" : "bg-warn-bg text-warn-ink") : "bg-surface-sunken text-ink-3")}>{s}</span>
+          {href
+            ? <Link href={href} scroll={false} onClick={(e) => e.stopPropagation()} className={cn(cls, "underline decoration-dotted underline-offset-2 hover:decoration-solid")}>{s}</Link>
+            : <span className={cls}>{s}</span>}
           {i < t.steps.length - 1 && <span aria-hidden className="text-[10px] text-ink-3">›</span>}
         </span>
-      ))}
+        );
+      })}
     </span>
   );
 }
@@ -48,7 +55,7 @@ export function StagingTable({ rows, base, canStore }: { rows: StagingItem[]; ba
       cell: (r) => <span className="flex items-center gap-2"><TypeTag category={r.category} /><span className="flex flex-col"><span className="font-semibold">{r.itemCode}</span><span className="max-w-56 truncate text-xs font-normal text-ink-3">{r.itemName}</span></span></span>,
     },
     { key: "qty", header: "Qty", align: "right", card: "meta", cell: (r) => <span className="font-mono">{n(r.qty)} <span className="text-xs text-ink-3">{r.uom}</span></span> },
-    { key: "stage", header: "Stage", card: "meta", cell: (r) => <Track t={r.stage} /> },
+    { key: "stage", header: "Stage", card: "meta", cell: (r) => <Track t={r.stage} links={r.links} /> },
     { key: "wait", header: "Waiting", card: "meta", cell: (r) => <span className={cn(r.waiting.late && "font-semibold text-warn-ink")}>{r.waiting.label}</span> },
     {
       key: "next", header: "Next step", align: "right", card: "badge",

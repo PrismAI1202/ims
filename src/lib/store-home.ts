@@ -65,7 +65,7 @@ export function buildStoreKpis(inp: StoreKpiInputs): StoreKpi[] {
       tone: belowMin ? "danger" : low.length ? "warn" : "ok", needsYou: belowMin > 0,
     },
     {
-      key: "rm-after-today", label: "RM · after today's issues", value: `${pct(after.length, total)}%`, href: "/stock?store=rm",
+      key: "rm-after-today", label: "RM · after today's issues", value: `${pct(after.length, total)}%`, href: "/stock?store=rm&view=stock",
       sub: usedToday ? `${n(after.length)} items under ROP${newlyLow > 0 ? ` · +${n(newlyLow)} item${newlyLow === 1 ? "" : "s"} vs now` : " · same as now"}` : "Nothing on today's machine plan",
       tone: newlyLow > 0 ? "danger" : after.length ? "warn" : "ok", needsYou: newlyLow > 0,
     },

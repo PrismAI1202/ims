@@ -29,6 +29,7 @@ export async function StagingSection({ user, store, sp }: {
   const canQc = can(user, "qc.inspect") && canView(user, "quality");
   const canRtv = can(user, "rtv.manage") && canView(user, "quality");
   const canApprove = can(user, "stock.adjust");
+  const canPo = canView(user, "orders"), canGrn = canView(user, "grn");
   const takesReturns = store.kind === "REGRIND" || store.kind === "RM";
   const now = new Date();
 
@@ -39,7 +40,21 @@ export async function StagingSection({ user, store, sp }: {
       : r.qc === "REJECTED" ? (canRtv ? { kind: "rtv", label: "Send back", href: "/quality?tab=rtv" } : { kind: "rtv", label: "Rejected" })
       : r.count === "SUBMITTED" ? (canApprove ? { kind: "approve", label: "Approve count", href: "/stock?view=bins#counts" } : { kind: "wait", label: "Count to approve" })
       : { kind: "count", label: store.kind === "REGRIND" ? "Weigh & label" : "Count & label" };
+    // Each step opens its record where the viewer may: the PO, the GRN, the lot in inward QC, then Count & label (or the count to approve).
+    const step = (name: string): string | null => {
+      const lot = encodeURIComponent(r.lotNumber);
+      switch (name) {
+        case "PO": return r.poId && canPo ? `/purchase/${r.poId}` : null;
+        case "GRN": return r.grnNumber && canGrn ? `/grn?store=${store.key}&q=${encodeURIComponent(r.grnNumber)}` : null;
+        case "IQC": case "QA":
+          return !canQc || r.returnSource ? null : r.qc === "PENDING_QC" ? `/quality?tab=inward&lot=${lot}#lot-${r.lotNumber}` : `/quality?tab=inward&q=${lot}`;
+        case "Count": case "Weigh": case "Label":
+          return r.count === "SUBMITTED" ? (canApprove ? "/stock?view=bins#counts" : null) : next.kind === "count" && canStore ? `${base}&label=${lot}` : null;
+        default: return null;
+      }
+    };
     return {
+      links: stage.steps.map(step),
       lotNumber: r.lotNumber, itemCode: r.itemCode, itemName: r.itemName, category: r.category, uom: r.uom, qty: r.qty, stage, next,
       from: r.returnSource ? `Return · ${returnSourceLabel(r.returnSource)}` : r.supplier ?? "In-house",
       fromSub: r.returnSource ? "" : [r.poNumber, r.grnNumber].filter(Boolean).join(" · "),

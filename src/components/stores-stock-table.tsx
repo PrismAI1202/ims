@@ -24,7 +24,7 @@ export interface LevelRow {
   min: number; rop: number; max: number; status: "RED" | "YELLOW" | "GREEN"; afterToday: number | null; bins: string[];
 }
 
-/** On hand against min..max, with a tick at ROP and one at Min. */
+/** On hand against max, with one tick at ROP (as in the design); min, ROP and max are written under it. */
 function LevelBar({ r }: { r: LevelRow }) {
   const top = Math.max(r.max, r.onHand, 1);
   const pct = (v: number) => `${Math.min(100, (v / top) * 100)}%`;
@@ -32,8 +32,7 @@ function LevelBar({ r }: { r: LevelRow }) {
     <span className="block w-40" aria-label={`${n(r.onHand)} of max ${n(r.max)}; min ${n(r.min)}, ROP ${n(r.rop)}`}>
       <span className="relative block h-2.5 rounded-[5px] bg-surface-sunken">
         <span className="absolute inset-y-0 left-0 rounded-[5px]" style={{ width: pct(r.onHand), background: STATUS[r.status].color }} />
-        <span className="absolute -inset-y-[3px] w-0.5 bg-ink" style={{ left: pct(r.min) }} />
-        <span className="absolute -inset-y-[3px] w-0.5 bg-ink-3" style={{ left: pct(r.rop) }} />
+        <span className="absolute -inset-y-[3px] w-0.5 bg-ink" style={{ left: pct(r.rop) }} />
       </span>
       <span className="mt-0.5 block font-mono text-[10px] text-ink-3">min {n(r.min)} · ROP {n(r.rop)} · max {n(r.max)}</span>
     </span>

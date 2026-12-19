@@ -260,7 +260,7 @@ export function returnForOf(f: {
 }
 
 export interface StagingRow {
-  packSize: number | null; make: string | null; supplierLotNo: string | null; poNumber: string | null; grnNumber: string | null;
+  packSize: number | null; make: string | null; supplierLotNo: string | null; poId: string | null; poNumber: string | null; grnNumber: string | null;
   balanceId: string; lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; qty: number;
   qc: string; receivedAt: Date; locationCode: string; supplier: string | null; returnSource: string | null; count: "OPEN" | "SUBMITTED" | null;
 }
@@ -270,7 +270,7 @@ export async function stagingFor(kind: StoreKind, db: Db = defaultDb): Promise<S
   const [rows, counts] = await Promise.all([
     db.stockBalance.findMany({
       where: { qty: { gt: 0 }, location: { type: "STAGING" } },
-      include: { location: true, lot: { include: { item: true, grnLine: { select: { grn: { select: { grnNumber: true, po: { select: { poNumber: true, supplier: { select: { name: true } } } } } } } } } } },
+      include: { location: true, lot: { include: { item: true, grnLine: { select: { grn: { select: { grnNumber: true, po: { select: { id: true, poNumber: true, supplier: { select: { name: true } } } } } } } } } } },
       orderBy: { lot: { receivedAt: "asc" } },
     }),
     db.stockCount.findMany({ where: { status: { in: ["OPEN", "SUBMITTED"] }, location: { type: "STAGING" } }, select: { status: true, lines: { select: { lotId: true } } } }),
@@ -282,7 +282,7 @@ export async function stagingFor(kind: StoreKind, db: Db = defaultDb): Promise<S
     uom: b.lot.item.uom, qty: Number(b.qty), qc: b.lot.qcStatus, receivedAt: b.lot.receivedAt, locationCode: b.location.code,
     supplier: b.lot.grnLine?.grn.po.supplier.name ?? null, returnSource: b.lot.returnSource, count: countOf.get(b.lotId) ?? null,
     packSize: b.lot.item.packSize === null ? null : Number(b.lot.item.packSize), make: b.lot.make, supplierLotNo: b.lot.supplierLotNo,
-    poNumber: b.lot.grnLine?.grn.po.poNumber ?? null, grnNumber: b.lot.grnLine?.grn.grnNumber ?? null,
+    poId: b.lot.grnLine?.grn.po.id ?? null, poNumber: b.lot.grnLine?.grn.po.poNumber ?? null, grnNumber: b.lot.grnLine?.grn.grnNumber ?? null,
   }));
 }
 

@@ -57,7 +57,8 @@ export const storeByKind = (kind: StoreKind): StoreDef => STORES.find((s) => s.k
 /** Where a section lives. Receive is its own page (/grn) and keeps the store in the address. */
 export function sectionHref(store: StoreKey, section: StoreSection): string {
   if (section === "receive") return `/grn?store=${store}`;
-  return `/stock?store=${store}${section === "stock" ? "" : `&view=${section}`}`;
+  // Always name the view: with no view a store opens on Staging when something waits there (openingSection).
+  return `/stock?store=${store}&view=${section}`;
 }
 
 /** The store a rack belongs to: as set on its bins, else read from its name (F = FG, G = regrind, P = packaging, W = WIP, C1 = consumables). */
