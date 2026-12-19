@@ -1,0 +1,317 @@
+import type { PrismaClient, ReturnSource } from "@prisma/client";
+import { db as defaultDb } from "@/server/db";
+import { storeByKind, storeOfCategory, storeOfLocation, type StoreKind } from "@/lib/stores";
+import { DomainError, moveWithin, nextNumber, transferStock } from "./inventory";
+import { MACHINE_RETURN } from "./returns";
+
+type Db = PrismaClient;
+const DAY = 86_400_000;
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
+
+// The store incharge's work on the Stores page: count and store what QA approved, take returned material in with its paper trail,
+// move moulded parts from WIP to FG or out for assembly, and keep an eye on issue slips with material still out.
+
+// ───────── Staging: count and store ─────────
+
+export interface CountAndStoreInput { lotNumber: string; countedQty: number; toCode: string; userId?: string }
+
+/**
+ * The store's last step for a lot QA has released: count it in staging and put it in a bin of its store. A count that differs
+ * from the system goes to an approver (stock.adjust) as a stock count, and the lot waits in staging until that is decided.
+ */
+export async function countAndStore(input: CountAndStoreInput, db: Db = defaultDb): Promise<{ stored: boolean; difference: number }> {
+  if (!Number.isFinite(input.countedQty) || input.countedQty < 0) throw new DomainError("Enter the counted quantity.", ["countedQty"]);
+  return db.$transaction(async (tx) => {
+    const lot = await tx.lot.findUnique({
+      where: { lotNumber: input.lotNumber.trim() },
+      include: { item: true, balances: { where: { qty: { gt: 0 }, location: { type: "STAGING" } }, include: { location: true } } },
+    });
+    if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
+    if (lot.qcStatus === "PENDING_QC") throw new DomainError(`Lot ${lot.lotNumber} is still waiting for QC.`);
+    if (lot.qcStatus === "REJECTED") throw new DomainError(`Lot ${lot.lotNumber} was rejected by QC; send it back to the supplier instead.`);
+    if (lot.balances.length === 0) throw new DomainError(`Nothing of lot ${lot.lotNumber} is left in staging.`);
+    const pending = await tx.stockCount.findFirst({ where: { status: { in: ["OPEN", "SUBMITTED"] }, lines: { some: { lotId: lot.id } }, locationId: { in: lot.balances.map((b) => b.locationId) } } });
+    if (pending) throw new DomainError(`A count of ${lot.lotNumber} (${pending.countNumber}) is waiting for a decision. Store it once that is approved.`);
+
+    const system = lot.balances.reduce((a, b) => a + Number(b.qty), 0);
+    const difference = r3(input.countedQty - system);
+    if (Math.abs(difference) > 1e-9) {
+      await tx.stockCount.create({
+        data: {
+          countNumber: await nextNumber(tx, "SC", "stockCount"), locationId: lot.balances[0].locationId, status: "SUBMITTED",
+          countedById: input.userId, submittedAt: new Date(),
+          lines: { create: [{ lotId: lot.id, systemQty: system, countedQty: input.countedQty }] },
+        },
+      });
+      return { stored: false, difference };
+    }
+
+    const dest = await tx.location.findFirst({ where: { code: input.toCode.trim(), active: true } });
+    if (!dest) throw new DomainError(`Unknown bin ${input.toCode}.`, ["toCode"]);
+    if (dest.type !== "STORAGE") throw new DomainError("Store it in a rack bin, not staging.", ["toCode"]);
+    const want = storeOfCategory(lot.item.category);
+    const got = storeOfLocation(dest);
+    if (got !== want && !(want === "WIP" && got === "FG")) {
+      throw new DomainError(`${dest.code} is in the ${storeByKind(got!).label} store; ${lot.item.code} belongs in the ${storeByKind(want).label} store.`, ["toCode"]);
+    }
+    for (const b of lot.balances) {
+      await moveWithin(tx, lot.id, b.locationId, dest.id, Number(b.qty), { type: "TRANSFER", userId: input.userId, refType: "PUTAWAY" });
+    }
+    return { stored: true, difference: 0 };
+  });
+}
+
+// ───────── Returns in: regrind and extracted BOPs ─────────
+
+export interface ReceiveReturnInput {
+  itemId: string; qty: number; source: ReturnSource; reason: string;
+  reportRef?: string; podRef?: string; returnForId?: string; userId?: string;
+}
+
+/**
+ * Material coming back into a store from rejected parts: regrind (from first QC, final QC, PDI or a customer return) or BOPs taken
+ * out of them. Each comes with why (the QC report or log), the customer PO week or forecast it was made for, and the POD when a
+ * customer sent it back. It lands in staging as its own lot, released (QA already decided on the parts), to be counted and stored.
+ */
+export async function receiveReturn(input: ReceiveReturnInput, db: Db = defaultDb) {
+  if (!(input.qty > 0)) throw new DomainError("Quantity must be above 0.", ["qty"]);
+  const reason = input.reason.trim(), reportRef = input.reportRef?.trim() || null, podRef = input.podRef?.trim() || null;
+  if (reason.length < 3) throw new DomainError("Say why it came back.", ["reason"]);
+  if (input.source !== "RUNNER" && !reportRef) throw new DomainError("Attach the QC report or log number it came back on.", ["reportRef"]);
+  if (input.source === "CUSTOMER" && !podRef) throw new DomainError("A customer return needs its POD (proof of delivery) number.", ["podRef"]);
+  if (!input.returnForId) throw new DomainError("Link it to the customer PO week or forecast it was made for.", ["returnForId"]);
+
+  const [item, demand, staging] = await Promise.all([
+    db.item.findUnique({ where: { id: input.itemId } }),
+    db.demandLine.findUnique({ where: { id: input.returnForId } }),
+    db.location.findFirst({ where: { type: "STAGING", active: true }, orderBy: { code: "asc" } }),
+  ]);
+  if (!item || !item.active) throw new DomainError("Choose an active item.", ["itemId"]);
+  if (item.category !== "REGRIND" && item.category !== "BOP") throw new DomainError("Only regrind and BOPs taken out of rejected parts come back this way.", ["itemId"]);
+  if (!demand) throw new DomainError("That customer PO week or forecast no longer exists.", ["returnForId"]);
+  if (!staging) throw new DomainError("There is no staging area set up.");
+
+  return db.$transaction(async (tx) => {
+    const lot = await tx.lot.create({
+      data: {
+        lotNumber: await nextNumber(tx, "LOT", "lot"), itemId: item.id, supplierLotNo: reportRef ?? "RETURN", receivedQty: input.qty,
+        qcStatus: "APPROVED", returnSource: input.source, returnReason: reason, reportRef, podRef, returnForId: demand.id,
+      },
+    });
+    await tx.stockBalance.create({ data: { lotId: lot.id, locationId: staging.id, qty: input.qty } });
+    await tx.stockTransaction.create({
+      data: {
+        type: item.category === "REGRIND" ? "REGRIND_IN" : "RETURN", lotId: lot.id, locationId: staging.id, qty: input.qty,
+        refType: item.category === "REGRIND" ? "REGRIND_RETURN" : "BOP_EXTRACTION", refId: reportRef, userId: input.userId, note: reason,
+      },
+    });
+    return lot;
+  });
+}
+
+// ───────── WIP: send to FG, send for assembly ─────────
+
+async function wipBalance(db: Db, lotNumber: string, fromCode: string) {
+  const [lot, from] = await Promise.all([
+    db.lot.findUnique({ where: { lotNumber: lotNumber.trim() }, include: { item: true } }),
+    db.location.findFirst({ where: { code: fromCode.trim(), active: true } }),
+  ]);
+  if (!lot) throw new DomainError(`Unknown lot ${lotNumber}.`);
+  if (!from) throw new DomainError(`Unknown bin ${fromCode}.`);
+  if (storeOfLocation(from) !== "WIP") throw new DomainError(`${from.code} isn't a WIP bin.`);
+  return { lot, from };
+}
+
+/** Moves moulded parts from a WIP bin to an FG bin (for a pick list or a delivery in the plan). */
+export async function sendToFg(input: { lotNumber: string; fromCode: string; toCode: string; qty: number; userId?: string }, db: Db = defaultDb) {
+  await wipBalance(db, input.lotNumber, input.fromCode);
+  const to = await db.location.findFirst({ where: { code: input.toCode.trim(), active: true } });
+  if (!to) throw new DomainError(`Unknown bin ${input.toCode}.`, ["toCode"]);
+  if (storeOfLocation(to) !== "FG") throw new DomainError(`${to.code} isn't an FG bin.`, ["toCode"]);
+  return transferStock({ lotNumber: input.lotNumber.trim(), fromCode: input.fromCode.trim(), toCode: to.code, qty: input.qty, userId: input.userId }, db);
+}
+
+export const ASSEMBLY = "ASSEMBLY";
+
+/** Sends moulded parts out of WIP to assembly. They leave stock on an ISSUE row marked ASSEMBLY, with where they went. */
+export async function sendForAssembly(input: { lotNumber: string; fromCode: string; qty: number; note?: string; userId?: string }, db: Db = defaultDb) {
+  if (!(input.qty > 0)) throw new DomainError("Quantity must be above 0.", ["qty"]);
+  const { lot, from } = await wipBalance(db, input.lotNumber, input.fromCode);
+  if (lot.qcStatus !== "APPROVED" && lot.qcStatus !== "DEVIATED") throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus.toLowerCase()} and can't go out.`);
+  return db.$transaction(async (tx) => {
+    const [bal, boxed] = await Promise.all([
+      tx.stockBalance.findUnique({ where: { lotId_locationId: { lotId: lot.id, locationId: from.id } } }),
+      tx.fgBox.aggregate({ _sum: { qty: true }, where: { lotId: lot.id, locationId: from.id, status: "IN_STOCK" } }),
+    ]);
+    const free = Number(bal?.qty ?? 0) - (boxed._sum.qty ?? 0);
+    if (!bal || input.qty > free + 1e-9) throw new DomainError(`Only ${Math.max(free, 0)} of ${lot.lotNumber} in ${from.code} can go out.`, ["qty"]);
+    await tx.stockBalance.update({ where: { id: bal.id }, data: { qty: { decrement: input.qty } } });
+    await tx.stockTransaction.create({
+      data: { type: "ISSUE", lotId: lot.id, locationId: from.id, qty: -input.qty, refType: ASSEMBLY, userId: input.userId, note: input.note?.trim() || undefined },
+    });
+  });
+}
+
+// ───────── What each store holds ─────────
+
+export interface StoreLot {
+  lotId: string; lotNumber: string; qty: number; bins: string[]; receivedAt: Date; pdi: string; qc: string;
+  boxed: number; supplier: string | null; make: string | null;
+  returnSource: string | null; returnReason: string | null; reportRef: string | null; podRef: string | null;
+  returnFor: ReturnFor | null;
+}
+/** The customer PO week or forecast a returned lot was made for, enough to show it on click without opening Demand. */
+export interface ReturnFor { id: string; type: string; ref: string; customer: string; part: string; due: string; qty: number; shipped: number; q: string }
+
+export interface StoreItemRow { itemId: string; code: string; name: string; category: string; uom: string; qty: number; lots: StoreLot[] }
+
+/** Stock in a store's bins (staging excluded), item by item with its lots, oldest first. */
+export async function storeHoldings(kind: StoreKind, db: Db = defaultDb): Promise<StoreItemRow[]> {
+  const bins = (await db.location.findMany({ where: { type: "STORAGE" }, select: { id: true, type: true, rack: true, store: true } })).filter((l) => storeOfLocation(l) === kind);
+  const balances = await db.stockBalance.findMany({
+    where: { qty: { gt: 0 }, locationId: { in: bins.map((b) => b.id) } },
+    include: {
+      location: true,
+      lot: {
+        include: {
+          item: true, grnLine: { select: { grn: { select: { po: { select: { supplier: { select: { name: true } } } } } } } },
+          returnFor: { select: { id: true, type: true, dueDate: true, qty: true, shippedQty: true, customerRef: true, customerPo: { select: { poNumber: true } }, customer: { select: { name: true } }, fgItem: { select: { code: true } } } },
+        },
+      },
+    },
+    orderBy: { lot: { receivedAt: "asc" } },
+  });
+  const mine = balances;
+  const boxes = await db.fgBox.groupBy({ by: ["lotId", "locationId"], where: { status: "IN_STOCK", lotId: { in: mine.map((b) => b.lotId) } }, _sum: { qty: true } });
+  const boxedAt = new Map(boxes.map((b) => [`${b.lotId}:${b.locationId}`, b._sum.qty ?? 0]));
+
+  const items = new Map<string, StoreItemRow>();
+  for (const b of mine) {
+    const it = b.lot.item;
+    const row = items.get(it.id) ?? items.set(it.id, { itemId: it.id, code: it.code, name: it.name, category: it.category, uom: it.uom, qty: 0, lots: [] }).get(it.id)!;
+    const q = Number(b.qty);
+    row.qty += q;
+    let lot = row.lots.find((l) => l.lotId === b.lotId);
+    if (!lot) {
+      const f = b.lot.returnFor;
+      lot = {
+        lotId: b.lotId, lotNumber: b.lot.lotNumber, qty: 0, bins: [], receivedAt: b.lot.receivedAt, pdi: b.lot.pdiStatus, qc: b.lot.qcStatus, boxed: 0,
+        supplier: b.lot.grnLine?.grn.po.supplier.name ?? null, make: b.lot.make,
+        returnSource: b.lot.returnSource, returnReason: b.lot.returnReason, reportRef: b.lot.reportRef, podRef: b.lot.podRef,
+        returnFor: f ? returnForOf(f) : null,
+      };
+      row.lots.push(lot);
+    }
+    lot.qty += q;
+    lot.boxed += boxedAt.get(`${b.lotId}:${b.locationId}`) ?? 0;
+    if (!lot.bins.includes(b.location.code)) lot.bins.push(b.location.code);
+  }
+  return [...items.values()].sort((a, b) => a.code.localeCompare(b.code));
+}
+
+export function returnForOf(f: {
+  id: string; type: string; dueDate: Date; qty: number; shippedQty: number; customerRef: string | null;
+  customerPo: { poNumber: string } | null; customer: { name: string }; fgItem: { code: string };
+}): ReturnFor {
+  const ref = f.customerPo?.poNumber ?? f.customerRef ?? "";
+  return {
+    id: f.id, type: f.type, ref: ref || (f.type === "FORECAST" ? "Forecast" : "Order"), customer: f.customer.name, part: f.fgItem.code,
+    due: f.dueDate.toISOString().slice(0, 10), qty: f.qty, shipped: f.shippedQty, q: ref || f.fgItem.code,
+  };
+}
+
+export interface StagingRow {
+  balanceId: string; lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; qty: number;
+  qc: string; receivedAt: Date; locationCode: string; supplier: string | null; returnSource: string | null; count: "OPEN" | "SUBMITTED" | null;
+}
+
+/** What is waiting in staging for a store: lots for QC, lots QA released for counting and storing, rejected lots to send back. */
+export async function stagingFor(kind: StoreKind, db: Db = defaultDb): Promise<StagingRow[]> {
+  const [rows, counts] = await Promise.all([
+    db.stockBalance.findMany({
+      where: { qty: { gt: 0 }, location: { type: "STAGING" } },
+      include: { location: true, lot: { include: { item: true, grnLine: { select: { grn: { select: { po: { select: { supplier: { select: { name: true } } } } } } } } } } },
+      orderBy: { lot: { receivedAt: "asc" } },
+    }),
+    db.stockCount.findMany({ where: { status: { in: ["OPEN", "SUBMITTED"] }, location: { type: "STAGING" } }, select: { status: true, lines: { select: { lotId: true } } } }),
+  ]);
+  const countOf = new Map<string, "OPEN" | "SUBMITTED">();
+  for (const c of counts) for (const l of c.lines) if (countOf.get(l.lotId) !== "SUBMITTED") countOf.set(l.lotId, c.status as "OPEN" | "SUBMITTED");
+  return rows.filter((b) => storeOfCategory(b.lot.item.category) === kind).map((b) => ({
+    balanceId: b.id, lotNumber: b.lot.lotNumber, itemCode: b.lot.item.code, itemName: b.lot.item.name, category: b.lot.item.category,
+    uom: b.lot.item.uom, qty: Number(b.qty), qc: b.lot.qcStatus, receivedAt: b.lot.receivedAt, locationCode: b.location.code,
+    supplier: b.lot.grnLine?.grn.po.supplier.name ?? null, returnSource: b.lot.returnSource, count: countOf.get(b.lotId) ?? null,
+  }));
+}
+
+/** Staging tasks across every store: lots waiting for QC, released lots to count and store, rejected lots to send back. */
+export async function stagingTasks(db: Db = defaultDb) {
+  const rows = await db.stockBalance.findMany({ where: { qty: { gt: 0 }, location: { type: "STAGING" } }, select: { lot: { select: { qcStatus: true } } } });
+  const qc = rows.filter((r) => r.lot.qcStatus === "PENDING_QC").length;
+  const store = rows.filter((r) => r.lot.qcStatus === "APPROVED" || r.lot.qcStatus === "DEVIATED").length;
+  return { qc, store, rejected: rows.length - qc - store, total: rows.length };
+}
+
+// ───────── Issue slips with material still out ─────────
+
+export interface OpenSlip {
+  slipNumber: string; issuedAt: Date; requestNumber: string; machine: string | null;
+  lines: { lotNumber: string; itemCode: string; category: string; uom: string; issued: number; out: number }[];
+}
+
+/**
+ * Issue slips of the last two weeks with material still at the machines: issued less used less returned, per lot. A lot issued on
+ * several slips is followed on its latest one. These are the slips the store checks for returns (the rest of a 25 kg sack, say).
+ */
+export async function openIssueSlips(db: Db = defaultDb, now = new Date()): Promise<OpenSlip[]> {
+  const since = new Date(now.getTime() - 14 * DAY);
+  const recent = await db.issueLine.findMany({
+    where: { issuedAt: { gte: since } }, orderBy: { issuedAt: "desc" },
+    include: { lot: { include: { item: true } }, requestLine: { select: { request: { select: { requestNumber: true, machineId: true } } } } },
+  });
+  if (recent.length === 0) return [];
+  const lotIds = [...new Set(recent.map((l) => l.lotId))];
+  const [issued, used, returned, machines] = await Promise.all([
+    db.issueLine.groupBy({ by: ["lotId"], where: { lotId: { in: lotIds } }, _sum: { qty: true } }),
+    db.productionLotUse.groupBy({ by: ["lotId"], where: { lotId: { in: lotIds } }, _sum: { qty: true } }),
+    db.stockTransaction.groupBy({ by: ["lotId"], where: { lotId: { in: lotIds }, type: "RETURN", refType: MACHINE_RETURN }, _sum: { qty: true } }),
+    db.machine.findMany({ select: { id: true, code: true } }),
+  ]);
+  const sum = (rows: { lotId: string; _sum: { qty: unknown } }[]) => new Map(rows.map((r) => [r.lotId, Number(r._sum.qty ?? 0)]));
+  const iss = sum(issued), use = sum(used), ret = sum(returned);
+  const machineCode = new Map(machines.map((m) => [m.id, m.code]));
+  const out = (lotId: string) => Math.max(0, (iss.get(lotId) ?? 0) - (use.get(lotId) ?? 0) - (ret.get(lotId) ?? 0));
+
+  const latestSlip = new Map<string, string>(); // lot -> the slip it is followed on
+  const slips = new Map<string, OpenSlip>();
+  for (const l of recent) {
+    const key = l.slipNumber ?? `IL-${l.id.slice(-6).toUpperCase()}`;
+    if (!latestSlip.has(l.lotId)) latestSlip.set(l.lotId, key);
+    const slip = slips.get(key) ?? slips.set(key, {
+      slipNumber: key, issuedAt: l.issuedAt, requestNumber: l.requestLine.request.requestNumber,
+      machine: l.requestLine.request.machineId ? machineCode.get(l.requestLine.request.machineId) ?? null : null, lines: [],
+    }).get(key)!;
+    const left = latestSlip.get(l.lotId) === key ? r3(out(l.lotId)) : 0;
+    const same = slip.lines.find((x) => x.lotNumber === l.lot.lotNumber);
+    if (same) same.issued = r3(same.issued + Number(l.qty));
+    else slip.lines.push({ lotNumber: l.lot.lotNumber, itemCode: l.lot.item.code, category: l.lot.item.category, uom: l.lot.item.uom, issued: Number(l.qty), out: left });
+  }
+  return [...slips.values()].filter((s) => s.lines.some((x) => x.out > 1e-9));
+}
+
+// ───────── In and out of a store ─────────
+
+export interface StoreMove { id: string; at: Date; type: string; refType: string | null; refId: string | null; lotNumber: string; itemCode: string; uom: string; qty: number; bin: string; note: string | null }
+
+/** The last movements in and out of a store's bins (the FG store's log: from WIP, packed, dispatched). */
+export async function storeLog(kind: StoreKind, db: Db = defaultDb, take = 150): Promise<StoreMove[]> {
+  const bins = (await db.location.findMany({ where: { type: "STORAGE" } })).filter((l) => storeOfLocation(l) === kind);
+  const rows = await db.stockTransaction.findMany({
+    where: { locationId: { in: bins.map((b) => b.id) } }, orderBy: { createdAt: "desc" }, take,
+    include: { lot: { include: { item: true } }, location: true },
+  });
+  return rows.map((t) => ({
+    id: t.id, at: t.createdAt, type: t.type, refType: t.refType, refId: t.refId, lotNumber: t.lot.lotNumber, itemCode: t.lot.item.code,
+    uom: t.lot.item.uom, qty: Number(t.qty), bin: t.location?.code ?? "", note: t.note,
+  }));
+}

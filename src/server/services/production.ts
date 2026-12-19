@@ -6,6 +6,7 @@ import {
 } from "./bom-math";
 import { DomainError, nextNumber } from "./inventory";
 import { getRule } from "./settings";
+import { defaultBin } from "./store-bins";
 import { hasApprovedFirstOff } from "./firstoff";
 
 type Db = PrismaClient;
@@ -183,7 +184,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
   const bin = runner > 0 && regrindItemId
     ? input.regrindLocationCode
       ? await db.location.findFirst({ where: { code: input.regrindLocationCode, active: true } })
-      : await db.location.findFirst({ where: { type: "STORAGE", active: true }, orderBy: { code: "asc" } })
+      : await defaultBin(db, ["REGRIND"])
     : null;
   if (runner > 0 && regrindItemId && !bin) throw new DomainError("Regrind bin not found.");
   if (bin && bin.type !== "STORAGE") throw new DomainError("Regrind must be stored in a storage bin.");
@@ -192,7 +193,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
   const fgBin = input.goodParts > 0
     ? input.fgLocationCode
       ? await db.location.findFirst({ where: { code: input.fgLocationCode, active: true } })
-      : await db.location.findFirst({ where: { type: "STORAGE", active: true }, orderBy: { code: "asc" } })
+      : await defaultBin(db, ["WIP", "FG"]) // moulded parts go to the WIP store; the store moves them to FG
     : null;
   if (input.goodParts > 0 && !fgBin) throw new DomainError("Finished-goods bin not found.");
   if (fgBin && fgBin.type !== "STORAGE") throw new DomainError("Finished goods must be stored in a storage bin.");
@@ -227,6 +228,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
           lotNumber: await nextNumber(tx, "LOT", "lot"),
           itemId: regrindItemId, supplierLotNo: bookingNumber, receivedQty: runner,
           qcStatus: "APPROVED", // in-house regrind from approved virgin material
+          returnSource: "RUNNER", returnReason: "Runner and sprue from moulding", reportRef: bookingNumber,
         },
       });
       await tx.stockBalance.create({ data: { lotId: lot.id, locationId: bin.id, qty: runner } });

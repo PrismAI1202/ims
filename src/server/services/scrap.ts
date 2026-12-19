@@ -3,6 +3,7 @@ import { db as defaultDb } from "@/server/db";
 import { round } from "./bom-math";
 import { DomainError, nextNumber } from "./inventory";
 import { findRegrindItemId } from "./production";
+import { defaultBin } from "./store-bins";
 
 type Db = PrismaClient;
 
@@ -63,7 +64,7 @@ export async function approveScrap(input: ApproveScrapInput, db: Db = defaultDb)
   if (!regrindItemId) throw new DomainError("There is no regrind item for this resin grade. Add one in Masters first.");
   const bin = input.regrindLocationCode
     ? await db.location.findFirst({ where: { code: input.regrindLocationCode, active: true } })
-    : await db.location.findFirst({ where: { type: "STORAGE", active: true }, orderBy: { code: "asc" } });
+    : await defaultBin(db, ["REGRIND"]);
   if (!bin) throw new DomainError("Regrind bin not found.");
   if (bin.type !== "STORAGE") throw new DomainError("Regrind must be stored in a storage bin.");
 
@@ -72,6 +73,8 @@ export async function approveScrap(input: ApproveScrapInput, db: Db = defaultDb)
       data: {
         lotNumber: await nextNumber(tx, "LOT", "lot"), itemId: regrindItemId,
         supplierLotNo: booking.bookingNumber, receivedQty: weightKg, qcStatus: "APPROVED",
+        // Rejects decided by QA at the press: first QC. The booking is the log; QA's note is the reason.
+        returnSource: "FIRST_QC", returnReason: input.note?.trim() || "Moulding rejects reground", reportRef: booking.bookingNumber,
       },
     });
     await tx.stockBalance.create({ data: { lotId: lot.id, locationId: bin.id, qty: weightKg } });

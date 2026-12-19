@@ -130,7 +130,7 @@ export interface CreateGrnInput {
   vehicleNumber: string;
   invoiceNumber: string;
   coaUrl?: string;
-  lines: { poLineId: string; qty: number; supplierLotNo: string; bags?: number; expiryDate?: Date }[];
+  lines: { poLineId: string; qty: number; supplierLotNo: string; make?: string; bags?: number; expiryDate?: Date }[];
   userId?: string;
 }
 
@@ -182,7 +182,7 @@ export async function createGrn(input: CreateGrnInput, db: Db = defaultDb) {
         data: {
           lotNumber: await nextNumber(tx, "LOT", "lot"),
           itemId: poLine.itemId, grnLineId: grnLine.id,
-          supplierLotNo: l.supplierLotNo.trim(), bags: l.bags, receivedQty: l.qty, expiryDate,
+          supplierLotNo: l.supplierLotNo.trim(), make: l.make?.trim() || null, bags: l.bags, receivedQty: l.qty, expiryDate,
           qcStatus: "PENDING_QC",
         },
       });
@@ -279,7 +279,7 @@ export async function recordQc(input: QcInput, db: Db = defaultDb) {
 
 // ───────── Stock movement ─────────
 
-async function moveWithin(
+export async function moveWithin(
   tx: Tx, lotId: string, fromId: string, toId: string, qty: number,
   meta: { type: "TRANSFER" | "QC_RELEASE"; userId?: string; refType: string; clientUuid?: string },
 ) {
@@ -393,58 +393,107 @@ export interface IssueInput {
   fifoOverrideReason?: string;
   clientUuid?: string;
   userId?: string;
+  slipNumber?: string; // lines issued together share one slip; left out, the issue gets a slip of its own
+}
+
+/** The next issue slip number: IS-YYMMDD-NNN, the day and a running number within it. */
+export async function nextSlipNumber(tx: Pick<Tx, "issueLine">, now = new Date()): Promise<string> {
+  const prefix = `IS-${now.toISOString().slice(2, 10).replace(/-/g, "")}-`;
+  const today = await tx.issueLine.findMany({ where: { slipNumber: { startsWith: prefix } }, select: { slipNumber: true }, distinct: ["slipNumber"] });
+  const max = today.reduce((m, l) => Math.max(m, Number(l.slipNumber!.slice(prefix.length)) || 0), 0);
+  return `${prefix}${String(max + 1).padStart(3, "0")}`;
+}
+
+/** How much may go out against what is still requested: up to whole packs (25 kg sacks), the extra comes back to stores. */
+export function issueCap(remaining: number, packSize: number | null | undefined): number {
+  if (!packSize || packSize <= 0 || remaining <= 0) return remaining;
+  return Math.ceil(remaining / packSize - 1e-9) * packSize;
 }
 
 export async function issueStock(input: IssueInput, db: Db = defaultDb) {
   if (!(input.qty > 0)) throw new DomainError("Quantity must be positive.");
+  return db.$transaction(async (tx) => issueStockIn(tx, input));
+}
+
+/** Issues several lines of one request on one issue slip, all or nothing. */
+export async function issueOnSlip(lines: Omit<IssueInput, "slipNumber" | "clientUuid">[], db: Db = defaultDb) {
+  if (lines.length === 0) throw new DomainError("Enter at least one line to issue.");
+  if (lines.some((l) => !(l.qty > 0))) throw new DomainError("Quantities must be positive.", ["qty"]);
   return db.$transaction(async (tx) => {
-    if (input.clientUuid) {
-      const seen = await tx.issueLine.findUnique({ where: { clientUuid: input.clientUuid } });
-      if (seen) return { replayed: true as const };
-    }
-    const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId } });
-    const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber } });
-    if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
-    if (lot.itemId !== line.itemId) throw new DomainError("Scanned lot is a different item than requested.");
-    if (lot.qcStatus !== "APPROVED" && lot.qcStatus !== "DEVIATED") {
-      throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus} and cannot be issued.`);
-    }
-    const remaining = Number(line.qty) - Number(line.issuedQty);
-    if (input.qty > remaining + 1e-9) throw new DomainError(`Only ${remaining} left to issue on this request line.`);
-
-    const lots = await pickableLots(line.itemId, tx);
-    const fifo = checkFifo(lots, lot.id);
-    if (!fifo.ok && !input.fifoOverrideReason?.trim()) {
-      throw new DomainError(`FIFO/FEFO: lot ${fifo.shouldPick.lotNumber} must be issued first (or give an override reason).`);
-    }
-
-    const bin = await tx.location.findUnique({ where: { code: input.locationCode } });
-    if (!bin) throw new DomainError(`Unknown bin ${input.locationCode}.`);
-    const bal = await tx.stockBalance.findUnique({ where: { lotId_locationId: { lotId: lot.id, locationId: bin.id } } });
-    if (!bal || Number(bal.qty) < input.qty) throw new DomainError("Insufficient stock of that lot in that bin.");
-
-    await tx.stockBalance.update({ where: { id: bal.id }, data: { qty: { decrement: input.qty } } });
-    await tx.stockTransaction.create({
-      data: {
-        type: "ISSUE", lotId: lot.id, locationId: bin.id, qty: -input.qty,
-        refType: "ISSUE", refId: line.id, userId: input.userId,
-      },
-    });
-    await tx.issueLine.create({
-      data: {
-        requestLineId: line.id, lotId: lot.id, qty: input.qty,
-        fifoOverrideReason: fifo.ok ? undefined : input.fifoOverrideReason,
-        clientUuid: input.clientUuid, issuedById: input.userId,
-      },
-    });
-    await tx.materialRequestLine.update({ where: { id: line.id }, data: { issuedQty: { increment: input.qty } } });
-
-    const lines = await tx.materialRequestLine.findMany({ where: { requestId: line.requestId } });
-    const done = lines.every((l) => Number(l.issuedQty) >= Number(l.qty));
-    const any = lines.some((l) => Number(l.issuedQty) > 0);
-    await tx.materialRequest.update({
-      where: { id: line.requestId }, data: { status: done ? "ISSUED" : any ? "PARTIAL" : "OPEN" },
-    });
-    return { replayed: false as const };
+    const slipNumber = await nextSlipNumber(tx);
+    for (const l of lines) await issueStockIn(tx, { ...l, slipNumber });
+    return { slipNumber };
   });
+}
+
+async function issueStockIn(tx: Tx, input: IssueInput) {
+  if (!(input.qty > 0)) throw new DomainError("Quantity must be positive.");
+  if (input.clientUuid) {
+    const seen = await tx.issueLine.findUnique({ where: { clientUuid: input.clientUuid } });
+    if (seen) return { replayed: true as const };
+  }
+  const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } } } });
+  const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber } });
+  if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
+  if (lot.itemId !== line.itemId) throw new DomainError("Scanned lot is a different item than requested.");
+  if (lot.qcStatus !== "APPROVED" && lot.qcStatus !== "DEVIATED") {
+    throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus} and cannot be issued.`);
+  }
+  const remaining = Number(line.qty) - Number(line.issuedQty);
+  // Sacks aren't opened at the store: up to whole packs may go out, and what the machine doesn't use comes back as a return.
+  const packSize = line.item.packSize === null ? null : Number(line.item.packSize);
+  const cap = issueCap(remaining, packSize);
+  if (input.qty > cap + 1e-9) {
+    throw new DomainError(cap > remaining
+      ? `Only ${remaining} ${line.item.uom} left on this request line; up to ${cap} (whole packs of ${packSize}) may go out.`
+      : `Only ${remaining} left to issue on this request line.`, ["qty"]);
+  }
+
+  // An alternate grade goes out only once QA has approved it: a lot from a supplier whose grade for this item is pending or rejected stays.
+  const supplierId = lot.grnLineId
+    ? (await tx.grnLine.findUnique({ where: { id: lot.grnLineId }, select: { grn: { select: { po: { select: { supplierId: true } } } } } }))?.grn.po.supplierId
+    : undefined;
+  if (supplierId) {
+    const grades = await tx.equivalentGrade.findMany({ where: { supplierId, group: { itemId: line.itemId } }, select: { gradeName: true, status: true } });
+    if (grades.length > 0 && !grades.some((g) => g.status === "APPROVED")) {
+      throw new DomainError(`Lot ${lot.lotNumber} is grade ${grades[0].gradeName}, which QA hasn't approved for this material. Issue an approved grade.`);
+    }
+  }
+
+  const lots = await pickableLots(line.itemId, tx);
+  const fifo = checkFifo(lots, lot.id);
+  if (!fifo.ok && !input.fifoOverrideReason?.trim()) {
+    throw new DomainError(`FIFO/FEFO: lot ${fifo.shouldPick.lotNumber} must be issued first (or give an override reason).`, ["override"]);
+  }
+
+  const bin = await tx.location.findUnique({ where: { code: input.locationCode } });
+  if (!bin) throw new DomainError(`Unknown bin ${input.locationCode}.`);
+  const bal = await tx.stockBalance.findUnique({ where: { lotId_locationId: { lotId: lot.id, locationId: bin.id } } });
+  if (!bal || Number(bal.qty) < input.qty) throw new DomainError("Insufficient stock of that lot in that bin.");
+
+  await tx.stockBalance.update({ where: { id: bal.id }, data: { qty: { decrement: input.qty } } });
+  await tx.stockTransaction.create({
+    data: {
+      type: "ISSUE", lotId: lot.id, locationId: bin.id, qty: -input.qty,
+      refType: "ISSUE", refId: line.id, userId: input.userId,
+    },
+  });
+  await tx.issueLine.create({
+    data: {
+      requestLineId: line.id, lotId: lot.id, qty: input.qty,
+      fifoOverrideReason: fifo.ok ? undefined : input.fifoOverrideReason,
+      clientUuid: input.clientUuid, issuedById: input.userId,
+      slipNumber: input.slipNumber ?? await nextSlipNumber(tx),
+    },
+  });
+  // The request is met by what was asked for; anything over it (a whole sack) is out on the slip and expected back.
+  await tx.materialRequestLine.update({ where: { id: line.id }, data: { issuedQty: { increment: Math.min(input.qty, Math.max(remaining, 0)) } } });
+
+  const lines = await tx.materialRequestLine.findMany({ where: { requestId: line.requestId } });
+  const done = lines.every((l) => Number(l.issuedQty) >= Number(l.qty));
+  const any = lines.some((l) => Number(l.issuedQty) > 0);
+  await tx.materialRequest.update({
+    where: { id: line.requestId }, data: { status: done ? "ISSUED" : any ? "PARTIAL" : "OPEN" },
+  });
+  return { replayed: false as const };
 }

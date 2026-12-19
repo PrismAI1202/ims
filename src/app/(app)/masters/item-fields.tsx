@@ -5,7 +5,7 @@ type Defaults = {
   code?: string; name?: string; category?: string; uom?: string; polymerGrade?: string | null;
   minStock?: number; reorderPoint?: number; maxStock?: number; safetyStock?: number;
   shelfLifeDays?: number | null; requiresCoa?: boolean; maxRegrindPct?: number | null;
-  hsnCode?: string | null; unitPrice?: number | null; stockTracked?: boolean;
+  hsnCode?: string | null; unitPrice?: number | null; stockTracked?: boolean; packSize?: number | null;
 };
 
 // Shared by the create form and the edit page so both validate the same fields.
@@ -28,6 +28,7 @@ export function ItemFields({ d = {} }: { d?: Defaults }) {
       <label className={f}>Safety stock<input name="safetyStock" type="number" step="any" min="0" defaultValue={d.safetyStock ?? 0} className={inputCls} /></label>
       <label className={f}>Shelf life (days)<input name="shelfLifeDays" type="number" min="1" defaultValue={d.shelfLifeDays ?? ""} className={inputCls} /></label>
       <label className={f}>Max regrind %<input name="maxRegrindPct" type="number" step="any" min="0" max="100" defaultValue={d.maxRegrindPct ?? ""} className={inputCls} /></label>
+      <label className={f}>Pack / sack size<input name="packSize" type="number" step="any" min="0" defaultValue={d.packSize ?? ""} placeholder="e.g. 25 (kg)" className={inputCls} /></label>
       <label className={f}>HSN code<input name="hsnCode" inputMode="numeric" defaultValue={d.hsnCode ?? ""} placeholder="for challan / e-way bill" className={inputCls} /></label>
       {d.unitPrice == null
         ? <label className={f}>Unit price (selling)<input name="unitPrice" type="number" step="any" min="0" className={inputCls} /></label>

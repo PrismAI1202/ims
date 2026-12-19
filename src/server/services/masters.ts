@@ -1,3 +1,4 @@
+import { storeOfLocation, type StoreKind } from "@/lib/stores";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
 import { db as defaultDb } from "@/server/db";
@@ -140,6 +141,7 @@ export async function updateItem(id: string, raw: unknown, db: Db = defaultDb) {
     maxRegrindPct: v.maxRegrindPct ?? null,
     hsnCode: v.hsnCode ?? null,
     unitPrice: undefined, // never changed here: the first one is set below, later ones are asked for and approved (prices.ts)
+    packSize: v.packSize ?? null,
   };
   if (v.unitPrice !== undefined) await setFirstSellingPrice(db, id, v.unitPrice);
   return guarded("An item", () => db.item.update({ where: { id }, data }));
@@ -228,7 +230,9 @@ export async function createLocation(raw: unknown, db: Db = defaultDb) {
  * Adds a bin to a rack from the Stores bin map. The rack's warehouse is reused (a new rack goes in the first warehouse),
  * and STG is reserved for the staging area, so storage racks can't be given that name.
  */
-export async function addBin(raw: { rack: unknown; shelf: unknown; bin: unknown }, db: Db = defaultDb) {
+const STORE_KINDS: StoreKind[] = ["RM", "CONSUMABLES", "PKG", "REGRIND", "WIP", "FG"];
+
+export async function addBin(raw: { rack: unknown; shelf: unknown; bin: unknown; store?: unknown }, db: Db = defaultDb) {
   const rack = String(raw.rack ?? "").trim().toUpperCase();
   if (rack === "STG") throw new DomainError("STG is the staging area; choose another rack name.");
   const inRack = rack ? await db.location.findFirst({ where: { rack } }) : null;
@@ -243,7 +247,9 @@ export async function addBin(raw: { rack: unknown; shelf: unknown; bin: unknown 
   const code = `${part(raw.rack, "Rack")}-${part(raw.shelf, "Shelf")}-${part(raw.bin, "Bin")}`;
   const retired = await db.location.findFirst({ where: { code, active: false } });
   if (retired) return db.location.update({ where: { id: retired.id }, data: { active: true } });
-  return createLocation({ warehouseId, rack: raw.rack, shelf: raw.shelf, bin: raw.bin, type: "STORAGE" }, db);
+  // A new bin joins its rack's store; a new rack takes the store it was added from (Stores tab), else is read from its name.
+  const store = inRack ? storeOfLocation(inRack) : (STORE_KINDS.includes(raw.store as StoreKind) ? raw.store as StoreKind : storeOfLocation({ type: "STORAGE", rack }));
+  return createLocation({ warehouseId, rack: raw.rack, shelf: raw.shelf, bin: raw.bin, type: "STORAGE", store }, db);
 }
 
 // ───────── Editing the store layout: remove and rename ─────────

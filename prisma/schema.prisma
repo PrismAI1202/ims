@@ -26,6 +26,7 @@ enum ItemCategory {
   RETURNABLE
   FG
   REGRIND
+  CONSUMABLE
 }
 
 enum PoStatus {
@@ -52,6 +53,25 @@ enum QcStatus {
   APPROVED
   REJECTED
   DEVIATED
+}
+
+// The stores a plant keeps (Stores tabs). Each rack belongs to one; staging has none (its lots show in the store their item goes to).
+enum StoreKind {
+  RM // resin, masterbatch, additives, fillers and BOPs
+  CONSUMABLES
+  PKG
+  REGRIND
+  WIP // moulded parts after first QC, before they move to FG
+  FG
+}
+
+// Where returned material (regrind, BOPs taken out of rejected parts) came from.
+enum ReturnSource {
+  FIRST_QC
+  FINAL_QC
+  PDI
+  CUSTOMER
+  RUNNER
 }
 
 enum LocationType {
@@ -183,6 +203,7 @@ model Item {
   returnableLedger ReturnableLedger[]
   demandLines      DemandLine[]
   stockTracked     Boolean               @default(false) // returnable containers only: true = we own them and track their stock
+  packSize         Decimal?              @db.Decimal(14, 3) // one sack or pack (resin 25 kg): an issue rounds up to whole packs and the extra comes back
   prices           PriceMaster[]
   poLines          PurchaseOrderLine[]
   lots             Lot[]
@@ -265,6 +286,7 @@ model Location {
   shelf       String
   bin         String
   type        LocationType       @default(STORAGE)
+  store       StoreKind? // which store the rack belongs to; null for staging
   active      Boolean            @default(true) // false: removed from the layout but kept, because stock history points at it
   balances    StockBalance[]
   txns        StockTransaction[]
@@ -497,6 +519,7 @@ model Lot {
   grnLineId     String?            @unique
   grnLine       GrnLine?           @relation(fields: [grnLineId], references: [id])
   supplierLotNo String // manufacturer lot / heat number
+  make          String? // manufacturer or brand, when the supplier is a trader
   bags          Int?
   receivedQty   Decimal            @db.Decimal(14, 3)
   receivedAt    DateTime           @default(now())
@@ -506,6 +529,13 @@ model Lot {
   demandLineId  String? // FG lots: the customer PO week it was made for (from the plan slot the booking ran on)
   demandLine    DemandLine?        @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
   pdiNote       String?
+  // Returned material (regrind, extracted BOPs): where it came from, why, and the customer PO week or forecast it was made for.
+  returnSource  ReturnSource?
+  returnReason  String?
+  reportRef     String? // the QC report, log or NCR number / link
+  podRef        String? // proof of delivery, when it came back from a customer
+  returnForId   String?
+  returnFor     DemandLine?        @relation("LotReturnFor", fields: [returnForId], references: [id], onDelete: SetNull)
   pdiById       String?
   pdiAt         DateTime?
   inspections   QcInspection[]
@@ -598,9 +628,12 @@ model IssueLine {
   lot                Lot                 @relation(fields: [lotId], references: [id])
   qty                Decimal             @db.Decimal(14, 3)
   fifoOverrideReason String?
+  slipNumber         String? // the issue slip it went out on: IS-YYMMDD-NNN, shared by the lines issued together
   clientUuid         String?             @unique
   issuedById         String?
   issuedAt           DateTime            @default(now())
+
+  @@index([slipNumber])
 }
 
 // ───────── Phase 3: FG boxes, dispatch, returnables ─────────
@@ -724,6 +757,7 @@ model DemandLine {
   customerPo   CustomerPo?   @relation(fields: [customerPoId], references: [id], onDelete: Cascade)
   planSlots    PlanSlot[]
   lots         Lot[]
+  returnLots   Lot[]         @relation("LotReturnFor")
   type         DemandType
   createdAt    DateTime      @default(now())
 

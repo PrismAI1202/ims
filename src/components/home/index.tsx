@@ -8,6 +8,9 @@ import { PlantOverview } from "./plant-overview";
 import { QcQueue } from "./qc-queue";
 import { QuickActions } from "./quick-actions";
 import { StockHealth } from "./stock-health";
+import { StoreActions } from "./store-actions";
+import { StoreKpis } from "./store-kpis";
+import { StoreStock } from "./store-stock";
 import { TodaysShipments } from "./todays-shipments";
 import type { HomeProps } from "./types";
 
@@ -22,4 +25,7 @@ export const WIDGET_COMPONENTS: Record<HomeWidgetKey, (p: HomeProps) => React.Re
   "qc-queue": QcQueue,
   "plant-overview": PlantOverview,
   approvals: Approvals,
+  "store-kpis": StoreKpis,
+  "store-stock": StoreStock,
+  "store-actions": StoreActions,
 };

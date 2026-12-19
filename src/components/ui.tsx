@@ -151,20 +151,6 @@ export function SegmentedTabs({
   );
 }
 
-const STORES_TABS = [
-  { key: "stock", href: "/stock", label: "Stock", view: "stock" },
-  { key: "bins", href: "/stock?view=bins", label: "Bins", view: "stock" },
-  { key: "receive", href: "/grn", label: "Receive (GRN)", view: "grn" },
-  { key: "requests", href: "/requests", label: "Material requests", view: "requests" },
-] as const;
-
-/** Only the tabs the user's role can open; nothing at all when that leaves just one. */
-export function StoresTabs({ active, user }: { active: (typeof STORES_TABS)[number]["key"]; user: { views: readonly string[]; permissions: readonly string[] } }) {
-  const tabs = STORES_TABS.filter((t) => user.views.includes(t.view));
-  if (tabs.length < 2) return null;
-  return <SegmentedTabs tabs={tabs.map((t) => ({ href: t.href, label: t.label, active: t.key === active }))} />;
-}
-
 /**
  * Table with the design's dividers; on phones each row becomes a labelled card.
  * `scroll`: long lists scroll inside their own box (header stays put) instead of stretching the page.

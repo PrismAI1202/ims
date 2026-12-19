@@ -10,7 +10,8 @@ import {
   setPoExpedite, supplierStage, updatePurchaseOrder, type AmendChange, type LineSnap,
 } from "@/server/services/purchase";
 import { pushAfter } from "@/server/push";
-import { tellApprovers, tellPriceOnPo } from "@/server/po-approval-push";
+import { approvePoRequest, rejectPoRequest } from "@/server/services/po-approval";
+import { tellApprovers, tellPlanner, tellPriceOnPo } from "@/server/po-approval-push";
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { EditPoLines, type LineOption } from "@/components/order-lines";
@@ -57,6 +58,30 @@ async function amend(formData: FormData) {
     pushAfter({ view: "settings", perm: "users.manage", exceptUserId: user.id }, {
       title: `${r.po.poNumber} amended (R${r.amendment.revision})`, body: `${supplier?.name ?? "Supplier"}: ${reason.trim()}`, url: back(id), tag: "po-amendment",
     });
+  }, back(id));
+}
+
+// The Store Incharge decides an order the Planner asked for (po.approve, re-checked here), and the Planner is told either way.
+async function approve(formData: FormData) {
+  "use server";
+  const user = await requirePermission("po.approve");
+  const id = String(formData.get("id"));
+  return runAction(back(id), "Approved. It can go to the supplier now.", async () => {
+    await approvePoRequest(id, { id: user.id, name: user.name });
+    const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, select: { poNumber: true } });
+    tellPlanner(po, {}, user);
+  }, back(id));
+}
+
+async function reject(formData: FormData) {
+  "use server";
+  const user = await requirePermission("po.approve");
+  const id = String(formData.get("id"));
+  return runAction(back(id), "Rejected. The planner has been told why.", async () => {
+    const reason = String(formData.get("reason") ?? "");
+    await rejectPoRequest(id, reason, { id: user.id, name: user.name });
+    const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, select: { poNumber: true } });
+    tellPlanner(po, { rejected: reason }, user);
   }, back(id));
 }
 
@@ -156,6 +181,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const initial = po.lines.map((l) => ({ itemId: l.itemId, qty: String(Number(l.qty)), price: String(Number(l.price)), date: l.expectedDate?.toISOString().slice(0, 10) ?? "" }));
   const stage = supplierStage(po);
   const unseen = po.amendments.filter((a) => !a.reviewedAt).length;
+  const priceNote = po.amendments.find((a) => a.revision === 0);
   const tone = po.status === "CLOSED" ? "ok" : po.status === "CANCELLED" || po.status === "REJECTED" ? "danger" : po.status === "PARTIAL" || po.status === "PENDING_APPROVAL" ? "warn" : "info";
 
   return (
@@ -167,11 +193,28 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
       </PageHeader>
       <Flash error={error} ok={ok} />
 
-      {/* Asked for by the Planner, decided by the Store Incharge (po.approve). Their Approve and Reject buttons belong in the waiting card. */}
+      {/* Asked for by the Planner, decided by the Store Incharge (po.approve): Approve, or Reject with a reason. */}
       {po.status === "PENDING_APPROVAL" && (
-        <Card className="flex flex-wrap items-center justify-between gap-3">
-          <span className="text-sm"><strong className="block">Waiting for the store incharge to approve</strong><span className="text-ink-3">Asked for {po.requestedBy ? `by ${po.requestedBy} ` : ""}on {day(po.createdAt)}. Don&apos;t send it to the supplier until it is approved.</span></span>
-          {canPo && <Form action={cancel}><input type="hidden" name="id" value={po.id} /><button className={btnSecondaryCls}>Cancel this request</button></Form>}
+        <Card className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-sm"><strong className="block">Waiting for the store incharge to approve</strong><span className="text-ink-3">Asked for {po.requestedBy ? `by ${po.requestedBy} ` : ""}on {day(po.createdAt)}. Don&apos;t send it to the supplier until it is approved.</span></span>
+            {canPo && <Form action={cancel}><input type="hidden" name="id" value={po.id} /><button className={btnSecondaryCls}>Cancel this request</button></Form>}
+          </div>
+          {priceNote && (
+            <p className="rounded-[10px] bg-warn-bg px-3 py-2 text-sm text-warn-ink"><strong>Different price.</strong> A price on this order isn&apos;t the supplier&apos;s price on file. Reason given: {priceNote.reason}</p>
+          )}
+          {can(user, "po.approve") && (
+            <div className="flex flex-wrap items-end gap-3">
+              <Form action={approve}><input type="hidden" name="id" value={po.id} /><button className={btnCls}>Approve</button></Form>
+              <Form action={reject} className="flex min-w-64 flex-1 flex-wrap items-end gap-2">
+                <input type="hidden" name="id" value={po.id} />
+                <label className="min-w-48 flex-1 text-[13px]">Reason
+                  <input name="reason" required minLength={5} maxLength={300} placeholder="e.g. stock already covers it; order 500 kg, not 800" className={inputCls} />
+                </label>
+                <button className={`${btnSecondaryCls} text-danger`}>Reject</button>
+              </Form>
+            </div>
+          )}
         </Card>
       )}
       {po.status === "REJECTED" && (

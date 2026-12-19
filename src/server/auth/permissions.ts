@@ -137,7 +137,7 @@ export const SYSTEM_ROLES: SystemRole[] = [
     description: "Receives trucks, puts away approved lots, issues material FIFO, counts bins and raises POs.",
     views: ["grn", "stock", "requests", "scan", "orders", "mrp", "quality", "partners"],
     permissions: ["reorder.view", "stock.transfer", "stock.count", "stock.issue", "material.return", "po.manage", "po.approve", "rtv.manage", "price.buy"],
-    home: ["needs-you", "stock-health", "quick-actions"],
+    home: ["store-kpis", "store-stock", "store-actions"],
   },
   {
     key: "QA_INSPECTOR", name: "QA Inspector", allAccess: false,

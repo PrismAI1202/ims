@@ -106,6 +106,7 @@ export async function setPoExpedite(poId: string, expedite: boolean, note: strin
 export async function markPoSent(poId: string, db: Db = defaultDb, now = new Date()) {
   const po = await db.purchaseOrder.findUnique({ where: { id: poId } });
   if (!po) throw new DomainError("Unknown purchase order.");
+  if (po.status === "PENDING_APPROVAL") throw new DomainError(`${po.poNumber} is waiting for the store incharge's approval; it can go to the supplier once approved.`);
   if (!OPEN.includes(po.status)) throw new DomainError(`${po.poNumber} is ${po.status.toLowerCase()}.`);
   if (po.sentAt) throw new DomainError(`${po.poNumber} is already marked as sent.`);
   return db.purchaseOrder.update({ where: { id: poId }, data: { sentAt: now } });
@@ -115,6 +116,7 @@ export async function markPoSent(poId: string, db: Db = defaultDb, now = new Dat
 export async function markPoAccepted(poId: string, supplierAck: string | undefined, db: Db = defaultDb, now = new Date()) {
   const po = await db.purchaseOrder.findUnique({ where: { id: poId } });
   if (!po) throw new DomainError("Unknown purchase order.");
+  if (po.status === "PENDING_APPROVAL") throw new DomainError(`${po.poNumber} is waiting for the store incharge's approval; it can go to the supplier once approved.`);
   if (!OPEN.includes(po.status)) throw new DomainError(`${po.poNumber} is ${po.status.toLowerCase()}.`);
   if (po.acceptedAt) throw new DomainError(`${po.poNumber} is already accepted.`);
   return db.purchaseOrder.update({ where: { id: poId }, data: { sentAt: po.sentAt ?? now, acceptedAt: now, supplierAck: supplierAck?.trim() || null } });

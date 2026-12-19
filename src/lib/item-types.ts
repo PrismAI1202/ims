@@ -13,6 +13,7 @@ export const ITEM_TYPES: Record<string, ItemTypeStyle> = {
   PACKAGING: { tag: "PKG", group: "PKG", name: "Packaging", color: "#1D4ED8" },
   REGRIND: { tag: "RG", group: "RG", name: "Regrind", color: "#B7791F" },
   RETURNABLE: { tag: "RET", group: "PKG", name: "Returnable crate", color: "#585C63" },
+  CONSUMABLE: { tag: "CON", group: "CON", name: "Consumable", color: "#4D7C0F" },
 };
 
 export const itemType = (category: string): ItemTypeStyle =>

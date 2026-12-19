@@ -174,6 +174,7 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
                 safetyStock: Number(open.safetyStock), shelfLifeDays: open.shelfLifeDays, requiresCoa: open.requiresCoa,
                 maxRegrindPct: open.maxRegrindPct === null ? null : Number(open.maxRegrindPct),
                 stockTracked: open.stockTracked, hsnCode: open.hsnCode, unitPrice: open.unitPrice === null ? null : Number(open.unitPrice),
+                packSize: open.packSize === null ? null : Number(open.packSize),
               }} />
             </Card>
             {BOUGHT(open.category) && (

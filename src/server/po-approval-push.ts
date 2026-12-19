@@ -15,3 +15,12 @@ export function tellApprovers(pos: { id: string; poNumber: string }[], by: { id:
     body: `Asked for by ${by.name}`, url: pos.length === 1 ? `/purchase/${pos[0].id}` : "/orders?kind=po", tag: "po-approval",
   });
 }
+
+/** Tells the Planner how the Store Incharge decided their order request. Call it from a server action once the decision is saved. */
+export function tellPlanner(po: { poNumber: string }, decision: { rejected?: string }, by: { id: string; name: string }) {
+  pushAfter({ view: "mrp", perm: "mrp.plan", exceptUserId: by.id }, {
+    title: decision.rejected ? `${po.poNumber} rejected` : `${po.poNumber} approved`,
+    body: decision.rejected ? `${by.name}: ${decision.rejected.trim()}` : `Approved by ${by.name}. It can go to the supplier.`,
+    url: "/mrp?tab=requests", tag: "po-decision",
+  });
+}

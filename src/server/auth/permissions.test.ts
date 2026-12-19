@@ -202,7 +202,7 @@ describe("Home widgets per role", () => {
     expect(role("PRODUCTION_LEAD").home).toEqual(["my-machines", "needs-you", "quick-actions"]);
     expect(role("QA_INSPECTOR").home).toEqual(["qc-queue", "needs-you"]);
     expect(role("ADMIN").home[0]).toBe("plant-overview");
-    expect(role("STORE_INCHARGE").home).toContain("stock-health");
+    expect(role("STORE_INCHARGE").home).toEqual(["store-kpis", "store-stock", "store-actions"]);
     expect(role("QA_INSPECTOR").home).not.toContain("stock-health");
   });
   it("hides a block the role has no screen or permission for, and falls back to the task inbox", () => {

@@ -6,7 +6,8 @@ import type { ViewKey } from "./views";
 
 export type HomeWidgetKey =
   | "planner-kpis" | "planner-actions" | "needs-you" | "stock-health" | "quick-actions"
-  | "my-machines" | "todays-shipments" | "qc-queue" | "plant-overview" | "approvals";
+  | "my-machines" | "todays-shipments" | "qc-queue" | "plant-overview" | "approvals"
+  | "store-kpis" | "store-stock" | "store-actions";
 
 export interface HomeWidgetDef {
   key: HomeWidgetKey;
@@ -19,6 +20,9 @@ export interface HomeWidgetDef {
 export const HOME_WIDGETS: HomeWidgetDef[] = [
   { key: "planner-kpis", name: "Today (Planner KPIs)", what: "Overdue deliveries, due this week, material shortages, late POs, items to buy and every machine's load; red tiles are what needs you. Use it in place of Needs you", view: "mrp" },
   { key: "planner-actions", name: "Quick actions (Planner)", what: "The planner's key actions: customer PO, MRP, supplier PO, month planning, plan, close order. Replaces the screen buttons" },
+  { key: "store-kpis", name: "Today (Store KPIs)", what: "Raw material against ROP now and after today's plan, POs waiting on WIP, MR slips to issue, issue slips with returns to check, staging tasks. Use it in place of Needs you", view: "stock" },
+  { key: "store-stock", name: "Store stock (7 days)", what: "FG, WIP and RM cards: what the store has against the next 7 days of customer POs and machine plan, with what is coming in light grey", view: "stock" },
+  { key: "store-actions", name: "Quick actions (Store)", what: "Approve POs, count & store, send for assembly, send to FG. Replaces the screen buttons", view: "stock" },
   { key: "needs-you", name: "Needs you", what: "The role's task inbox: work waiting at each hand-over" },
   { key: "plant-overview", name: "Plant overview", what: "OEE today, top downtime reason and open exceptions", view: "metrics" },
   { key: "approvals", name: "Approvals", what: "Price changes and stock counts waiting for a decision" },

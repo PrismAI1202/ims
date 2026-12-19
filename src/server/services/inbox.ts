@@ -53,6 +53,11 @@ const TASKS: TaskDef[] = [
     count: (db, { userId, now }) => db.priceChange.count({ where: { side, status: "REJECTED", requestedById: userId, decidedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   })),
   {
+    key: "po-approve", view: "orders", perm: "po.approve", kind: "act", href: "/purchase/approvals", title: "Supplier orders to approve",
+    sub: "Asked for by the planner; they go to the supplier once approved",
+    count: (db) => db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
+  },
+  {
     key: "receive", view: "grn", kind: "watch", href: "/grn", title: "POs to receive", sub: "Released or part-received supplier POs",
     count: (db) => db.purchaseOrder.count({ where: { status: { in: ["APPROVED", "PARTIAL"] } } }),
   },
@@ -78,7 +83,7 @@ const TASKS: TaskDef[] = [
     count: (db) => db.lot.count({ where: { qcStatus: "PENDING_QC" } }),
   },
   {
-    key: "putaway", view: "stock", perm: "stock.transfer", kind: "act", href: "/stock?view=bins", title: "Lots to put away", sub: "QC-approved, still in staging",
+    key: "putaway", view: "stock", perm: "stock.transfer", kind: "act", href: "/stock?store=rm&view=staging", title: "Lots to count and store", sub: "QC-approved, still in staging",
     count: (db) => db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { qcStatus: { in: ["APPROVED", "DEVIATED"] } } } }),
   },
   {
