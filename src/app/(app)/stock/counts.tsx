@@ -8,13 +8,11 @@ import { Badge, Card, DataTable, Eyebrow, Mono } from "@/components/ui";
 import type { HomeUser } from "@/components/home/types";
 import { decideSheet, saveSheet, startSheet, submitSheet } from "./count-actions";
 
-const tone = (s: string) => (s === "APPROVED" ? "ok" : s === "REJECTED" ? "danger" : s === "SUBMITTED" ? "info" : "warn") as "ok" | "danger" | "info" | "warn";
-
 /** Stores · Counts: the people who count see their sheets; the people who approve see what is waiting. A role may do either or both. */
-export async function CountsTab({ user }: { user: HomeUser }) {
+export async function CountsTab({ user, back = "/stock?view=bins" }: { user: HomeUser; back?: string }) {
   const counting = can(user, "stock.count"), approving = can(user, "stock.adjust");
-  const [bins, open, waiting, recent] = await Promise.all([
-    counting ? db.location.findMany({ where: { active: true }, orderBy: { code: "asc" } }) : [],
+  const [bins, open, waiting] = await Promise.all([
+    counting ? db.location.findMany({ where: { active: true, type: { not: "ASSEMBLY" } }, orderBy: { code: "asc" } }) : [],
     db.stockCount.findMany({
       where: { status: "OPEN" }, orderBy: { createdAt: "asc" },
       include: { location: true, lines: { include: { lot: { include: { item: true } } }, orderBy: { lot: { lotNumber: "asc" } } } },
@@ -23,7 +21,6 @@ export async function CountsTab({ user }: { user: HomeUser }) {
       where: { status: "SUBMITTED" }, orderBy: { submittedAt: "asc" },
       include: { location: true, lines: { include: { lot: { include: { item: true } } } } },
     }) : [],
-    db.stockCount.findMany({ where: { status: { in: ["SUBMITTED", "APPROVED", "REJECTED"] } }, orderBy: { createdAt: "desc" }, take: 15, include: { location: true, lines: true } }),
   ]);
 
   return (
@@ -42,6 +39,7 @@ export async function CountsTab({ user }: { user: HomeUser }) {
             <Card className="space-y-3">
               <Eyebrow>OPEN A COUNT SHEET</Eyebrow>
               <Form action={startSheet} className="flex flex-wrap items-end gap-3">
+                <input type="hidden" name="back" value={back} />
                 <label className="min-w-48 flex-1 text-[13px]">Bin
                   <select name="bin" required className={inputCls}>
                     <option value="">— choose a bin —</option>
@@ -83,6 +81,7 @@ export async function CountsTab({ user }: { user: HomeUser }) {
                     </DataTable>
                   )}
                   <Form action={decideSheet} className="flex flex-wrap items-end gap-2">
+                <input type="hidden" name="back" value={back} />
                     <input type="hidden" name="id" value={c.id} />
                     <label className="min-w-48 flex-1 text-[13px]">Remark <span className="text-ink-3">(needed to reject)</span><input name="note" className={inputCls} /></label>
                     <button name="decision" value="approve" className={btnCls}>Approve &amp; adjust stock</button>
@@ -105,6 +104,7 @@ export async function CountsTab({ user }: { user: HomeUser }) {
                   <Badge tone="warn">Counting</Badge>
                 </div>
                 <Form action={saveSheet} intents={{ submit: submitSheet }} className="space-y-3">
+                <input type="hidden" name="back" value={back} />
                   <input type="hidden" name="id" value={c.id} />
                   <DataTable>
                     <thead><tr><th>Lot</th><th>Item</th><th className="text-right">System</th><th className="w-36">Counted</th></tr></thead>
@@ -134,19 +134,6 @@ export async function CountsTab({ user }: { user: HomeUser }) {
           </section>
         )}
 
-        {recent.length > 0 && (
-          <section className="space-y-1.5">
-            <Eyebrow>RECENT COUNTS</Eyebrow>
-            <div className="overflow-hidden rounded-[14px] bg-white">
-              {recent.map((c) => (
-                <div key={c.id} className="flex items-center justify-between gap-2 border-t border-line px-4 py-2.5 text-sm first:border-t-0">
-                  <span><Mono className="font-semibold">{c.countNumber}</Mono> <span className="text-ink-3">· {c.location.code} · {c.lines.length} lots</span>{c.note && <span className="block text-xs text-ink-3">{c.note}</span>}</span>
-                  <Badge tone={tone(c.status)}>{c.status === "SUBMITTED" ? "Waiting" : c.status}</Badge>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
       </div>
     </CreateProvider>
   );

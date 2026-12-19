@@ -11,7 +11,7 @@ describe("supplySteps", () => {
   it("asks for a PO, sized up to max, when nothing is coming", () => {
     const [step] = supplySteps(row(), none);
     expect(step).toMatchObject({ kind: "raise-po", todo: true });
-    expect(step.links[0]).toMatchObject({ view: "orders", perm: "po.manage", href: "/orders?new=po&item=RM-PP-001&qty=11500" });
+    expect(step.links[0]).toMatchObject({ view: "orders", perm: "po.manage", href: "/orders/po/new?item=RM-PP-001&qty=11500" });
   });
   it("shows a placed PO that covers the reorder point, and no new PO", () => {
     expect(kinds(row(), { openPoQty: 6000, toPutAway: 0 })).toEqual(["po-due"]);

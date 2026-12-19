@@ -5,6 +5,7 @@ import { traceQuery, type FgTrace, type MaterialOrigin, type MaterialTrace } fro
 import { btnCls, inputCls } from "@/components/flash";
 import { CoaRef } from "@/components/coa-ref";
 import { PageHeader } from "@/components/ui";
+import { SortTable } from "@/components/data-table";
 
 export const instant = false;
 
@@ -88,25 +89,25 @@ function Material({ t }: { t: MaterialTrace }) {
 
       {t.customers.length > 0 && (
         <section><h3 className="mb-2 font-medium">Customers affected</h3>
-          <div className="overflow-x-auto rounded-[14px] bg-white"><table className="w-full text-sm">
+          <div className="overflow-x-auto rounded-[14px] bg-white"><SortTable className="w-full text-sm">
             <thead className="bg-canvas text-left"><tr><th className="p-2">Customer</th><th className="p-2 text-right">Boxes</th><th className="p-2 text-right">Parts boxed</th><th className="p-2 text-right">Already shipped</th></tr></thead>
             <tbody>{t.customers.map((c) => <tr key={c.name} className="border-t"><td className="p-2 font-medium">{c.name}</td><td className="p-2 text-right">{c.boxes}</td><td className="p-2 text-right">{c.qty.toLocaleString()}</td><td className="p-2 text-right">{c.shipped.toLocaleString()}</td></tr>)}</tbody>
-          </table></div></section>
+          </SortTable></div></section>
       )}
 
       <section><h3 className="mb-2 font-medium">Production runs that used it</h3>
-        <div className="overflow-x-auto rounded-[14px] bg-white"><table className="w-full text-sm">
+        <div className="overflow-x-auto rounded-[14px] bg-white"><SortTable className="w-full text-sm">
           <thead className="bg-canvas text-left"><tr><th className="p-2">Run</th><th className="p-2">Date</th><th className="p-2">Machine</th><th className="p-2">Part</th><th className="p-2 text-right">Used</th><th className="p-2 text-right">Good parts</th></tr></thead>
           <tbody>{t.bookings.map((b) => <tr key={b.number} className="border-t"><td className="p-2 font-medium">{b.number}</td><td className="p-2">{d(b.producedAt)}</td><td className="p-2">{b.machine}</td><td className="p-2">{b.part}</td><td className="p-2 text-right">{b.qtyUsed}</td><td className="p-2 text-right">{b.goodParts.toLocaleString()}</td></tr>)}
             {t.bookings.length === 0 && <tr><td className="p-3 text-ink-3" colSpan={6}>None.</td></tr>}</tbody>
-        </table></div></section>
+        </SortTable></div></section>
 
       {t.boxes.length > 0 && (
         <section><h3 className="mb-2 font-medium">Boxes containing parts made from it</h3>
-          <div className="overflow-x-auto rounded-[14px] bg-white"><table className="w-full text-sm">
+          <div className="overflow-x-auto rounded-[14px] bg-white"><SortTable className="w-full text-sm">
             <thead className="bg-canvas text-left"><tr><th className="p-2">Box</th><th className="p-2">Part</th><th className="p-2 text-right">Qty</th><th className="p-2">Customer</th><th className="p-2">Status</th><th className="p-2">DC</th></tr></thead>
             <tbody>{t.boxes.map((b) => <tr key={b.boxCode} className="border-t"><td className="p-2"><Link className="font-semibold text-accent" href={`/trace?q=${b.boxCode}`}>{b.boxCode}</Link></td><td className="p-2">{b.part}</td><td className="p-2 text-right">{b.qty}</td><td className="p-2">{b.customer}</td><td className="p-2">{b.status}</td><td className="p-2">{b.dcNumber ?? "—"}</td></tr>)}</tbody>
-          </table></div></section>
+          </SortTable></div></section>
       )}
     </div>
   );

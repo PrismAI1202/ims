@@ -53,7 +53,7 @@ export type Tab = { href: string; label: string; view?: ViewKey };
 
 const TAB_LABEL: Partial<Record<ViewKey, string>> = {
   masters: "Masters", settings: "Settings", partners: "Partners", demand: "Demand",
-  mrp: "MRP", grn: "Receive", quality: "Quality", stock: "Stores", requests: "Requests", bom: "BOMs", production: "Book", fg: "Goods",
+  mrp: "Materials", grn: "Receive", quality: "Quality", stock: "Stores", requests: "Requests", bom: "BOMs", production: "Book", fg: "Goods",
   maintenance: "Maint.", trace: "Trace", scan: "Scan",
 };
 

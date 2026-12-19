@@ -57,6 +57,14 @@ export function replenishment(policy: Policy, projected: number, i: Pick<MrpItem
   return Math.max(target - projected, 0);
 }
 
+/** How many shots, and how much of each BOM line, making this many good parts takes (rejects and runners included). */
+export function materialFor(bom: Omit<MrpBom, "fgItemId">, goodParts: number) {
+  const parts = Math.ceil(goodParts / (1 - Math.min(bom.scrapPct, 99) / 100));
+  const shots = Math.ceil(parts / bom.cavities);
+  const materialKg = (shots * (bom.cavities * bom.partWeightG + bom.runnerWeightG)) / 1000;
+  return { parts, qtyOf: (l: BomLineInput) => (isBlend(l.kind) ? (materialKg * (l.pct ?? 0)) / 100 : (l.qtyPerPart ?? 0) * parts) };
+}
+
 // Latest date an order can be placed and still arrive for the earliest need.
 export function orderByDate(earliestDue: Date | null, leadTimeDays: number, today: Date) {
   const startOfToday = new Date(today.toISOString().slice(0, 10));
@@ -121,12 +129,10 @@ export function runMrp(input: { items: MrpItem[]; boms: MrpBom[]; demand: MrpDem
       rows.get(m.fgItemId)!.reason += " — no BOM, components not planned";
       continue;
     }
-    const parts = Math.ceil(m.parts / (1 - Math.min(bom.scrapPct, 99) / 100));
-    const shots = Math.ceil(parts / bom.cavities);
-    const materialKg = (shots * (bom.cavities * bom.partWeightG + bom.runnerWeightG)) / 1000;
+    const { parts, qtyOf } = materialFor(bom, m.parts);
     for (const l of bom.lines) {
       if (!items.has(l.itemId)) continue;
-      const qty = isBlend(l.kind) ? (materialKg * (l.pct ?? 0)) / 100 : (l.qtyPerPart ?? 0) * parts;
+      const qty = qtyOf(l);
       const r = row(l.itemId, "COMPONENT");
       r.gross += qty;
       r.earliestDue = earliest(r.earliestDue, m.due);

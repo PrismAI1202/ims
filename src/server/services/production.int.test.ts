@@ -13,7 +13,7 @@ beforeEach(async () => {
   expect(url).toContain("ims_test");
   for (const t of [
     "BookingConsumption", "ProductionBooking", "BomLine", "Bom", "IssueLine", "MaterialRequestLine", "MaterialRequest",
-    "StockTransaction", "StockBalance", "QcInspection", "Lot", "Mould", "Machine", "Location", "Warehouse", "Item",
+    "StockTransaction", "StockBalance", "QcInspection", "Lot", "PlanSlot", "DemandLine", "Customer", "Mould", "Machine", "Location", "Warehouse", "Item",
   ]) {
     await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
   }
@@ -109,6 +109,16 @@ describe("bookProduction", () => {
     expect(await db.stockTransaction.count({ where: { lotId: lot.id, type: "REGRIND_IN" } })).toBe(1);
     // the regrind can be issued back to the floor through the normal flow
     expect((await pickableLots(ids.rgPP, db))[0].available).toBe(8);
+  });
+
+  it("tags the finished-goods lot with the PO week of the job running now", async () => {
+    const bom = await saveBom(goodBom(), db);
+    const cust = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
+    const line = await db.demandLine.create({ data: { customerId: cust.id, fgItemId: ids.fg, dueDate: new Date("2027-01-07"), qty: 10000, type: "FIRM" } });
+    const hour = 3_600_000;
+    await db.planSlot.create({ data: { machineId: ids.machine, startAt: new Date(Date.now() - hour), endAt: new Date(Date.now() + hour), kind: "JOB", mouldId: ids.mould, fgItemId: ids.fg, demandLineId: line.id } });
+    const { fgLotId } = await bookProduction({ ...booking(), bomId: bom.id, machineId: ids.machine }, db);
+    expect((await db.lot.findUniqueOrThrow({ where: { id: fgLotId! } })).demandLineId).toBe(line.id);
   });
 
   it("uses a weighed runner figure over the calculated one", async () => {

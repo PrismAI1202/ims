@@ -1,6 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { cancelDispatch, completeDispatch, createDispatch, dispatchProgress, recordReturnable, returnableBalances, scanBox, unscanBox, updateTransport } from "./dispatch";
+import { cancelDispatch, challanData, completeDispatch, createDispatch, dispatchProgress, recordReturnable, returnableBalances, scanBox, unscanBox, updateTransport } from "./dispatch";
 import { boxLabel, packBoxes, unboxedQty } from "./fg";
 import { transferStock } from "./inventory";
 import { bookProduction, saveBom } from "./production";
@@ -157,6 +157,15 @@ describe("dispatch scanning", () => {
 });
 
 describe("completeDispatch", () => {
+  it("fixes the selling price as the load leaves, so a later price change never alters the challan", async () => {
+    const boxes = await pack();
+    const d = await openDispatch();
+    for (const b of boxes) await scanBox({ dispatchId: d.id, scan: b.boxCode }, db);
+    expect((await challanData(d.id, db)).items[0].unitPrice).toBe(4.25); // still loading: today's price
+    await completeDispatch({ dispatchId: d.id }, db);
+    await db.item.update({ where: { id: ids.fg }, data: { unitPrice: 9 } });
+    expect((await challanData(d.id, db)).items[0].unitPrice).toBe(4.25);
+  });
   async function fullyLoaded() {
     const boxes = await pack();
     const d = await openDispatch(1000);

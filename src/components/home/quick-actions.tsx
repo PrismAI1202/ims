@@ -13,7 +13,7 @@ const ACTIONS: { href: string; label: string; sub: string; view: ViewKey; perm?:
   { href: "/requests", label: "Request material", sub: "To stores", view: "requests", perm: "request.create" },
   { href: "/fg?tab=pack", label: "Pack & label", sub: "FG boxes", view: "fg", perm: "fg.pack" },
   { href: "/orders?new=dispatch", label: "Dispatch", sub: "Pick, load, DC", view: "orders", perm: "dispatch.manage" },
-  { href: "/orders?new=po", label: "Supplier PO", sub: "Raise / receive", view: "orders", perm: "po.manage" },
+  { href: "/orders/po/new", label: "Supplier PO", sub: "Raise / receive", view: "orders", perm: "po.manage" },
   { href: "/stock", label: "Bin transfer", sub: "Move between bins", view: "stock" },
 ];
 

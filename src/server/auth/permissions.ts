@@ -4,6 +4,7 @@ import { HOME_WIDGETS, isHomeWidget, type HomeWidgetKey } from "@/lib/home-widge
 export type Permission =
   | "masters.manage"
   | "po.manage"
+  | "po.approve"
   | "grn.create"
   | "qc.inspect"
   | "stock.view"
@@ -33,12 +34,17 @@ export type Permission =
   | "bins.manage"
   | "partners.manage"
   | "equipment.manage"
-  | "crates.manage";
+  | "crates.manage"
+  | "customers.view"
+  | "price.buy"
+  | "price.sell"
+  | "price.approve";
 
 /** What each permission lets a user do, as shown on Settings · Roles & access. */
 export const PERMISSION_LABELS: Record<Permission, string> = {
   "masters.manage": "Edit masters (parts, partners, machines, moulds)",
   "po.manage": "Raise, edit and close supplier POs",
+  "po.approve": "Approve or reject supplier orders the Planner asks for",
   "grn.create": "Record gate entries and GRNs",
   "qc.inspect": "Inspect lots and approve alternate grades",
   "stock.view": "Read stock",
@@ -69,6 +75,10 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   "partners.manage": "Add, edit and remove customers and suppliers",
   "equipment.manage": "Add, edit and remove machines and moulds",
   "crates.manage": "Keep the returnable ledger (crates and trolleys)",
+  "customers.view": "See customers and what we charge them (without it, the screen shows suppliers only)",
+  "price.buy": "Ask for a supplier price change",
+  "price.sell": "Ask for a customer price change",
+  "price.approve": "Approve or reject price changes",
 };
 
 export const PERMISSIONS = Object.keys(PERMISSION_LABELS) as Permission[];
@@ -119,15 +129,15 @@ export const SYSTEM_ROLES: SystemRole[] = [
     key: "ADMIN", name: "Admin", allAccess: false,
     description: "Plant head and system owner: set-up, users and roles, exceptions and KPIs.",
     views: ["process", "orders", "metrics", "masters", "settings", "partners", "bom", "maintenance", "trace", "stock", "demand", "mrp"],
-    permissions: ["reorder.view", "bom.manage", "equivalents.manage", "reports.view", "stock.transfer", "stock.adjust", "bins.manage", "partners.manage", "equipment.manage"],
+    permissions: ["reorder.view", "bom.manage", "equivalents.manage", "reports.view", "stock.transfer", "stock.adjust", "bins.manage", "partners.manage", "equipment.manage", "customers.view", "price.approve"],
     home: ["plant-overview", "approvals", "needs-you", "stock-health"],
   },
   {
     key: "STORE_INCHARGE", name: "Store Incharge", allAccess: false,
     description: "Receives trucks, puts away approved lots, issues material FIFO, counts bins and raises POs.",
-    views: ["grn", "stock", "requests", "scan", "orders", "mrp", "quality"],
-    permissions: ["reorder.view", "stock.transfer", "stock.count", "stock.issue", "material.return", "po.manage", "rtv.manage"],
-    home: ["needs-you", "stock-health", "quick-actions"],
+    views: ["grn", "stock", "requests", "scan", "orders", "mrp", "quality", "partners"],
+    permissions: ["reorder.view", "stock.transfer", "stock.count", "stock.issue", "material.return", "po.manage", "po.approve", "rtv.manage", "price.buy"],
+    home: ["store-kpis", "store-stock", "store-actions"],
   },
   {
     key: "QA_INSPECTOR", name: "QA Inspector", allAccess: false,
@@ -154,8 +164,8 @@ export const SYSTEM_ROLES: SystemRole[] = [
     key: "PLANNER", name: "Planner", allAccess: false,
     description: "Imports customer demand, runs MRP, releases POs and plans moulds on machines.",
     views: ["demand", "mrp", "orders", "planning", "partners"],
-    permissions: ["reorder.view", "plan.manage", "po.manage"],
-    home: ["needs-you", "stock-health"],
+    permissions: ["reorder.view", "plan.manage", "po.manage", "customers.view", "price.buy", "price.sell"],
+    home: ["planner-kpis", "planner-actions"],
   },
   {
     key: "DEMO", name: "Demo (all views)", allAccess: true,

@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
+import { storeOfLocation } from "@/lib/stores";
 import { DomainError, nextNumber } from "./inventory";
 import { buildLabel, type Label, type LabelFormat } from "./label";
 
@@ -13,6 +14,9 @@ export interface PackBoxesInput {
   boxCount: number;
   userId?: string;
 }
+
+/** The production run that made an FG lot. Parts passed after assembly may have a lot of their own; it keeps the run's number. */
+export const bookingOf = (lot: { id: string; supplierLotNo: string }) => ({ OR: [{ fgLotId: lot.id }, { bookingNumber: lot.supplierLotNo }] });
 
 // Parts in a bin that are not yet inside a labelled box.
 export async function unboxedQty(db: Db, lotId: string, locationId: string) {
@@ -38,6 +42,7 @@ export async function packBoxes(input: PackBoxesInput, db: Db = defaultDb) {
   if (lot.item.category !== "FG") throw new DomainError(`${lot.lotNumber} is not a finished-goods lot.`);
   if (lot.qcStatus !== "APPROVED") throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus}.`);
   if (!loc) throw new DomainError(`Unknown bin ${input.binCode}.`);
+  if (loc.type === "ASSEMBLY" || storeOfLocation(loc) === "WIP") throw new DomainError(`The parts in ${loc.code} are still in the WIP store or at assembly. They can be packed once they are in the FG store.`);
   if (!customer || !customer.active) throw new DomainError("Choose an active customer.");
 
   const total = input.qtyPerBox * input.boxCount;
@@ -45,7 +50,7 @@ export async function packBoxes(input: PackBoxesInput, db: Db = defaultDb) {
   if (total > free) throw new DomainError(`Only ${free} unboxed parts of ${lot.lotNumber} are in ${loc.code}; you asked for ${total}.`);
 
   // Label data comes from the production run that made the lot.
-  const booking = await db.productionBooking.findFirst({ where: { fgLotId: lot.id }, include: { machine: true } });
+  const booking = await db.productionBooking.findFirst({ where: bookingOf(lot), include: { machine: true } });
 
   return db.$transaction(async (tx) => {
     const boxes = [];

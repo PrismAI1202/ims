@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
+import { bookingOf } from "./fg";
 
 type Db = PrismaClient;
 
@@ -66,11 +67,11 @@ async function originOf(db: Db, lotId: string, qtyUsed: number | null, depth: nu
   };
 }
 
-async function traceFg(db: Db, fgLotId: string, boxCode?: string): Promise<FgTrace> {
+async function traceFg(db: Db, fgLotId: string, boxCode?: string, runLots: string[] = [fgLotId]): Promise<FgTrace> {
   const lot = await db.lot.findUniqueOrThrow({ where: { id: fgLotId }, include: { item: true } });
   const box = boxCode ? await db.fgBox.findUnique({ where: { boxCode }, include: { customer: true } }) : null;
   const booking = await db.productionBooking.findFirst({
-    where: { fgLotId }, include: { machine: true, bom: { include: { mould: true } }, lotUses: true },
+    where: bookingOf(lot), include: { machine: true, bom: { include: { mould: true } }, lotUses: true },
   });
 
   const warnings: string[] = [];
@@ -78,7 +79,7 @@ async function traceFg(db: Db, fgLotId: string, boxCode?: string): Promise<FgTra
   if (!booking) warnings.push("This lot was not made by a recorded production run, so its materials can't be traced.");
   else if (materials.length === 0) warnings.push(`Production run ${booking.bookingNumber} has no material lots recorded, so the resin and masterbatch can't be traced.`);
 
-  const boxes = await db.fgBox.findMany({ where: { lotId: fgLotId, ...(box ? { id: box.id } : {}), dispatchId: { not: null } }, include: { dispatch: { include: { customer: true } } } });
+  const boxes = await db.fgBox.findMany({ where: { lotId: { in: runLots }, ...(box ? { id: box.id } : {}), dispatchId: { not: null } }, include: { dispatch: { include: { customer: true } } } });
   const byDc = new Map<string, FgTrace["dispatches"][number]>();
   for (const b of boxes) {
     if (!b.dispatch) continue;
@@ -127,7 +128,9 @@ async function traceMaterial(db: Db, lotIds: string[]): Promise<MaterialTrace> {
     });
   }
 
-  const fgLotIds = [...new Set([...uses, ...downstream].map((u) => u.booking.fgLotId).filter((x): x is string => !!x))];
+  // Parts passed after assembly can have a lot of their own, under the same run number.
+  const runs = [...new Set([...uses, ...downstream].map((u) => u.booking.bookingNumber))];
+  const fgLotIds = [...new Set([...[...uses, ...downstream].flatMap((u) => u.booking.fgLotId ?? []), ...(await db.lot.findMany({ where: { supplierLotNo: { in: runs }, item: { category: "FG" } }, select: { id: true } })).map((l) => l.id)])];
   const boxes = fgLotIds.length
     ? await db.fgBox.findMany({ where: { lotId: { in: fgLotIds } }, include: { lot: { include: { item: true } }, customer: true, dispatch: true }, orderBy: { boxCode: "asc" } })
     : [];
@@ -170,7 +173,7 @@ export async function traceQuery(raw: string, db: Db = defaultDb): Promise<Trace
 
   // A finished-goods lot (or a booking number, which names one) traces back to its materials; any other
   // lot number or supplier heat number is treated as material and traced forward to customers.
-  const fg = lots.find((l) => l.item.category === "FG");
-  if (fg) return traceFg(db, fg.id);
+  const fgs = lots.filter((l) => l.item.category === "FG").sort((a, b) => a.lotNumber.localeCompare(b.lotNumber));
+  if (fgs.length) return traceFg(db, fgs[0].id, undefined, fgs.map((l) => l.id));
   return traceMaterial(db, lots.map((l) => l.id));
 }

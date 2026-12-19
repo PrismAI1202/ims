@@ -134,7 +134,7 @@ export async function importPurchaseOrders(
         continue;
       }
       const po = await createPurchaseOrderIn(tx, {
-        supplierId: s.id, segment: g.segment, externalRef: g.ref ?? undefined, userId: input.userId,
+        supplierId: s.id, segment: g.segment, externalRef: g.ref ?? undefined, userId: input.userId, imported: true,
         lines: g.lines.map((l) => ({ itemId: itemBy.get(l.itemCode)!.id, qty: l.qty, price: l.price, expectedDate: l.expectedDate })),
       });
       result.created.push({ poNumber: po.poNumber, ref: g.ref, lines: po.lines.length });

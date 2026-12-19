@@ -61,10 +61,10 @@ export function MetricsView({ data, footer, views }: { data: MetricsData; footer
   return (
     <div className="space-y-4">
       <PageHeader eyebrow="PLANT 2 · ALL MACHINES" title="Performance">
-        <div role="tablist" aria-label="Period" className="grid grid-cols-3 gap-1 rounded-xl bg-shell-2 p-1">
+        <div role="tablist" aria-label="Period" className="grid grid-cols-3 gap-1 rounded-[10px] bg-surface-sunken p-1">
           {data.periods.map((d, i) => (
             <button key={d.name} role="tab" aria-selected={i === mode} onClick={() => { setMode(i); setSel(null); }}
-              className={`min-h-10 cursor-pointer rounded-[9px] text-[13px] font-semibold ${i === mode ? "bg-on-shell text-ink" : "text-[#d5d7db]"}`}>{d.name}</button>
+              className={`min-h-10 cursor-pointer rounded-md text-[13px] ${i === mode ? "bg-surface font-semibold text-ink shadow-sm" : "font-medium text-ink-2"}`}>{d.name}</button>
           ))}
         </div>
       </PageHeader>

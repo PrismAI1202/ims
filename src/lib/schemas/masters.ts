@@ -11,7 +11,7 @@ const blankToUndefined = (v: unknown) => (v === "" || v === null ? undefined : v
 const optionalNumber = <T extends z.ZodTypeAny>(n: T) => z.preprocess(blankToUndefined, n.optional());
 
 export const ITEM_CATEGORIES = [
-  "RM_RESIN", "RM_MASTERBATCH", "RM_ADDITIVE", "RM_FILLER", "BOP", "PACKAGING", "RETURNABLE", "FG", "REGRIND",
+  "RM_RESIN", "RM_MASTERBATCH", "RM_ADDITIVE", "RM_FILLER", "BOP", "PACKAGING", "RETURNABLE", "FG", "REGRIND", "CONSUMABLE",
 ] as const;
 
 export const itemSchema = z
@@ -27,18 +27,27 @@ export const itemSchema = z
     hsnCode: z.string().trim().max(10).regex(/^\d*$/, "HSN code is digits only").optional().transform((s) => s || undefined),
     unitPrice: optionalNumber(z.coerce.number().min(0)),
     stockTracked: z.coerce.boolean().default(false), // returnable containers only: we own them, so track their stock
+    packSize: optionalNumber(z.coerce.number().positive("Pack size must be above 0")), // one sack or pack: issues round up to whole packs
   })
   .refine((v) => v.minStock <= v.reorderPoint, { path: ["reorderPoint"], message: "Reorder point must be at least the minimum." })
   .refine((v) => v.maxStock === 0 || v.reorderPoint <= v.maxStock, { path: ["maxStock"], message: "Maximum must be at least the reorder point." });
 
-export const supplierSchema = z.object({ code, name, leadTimeDays: z.coerce.number().int().min(0).max(365) });
+const optionalText = (max: number) => z.string().trim().max(max, `Keep it under ${max} characters`).optional().transform((s) => s || undefined);
+const gstin = z.string().trim().toUpperCase().regex(/^$|^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "GSTIN format looks wrong").optional().transform((s) => s || undefined);
+// One main contact per company.
+const contact = {
+  contactName: optionalText(80),
+  phone: z.string().trim().regex(/^$|^\+?[0-9][0-9 ()-]{5,19}$/, "Enter a phone number, digits with an optional + at the start").optional().transform((s) => s || undefined),
+  email: z.string().trim().regex(/^$|^[^\s@]+@[^\s@]+\.[^\s@]+$/, "That doesn't look like an email address").optional().transform((s) => s || undefined),
+};
+
+export const supplierSchema = z.object({ code, name, leadTimeDays: z.coerce.number().int().min(0).max(365), ...contact, address: optionalText(300), gstin });
 
 export const customerSchema = z.object({
   code, name,
   segment: z.enum(["AUTOMOTIVE", "NON_AUTOMOTIVE"]),
   labelFormat: z.enum(["GENERIC", "OEM"]),
-  gstin: z.string().trim().toUpperCase().regex(/^$|^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "GSTIN format looks wrong").optional().transform((s) => s || undefined),
-  address: z.string().trim().max(300).optional().transform((s) => s || undefined),
+  ...contact, gstin, address: optionalText(300),
 });
 
 /** One part of a bin code (rack, shelf or bin): 1 to 10 characters, upper-cased. */
@@ -50,6 +59,7 @@ export const locationSchema = z.object({
   shelf: binPart,
   bin: binPart,
   type: z.enum(["STORAGE", "STAGING"]).default("STORAGE"),
+  store: z.enum(["RM", "CONSUMABLES", "PKG", "REGRIND", "WIP", "FG"]).optional(),
 });
 
 export const machineSchema = z.object({ code, name, tonnage: optionalNumber(z.coerce.number().int().positive()) });

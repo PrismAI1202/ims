@@ -1,6 +1,7 @@
 import { db as defaultDb } from "@/server/db";
 import type { PrismaClient, Segment } from "@prisma/client";
 import { dispatchProgress } from "./dispatch";
+import { supplierStage } from "./purchase";
 
 type Db = PrismaClient;
 
@@ -20,6 +21,9 @@ export type OrderRow = {
   partyId: string;
   segment: Segment;
   searchText: string; // extra words the search box should find (vehicle, driver, segment)
+  stage?: string | null; // a supplier PO's hand-over: Not sent, Sent, Accepted (· R2 once amended)
+  amendedUnseen?: boolean; // amended after acceptance and no admin has marked it seen yet
+  nextExpected?: Date; // a supplier PO's earliest expected date still waiting for goods
   actions: ("edit" | "cancel" | "closeShort")[]; // what may still be done to a PO from the list (the page checks permission)
   number: string;
   party: string;
@@ -44,7 +48,7 @@ export async function listOrders(db: Db = defaultDb): Promise<OrderRow[]> {
   const [pos, demand, dispatches] = await Promise.all([
     db.purchaseOrder.findMany({
       where: { status: { not: "DRAFT" } }, orderBy: { createdAt: "desc" }, take: 500,
-      include: { supplier: true, lines: { include: { item: true } } },
+      include: { supplier: true, lines: { include: { item: true } }, amendments: { where: { reviewedAt: null }, select: { id: true } } },
     }),
     db.demandLine.findMany({
       where: { type: { in: ["FIRM", "SPOT"] } }, orderBy: { dueDate: "asc" }, take: 500,
@@ -60,14 +64,17 @@ export async function listOrders(db: Db = defaultDb): Promise<OrderRow[]> {
 
   for (const p of pos) {
     const active = p.status === "APPROVED" || p.status === "PARTIAL";
+    const waiting = p.status === "PENDING_APPROVAL";
     const late = active && p.lines.some((l) => l.expectedDate && l.expectedDate < today && Number(l.receivedQty) < Number(l.qty));
     rows.push({
       key: `po-${p.id}`, id: p.id, type: "PO", expedite: p.expedite && active, partyId: p.supplierId, segment: p.segment, searchText: [p.externalRef, p.segment === "AUTOMOTIVE" ? "automotive" : "non-automotive"].filter(Boolean).join(" "), ref: p.externalRef ?? undefined,
-      actions: p.status === "PARTIAL" ? ["closeShort"] : p.status === "APPROVED" && p.lines.every((l) => Number(l.receivedQty) === 0) ? ["edit", "cancel"] : [],
+      stage: supplierStage(p), amendedUnseen: p.amendments.length > 0,
+      nextExpected: p.lines.filter((l) => l.expectedDate && Number(l.receivedQty) < Number(l.qty)).map((l) => l.expectedDate!).sort((a, b) => a.getTime() - b.getTime())[0],
+      actions: p.status === "PARTIAL" ? ["closeShort"] : p.status === "APPROVED" && p.lines.every((l) => Number(l.receivedQty) === 0) ? ["edit", "cancel"] : waiting ? ["cancel"] : [],
       direction: "BUY", number: p.poNumber, party: p.supplier.name,
       kind: p.segment === "AUTOMOTIVE" ? "Automotive PO" : "PO",
-      status: late ? "LATE" : p.status, state: !active ? "closed" : late ? "overdue" : "open",
-      tone: p.status === "CLOSED" ? "ok" : p.status === "CANCELLED" ? "danger" : late || p.status === "PARTIAL" ? "warn" : "info",
+      status: late ? "LATE" : waiting ? "WAITING FOR APPROVAL" : p.status, state: waiting ? "open" : !active ? "closed" : late ? "overdue" : "open",
+      tone: p.status === "CLOSED" ? "ok" : p.status === "CANCELLED" || p.status === "REJECTED" ? "danger" : late || waiting || p.status === "PARTIAL" ? "warn" : "info",
       date: p.createdAt, href: `/purchase/${p.id}`,
       lines: p.lines.map((l) => ({ label: l.item.code, sub: l.item.name, done: Number(l.receivedQty), total: Number(l.qty), uom: l.item.uom })),
     });
@@ -126,6 +133,7 @@ export interface OrderFilters {
   to?: string;
   q?: string;
   sort?: "new" | "old";
+  amended?: boolean; // only supplier POs with an amendment no admin has seen yet
 }
 
 const KIND_TYPE: Record<OrderKind, OrderType> = { po: "PO", dispatch: "DISPATCH", demand: "DEMAND" };
@@ -140,6 +148,7 @@ export function filterOrders(rows: OrderRow[], f: OrderFilters): OrderRow[] {
     if (f.state === "active" && o.state === "closed") return false;
     if (f.state === "overdue" && o.state !== "overdue") return false;
     if (f.state === "closed" && o.state !== "closed") return false;
+    if (f.amended && !o.amendedUnseen) return false;
     if (f.party && o.partyId !== f.party) return false;
     if (f.segment && o.segment !== f.segment) return false;
     if (f.from && day(o.date) < f.from) return false;

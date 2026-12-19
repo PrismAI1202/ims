@@ -85,8 +85,8 @@ export default async function EquivalentsPage({ searchParams }: { searchParams: 
         <div className="space-y-4">
           <PageHeader eyebrow={sel.code} title={sel.name} right={canManage ? <CreateButton label="Add grade" /> : undefined}>
             <div className="space-y-2.5">
-              <Link href="/bom/groups" className="flex min-h-9 items-center gap-1 text-sm font-semibold"><ChevronLeft size={16} aria-hidden /> All groups</Link>
-              <div className="flex flex-wrap gap-1.5">{sel.spec.map((sp) => <span key={sp} className="rounded-md bg-shell-2 px-2 py-1 font-mono text-[11px]">{sp}</span>)}</div>
+              <Link href="/bom/groups" className="flex min-h-9 items-center gap-1 text-sm font-semibold text-primary-ink"><ChevronLeft size={16} aria-hidden /> All groups</Link>
+              <div className="flex flex-wrap gap-1.5">{sel.spec.map((sp) => <span key={sp} className="rounded-md bg-surface-sunken px-2 py-1 font-mono text-[11px] text-ink-2">{sp}</span>)}</div>
             </div>
           </PageHeader>
           <Flash error={error} ok={ok} />

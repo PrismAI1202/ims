@@ -3,8 +3,10 @@ import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { can, canView, type Permission } from "@/server/auth/permissions";
 import type { ViewKey } from "@/lib/views";
+import { atAssembly } from "./assembly";
+import { consumableRows } from "./consumables";
 import { mouldRows } from "./maintenance";
-import { mondayOf, planWeek } from "./planning";
+import { planJobs } from "./planning";
 import { pendingScrap } from "./scrap";
 import { pdiQueue } from "./pdi";
 import { rejectedLots } from "./rtv";
@@ -39,6 +41,25 @@ const TASKS: TaskDef[] = [
     count: (db) => db.gateEntry.count({ where: { grns: { none: {} } } }),
   },
   {
+    key: "po-amendments", view: "settings", perm: "users.manage", kind: "act", href: "/orders?dir=buy&po=amended",
+    title: "Supplier PO changes to review", sub: "Changed after the supplier accepted, or raised at a different price; open each and mark it seen",
+    count: (db) => db.purchaseOrder.count({ where: { amendments: { some: { reviewedAt: null } } } }),
+  },
+  {
+    key: "prices", view: "partners", perm: "price.approve", kind: "act", href: "/partners/prices", title: "Price changes to approve", sub: "Supplier and customer prices; the old price stays until you decide",
+    count: (db) => db.priceChange.count({ where: { status: "PENDING" } }),
+  },
+  ...(["BUY", "SELL"] as const).map((side): TaskDef => ({
+    key: `prices-rejected-${side.toLowerCase()}`, view: "partners", perm: side === "BUY" ? "price.buy" : "price.sell", kind: "watch", href: "/partners/prices",
+    title: side === "BUY" ? "Your supplier prices rejected this week" : "Your customer prices rejected this week", sub: "The admin's reason is on each",
+    count: (db, { userId, now }) => db.priceChange.count({ where: { side, status: "REJECTED", requestedById: userId, decidedAt: { gte: new Date(now.getTime() - WEEK) } } }),
+  })),
+  {
+    key: "po-approve", view: "orders", perm: "po.approve", kind: "act", href: "/purchase/approvals", title: "Supplier orders to approve",
+    sub: "Asked for by the planner; they go to the supplier once approved",
+    count: (db) => db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
+  },
+  {
     key: "receive", view: "grn", kind: "watch", href: "/grn", title: "POs to receive", sub: "Released or part-received supplier POs",
     count: (db) => db.purchaseOrder.count({ where: { status: { in: ["APPROVED", "PARTIAL"] } } }),
   },
@@ -56,16 +77,24 @@ const TASKS: TaskDef[] = [
     },
   },
   {
-    key: "to-plan", view: "planning", perm: "plan.manage", kind: "act", href: "/planning", title: "Parts to plan on a machine", sub: "Firm demand not yet covered by planned machine days",
-    count: async (db, { now }) => (await planWeek(mondayOf(now), db, now)).jobs.filter((j) => j.left > 0).length,
+    key: "to-plan", view: "planning", perm: "plan.manage", kind: "act", href: "/planning", title: "Parts to plan on a machine", sub: "Ordered, and not covered by stock or the machine plan",
+    count: async (db, { now }) => (await planJobs(db, now)).jobs.length,
   },
   {
     key: "qc", view: "quality", perm: "qc.inspect", kind: "act", href: qualityHref("inward"), title: "Lots waiting for inward QC", sub: "Received and held in staging",
     count: (db) => db.lot.count({ where: { qcStatus: "PENDING_QC" } }),
   },
   {
-    key: "putaway", view: "stock", perm: "stock.transfer", kind: "act", href: "/stock?view=bins", title: "Lots to put away", sub: "QC-approved, still in staging",
+    key: "putaway", view: "stock", perm: "stock.transfer", kind: "act", href: "/stock?store=rm&view=staging", title: "Lots to count and store", sub: "QC-approved, still in staging",
     count: (db) => db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { qcStatus: { in: ["APPROVED", "DEVIATED"] } } } }),
+  },
+  {
+    key: "consumables-count", view: "stock", perm: "stock.count", kind: "act", href: "/stock?store=consumables&view=count", title: "Consumables to count today", sub: "The day-end count; what is missing was used",
+    count: async (db, { now }) => (await consumableRows(db, now)).filter((c) => !c.countedToday).length,
+  },
+  {
+    key: "consumables-restock", view: "stock", perm: "po.manage", kind: "act", href: "/stock?store=consumables&view=restock", title: "Consumables to restock", sub: "Running low for how fast they are used",
+    count: async (db, { now }) => (await consumableRows(db, now)).filter((c) => c.order > 0).length,
   },
   {
     key: "issue", view: "requests", perm: "stock.issue", kind: "act", href: "/requests", title: "Requests to issue", sub: "Open shop-floor requisitions, FIFO lot shown",
@@ -82,6 +111,10 @@ const TASKS: TaskDef[] = [
   {
     key: "pdi", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdi"), title: "FG lots waiting for final inspection", sub: "Dispatch can't load them until released",
     count: async (db) => (await pdiQueue(db)).filter((l) => l.status === "PENDING").length,
+  },
+  {
+    key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: `${qualityHref("pdi")}#assembly`, title: "Parts at assembly to check", sub: "Good ones go to the FG store, bad ones leave stock",
+    count: async (db) => (await atAssembly(db)).length,
   },
   {
     key: "firstoff", view: "quality", perm: "firstoff.approve", kind: "act", href: qualityHref("firstoff"), title: "First-offs to approve", sub: "Asked for by production after a set-up",

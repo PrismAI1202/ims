@@ -3,10 +3,11 @@ import { db as defaultDb } from "@/server/db";
 import { DomainError, createPurchaseOrder } from "./inventory";
 import { orderByDate, runMrp, type MrpBom, type MrpRow } from "./mrp-engine";
 import { stockByItem } from "./stock";
-import { partsPerDay } from "./planning";
+import { qtyBetween } from "@/lib/machine-plan";
+import { runOf } from "./planning";
 import { remainingQty } from "./demand";
+import { applyDuePrices } from "./prices";
 import { groupForPos } from "@/lib/po-groups";
-import { getShiftMinutes } from "./settings";
 
 type Db = PrismaClient;
 
@@ -15,6 +16,7 @@ export interface PlanOptions { horizonDays: number; scrapPct: number; today?: Da
 
 // Every active supplier with a price on file for each item, cheapest first. The first is the default; the buyer may pick another.
 async function suppliersFor(db: Db, itemIds: string[]) {
+  await applyDuePrices(db);
   const prices = await db.priceMaster.findMany({ where: { itemId: { in: itemIds }, supplier: { active: true } }, include: { supplier: true } });
   const by = new Map<string, { id: string; name: string; price: number; leadTimeDays: number }[]>();
   for (const p of prices) {
@@ -43,34 +45,51 @@ export interface PlanRow extends MrpRow {
   options: { id: string; name: string; price: number; leadTimeDays: number }[]; // every active supplier with a price for it, cheapest first
   orderBy: Date | null;
   late: boolean;
-  /** `incoming` split by where it comes from: open POs for materials, machine-plan output for a finished good. */
-  onOrder: number; inProduction: number; plannedDays: number;
+  /** `incoming` split by where it comes from: open POs and orders waiting for approval for materials, machine-plan output for a finished good. */
+  onOrder: number; waiting: number; inProduction: number; plannedDays: number;
   pendingQc: number;
   minStock: number; maxStock: number; reorderPointLevel: number; safetyStock: number;
   /** Quantity needed from demand in each preset horizon and the one being viewed, keyed by days. */
   needBy: Record<number, number>;
   demandLines: DemandDriver[]; // finished goods: the customer demand behind it
   partDrivers: PartDriver[];   // materials: the parts whose production asks for it
-  openPos: OpenPo[];
+  openPos: OpenPo[]; // approved orders still to arrive, and those waiting for approval (status says which)
+  /** The last request for it, when that was rejected and nothing has been ordered since. */
+  rejected: RejectedRequest | null;
 }
+export interface RejectedRequest { poId: string; poNumber: string; reason: string; by: string | null; at: Date | null }
+
+export interface IdleItem { itemId: string; code: string; name: string; uom: string; category: string; onHand: number; pendingQc: number; onOrder: number; waiting: number; projected: number }
 
 const DAY_MS = 86_400_000;
 
 async function loadInputs(db: Db, today: Date, maxDays: number) {
   const startOfToday = new Date(today.toISOString().slice(0, 10));
   const horizonEnd = new Date(startOfToday.getTime() + maxDays * DAY_MS);
-  const [stock, openPo, boms, demandAll, itemRows, slots, shiftMinutes] = await Promise.all([
+  const [stock, openPo, boms, demandAll, itemRows, slots, rejectedLines] = await Promise.all([
     stockByItem(db),
-    db.purchaseOrderLine.findMany({ where: { po: { status: { in: ["APPROVED", "PARTIAL"] } } }, include: { po: { include: { supplier: true } } } }),
+    db.purchaseOrderLine.findMany({ where: { po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, include: { po: { include: { supplier: true } } } }),
     db.bom.findMany({ include: { mould: true, lines: true } }),
     db.demandLine.findMany({ where: { dueDate: { lte: horizonEnd } }, include: { customer: true } }),
     db.item.findMany({ where: { active: true } }),
-    db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, day: { gte: startOfToday, lte: horizonEnd } }, include: { mould: true } }),
-    getShiftMinutes(db),
+    db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, endAt: { gt: today }, startAt: { lt: new Date(horizonEnd.getTime() + DAY_MS) } } }),
+    db.purchaseOrderLine.findMany({ where: { po: { status: "REJECTED" } }, include: { po: true }, orderBy: { po: { createdAt: "asc" } } }),
   ]);
+  // A rejection matters until the item is asked for again.
+  const rejected = new Map<string, RejectedRequest>();
+  if (rejectedLines.length > 0) {
+    const since = await db.purchaseOrderLine.findMany({
+      where: { itemId: { in: [...new Set(rejectedLines.map((l) => l.itemId))] }, po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL", "CLOSED"] } } },
+      select: { itemId: true, po: { select: { createdAt: true } } },
+    });
+    for (const l of rejectedLines) {
+      if (since.some((s) => s.itemId === l.itemId && s.po.createdAt > l.po.createdAt)) rejected.delete(l.itemId);
+      else rejected.set(l.itemId, { poId: l.poId, poNumber: l.po.poNumber, reason: l.po.rejectReason ?? "No reason was given.", by: l.po.decidedBy, at: l.po.decidedAt });
+    }
+  }
   // Only what is still to ship counts: a completed order has been made and sent, and must not be planned again.
   const demand = demandAll.filter((d) => remainingQty(d) > 0).map((d) => ({ ...d, qty: remainingQty(d) }));
-  return { startOfToday, stock, openPo, boms, demand, itemRows, slots, shiftMinutes };
+  return { now: today, startOfToday, stock, openPo, boms, demand, itemRows, slots, rejected };
 }
 type Inputs = Awaited<ReturnType<typeof loadInputs>>;
 
@@ -79,15 +98,19 @@ function rowsFor(inp: Inputs, days: number, scrapPct: number) {
   const horizonEnd = new Date(inp.startOfToday.getTime() + days * DAY_MS);
   const levels = new Map(inp.itemRows.map((i) => [i.id, i]));
 
-  const onOrder = new Map<string, number>();
-  for (const l of inp.openPo) onOrder.set(l.itemId, (onOrder.get(l.itemId) ?? 0) + Math.max(Number(l.qty) - Number(l.receivedQty), 0));
+  // What has been asked for counts as coming, or the plan would ask for it a second time while it waits for approval.
+  const onOrder = new Map<string, number>(), waiting = new Map<string, number>();
+  for (const l of inp.openPo) {
+    const to = l.po.status === "PENDING_APPROVAL" ? waiting : onOrder;
+    to.set(l.itemId, (to.get(l.itemId) ?? 0) + Math.max(Number(l.qty) - Number(l.receivedQty), 0));
+  }
 
   const made = new Map<string, { parts: number; days: number }>();
   for (const sl of inp.slots) {
-    if (!sl.fgItemId || sl.day.getTime() > horizonEnd.getTime()) continue;
-    const per = partsPerDay(sl.mould?.cavities ?? 0, sl.mould?.idealCycleSec === null || sl.mould?.idealCycleSec === undefined ? null : Number(sl.mould.idealCycleSec), inp.shiftMinutes);
+    if (!sl.fgItemId || sl.startAt.getTime() >= horizonEnd.getTime() + DAY_MS) continue;
+    const parts = qtyBetween(runOf(sl), inp.now.getTime(), horizonEnd.getTime() + DAY_MS); // only what is still to be made
     const cur = made.get(sl.fgItemId) ?? { parts: 0, days: 0 };
-    cur.parts += per ?? 0; cur.days += 1;
+    cur.parts += parts; cur.days += 1;
     made.set(sl.fgItemId, cur);
   }
 
@@ -103,13 +126,13 @@ function rowsFor(inp: Inputs, days: number, scrapPct: number) {
       id: s.itemId, code: s.code, name: s.name, uom: s.uom, category: s.category,
       minStock: s.minStock, reorderPoint: s.reorderPoint, maxStock: s.maxStock,
       safetyStock: Number(levels.get(s.itemId)?.safetyStock ?? 0), onHand: s.onHand,
-      incoming: (onOrder.get(s.itemId) ?? 0) + (made.get(s.itemId)?.parts ?? 0),
+      incoming: (onOrder.get(s.itemId) ?? 0) + (waiting.get(s.itemId) ?? 0) + (made.get(s.itemId)?.parts ?? 0),
     })),
     boms: mrpBoms,
     demand: demand.map((d) => ({ segment: d.customer.segment, fgItemId: d.fgItemId, dueDate: d.dueDate, qty: d.qty })),
     horizonEnd,
   });
-  return { rows, horizonEnd, demand, onOrder, made };
+  return { rows, horizonEnd, demand, onOrder, waiting, made };
 }
 
 export interface DemandBucket { key: string; label: string; lines: number; parts: number }
@@ -129,7 +152,7 @@ function spreadOf(inp: Inputs, beyond: { lines: number; parts: number }): Demand
   return out;
 }
 
-export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ rows: PlanRow[]; horizonEnd: Date; demandLines: number; demandSpread: DemandBucket[] }> {
+export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ rows: PlanRow[]; idle: IdleItem[]; horizonEnd: Date; demandLines: number; demandSpread: DemandBucket[] }> {
   const today = opts.today ?? new Date();
   // Load once for the longest horizon shown, then run the engine for each: the preset horizons only add a "needed by" figure per row.
   const horizons = [...new Set<number>([...HORIZON_PRESETS.map((h) => h.days), opts.horizonDays])].sort((a, b) => a - b);
@@ -171,7 +194,7 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
     const lv = levels.get(r.itemId);
     return {
       ...r, buyable, supplier, options, orderBy: ob?.orderBy ?? null, late: ob?.late ?? false,
-      onOrder: main.onOrder.get(r.itemId) ?? 0, inProduction, plannedDays: r.role === "FG" ? main.made.get(r.itemId)?.days ?? 0 : 0,
+      onOrder: main.onOrder.get(r.itemId) ?? 0, waiting: main.waiting.get(r.itemId) ?? 0, inProduction, plannedDays: r.role === "FG" ? main.made.get(r.itemId)?.days ?? 0 : 0,
       pendingQc: stockOf.get(r.itemId)?.pendingQc ?? 0,
       minStock: Number(lv?.minStock ?? 0), maxStock: Number(lv?.maxStock ?? 0), reorderPointLevel: Number(lv?.reorderPoint ?? 0), safetyStock: Number(lv?.safetyStock ?? 0),
       needBy: Object.fromEntries(horizons.map((h) => [h, needByHorizon.get(h)?.get(r.itemId) ?? 0])),
@@ -181,18 +204,26 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
         bomId: bomOf.get(d.fgItemId) ?? null, customers: [...new Set((demandBy.get(d.fgItemId) ?? []).map((x) => x.customer))],
       })).sort((a, b) => b.qty - a.qty),
       openPos: (posBy.get(r.itemId) ?? []).sort((a, b) => (a.expected?.getTime() ?? 1e15) - (b.expected?.getTime() ?? 1e15)),
+      rejected: r.suggested > 0 ? inp.rejected.get(r.itemId) ?? null : null,
     };
   });
-  return { rows: planned, horizonEnd: main.horizonEnd, demandLines: main.demand.length, demandSpread: spreadOf(inp, { lines: later._count, parts: later._sum.qty ?? 0 }) };
+  // Materials the plan has nothing to say about: no demand, and enough in stock.
+  const inPlan = new Set(planned.map((r) => r.itemId));
+  const idle = inp.stock.filter((s) => !inPlan.has(s.itemId) && s.category !== "FG" && s.category !== "RETURNABLE").map((s) => {
+    const onOrder = main.onOrder.get(s.itemId) ?? 0, waiting = main.waiting.get(s.itemId) ?? 0;
+    return { itemId: s.itemId, code: s.code, name: s.name, uom: s.uom, category: s.category, onHand: s.onHand, pendingQc: s.pendingQc, onOrder, waiting, projected: s.onHand + onOrder + waiting };
+  });
+  return { rows: planned, idle, horizonEnd: main.horizonEnd, demandLines: main.demand.length, demandSpread: spreadOf(inp, { lines: later._count, parts: later._sum.qty ?? 0 }) };
 }
 
-// Turns chosen suggestions into approved POs. Quantities and prices are recomputed on the server; the client says which items, and
+// Turns chosen suggestions into POs (approved, or waiting for the Store Incharge with `needsApproval`). Quantities and prices are recomputed on the server; the client says which items, and
 // optionally a different quantity, supplier or expected date. A supplier other than the cheapest must have a price on file for the
 // item. Lines for the same supplier go on one PO unless `club` is false (see lib/po-groups).
 export async function createPosFromPlan(
   input: {
     selections: { itemId: string; qty?: number; supplierId?: string; expectedDate?: Date }[];
     opts: PlanOptions; club?: boolean; expedite?: boolean; expediteNote?: string; userId?: string;
+    needsApproval?: boolean; userName?: string; // see CreatePoInput
   },
   db: Db = defaultDb,
 ) {
@@ -215,7 +246,7 @@ export async function createPosFromPlan(
   const created = [];
   for (const g of groupForPos(lines, input.club ?? true)) {
     created.push(await createPurchaseOrder({
-      supplierId: g.supplierId, segment: g.segment, userId: input.userId, expedite: input.expedite, expediteNote: input.expediteNote,
+      supplierId: g.supplierId, segment: g.segment, userId: input.userId, userName: input.userName, needsApproval: input.needsApproval, expedite: input.expedite, expediteNote: input.expediteNote,
       lines: g.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, price: l.price, expectedDate: l.expectedDate })),
     }, db));
   }
