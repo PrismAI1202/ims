@@ -9,7 +9,6 @@ import { btnCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { Badge, Mono } from "@/components/ui";
 import { DataTable, type Column } from "@/components/ui/data-table";
-import { LinesEditor, useLines, type LineOption } from "@/components/order-lines";
 import { cn } from "@/components/ui/cn";
 import { useSort } from "@/components/use-sort";
 import type { SortBy } from "@/lib/sort";
@@ -33,14 +32,15 @@ const STATUS: Record<MrSlipRow["status"], { label: string; tone: "warn" | "info"
 };
 
 const time = (iso: string) => new Date(iso).getTime();
-// What each column sorts by. Status (the default) keeps slips still to issue first, oldest first, and issued ones after them.
+// What each column sorts by. Status (the default) keeps slips still to issue first: planned jobs in the order they start, then the rest
+// oldest first. Issued ones come after them.
 const MR_SORT: SortBy<MrSlipRow> = {
   slip: { of: (r) => r.number, first: "asc" },
   for: { of: (r) => r.job, first: "asc" },
   items: { of: (r) => r.lines.length, first: "desc" },
   stores: { of: (r) => [...new Set(r.lines.map((l) => storeByKind(l.store).label))].join(", "), first: "asc" },
   raised: { of: (r) => time(r.raisedAt), first: "asc" },
-  status: { of: (r) => (r.status === "ISSUED" ? 1e13 : 0) + time(r.raisedAt), first: "asc" },
+  status: { of: (r) => (r.status === "ISSUED" ? 2e13 : r.startsAt ? 0 : 1e13) + time(r.startsAt ?? r.raisedAt), first: "asc" },
 };
 const RETURN_SORT: SortBy<ReturnRow> = {
   slip: { of: (r) => r.slipNumber, first: "asc" },
@@ -156,24 +156,6 @@ export function ReturnForm({ row, action }: { row: ReturnRow; action: FormAction
       )}
       {row.bins.length === 0 && <p className="text-sm text-danger-ink">The {storeByKind(row.store).name} has no storage bin. Add one on the Stores bin map first.</p>}
       <div className="flex justify-end"><button className={btnCls} disabled={row.bins.length === 0}>Put away</button></div>
-    </Form>
-  );
-}
-
-/** Production's MR slip: a machine and any number of items. */
-export function RaiseRequestForm({ action, items, machines }: { action: FormAction; items: (LineOption & { store: StoreKind })[]; machines: { id: string; code: string }[] }) {
-  const lines = useLines();
-  const store = new Map(items.map((i) => [i.id, i.store]));
-  return (
-    <Form action={action} className="space-y-4">
-      <label className="block text-[13px] font-semibold">Machine
-        <select name="machineId" defaultValue="" className={inputCls}>
-          <option value="">Not for one machine</option>
-          {machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}
-        </select>
-      </label>
-      <LinesEditor lines={lines} options={items} mode="dispatch" itemLabel="Item" note={(o) => `From the ${storeByKind(store.get(o.id) ?? "RM").name}`} />
-      <div className="flex justify-end"><button className={btnCls}>Send MR slip</button></div>
     </Form>
   );
 }

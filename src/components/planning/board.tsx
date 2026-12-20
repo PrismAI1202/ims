@@ -11,6 +11,7 @@ import { closeGaps, insertRun, machineFits, mouldClashes, moveRun, type PlanCont
 import { DAY, dayStart, dueEnd, fmtDay, fmtDuration, fmtMoment, fmtTime, HOUR, MIN, plantDay } from "@/lib/plant-time";
 import { coverPart } from "@/lib/plan-orders";
 import { href } from "@/lib/url";
+import type { JobOutcome } from "@/server/services/job-run";
 import type { PlanBoardData, PlanPoWeek } from "@/server/services/planning";
 import { closeGapsAction, moveAction, placeAction } from "@/app/(app)/planning/actions";
 import { JobList } from "./job-list";
@@ -25,12 +26,13 @@ const HATCH = "repeating-linear-gradient(135deg, color-mix(in srgb, currentColor
 const STYLE = {
   waiting: "border-primary/40 bg-primary-soft text-primary-ink", running: "border-primary bg-primary text-on-primary",
   late: "border-danger-ink/50 bg-danger-bg text-danger-ink", done: "border-line bg-surface-sunken text-ink-3", blocked: "border-warn-ink/40 bg-warn-bg text-warn-ink",
+  notDone: "border-dashed border-danger-ink bg-surface text-danger-ink",
 } as const;
 
 interface Drag { id: string; machineId: string; start: number; moved: boolean; x: number; from: number }
 
 /** The machine plan: the jobs to plan beside one timeline row per machine. Times are worked out here as the planner works, then saved by the server. */
-export function PlanBoard({ data, view, manage, demandLink, flash }: { data: PlanBoardData; view: PlanView; manage: boolean; demandLink: boolean; flash: { ok?: string; error?: string } }) {
+export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flash }: { data: PlanBoardData; outcomes: Record<string, JobOutcome>; news: React.ReactNode; view: PlanView; manage: boolean; demandLink: boolean; flash: { ok?: string; error?: string } }) {
   const { from, days, jobs, poWeeks, stock } = data;
   const [ctx, setCtx] = useOptimistic<PlanContext>(data.ctx);
   const [busy, start] = useTransition();
@@ -140,6 +142,7 @@ export function PlanBoard({ data, view, manage, demandLink, flash }: { data: Pla
           {manage && <Button size="sm" onClick={() => show("suggest")}><Wand2 size={16} aria-hidden />Suggest plan</Button>}
         </>} />
       {!panel && <div className="mb-4 empty:hidden" aria-live="polite"><Flash error={note.error} ok={note.ok} /></div>}
+      {news}
 
       <div className={cn("grid gap-4", jobs.length > 0 && "xl:grid-cols-[21rem_minmax(0,1fr)]")}>
         <JobList jobs={jobs} ctx={ctx} poWeeks={poWeeks} stock={stock} demandLink={demandLink} manage={manage} picked={picked} qty={qty} busy={busy} onPick={pick} onQty={setQty} onPlace={(_, s) => place(s.machineId, s.start)} />
@@ -188,7 +191,7 @@ export function PlanBoard({ data, view, manage, demandLink, flash }: { data: Pla
 
               {ctx.machines.map((m) => {
                 const fits = !part || machineFits(m, part);
-                const runs = ctx.runs.filter((r) => r.machineId === m.id && r.end > t0 && r.start < t1);
+                const runs = ctx.runs.filter((r) => r.machineId === m.id && r.end > r.start && r.end > t0 && r.start < t1);
                 return (
                   <div key={m.id} className="flex border-b border-line last:border-b-0">
                     <div className="sticky left-0 z-20 flex w-20 flex-none flex-col justify-center border-r border-line bg-surface px-2.5 md:w-24">
@@ -201,7 +204,7 @@ export function PlanBoard({ data, view, manage, demandLink, flash }: { data: Pla
                         place(m.id, snap(t0 + ((e.clientX - box.left) / box.width) * (t1 - t0)));
                       }}>
                       {ticks.slice(1).map((t) => <span key={t} aria-hidden style={{ left: `${pct(t)}%` }} className={cn("pointer-events-none absolute inset-y-0 w-px", (t - t0) % DAY === 0 ? "bg-border" : "bg-line")} />)}
-                      {runs.map((r) => <Bar key={r.id} run={r} ctx={ctx} left={pct(r.start)} width={pct(r.end) - pct(r.start)} t0={t0} late={lateBy(r) !== null} lines={linesOf.get(r.id)} clash={clashes.has(r.id)} machine={m.code}
+                      {runs.map((r) => <Bar key={r.id} run={r} ctx={ctx} left={pct(r.start)} width={pct(r.end) - pct(r.start)} t0={t0} late={lateBy(r) !== null} lines={linesOf.get(r.id)} clash={clashes.has(r.id)} outcome={outcomes[r.id]} machine={m.code}
                         faded={drag?.moved === true && drag.id === r.id} draggable={manage && !busy && r.start >= ctx.now && !r.id.startsWith("new:")}
                         onOpen={() => { if (!suppressClick.current && !r.id.startsWith("new:")) show({ run: r.id }); }}
                         onGrab={(x) => setDrag({ id: r.id, machineId: m.id, start: r.start, from: r.start, x, moved: false })} />)}
@@ -215,14 +218,14 @@ export function PlanBoard({ data, view, manage, demandLink, flash }: { data: Pla
           </div>
           {ctx.machines.length === 0 && <p className="text-sm text-ink-3">There are no machines yet. Add them under Maintenance, Machines.</p>}
           <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-[13px] text-ink-2" aria-label="What the colours mean">
-            {([["waiting", "Waiting"], ["running", "Running now"], ["late", "Finishes late"], ["blocked", "Maintenance or trial"], ["done", "Finished"]] as const).map(([k, t]) => <li key={k} className="flex items-center gap-1.5"><span aria-hidden className={cn("size-3.5 rounded border", STYLE[k])} />{t}</li>)}
+            {([["waiting", "Waiting"], ["running", "Running now"], ["late", "Finishes late"], ["blocked", "Maintenance or trial"], ["done", "Finished"], ["notDone", "Not done"]] as const).map(([k, t]) => <li key={k} className="flex items-center gap-1.5"><span aria-hidden className={cn("size-3.5 rounded border", STYLE[k])} />{t}</li>)}
             <li className="flex items-center gap-1.5"><span aria-hidden className="h-3.5 w-5 rounded border border-border-strong text-ink-2" style={{ background: HATCH }} />Mould change</li>
             <li className="flex items-center gap-1.5"><span aria-hidden className="h-3.5 w-0.5 bg-danger" />Now</li>
           </ul>
         </Card>
       </div>
 
-      {open && <RunPanel key={open.id} {...base} run={open} manage={manage} demandLink={demandLink} cover={open.fgItemId ? covers.get(open.fgItemId) : undefined} late={lateBy(open)} clash={clashes.get(open.id)} poWeeks={open.fgItemId ? poWeeks[open.fgItemId] ?? [] : []} />}
+      {open && <RunPanel key={open.id} {...base} run={open} outcome={outcomes[open.id]} manage={manage} demandLink={demandLink} cover={open.fgItemId ? covers.get(open.fgItemId) : undefined} late={lateBy(open)} clash={clashes.get(open.id)} poWeeks={open.fgItemId ? poWeeks[open.fgItemId] ?? [] : []} />}
       {panel === "suggest" && <SuggestPanel {...base} data={data} />}
       {panel === "block" && <BlockPanel {...base} />}
       {panel === "change" && <ChangeTimePanel {...base} />}
@@ -230,16 +233,16 @@ export function PlanBoard({ data, view, manage, demandLink, flash }: { data: Pla
   );
 }
 
-function Bar({ run, ctx, lines, left, width, t0, late, clash, machine, faded, draggable, onOpen, onGrab }: {
-  run: PlanRun; ctx: PlanContext; lines?: PlanPoWeek[]; left: number; width: number; t0: number; late: boolean; clash: boolean; machine: string; faded: boolean; draggable: boolean; onOpen: () => void; onGrab: (x: number) => void;
+function Bar({ run, ctx, lines, left, width, t0, late, clash, outcome, machine, faded, draggable, onOpen, onGrab }: {
+  run: PlanRun; ctx: PlanContext; lines?: PlanPoWeek[]; left: number; width: number; t0: number; late: boolean; clash: boolean; outcome?: JobOutcome; machine: string; faded: boolean; draggable: boolean; onOpen: () => void; onGrab: (x: number) => void;
 }) {
   const part = run.fgItemId ? ctx.parts[run.fgItemId] : undefined;
   const name = run.kind === "JOB" ? part?.code ?? "Job" : run.kind === "PM" ? "Maintenance" : "Trial";
-  const kind = run.end <= ctx.now ? "done" : run.kind !== "JOB" ? "blocked" : late || clash ? "late" : run.start < ctx.now ? "running" : "waiting";
+  const kind = outcome?.result === "NOT_DONE" ? "notDone" : run.end <= ctx.now ? "done" : run.kind !== "JOB" ? "blocked" : late || clash ? "late" : run.start < ctx.now ? "running" : "waiting";
   const shown = run.end - Math.max(run.start, t0), setup = Math.max(0, run.start + run.setupMin * MIN - Math.max(run.start, t0));
   const what = `${name}${run.qty ? ` ${run.qty.toLocaleString("en-IN")} pcs` : ""}`;
   const who = lines ? `, for ${lines[0].customer}, ${poName(lines[0])}${lines.length > 1 ? ` and ${lines.length - 1} more deliver${lines.length === 2 ? "y" : "ies"}` : ""}` : "";
-  const about = `${machine}, ${fmtMoment(run.start)} to ${fmtMoment(run.end)}${run.setupMin ? `, mould change ${fmtDuration(run.setupMin)}` : ""}${late ? ", finishes late" : ""}${clash ? ", mould in two places" : ""}${who}`;
+  const about = `${machine}, ${fmtMoment(run.start)} to ${fmtMoment(run.end)}${run.setupMin ? `, mould change ${fmtDuration(run.setupMin)}` : ""}${late ? ", finishes late" : ""}${clash ? ", mould in two places" : ""}${outcome ? `, ${outcome.made.toLocaleString("en-IN")} made` : ""}${kind === "notDone" ? ", not done" : ""}${who}`;
   return (
     <button type="button" title={`${what}, ${about}`} aria-label={`${what}, ${about}`} onClick={onOpen}
       onPointerDown={(e) => { if (draggable && e.button === 0 && e.pointerType !== "touch") { e.preventDefault(); e.currentTarget.focus(); onGrab(e.clientX); } }}

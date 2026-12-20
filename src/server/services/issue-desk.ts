@@ -1,9 +1,11 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { storeOfCategory, storeOfLocation, type StoreKind } from "@/lib/stores";
 import { sortForPicking } from "./fifo";
 import { pickableLots, regrindRule } from "./inventory";
+import { jobLabels, loadPlan } from "./job-materials";
 import { openIssueSlips } from "./stores";
+import { fmtMoment } from "@/lib/plant-time";
 
 type Db = PrismaClient;
 const MIN = 60_000;
@@ -13,37 +15,53 @@ const MIN = 60_000;
 
 export interface MrSlipRow {
   id: string; number: string; status: "OPEN" | "PARTIAL" | "ISSUED"; raisedAt: string; waitedMin: number; late: boolean;
+  startsAt: string | null; // when the planned job it is for starts; null when it was asked for without one
   machine: string | null; job: string | null; // the part (and customer PO) the machine runs that day, from the machine plan
   lines: { code: string; name: string; category: string; store: StoreKind; qty: number; issued: number; uom: string }[];
   slips: string[]; // issue slips it went out on
 }
 
-const LATE_MIN = 30; // an MR slip waiting longer than this is shown red
+const LATE_MIN = 30; // an MR slip waiting longer than this is shown red, unless its job has yet to start
 
-/** Open MR slips (oldest first), then those issued in the last day. */
+/** Open MR slips: those for planned jobs in the order the jobs start, then the rest, oldest first. Then those issued in the last day. */
 export async function mrSlips(db: Db = defaultDb, now = new Date()): Promise<MrSlipRow[]> {
   const since = new Date(now.getTime() - 24 * 60 * MIN);
-  const [reqs, machines] = await Promise.all([
+  const include = { lines: { include: { item: true, issues: { select: { slipNumber: true } } } } } as const, open = { in: ["OPEN", "PARTIAL"] } satisfies Prisma.EnumRequestStatusFilter;
+  const [forJobs, others, machines] = await Promise.all([
+    db.materialRequest.findMany({ where: { planSlotId: { not: null }, status: open }, orderBy: { createdAt: "asc" }, include }), // never cut off by old slips
     db.materialRequest.findMany({
-      where: { OR: [{ status: { in: ["OPEN", "PARTIAL"] } }, { createdAt: { gte: since } }] }, orderBy: { createdAt: "asc" }, take: 300,
-      include: { lines: { include: { item: true, issues: { select: { slipNumber: true } } } } },
+      where: { NOT: { planSlotId: { not: null }, status: open }, status: { not: "CANCELLED" }, OR: [{ status: open }, { createdAt: { gte: since } }] }, orderBy: { createdAt: "asc" }, take: 300, include,
     }),
     db.machine.findMany({ select: { id: true, code: true } }),
   ]);
-  const code = new Map(machines.map((m) => [m.id, m.code]));
+  const reqs = [...forJobs, ...others], code = new Map(machines.map((m) => [m.id, m.code]));
   const jobs = await jobsOn(db, reqs.flatMap((r) => (r.machineId ? [{ machineId: r.machineId, at: r.createdAt }] : [])));
+  const planned = await plannedJobs(db, reqs, now);
   const rows = reqs.map((r): MrSlipRow => {
     const waited = Math.max(0, Math.round((now.getTime() - r.createdAt.getTime()) / MIN));
-    const open = r.status !== "ISSUED";
+    const open = r.status !== "ISSUED", job = planned.get(r.id), start = job?.start ?? null;
     return {
       id: r.id, number: r.requestNumber, status: r.status as MrSlipRow["status"], raisedAt: r.createdAt.toISOString(), waitedMin: waited,
-      late: open && waited > LATE_MIN, machine: r.machineId ? code.get(r.machineId) ?? null : null,
-      job: r.machineId ? jobs.get(askKey(r.machineId, r.createdAt)) ?? null : null,
+      late: open && waited > LATE_MIN && (start === null || start <= now.getTime()), startsAt: start === null ? null : new Date(start).toISOString(), machine: r.machineId ? code.get(r.machineId) ?? null : null,
+      job: job?.text ?? (r.machineId ? jobs.get(askKey(r.machineId, r.createdAt)) ?? null : null),
       lines: r.lines.map((l) => ({ code: l.item.code, name: l.item.name, category: l.item.category, store: storeOfCategory(l.item.category), qty: Number(l.qty), issued: Number(l.issuedQty), uom: l.item.uom })),
       slips: [...new Set(r.lines.flatMap((l) => l.issues.map((i) => i.slipNumber).filter((s): s is string => !!s)))],
     };
   });
-  return [...rows.filter((r) => r.status !== "ISSUED"), ...rows.filter((r) => r.status === "ISSUED").reverse()];
+  const turn = (r: MrSlipRow) => r.startsAt ?? `9${r.raisedAt}`;
+  return [...rows.filter((r) => r.status !== "ISSUED").sort((a, b) => turn(a).localeCompare(turn(b))), ...rows.filter((r) => r.status === "ISSUED").reverse()];
+}
+
+/** The job each slip was asked for, when production asked from the machine plan: "CAP-38 · CPO-77, starts 22 Dec, 14:00". */
+async function plannedJobs(db: Db, reqs: { id: string; planSlotId: string | null; machineId: string | null; poNumbers: string[]; reason: string | null }[], now: Date): Promise<Map<string, { text: string; start: number | null }>> {
+  const asked = reqs.filter((r) => r.planSlotId || r.poNumbers.length > 0);
+  if (asked.length === 0) return new Map();
+  const labels = await jobLabels(await loadPlan(db, now), asked, db);
+  return new Map(asked.flatMap((r) => {
+    const job = r.planSlotId ? labels.get(r.planSlotId) : undefined;
+    const what = job ? `${job.part} · ${job.po === "stock" ? "For stock" : job.po}, ${job.start <= now.getTime() ? "running" : `starts ${fmtMoment(job.start)}`}` : r.poNumbers.join(", ");
+    return what ? [[r.id, { text: r.reason ? `${what} (${r.reason})` : what, start: job?.start ?? null }] as const] : [];
+  }));
 }
 
 const askKey = (machineId: string, at: Date) => `${machineId}|${at.getTime()}`;
@@ -93,9 +111,9 @@ export interface IssueSlipView { id: string; number: string; machine: string | n
 /** One open MR slip, ready to issue: every line still to fill, with the lots it may take, oldest first, then alternates and regrind. */
 export async function slipToIssue(requestId: string, db: Db = defaultDb): Promise<IssueSlipView | null> {
   const r = await db.materialRequest.findUnique({ where: { id: requestId }, include: { lines: { include: { item: true } } } });
-  if (!r || r.status === "ISSUED") return null;
+  if (!r || r.status === "ISSUED" || r.status === "CANCELLED") return null;
   const machine = r.machineId ? (await db.machine.findUnique({ where: { id: r.machineId }, select: { code: true } }))?.code ?? null : null;
-  const job = r.machineId ? (await jobsOn(db, [{ machineId: r.machineId, at: r.createdAt }])).get(askKey(r.machineId, r.createdAt)) ?? null : null;
+  const job = (await plannedJobs(db, [r], new Date())).get(r.id)?.text ?? (r.machineId ? (await jobsOn(db, [{ machineId: r.machineId, at: r.createdAt }])).get(askKey(r.machineId, r.createdAt)) ?? null : null);
   const open = r.lines.filter((l) => Number(l.issuedQty) < Number(l.qty) - 1e-9);
 
   const lines = await Promise.all(open.map(async (l): Promise<IssueLineView> => {

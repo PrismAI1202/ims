@@ -7,9 +7,12 @@ import { saveUpload } from "@/server/services/storage";
 import { splitPressRejects } from "@/server/services/scrap";
 import { type BoxDecision, decideFirstQc, decidePdiCheck, returnRejectedLot, scrapRejectedLot } from "@/server/services/quality";
 import { reopenQc } from "@/server/services/qc-edit";
+import { readyFromLot } from "@/server/services/fg-view";
+import { decidePdir } from "@/server/services/pdir";
+import { PDIR_CHECKS } from "@/lib/pdir";
 import { returnToVendor } from "@/server/services/rtv";
 import { pushAfter } from "@/server/push";
-import { checkHref, QUALITY_TAB_LABEL, qualityHref, tabOfStage, TAB_STAGE, type QualityTab } from "@/lib/quality-tabs";
+import { checkHref, QUALITY_TAB_LABEL, qualityHref, tabOfStage, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 
 // The Quality hub's actions. Each re-checks the permission for its own tab, because the page-level check only says the user may
 // open the hub: a role with only PDI must not be able to post an IQC decision.
@@ -153,13 +156,37 @@ export async function checkBeforeDispatch(formData: FormData) {
   return runAction(qualityHref("pdi"), () => message, async () => {
     const lotNumber = text(formData, "lot"), f = failedParts(formData);
     const r = await decidePdiCheck({ lotNumber, ...f, boxes: boxDecisions(formData), userId: user.id });
-    message = [r.pass > 0 && `${n(r.pass)} released, ready to dispatch.`, went(r.regrind, r.scrap), `Report ${r.report} saved.`].filter(Boolean).join(" ");
-    if (r.pass > 0) pushAfter({ view: "fg", perm: "fg.pack", exceptUserId: user.id }, { title: "Lot released", body: `${lotNumber} passed PDI.`, url: "/fg?tab=pack", tag: "pack" });
+    message = [r.pass > 0 && `${n(r.pass)} released, ready to pack and send.`, went(r.regrind, r.scrap), `Report ${r.report} saved.`].filter(Boolean).join(" ");
+    const ready = r.pass > 0 ? await readyFromLot(lotNumber) : null;
+    if (ready && ready.loose > 0) {
+      pushAfter({ view: "fg", perm: "fg.pack", exceptUserId: user.id }, { title: "Ready to pack", body: `QA passed ${n(ready.loose)} of ${ready.name}, lot ${ready.lotNumber}.`, url: "/fg?view=pack", tag: "pack" });
+    } else if (ready && ready.boxes > 0) {
+      pushAfter({ view: "orders", perm: "dispatch.manage", exceptUserId: user.id }, { title: "Ready to send", body: `QA passed ${ready.boxes} packed box${ready.boxes === 1 ? "" : "es"} of ${ready.name}, lot ${ready.lotNumber}.`, url: "/fg?view=ready", tag: "pack" });
+    }
+  });
+}
+
+/** QA's check of one lot of a load before it goes on the truck (PDIR). */
+export async function checkLoad(formData: FormData) {
+  const user = await requirePermission("pdi.release");
+  let msg = "";
+  return runAction(qualityHref("pdir"), () => msg, async () => {
+    const answers = Object.fromEntries(PDIR_CHECKS.flatMap((c) => { const v = formData.get(c.key); return v === "ok" || v === "bad" ? [[c.key, v === "ok"]] : []; }));
+    const r = await decidePdir({ id: String(formData.get("id")), sampleQty: Number(formData.get("sampleQty")), checks: { answers, sizes: String(formData.get("sizes") || "") }, remarks: String(formData.get("remarks") || ""), userId: user.id });
+    const passed = r.result === "PASSED", url = `/dispatch/${r.dispatchId}`;
+    msg = passed ? `Lot ${r.lotNumber} passed for ${r.dcNumber}.${r.waiting ? ` ${r.waiting} more to check.` : ""}` : `Lot ${r.lotNumber} failed and is on hold. Dispatch has been asked for another lot.`;
+    if (!passed) {
+      const body = `${r.lotNumber} (${r.part}) for ${r.customer}: ${r.remarks}`;
+      pushAfter({ view: "orders", perm: "dispatch.manage", exceptUserId: user.id }, { title: `${r.dcNumber}: a lot failed QA's check`, body: `${body}. Send another lot to QA.`, url, tag: `pdir-${r.dcNumber}` });
+      pushAfter({ view: "orders", perm: "plan.manage", exceptUserId: user.id }, { title: `${r.dcNumber}: a lot failed QA's check`, body, url: "/orders?dir=sell&view=dispatches", tag: `pdir-${r.dcNumber}` });
+    } else if (r.waiting === 0) {
+      pushAfter({ view: "orders", perm: "dispatch.manage", exceptUserId: user.id }, { title: `${r.dcNumber}: QA check done`, body: `The passed lots for ${r.customer} can be loaded.`, url, tag: `pdir-${r.dcNumber}` });
+    }
   });
 }
 
 /** Who may decide at each check may also take its decisions back. */
-const DECIDES = { inward: "qc.inspect", firstqc: "scrap.approve", finalqc: "pdi.release", pdi: "pdi.release" } as const satisfies Record<QualityTab, string>;
+const DECIDES = { inward: "qc.inspect", firstqc: "scrap.approve", finalqc: "pdi.release", pdi: "pdi.release" } as const satisfies Record<CheckTab, string>;
 
 /** "Edit QC", after the confirmation: the decision is taken back and its check opens again. */
 export async function editQc(formData: FormData) {

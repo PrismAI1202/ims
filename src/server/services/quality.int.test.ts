@@ -126,6 +126,14 @@ describe("First QC", () => {
   });
 });
 
+/** Only lots QA has passed can be packed, so boxes reach PDI when a released lot is stopped again: pack while released, then back to waiting. */
+async function packedThenStopped<T>(lotId: string, pack: () => Promise<T>): Promise<T> {
+  await db.lot.update({ where: { id: lotId }, data: { pdiStatus: "RELEASED" } });
+  const boxes = await pack();
+  await db.lot.update({ where: { id: lotId }, data: { pdiStatus: "PENDING" } });
+  return boxes;
+}
+
 describe("Final QC and PDI", () => {
   it("sends parts that pass after assembly to staging, released, and regrinds the rest", async () => {
     await setRule("requireFirstQc", false, db);
@@ -145,7 +153,9 @@ describe("Final QC and PDI", () => {
     expect(await pdiCheckQueue(db)).toEqual([]); // still in WIP
     await db.stockBalance.updateMany({ where: { lotId: lot.id }, data: { locationId: ids.fgBin } });
     expect(await pdiCheckQueue(db)).toMatchObject([{ key: lot.lotNumber, qty: 1000, from: "F1-01-01" }]);
-    await packBoxes({ lotNumber: lot.lotNumber, binCode: "F1-01-01", customerId: ids.customer, qtyPerBox: 100, boxCount: 9 }, db);
+    const pack = () => packBoxes({ lotNumber: lot.lotNumber, binCode: "F1-01-01", customerId: ids.customer, qtyPerBox: 100, boxCount: 9 }, db);
+    await expect(pack()).rejects.toThrow(/hasn't passed/); // PDI comes before packing
+    await packedThenStopped(lot.id, pack);
     await expect(decidePdiCheck({ lotNumber: lot.lotNumber, scrap: 101, reason: "Scratched" }, db)).rejects.toThrow(/Only 100 parts/);
     const r = await decidePdiCheck({ lotNumber: lot.lotNumber, scrap: 20, reason: "Scratched" }, db);
     expect(r).toMatchObject({ pass: 980, fail: 20 });
@@ -162,7 +172,7 @@ describe("Boxes at PDI", () => {
     await db.stockBalance.updateMany({ where: { lotId: lot.id }, data: { locationId: ids.fgBin } });
     expect(await boxSizeOf(ids.clip, db)).toBeNull();
     const pack = (qtyPerBox: number, boxCount: number) => packBoxes({ lotNumber: lot.lotNumber, binCode: "F1-01-01", customerId: ids.customer, qtyPerBox, boxCount }, db);
-    const [a, b, c] = await pack(200, 4); await pack(150, 1); // 50 left loose
+    const [a, b, c] = await packedThenStopped(lot.id, async () => { const four = await pack(200, 4); await pack(150, 1); return four; }); // 50 left loose
     expect(await boxSizeOf(ids.clip, db)).toEqual({ qty: 200, from: "packed" });
     const go = (x: object) => decidePdiCheck({ lotNumber: lot.lotNumber, reason: "Scratched", ...x }, db);
     await expect(go({ scrap: 51 })).rejects.toThrow(/Only 50 parts .* open a box/);
@@ -310,7 +320,7 @@ describe("Editing a QC", () => {
     const { lot } = await book();
     await inFg(lot.id);
     const pack = (qtyPerBox: number, boxCount: number) => packBoxes({ lotNumber: lot.lotNumber, binCode: "F1-01-01", customerId: ids.customer, qtyPerBox, boxCount }, db);
-    const [a, b] = await pack(400, 2);
+    const [a, b] = await packedThenStopped(lot.id, () => pack(400, 2));
     const go = () => decidePdiCheck({ lotNumber: lot.lotNumber, scrap: 5, reason: "Scratched", boxes: [{ boxCode: a.boxCode, to: "SCRAP" }, { boxCode: b.boxCode, to: "OPEN" }] }, db);
     await go();
     expect(await edit("PDI")).toBe(lot.lotNumber);

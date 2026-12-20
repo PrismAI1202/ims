@@ -19,7 +19,6 @@ const nextConfig: NextConfig = {
       { source: "/rtv", destination: "/quality?tab=inward", permanent: false },
       { source: "/issue", destination: "/issue-desk", permanent: false },
       { source: "/returns", destination: "/issue-desk?tab=returns", permanent: false },
-      { source: "/requests", destination: "/issue-desk", permanent: false },
       { source: "/count", destination: "/stock?view=bins", permanent: false },
       { source: "/approvals", destination: "/stock?view=bins", permanent: false },
       { source: "/returnables", destination: "/fg?tab=crates", permanent: false },

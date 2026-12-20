@@ -2,6 +2,7 @@ import type { PrismaClient, ReturnSource } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { storeByKind, storeOfCategory, storeOfLocation, type StoreKind } from "@/lib/stores";
 import { DomainError, moveWithin, nextNumber, transferStock } from "./inventory";
+import { leftOut } from "@/lib/job-materials";
 import { MACHINE_RETURN } from "./returns";
 
 type Db = PrismaClient;
@@ -306,45 +307,54 @@ export async function stagingTasks(db: Db = defaultDb) {
 
 export interface OpenSlip {
   slipNumber: string; issuedAt: Date; requestNumber: string; machine: string | null;
-  lines: { lotNumber: string; itemCode: string; category: string; uom: string; issued: number; out: number }[];
+  /** The planned job it was for (lib/job-materials.ts); null for an extra request and for slips from before requests had a job. */
+  planSlotId: string | null; poNumbers: string[];
+  lines: { lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; issued: number; out: number }[];
 }
 
 /**
- * Issue slips of the last two weeks with material still at the machines: issued less used less returned, per lot. A lot issued on
- * several slips is followed on its latest one. These are the slips the store checks for returns (the rest of a 25 kg sack, say).
+ * Issue slips of the last two weeks with material still at the machines: what the slip gave, less what was used and what came back
+ * (`leftOut` shares a lot's use over the slips it went out on). These are the slips to check for returns (the rest of a 25 kg sack, say).
  */
 export async function openIssueSlips(db: Db = defaultDb, now = new Date()): Promise<OpenSlip[]> {
   const since = new Date(now.getTime() - 14 * DAY);
   const recent = await db.issueLine.findMany({
     where: { issuedAt: { gte: since }, lot: { item: { category: { not: "CONSUMABLE" } } } }, orderBy: { issuedAt: "desc" },
-    include: { lot: { include: { item: true } }, requestLine: { select: { request: { select: { requestNumber: true, machineId: true } } } } },
+    include: { lot: { include: { item: true } }, requestLine: { select: { request: { select: { requestNumber: true, machineId: true, planSlotId: true, poNumbers: true } } } } },
   });
   if (recent.length === 0) return [];
   const lotIds = [...new Set(recent.map((l) => l.lotId))];
   const [issued, used, returned, machines] = await Promise.all([
-    db.issueLine.groupBy({ by: ["lotId"], where: { lotId: { in: lotIds } }, _sum: { qty: true } }),
-    db.productionLotUse.groupBy({ by: ["lotId"], where: { lotId: { in: lotIds } }, _sum: { qty: true } }),
-    db.stockTransaction.groupBy({ by: ["lotId"], where: { lotId: { in: lotIds }, type: "RETURN", refType: MACHINE_RETURN }, _sum: { qty: true } }),
+    db.issueLine.findMany({ where: { lotId: { in: lotIds } }, orderBy: { issuedAt: "asc" }, select: { id: true, lotId: true, qty: true, slipNumber: true, requestLine: { select: { request: { select: { machineId: true, requestNumber: true } } } } } }),
+    db.productionLotUse.findMany({ where: { lotId: { in: lotIds } }, select: { lotId: true, qty: true, booking: { select: { machineId: true } } } }),
+    db.stockTransaction.findMany({ where: { lotId: { in: lotIds }, type: "RETURN", refType: MACHINE_RETURN }, select: { lotId: true, qty: true, refId: true } }),
     db.machine.findMany({ select: { id: true, code: true } }),
   ]);
-  const sum = (rows: { lotId: string; _sum: { qty: unknown } }[]) => new Map(rows.map((r) => [r.lotId, Number(r._sum.qty ?? 0)]));
-  const iss = sum(issued), use = sum(used), ret = sum(returned);
+  // Issues from before slips had numbers are followed on their request.
+  const slipOf = (l: { slipNumber: string | null; requestLine: { request: { requestNumber: string } } }) => l.slipNumber ?? l.requestLine.request.requestNumber;
+  const byLot = <T extends { lotId: string }>(rows: T[]) => { const m = new Map<string, T[]>(); for (const r of rows) m.set(r.lotId, [...(m.get(r.lotId) ?? []), r]); return m; };
+  const iss = byLot(issued), use = byLot(used), ret = byLot(returned);
+  const left = new Map<string, number>();
+  for (const id of lotIds) {
+    const mine = leftOut(
+      iss.get(id)!.map((l) => ({ id: l.id, slip: slipOf(l), machineId: l.requestLine.request.machineId, qty: Number(l.qty) })),
+      (use.get(id) ?? []).map((u) => ({ machineId: u.booking.machineId, qty: Number(u.qty) })),
+      (ret.get(id) ?? []).map((r) => ({ slip: r.refId, qty: Number(r.qty) })),
+    );
+    for (const [k, v] of mine) left.set(k, v);
+  }
   const machineCode = new Map(machines.map((m) => [m.id, m.code]));
-  const out = (lotId: string) => Math.max(0, (iss.get(lotId) ?? 0) - (use.get(lotId) ?? 0) - (ret.get(lotId) ?? 0));
 
-  const latestSlip = new Map<string, string>(); // lot -> the slip it is followed on
   const slips = new Map<string, OpenSlip>();
   for (const l of recent) {
-    const key = l.slipNumber ?? `IL-${l.id.slice(-6).toUpperCase()}`;
-    if (!latestSlip.has(l.lotId)) latestSlip.set(l.lotId, key);
+    const key = slipOf(l), request = l.requestLine.request;
     const slip = slips.get(key) ?? slips.set(key, {
-      slipNumber: key, issuedAt: l.issuedAt, requestNumber: l.requestLine.request.requestNumber,
-      machine: l.requestLine.request.machineId ? machineCode.get(l.requestLine.request.machineId) ?? null : null, lines: [],
+      slipNumber: key, issuedAt: l.issuedAt, requestNumber: request.requestNumber, planSlotId: request.planSlotId, poNumbers: request.poNumbers,
+      machine: request.machineId ? machineCode.get(request.machineId) ?? null : null, lines: [],
     }).get(key)!;
-    const left = latestSlip.get(l.lotId) === key ? r3(out(l.lotId)) : 0;
-    const same = slip.lines.find((x) => x.lotNumber === l.lot.lotNumber);
-    if (same) same.issued = r3(same.issued + Number(l.qty));
-    else slip.lines.push({ lotNumber: l.lot.lotNumber, itemCode: l.lot.item.code, category: l.lot.item.category, uom: l.lot.item.uom, issued: Number(l.qty), out: left });
+    const same = slip.lines.find((x) => x.lotNumber === l.lot.lotNumber), out = left.get(l.id) ?? 0;
+    if (same) { same.issued = r3(same.issued + Number(l.qty)); same.out = r3(same.out + out); }
+    else slip.lines.push({ lotNumber: l.lot.lotNumber, itemCode: l.lot.item.code, itemName: l.lot.item.name, category: l.lot.item.category, uom: l.lot.item.uom, issued: Number(l.qty), out });
   }
   return [...slips.values()].filter((s) => s.lines.some((x) => x.out > 1e-9));
 }

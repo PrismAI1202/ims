@@ -47,6 +47,7 @@ export const customerSchema = z.object({
   code, name,
   segment: z.enum(["AUTOMOTIVE", "NON_AUTOMOTIVE"]),
   labelFormat: z.enum(["GENERIC", "OEM"]),
+  pdirRequired: z.enum(["YES", "NO", ""]).optional().transform((v) => (v ? v === "YES" : undefined)), // not said: automotive customers need it
   ...contact, gstin, address: optionalText(300),
 });
 

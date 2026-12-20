@@ -7,7 +7,7 @@ import { boxSizeOf } from "@/server/services/fg";
 import { canRegrind } from "@/server/services/rejects";
 import { pendingScrap } from "@/server/services/scrap";
 import { rejectedLots } from "@/server/services/rtv";
-import { checkHref, qualityHref, TAB_STAGE, type QualityTab } from "@/lib/quality-tabs";
+import { checkHref, qualityHref, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 import { btnCls, btnDangerCls, btnOkCls, btnWarnCls, inputCls } from "@/components/flash";
 import { CoaRef } from "@/components/coa-ref";
 import { DetailView } from "@/components/detail-view";
@@ -45,7 +45,7 @@ function boxSizes(boxes: { qty: number }[]) {
 }
 
 /** One row of a Quality table, opened: what it is, the values to enter, and the decision. */
-export async function CheckDetail({ tab, id, user, back }: { tab: QualityTab; id: string; user: HomeUser; back: string }) {
+export async function CheckDetail({ tab, id, user, back }: { tab: CheckTab; id: string; user: HomeUser; back: string }) {
   const row = (await QUEUES[TAB_STAGE[tab]]()).find((r) => r.key === id);
   if (!row || (row.kind === "inspect" && tab === "inward" && !can(user, "qc.inspect"))) {
     return (
@@ -180,7 +180,7 @@ const PARTS = {
   pdi: { title: "PDI of", back: "Back to PDI", action: checkBeforeDispatch, passTo: "are released where they are, ready to dispatch" },
 } as const;
 
-async function Parts({ row, tab, back }: { row: QcRow; tab: Exclude<QualityTab, "inward">; back: string }) {
+async function Parts({ row, tab, back }: { row: QcRow; tab: Exclude<CheckTab, "inward">; back: string }) {
   const t = PARTS[tab];
   const lot = await db.lot.findUniqueOrThrow({
     where: { lotNumber: row.lotNumber! },

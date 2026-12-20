@@ -5,7 +5,8 @@ import { DomainError } from "./inventory";
 type Db = PrismaClient;
 
 // Final inspection (PDI): production books a finished-goods lot as PENDING, QA samples it and releases it or puts it on
-// hold, and dispatch only loads boxes from released lots. Packing and labelling are allowed meanwhile.
+// hold. Only released lots can be packed (services/fg.ts), and dispatch only loads boxes from released lots: a lot can still be put on
+// hold after it was packed.
 
 export const NOT_SHIPPABLE = ["PENDING", "HOLD"] as const;
 

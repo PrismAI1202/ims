@@ -135,6 +135,28 @@ export function changeQty(ctx: PlanContext, id: string, qty: number): PlanContex
   if (isPinned(run, ctx.now)) next.end = Math.max(ctx.now, run.start + (run.setupMin + workMin(next, ctx)) * MIN);
   return withMachine(ctx, run.machineId, layOut(cur.map((r) => (r.id === id ? next : r)), anchors(cur), ctx));
 }
+/**
+ * A run stops now: finished, or given up. The jobs behind it move up. One that never started keeps no time at all (and its mould
+ * was never in); it stays in the list so it can be told apart from a job taken off the plan.
+ */
+export function endRun(ctx: PlanContext, id: string): PlanContext {
+  const run = ctx.runs.find((r) => r.id === id);
+  if (!run || run.end <= ctx.now) return ctx;
+  if (run.start >= ctx.now) {
+    const rest = removeRuns(ctx, new Set([id]));
+    return { ...rest, runs: [...rest.runs, { ...run, start: ctx.now, end: ctx.now, setupMin: 0, mouldId: null }] };
+  }
+  const cur = onMachine(ctx, run.machineId), next = { ...run, end: ctx.now, setupMin: Math.min(run.setupMin, Math.floor((ctx.now - run.start) / MIN)) };
+  return withMachine(ctx, run.machineId, layOut(cur.map((r) => (r.id === id ? next : r)), anchors(cur), ctx));
+}
+/** A run that has started needs until `end`. Jobs behind it wait, also the ones the clock says have begun: the machine was still busy. */
+export function extendRun(ctx: PlanContext, id: string, end: number): PlanContext {
+  const run = ctx.runs.find((r) => r.id === id);
+  if (!run) return ctx;
+  const cur = onMachine(ctx, run.machineId);
+  const runs = cur.map((r) => (r.id === id ? { ...run, end } : r.kind === "JOB" && r.start > run.start && r.end > ctx.now && r.start < ctx.now ? { ...r, start: end, end: end + r.end - r.start } : r));
+  return withMachine(ctx, run.machineId, layOut(runs, anchors(runs), ctx));
+}
 /** Moves every job on these machines up as early as it can go, in the same order. */
 export function closeGaps(ctx: PlanContext, machineIds = ctx.machines.map((m) => m.id)): PlanContext {
   let out = ctx;

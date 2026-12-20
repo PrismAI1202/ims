@@ -165,6 +165,7 @@ async function main() {
     });
   }
 
+  await prisma.customer.updateMany({ where: { segment: "AUTOMOTIVE" }, data: { pdirRequired: true } }); // QA checks their loads from now on
   console.log("Seed complete. Login: demo@ims.local (every screen) or <role>@ims.local (that role's screens) / password123");
 }
 

@@ -1,16 +1,15 @@
 import Link from "next/link";
-import { db } from "@/server/db";
+import { redirect } from "next/navigation";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { mrSlips, returnsToCheck, slipToIssue } from "@/server/services/issue-desk";
-import { storeOfCategory } from "@/lib/stores";
 import { Flash } from "@/components/flash";
 import { Badge, headerBtnCls, Mono, PageHeader, ScrollArea, ViewTabs } from "@/components/ui";
 import { DetailView } from "@/components/detail-view";
 import { IssuePanel } from "@/components/issue-panel";
-import { MrSlipTable, RaiseRequestForm, ReturnForm, ReturnsTable } from "@/components/issue-desk";
+import { MrSlipTable, ReturnForm, ReturnsTable } from "@/components/issue-desk";
 import { waited } from "@/lib/waited";
-import { issueSlip, raiseRequest, takeBack } from "./actions";
+import { issueSlip, takeBack } from "./actions";
 
 export const instant = false;
 
@@ -18,7 +17,7 @@ const n = (x: number) => (Math.round(x * 1000) / 1000).toLocaleString("en-IN");
 
 /**
  * Issue desk: every MR slip from the shop floor, whichever stores its items come from, and what is still out on issue slips.
- * Production raises MR slips (request.create), the store issues them FIFO (stock.issue) and checks returns back in (material.return).
+ * Production raises MR slips on Material requests (/requests), the store issues them FIFO (stock.issue) and checks returns back in (material.return).
  * The page shows the parts the viewer's permissions open.
  */
 export default async function IssueDeskPage({ searchParams }: {
@@ -27,32 +26,28 @@ export default async function IssueDeskPage({ searchParams }: {
   const user = await requireView("requests");
   const sp = await searchParams;
   const raise = can(user, "request.create"), issuer = can(user, "stock.issue"), returner = can(user, "material.return");
+  // Production asks and gives back on its own screen, planned from the machine plan. Here it only opens a slip, to see how it stands.
+  if (sp.new && raise) redirect("/requests");
+  if (raise && !issuer && !sp.slip) redirect(sp.tab === "returns" ? "/requests?panel=return" : "/requests");
   const seeReturns = returner || issuer;
   const tab = sp.tab === "returns" && seeReturns ? "returns" : "slips";
 
   const [slips, returns] = await Promise.all([mrSlips(), seeReturns ? returnsToCheck() : []]);
   const open = slips.filter((s) => s.status !== "ISSUED");
-  const oldest = open[0];
+  const oldest = Math.max(0, ...open.map((s) => s.waitedMin));
   const late = open.filter((s) => s.late).length;
   const subtitle = open.length === 0 ? "No MR slips waiting."
-    : `${open.length} MR slip${open.length === 1 ? "" : "s"} to issue${late ? `, ${late} waiting over 30 min` : ""}. Oldest ${waited(oldest.waitedMin)}.`;
+    : `${open.length} MR slip${open.length === 1 ? "" : "s"} to issue${late ? `, ${late} waiting over 30 min` : ""}. Oldest ${waited(oldest)}.`;
 
   // A slip, a return or a new MR slip takes the list's place (opened from the address, so it survives a reload).
   const slipRow = sp.slip ? slips.find((s) => s.id === sp.slip) : undefined;
   const toIssue = sp.slip && issuer ? await slipToIssue(sp.slip) : null;
   const retRow = sp.ret && returner ? returns.find((r) => r.key === sp.ret) : undefined;
-  const [items, machines] = sp.new && raise
-    ? await Promise.all([
-        db.item.findMany({ where: { active: true, category: { notIn: ["FG", "RETURNABLE"] } }, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, uom: true, category: true } }),
-        db.machine.findMany({ where: { active: true }, select: { id: true, code: true }, orderBy: { code: "asc" } }),
-      ])
-    : [[], []];
-  const back = tab === "returns" ? "/issue-desk?tab=returns" : "/issue-desk";
 
   return (
     <div className="space-y-4">
       <PageHeader title="Issue desk" subtitle={subtitle}
-        right={raise && !sp.new ? <Link href={tab === "returns" ? "/issue-desk?tab=returns&new=1" : "/issue-desk?new=1"} scroll={false} className={headerBtnCls}>New MR slip</Link> : undefined} />
+        right={raise ? <Link href="/requests" className={headerBtnCls}>Ask for material</Link> : undefined} />
       <Flash error={sp.error} ok={sp.ok} />
 
       {seeReturns && (
@@ -89,19 +84,13 @@ export default async function IssueDeskPage({ searchParams }: {
           {retRow && returner ? <ReturnForm row={retRow} action={takeBack} />
             : <p className="text-sm text-ink-3">{retRow ? "Production returns material; the store checks it back in." : "Nothing is out on that slip any more."}</p>}
         </DetailView>
-      ) : sp.new && raise ? (
-        <DetailView back={back} backLabel={tab === "returns" ? "Back to returns" : "Back to MR slips"} title="New MR slip"
-          subtitle="The store issues it from whichever stores hold the items.">
-          <RaiseRequestForm action={raiseRequest} machines={machines}
-            items={items.map((i) => ({ id: i.id, code: i.code, name: i.name, uom: i.uom, store: storeOfCategory(i.category) }))} />
-        </DetailView>
       ) : (
         <ScrollArea label={tab === "slips" ? "MR slips" : "Returns to check"}>
           {tab === "slips" ? <MrSlipTable rows={slips} canIssue={issuer} /> : <ReturnsTable rows={returns} canTake={returner} />}
         </ScrollArea>
       )}
 
-      {tab === "slips" && !sp.slip && !sp.new && open.length > 0 && !issuer && (
+      {tab === "slips" && !sp.slip && open.length > 0 && !issuer && (
         <p className="text-sm text-ink-3">The store issues these in order. <Badge tone="info">To issue</Badge> slips are waiting; <Mono>IS-</Mono> numbers are the issue slips they went out on.</p>
       )}
     </div>

@@ -7,6 +7,7 @@ import { consumableRows } from "./consumables";
 import { mouldRows } from "./maintenance";
 import { planJobs } from "./planning";
 import { pendingCounts } from "./quality";
+import { pdirWaiting } from "./pdir";
 import { rejectedLots } from "./rtv";
 import { stockByItem, supplyByItem } from "./stock";
 import { needsPo } from "./supply-steps";
@@ -79,6 +80,10 @@ const TASKS: TaskDef[] = [
     count: async (db, { now }) => (await planJobs(db, now)).jobs.length,
   },
   {
+    key: "plan-changes", view: "planning", perm: "plan.manage", kind: "act", href: "/planning", title: "Plan changes from production", sub: "Jobs moved, changed or not done, with the reason",
+    count: (db) => db.planChange.count({ where: { seenAt: null } }),
+  },
+  {
     key: "qc", view: "quality", perm: "qc.inspect", kind: "act", href: qualityHref("inward"), title: "Lots waiting for IQC", sub: "Received and held in staging",
     count: async (db) => (await pendingCounts(db)).IQC,
   },
@@ -99,7 +104,7 @@ const TASKS: TaskDef[] = [
     count: (db) => db.materialRequest.count({ where: OPEN_REQUEST }),
   },
   {
-    key: "my-requests", view: "requests", perm: "request.create", kind: "watch", href: "/issue-desk", title: "Your MR slips not yet issued", sub: "Waiting on stores",
+    key: "my-requests", view: "requests", perm: "request.create", kind: "watch", href: "/requests#all-requests", title: "Your MR slips not yet issued", sub: "Waiting on stores",
     count: (db, { userId }) => db.materialRequest.count({ where: { ...OPEN_REQUEST, requestedById: userId } }),
   },
   {
@@ -107,8 +112,12 @@ const TASKS: TaskDef[] = [
     count: async (db) => (await rejectedLots(db)).length,
   },
   {
-    key: "pdi", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdi"), title: "FG lots waiting for PDI", sub: "Dispatch can't load them until released",
+    key: "pdi", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdi"), title: "FG lots waiting for PDI", sub: "They can't be packed or sent until released",
     count: async (db) => (await pendingCounts(db)).PDI,
+  },
+  {
+    key: "pdir", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdir"), title: "Lots to check before loading", sub: "Picked for a truck, which can't load them until you pass them",
+    count: (db) => pdirWaiting(db),
   },
   {
     key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("finalqc"), title: "Parts at assembly waiting for Final QC", sub: "Good ones go back to the store, failed ones to regrind or scrap",

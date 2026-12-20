@@ -198,7 +198,7 @@ export interface CustomerPart {
   orderedQty: number; shippedQty: number; toShip: number; overdueQty: number; nextDue: string | null; last: { qty: number; on: string; dcNumber: string } | null; ready: number;
 }
 export type CustomerPage = ReturnType<typeof totals> & {
-  customer: Contact & { id: string; code: string; name: string; active: boolean; segment: string; labelFormat: string };
+  customer: Contact & { id: string; code: string; name: string; active: boolean; segment: string; labelFormat: string; pdirRequired: boolean };
   crates: { code: string; qty: number }[]; parts: CustomerPart[];
   dispatches: { id: string; dcNumber: string; status: string; at: string; what: string; qty: number }[];
 };

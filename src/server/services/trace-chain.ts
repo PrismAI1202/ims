@@ -378,9 +378,12 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
   const own = s.dispatchId ? await db.dispatch.findUnique({ where: { id: s.dispatchId }, include: { customer: true } }) : null;
   if (loads.length || loading.length || own) {
     const d = own ?? loads[0]?.d ?? loading[0].dispatch!;
+    // QA's check of these lots before they went on the truck (PDIR): each lot's newest answer for this load.
+    const pdir = await db.pdir.findUnique({ where: { dispatchId: d.id }, include: { lots: { where: { lotId: { in: familyIds } }, orderBy: { createdAt: "desc" }, take: 1 } } });
+    const loadCheck = pdir?.lots[0] && { label: "QA check before loading", value: `${pdir.number} · ${{ PENDING: "waiting for QA", PASSED: "passed", FAILED: "failed" }[pdir.lots[0].status]}` };
     put(loads.length && held <= 0 ? "done" : "active", {
       doc: own ? own.dcNumber : some(loads.length ? loads.map((l) => l.d.dcNumber) : loading.map((b) => b.dispatch!.dcNumber), 3), docQ: d.dcNumber, who: own?.customer.name ?? loads[0]?.to ?? loading[0].customer.name, when: d.dispatchedAt ? when(d.dispatchedAt) : d.status === "CANCELLED" ? "Cancelled" : "Being loaded",
-      facts: [...loads.slice(0, 6).map((l) => ({ label: l.d.dcNumber, value: `${plural(l.boxes, "box", "boxes")} · ${fmt(l.qty)} parts · ${l.d.vehicleNumber ?? "no vehicle recorded"}`, q: l.d.dcNumber })), ...(loads.length > 6 ? [{ label: "More", value: `${loads.length - 6} more dispatches` }] : []), ...(loading.length ? [{ label: "Being loaded", value: `${plural(loading.length, "box", "boxes")} on ${some(loading.map((b) => b.dispatch!.dcNumber))}` }] : []), ...(held > 0 ? [{ label: "Still here", value: `${fmt(held)} parts` }] : [])],
+      facts: [...loads.slice(0, 6).map((l) => ({ label: l.d.dcNumber, value: `${plural(l.boxes, "box", "boxes")} · ${fmt(l.qty)} parts · ${l.d.vehicleNumber ?? "no vehicle recorded"}`, q: l.d.dcNumber })), ...(loads.length > 6 ? [{ label: "More", value: `${loads.length - 6} more dispatches` }] : []), ...(loading.length ? [{ label: "Being loaded", value: `${plural(loading.length, "box", "boxes")} on ${some(loading.map((b) => b.dispatch!.dcNumber))}` }] : []), ...(loadCheck ? [loadCheck] : []), ...(held > 0 ? [{ label: "Still here", value: `${fmt(held)} parts` }] : [])],
     });
   } else put("todo", { doc: "Not dispatched yet", who: "Dispatch", facts: due && made ? [{ label: "Due", value: dueDay(due.dueDate) }] : [] });
 

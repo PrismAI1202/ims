@@ -10,7 +10,7 @@ const ACTIONS: { href: string; label: string; sub: string; view: ViewKey; perm?:
   { href: "/issue-desk", label: "Issue to shop floor", sub: "FIFO lot", view: "requests", perm: "stock.issue" },
   { href: "/quality?tab=inward", label: "IQC", sub: "Received lots", view: "quality", perm: "qc.inspect" },
   { href: "/production", label: "Book production", sub: "Shots, rejects, downtime", view: "production" },
-  { href: "/issue-desk?new=1", label: "Request material", sub: "To stores", view: "requests", perm: "request.create" },
+  { href: "/requests", label: "Request material", sub: "To stores", view: "requests", perm: "request.create" },
   { href: "/fg?tab=pack", label: "Pack & label", sub: "FG boxes", view: "fg", perm: "fg.pack" },
   { href: "/orders?new=dispatch", label: "Dispatch", sub: "Pick, load, DC", view: "orders", perm: "dispatch.manage" },
   { href: "/orders/po/new", label: "Supplier PO", sub: "Raise / receive", view: "orders", perm: "po.manage" },

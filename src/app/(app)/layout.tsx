@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/auth";
-import { navFor, tabsFor } from "@/components/nav-data";
+import { navFor, ownScreens, tabsFor } from "@/components/nav-data";
 import { signOutAction } from "@/components/sign-out";
 import { AppShell } from "@/components/ui/app-shell";
 import { can } from "@/server/auth/permissions";
@@ -23,9 +23,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const { views, roleName, name } = session.user;
   // Open MR slips on the Issue desk, for whoever issues them.
   const mr = views.includes("requests") && can(session.user, "stock.issue") ? await db.materialRequest.count({ where: { status: { in: ["OPEN", "PARTIAL"] } } }) : 0;
+  const own = ownScreens(session.user);
   return (
     <AppShell plantName={process.env.PLANT_NAME ?? "Plant 2 · Moulding shop"} user={{ name: name ?? "", roleName }}
-      groups={navFor(views, { requests: mr })} tabs={tabsFor(views)} signOutAction={signOutAction} labels={LABELS}>
+      groups={navFor(views, { requests: mr }, own)} tabs={tabsFor(views, own)} signOutAction={signOutAction} labels={LABELS}>
       {children}
     </AppShell>
   );

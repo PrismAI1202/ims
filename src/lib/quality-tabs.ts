@@ -1,16 +1,18 @@
 import { hubTabs, viewDef } from "@/lib/views";
 
-// The tabs of the Quality hub: the four checks, in the order a part meets them. Which of them a role sees comes from the permissions
+// The tabs of the Quality hub: the four checks, in the order a part meets them, then the check of a load. Which of them a role sees comes from the permissions
 // it holds (see the `tabs` of the quality view in views.ts), so Settings and the screen itself read from the same list.
 
-export type QualityTab = "inward" | "firstqc" | "finalqc" | "pdi";
+export type QualityTab = "inward" | "firstqc" | "finalqc" | "pdi" | "pdir";
+/** The four checks that write a QC report. `pdir`, the check of a load before it goes on the truck, keeps its own records (services/pdir.ts). */
+export type CheckTab = Exclude<QualityTab, "pdir">;
 
-export const QUALITY_TAB_LABEL: Record<QualityTab, string> = { inward: "IQC", firstqc: "First QC", finalqc: "Final QC", pdi: "PDI" };
+export const QUALITY_TAB_LABEL: Record<QualityTab, string> = { inward: "IQC", firstqc: "First QC", finalqc: "Final QC", pdi: "PDI", pdir: "Before loading" };
 
 /** The QC stage (as stored on a report) each tab decides. */
-export const TAB_STAGE = { inward: "IQC", firstqc: "FIRST_QC", finalqc: "FINAL_QC", pdi: "PDI" } as const satisfies Record<QualityTab, string>;
-export type TabStage = (typeof TAB_STAGE)[QualityTab];
-export const tabOfStage = (stage: string): QualityTab => (Object.keys(TAB_STAGE) as QualityTab[]).find((t) => TAB_STAGE[t] === stage) ?? "inward";
+export const TAB_STAGE = { inward: "IQC", firstqc: "FIRST_QC", finalqc: "FINAL_QC", pdi: "PDI" } as const satisfies Record<CheckTab, string>;
+export type TabStage = (typeof TAB_STAGE)[CheckTab];
+export const tabOfStage = (stage: string): CheckTab => (Object.keys(TAB_STAGE) as CheckTab[]).find((t) => TAB_STAGE[t] === stage) ?? "inward";
 
 /** Tabs that were merged into others: old bookmarks and notifications still open the right list. */
 const MERGED: Record<string, QualityTab> = { scrap: "firstqc", rtv: "inward" };

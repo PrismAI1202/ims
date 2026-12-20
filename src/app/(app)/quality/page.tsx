@@ -1,7 +1,7 @@
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { pendingCounts, QUEUES, qcReports } from "@/server/services/quality";
-import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, readTab, TAB_STAGE, type QualityTab } from "@/lib/quality-tabs";
+import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, readTab, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 import { matches } from "@/lib/url";
 import { Flash } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
@@ -9,30 +9,40 @@ import { PageHeader, ScrollArea, SegmentedTabs, ViewTabs } from "@/components/ui
 import { QcQueueTable, QcReportTable } from "@/components/qc-tables";
 import { CheckDetail } from "./check";
 import { ReportDetail } from "./report";
+import { PdirTab } from "./tabs/pdir";
+import { pdirWaiting } from "@/server/services/pdir";
 
 export const instant = false;
 
-const ABOUT: Record<QualityTab, { from: string; ref: string; what: string }> = {
+const ABOUT: Record<CheckTab, { from: string; ref: string; what: string }> = {
   inward: { from: "Supplier", ref: "GRN", what: "Bought material in staging. What passes stays there for the store to count, label and bin." },
   firstqc: { from: "Machine", ref: "Booking", what: "Moulded parts in staging, and rejects from the press. What passes goes to the WIP store." },
   finalqc: { from: "At", ref: "Booking", what: "Parts back from assembly. What passes goes to staging, for the store to put in the FG store." },
-  pdi: { from: "Bin", ref: "Booking", what: "Finished goods before dispatch. What passes is released where it is." },
+  pdi: { from: "Bin", ref: "Booking", what: "Finished goods in the FG store. Parts can be packed and sent only after they pass here." },
 };
 
-/** The four checks. Each is one table of what waits; a row opens the check in its place, and every decision is kept under QC log. */
+/** The four checks, and the check of a load before it goes on the truck (PDIR, tabs/pdir.tsx). Each of the four is one table of what waits; a row opens the check in its place, and every decision is kept under QC log. */
 export default async function Quality({ searchParams }: {
-  searchParams: Promise<{ tab?: string; show?: string; q?: string; lot?: string; report?: string; error?: string; ok?: string }>;
+  searchParams: Promise<{ tab?: string; show?: string; q?: string; lot?: string; report?: string; check?: string; error?: string; ok?: string }>;
 }) {
   const user = await requireView("quality");
-  const { tab, show, q, lot, report, error, ok } = await searchParams;
+  const { tab, show, q, lot, report, check, error, ok } = await searchParams;
   const allowed = qualityTabs(user.permissions);
   const asked = readTab(tab);
   const active = asked && allowed.includes(asked) ? asked : allowed[0];
+  const [pending, toLoad] = await Promise.all([pendingCounts(), allowed.includes("pdir") ? pdirWaiting() : 0]);
+  if (!can(user, "qc.inspect") && allowed.includes("inward")) pending.IQC = (await QUEUES.IQC()).filter((r) => r.kind === "rejected").length;
+  const head = (
+    <>
+      <PageHeader eyebrow="QUALITY" title="Quality" />
+      <Flash error={error} ok={ok} />
+      <ViewTabs label="Checks" tabs={allowed.map((t) => ({ href: qualityHref(t), label: QUALITY_TAB_LABEL[t], active: t === active, n: t === "pdir" ? toLoad : pending[TAB_STAGE[t]] }))} />
+    </>
+  );
+  if (active === "pdir") return <div className="space-y-4">{head}<PdirTab check={check} /></div>;
   const stage = TAB_STAGE[active], href = qualityHref(active), log = show === "log";
-  const pending = await pendingCounts();
   // Someone who only sends rejected lots back (the store) sees those, not the lots QA has yet to inspect.
   const queue = async () => (await QUEUES[stage]()).filter((r) => active !== "inward" || r.kind === "rejected" || can(user, "qc.inspect"));
-  if (!can(user, "qc.inspect") && allowed.includes("inward")) pending.IQC = (await QUEUES.IQC()).filter((r) => r.kind === "rejected").length;
 
   const list = async () => {
     if (log && report) return <ReportDetail stage={stage} id={report} back={`${href}&show=log`} canReturn={can(user, "rtv.manage")} canEdit={active === "inward" ? can(user, "qc.inspect") : true} />;
@@ -54,9 +64,7 @@ export default async function Quality({ searchParams }: {
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="QUALITY" title="Quality" />
-      <Flash error={error} ok={ok} />
-      <ViewTabs label="Checks" tabs={allowed.map((t) => ({ href: qualityHref(t), label: QUALITY_TAB_LABEL[t], active: t === active, n: pending[TAB_STAGE[t]] }))} />
+      {head}
       <div className="max-w-xs">
         <SegmentedTabs tabs={[{ href, label: "To check", active: !log }, { href: `${href}&show=log`, label: "QC log", active: log }]} />
       </div>

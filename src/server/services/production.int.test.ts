@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createMaterialRequest, issueStock, pickableLots } from "./inventory";
+import { bomRows } from "./bom-view";
 import { bookProduction, saveBom, varianceReport } from "./production";
 import { setRule } from "./settings";
 
@@ -197,5 +198,23 @@ describe("varianceReport", () => {
     const past = await varianceReport(new Date("2020-01-01"), new Date("2020-02-01"), db);
     expect(past.rows).toEqual([]);
     expect(past.totals.bookings).toBe(0);
+  });
+});
+
+describe("bomRows", () => {
+  const NOW = new Date("2026-10-21T10:00:00.000Z"), at = (h: number) => new Date(NOW.getTime() + h * 3_600_000);
+  it("lists the parts on the machines in running order, and gives shared stock to the first one", async () => {
+    const other = (await db.item.create({ data: { code: "FG-CAP", name: "FG-CAP", category: "FG" } })).id, idle = (await db.item.create({ data: { code: "FG-IDLE", name: "FG-IDLE", category: "FG" } })).id;
+    for (const fgItemId of [ids.fg, other, idle]) await saveBom({ fgItemId, mouldId: ids.mould, partWeightG: 10, lines: [{ itemId: ids.pp, kind: "RESIN", pct: 100 }] }, db);
+    const lot = (lotNumber: string, qcStatus: "APPROVED" | "PENDING_QC", qty: number) => db.lot.create({ data: { lotNumber, supplierLotNo: lotNumber, itemId: ids.pp, qcStatus, receivedQty: qty, balances: { create: { locationId: ids.bin, qty } } } });
+    await lot("L1", "APPROVED", 60);
+    await lot("L2", "PENDING_QC", 500); // not usable yet
+    const run = (fgItemId: string, from: number, to: number) => db.planSlot.create({ data: { machineId: ids.machine, mouldId: ids.mould, fgItemId, kind: "JOB", qty: 4000, startAt: at(from), endAt: at(to) } });
+    await run(other, 10, 20); await run(ids.fg, -5, 5); await run(idle, 24 * 8, 24 * 9); // the last is past the week
+    const { all, planned } = await bomRows(db, NOW);
+    expect(all.map((r) => r.code)).toEqual(["FG-CAP", "FG-CLIP", "FG-IDLE"]);
+    // half of FG-CLIP is made: 500 shots x 48 g = 24 kg. FG-CAP needs 48 kg and 36 is left.
+    expect(planned.map((r) => [r.code, r.plan!.qty, r.plan!.runs[0].running, r.before[ids.pp], r.plan!.short.map((s) => s.qty)])).toEqual([["FG-CLIP", 2000, true, 0, []], ["FG-CAP", 4000, false, 24, [12]]]);
+    expect(all[2]).toMatchObject({ plan: null, stock: { [ids.pp]: 60 }, before: { [ids.pp]: 72 }, maxRegrindPct: 25 });
   });
 });

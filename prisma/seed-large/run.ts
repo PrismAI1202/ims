@@ -10,6 +10,7 @@ import { buildMasters, planDemand, planStockPolicy, type ItemDef } from "./catal
 import { simulate, type Row } from "./sim";
 import { makeRng, round } from "./util";
 import { fillDummyContacts } from "../dummy-contacts";
+import { linkLoadedBoxes } from "../../src/server/services/fg";
 
 const prisma = new PrismaClient();
 const KEEP = new Set(["User", "AccessRole", "ApiToken", "PushSubscription", "AppSetting", "_prisma_migrations"]);
@@ -95,7 +96,9 @@ async function main() {
     for (let i = 0; i < data.length; i += 4000) await delegates[name].createMany({ data: data.slice(i, i + 4000) });
     console.log(`  ${name.padEnd(22)} ${String(data.length).padStart(7)}`);
   }
+  await prisma.customer.updateMany({ where: { segment: "AUTOMOTIVE" }, data: { pdirRequired: true } }); // QA checks their loads from now on
   await fillDummyContacts(prisma);
+  await linkLoadedBoxes(prisma); // boxes in stock are for the open orders, due first
   console.log(`Loaded in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }
 

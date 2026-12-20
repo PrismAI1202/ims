@@ -149,6 +149,22 @@ describe("the Issue desk lists", () => {
     expect(slip.lines[0].lots.map((l) => [l.lotNumber, l.kind, l.bin])).toEqual([["LOT-R", "fifo", "R1-01-01"], ["LOT-G", "regrind", "G1-01-01"]]);
   });
 
+  it("shows the job a slip was asked for from the machine plan, blends by that job's BOM, and leaves cancelled ones out", async () => {
+    const tomorrow = await db.planSlot.create({ data: { machineId: ids.machine, startAt: new Date(Date.now() + 20 * 3_600_000), endAt: new Date(Date.now() + 30 * 3_600_000), kind: "JOB", mouldId: ids.mould, fgItemId: ids.part, qty: 1000 } });
+    const [asked, dropped] = [await request(60), await request(10)];
+    await db.materialRequest.update({ where: { id: asked.id }, data: { planSlotId: tomorrow.id, fgItemId: ids.part, poNumbers: ["PO-9"] } });
+    await db.materialRequest.update({ where: { id: dropped.id }, data: { status: "CANCELLED" } });
+    const rows = await mrSlips(db);
+    expect(rows.map((r) => r.id)).toEqual([asked.id]);
+    await db.materialRequest.update({ where: { id: asked.id }, data: { createdAt: new Date(Date.now() - 5 * 3_600_000) } });
+    const old = await request(5, false);
+    await db.materialRequest.update({ where: { id: old.id }, data: { createdAt: new Date(Date.now() - 90 * 86_400_000) } });
+    expect((await mrSlips(db)).map((r) => [r.id, r.late])).toEqual([[asked.id, false], [old.id, true]]); // planned jobs first, not late before they start
+    expect(rows[0].job).toMatch(/^Cap · PO-9, starts /);
+    expect((await slipToIssue(asked.id, db))!.lines[0].regrind).toMatchObject({ bomFor: "FG-1" }); // the job starts tomorrow; nothing runs now
+    expect(await slipToIssue(dropped.id, db)).toBeNull();
+  });
+
   it("lists what is still out on an issue slip, with the bins of the store it goes back to, the one it came from first", async () => {
     await lotIn("LOT-R", ids.resin, ids.rm2, 200);
     const req = await request(60, false);

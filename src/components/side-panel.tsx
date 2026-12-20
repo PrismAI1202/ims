@@ -5,13 +5,14 @@ import { X } from "lucide-react";
  * A panel that slides in over a list from the right (a full-screen sheet on a phone). It is opened by a link that adds a
  * query parameter and closed by a link that removes it, so it survives a reload and needs no client code of its own.
  * A client component that keeps "open" in its own state passes `onClose` instead of `closeHref`.
+ * `m-0` keeps a parent's `space-y` from adding a margin that would leave a strip of the page showing under it.
  */
 export function SidePanel({ title, subtitle, closeHref, onClose, narrow = false, children }: {
   title: string; subtitle?: string; closeHref?: string; onClose?: () => void; narrow?: boolean; children: React.ReactNode;
 }) {
   const closeCls = "flex size-11 flex-none items-center justify-center rounded-xl bg-canvas hover:bg-line";
   return (
-    <div className="fixed inset-0 z-50 print:hidden" role="dialog" aria-modal="true" aria-label={title}>
+    <div className="fixed inset-0 z-50 m-0 print:hidden" role="dialog" aria-modal="true" aria-label={title}>
       {onClose
         ? <button type="button" tabIndex={-1} aria-hidden onClick={onClose} className="absolute inset-0 cursor-default bg-black/45" />
         : <Link href={closeHref ?? "#"} scroll={false} aria-label="Close" className="absolute inset-0 bg-black/45" />}

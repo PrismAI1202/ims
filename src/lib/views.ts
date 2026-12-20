@@ -82,7 +82,7 @@ export const VIEWS: ViewDef[] = [
 
   { key: "requests", href: "/issue-desk", name: "Issue desk", what: "MR slips from the shop floor, issued FIFO from every store on one issue slip, and what comes back checked in", group: "STORE & SHOP FLOOR", bar: "#1E7A46",
     hubNote: "One flow with different owners: tick the steps this role takes part in. The screen shows only those steps.", tabs: [
-    { tab: "request", label: "Raise requisitions", what: "Raise MR slips for a machine (production)", permission: "request.create" },
+    { tab: "request", label: "Ask for material", what: "Ask the store for what the jobs on the machine plan need, on their own Material requests screen (production)", permission: "request.create" },
     { tab: "issue", label: "Issue FIFO to machines", what: "Issue MR slips FIFO, with supplier and make on the slip (stores)", permission: "stock.issue" },
     { tab: "return", label: "Return unused material", what: "Check what is left of an issue slip back into its store (stores)", permission: "material.return" },
   ] },
@@ -93,18 +93,19 @@ export const VIEWS: ViewDef[] = [
   ] },
   { key: "scan", href: "/scan", name: "Offline scanner", what: "Scan to issue, transfer or load with no signal; reached from the steps that scan, never from the menu", group: "STORE & SHOP FLOOR", bar: "#15171A" },
   { key: "production", href: "/production", name: "Production", what: "Hourly booking, downtime with reason codes, runner and regrind", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", requires: "production.book", actions: ["downtime.log"] },
-  { key: "fg", href: "/fg", name: "Finished goods", what: "Pack finished goods and print box labels, keep the returnable crate ledger, and jump to Dispatch", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", tabs: [
+  { key: "fg", href: "/fg", name: "Finished goods", what: "Which customer POs to pack next, what waits for QA, and every box with its label; the returnable crate ledger", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", tabs: [
     { tab: "pack", label: "Pack & label", what: "Pack good parts into customer boxes and print the labels", permission: "fg.pack" },
     { tab: "crates", label: "Crates", what: "Returnable crates and trolleys issued to and returned by customers", permission: "crates.manage" },
   ] },
   { key: "planning", href: "/planning", name: "Planning", what: "Which job runs on which machine, and when", group: "STORE & SHOP FLOOR", bar: "#4B5563", actions: ["plan.manage"] },
   { key: "maintenance", href: "/maintenance", name: "Maintenance", what: "Machines and moulds: shot life, PM, repairs, MTBF / MTTR; add, edit and remove them", group: "STORE & SHOP FLOOR", bar: "#7A4E14", actions: ["maintenance.manage", "equipment.manage"] },
 
-  { key: "quality", href: "/quality", name: "Quality", what: "The four checks: IQC, First QC, Final QC and PDI, each with its QC reports. Each role sees only its own", group: "QUALITY", bar: "#1D4ED8", tabs: [
+  { key: "quality", href: "/quality", name: "Quality", what: "The four checks: IQC, First QC, Final QC and PDI, each with its QC reports, and the check before loading. Each role sees only its own", group: "QUALITY", bar: "#1D4ED8", tabs: [
     { tab: "inward", label: "IQC", what: "Inspect received lots: approve, accept on deviation, or reject to the supplier or scrap", permission: "qc.inspect" },
     { tab: "firstqc", label: "First QC", what: "Pass moulded parts to the store, and send failed ones to regrind or scrap", permission: "scrap.approve" },
     { tab: "finalqc", label: "Final QC", what: "Check parts back from assembly", permission: "pdi.release" },
-    { tab: "pdi", label: "PDI", what: "Release finished goods before dispatch", permission: "pdi.release" },
+    { tab: "pdi", label: "PDI", what: "Release finished goods, so they can be packed and sent", permission: "pdi.release" },
+    { tab: "pdir", label: "Check before loading (PDIR)", what: "Check a sample of each lot on a load before it goes on the truck", permission: "pdi.release" },
     { tab: "inward", label: "Return to supplier", what: "Send lots rejected at IQC back with a debit note", permission: "rtv.manage" },
   ] },
 

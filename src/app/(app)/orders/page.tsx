@@ -32,13 +32,13 @@ export const instant = false;
 async function createPickList(formData: FormData) {
   "use server";
   const user = await requirePermission("dispatch.manage");
-  let id = "";
-  return runAction(() => `/dispatch/${id}`, "Pick list created. Scan the boxes to load.", async () => {
+  let id = "", check = false;
+  return runAction(() => `/dispatch/${id}`, () => (check ? "Pick list created. Send it to QA before loading." : "Pick list created. Scan the boxes to load."), async () => {
     const d = await createDispatch({
       customerId: String(formData.get("customerId")),
       lines: readLines(formData).map((l) => ({ itemId: l.itemId, qty: l.qty })), userId: user.id,
     });
-    id = d.id;
+    id = d.id; check = d.pdirRequired;
   }, "/orders?dir=sell&view=dispatches&new=dispatch");
 }
 
@@ -301,7 +301,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       {!panel && <Flash error={sp.error} ok={sp.ok} />}
 
       {/* The two sides of the business, never mixed in one list. */}
-      <nav aria-label="Order direction" className="grid gap-2 sm:grid-cols-2">{sideCard("in")}{sideCard("out")}</nav>
+      <nav aria-label="Order direction" className="grid grid-cols-1 gap-2 sm:grid-cols-2">{sideCard("in")}{sideCard("out")}</nav>
 
       {side === "out" && (
         <div className="flex">

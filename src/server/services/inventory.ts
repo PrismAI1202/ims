@@ -18,7 +18,7 @@ export class DomainError extends Error {
 export async function nextNumber(
   tx: Tx, prefix: string,
   table: "purchaseOrder" | "grn" | "gateEntry" | "materialRequest" | "lot" | "productionBooking" | "fgBox" | "dispatch"
-    | "stockCount" | "returnToVendor" | "qcInspection",
+    | "stockCount" | "returnToVendor" | "qcInspection" | "pdir",
 ) {
   const count = await (tx[table] as unknown as { count: () => Promise<number> }).count();
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, "");
@@ -428,12 +428,13 @@ export interface RegrindRule { bomFor: string; regrindItemIds: string[]; share: 
  * Whether a resin line of a material request may take regrind, and how much: the BOM of the job its machine runs (machine plan) must blend this resin with that regrind. `share` is the regrind's part of resin + regrind in the BOM (20 of 80 + 20 = 0.2).
  */
 export async function regrindRule(tx: Tx | Db, requestLineId: string): Promise<RegrindRule | null> {
-  const line = await tx.materialRequestLine.findUnique({ where: { id: requestLineId }, select: { itemId: true, request: { select: { machineId: true, createdAt: true } } } });
-  if (!line?.request.machineId) return null;
-  // Runs on that machine from when the slip was raised until now (machine plan), the latest first: that is what the material goes into.
+  const line = await tx.materialRequestLine.findUnique({ where: { id: requestLineId }, select: { itemId: true, request: { select: { machineId: true, createdAt: true, planSlotId: true } } } });
+  if (!line || (!line.request.machineId && !line.request.planSlotId)) return null;
+  // A request made from the machine plan names its job. Otherwise: runs on that machine from when the slip was raised until now (machine plan), the latest first: that is what the material goes into.
   const now = new Date();
   const slots = await tx.planSlot.findMany({
-    where: { machineId: line.request.machineId, kind: "JOB", fgItemId: { not: null }, startAt: { lte: now }, endAt: { gt: line.request.createdAt } },
+    where: line.request.planSlotId ? { id: line.request.planSlotId, fgItemId: { not: null } }
+      : { machineId: line.request.machineId!, kind: "JOB", fgItemId: { not: null }, startAt: { lte: now }, endAt: { gt: line.request.createdAt } },
     orderBy: { startAt: "desc" }, select: { fgItemId: true },
   });
   for (const slot of slots) {
@@ -522,7 +523,8 @@ async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boo
     const seen = await tx.issueLine.findUnique({ where: { clientUuid: input.clientUuid } });
     if (seen) return { replayed: true as const };
   }
-  const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } } } });
+  const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } }, request: { select: { status: true, requestNumber: true } } } });
+  if (line.request.status === "CANCELLED") throw new DomainError(`${line.request.requestNumber} was cancelled. Refresh the page.`);
   const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber }, include: { item: { select: { code: true, category: true } } } });
   if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
   // Regrind may stand in for part of a resin when the BOM the machine runs blends them (the share is checked per slip).

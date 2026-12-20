@@ -192,7 +192,7 @@ async function Customer({ user, id, days, sp }: { user: User; id: string; days: 
         <BackLink href={`/partners?tab=customers&days=${days}`} label="Customers" />
       </PageHeader>
       <Flash error={sp.error} ok={sp.ok} />
-      <ContactCard c={c} editHref={canEdit ? `${here}&panel=edit` : undefined} extra={[["Segment", c.segment === "AUTOMOTIVE" ? "Automotive" : "Non-automotive"], ["Box label", c.labelFormat === "OEM" ? "OEM QR label" : "Our own label"]]} />
+      <ContactCard c={c} editHref={canEdit ? `${here}&panel=edit` : undefined} extra={[["Segment", c.segment === "AUTOMOTIVE" ? "Automotive" : "Non-automotive"], ["Box label", c.labelFormat === "OEM" ? "OEM QR label" : "Our own label"], ["QA check before loading", c.pdirRequired ? "Yes, every load" : "No"]]} />
 
       <section className="space-y-3">
         <PeriodFilter days={days} params={{ tab: "customers", id, v: sp.v, state: sp.state }} />

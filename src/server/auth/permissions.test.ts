@@ -4,7 +4,7 @@ import { assertCan, can, canView, ForbiddenError, resolveAccess, SYSTEM_ROLES } 
 import { normalize } from "@/server/services/roles";
 import { hubTabs, levelOf, levelPermissions, VIEW_KEYS, viewDef } from "@/lib/views";
 import { tasksFor } from "@/server/services/inbox";
-import { litPath, menuViews, navFor, tabsFor } from "@/components/nav-data";
+import { litPath, menuViews, navFor, ownScreens, tabsFor } from "@/components/nav-data";
 
 
 const role = (key: string) => resolveAccess(SYSTEM_ROLES.find((r) => r.key === key)!);
@@ -198,7 +198,7 @@ describe("editing machines and moulds", () => {
 describe("Home widgets per role", () => {
   it("gives each built-in role its own Home, in order", () => {
     expect(role("DISPATCH_OFFICER").home).toEqual(["todays-shipments", "needs-you"]);
-    expect(role("PRODUCTION_LEAD").home).toEqual(["my-machines", "needs-you", "quick-actions"]);
+    expect(role("PRODUCTION_LEAD").home).toEqual(["lead-kpis", "lead-machines", "lead-actions"]);
     expect(role("QA_INSPECTOR").home).toEqual(["quality-kpis", "quality-actions", "quality-deepdive"]);
     expect(role("ADMIN").home[0]).toBe("plant-overview");
     expect(role("STORE_INCHARGE").home).toEqual(["store-kpis", "store-actions", "store-stock"]);
@@ -220,10 +220,10 @@ describe("Home widgets per role", () => {
 
 describe("Quality hub: one screen, tabs by permission", () => {
   it("shows each role only the tabs it holds", () => {
-    expect(qualityTabs(role("QA_INSPECTOR").permissions)).toEqual(["inward", "firstqc", "finalqc", "pdi"]);
+    expect(qualityTabs(role("QA_INSPECTOR").permissions)).toEqual(["inward", "firstqc", "finalqc", "pdi", "pdir"]);
     expect(qualityTabs(role("STORE_INCHARGE").permissions)).toEqual(["inward"]); // to send rejected lots back
     expect(qualityTabs(role("PRODUCTION_LEAD").permissions)).toEqual([]);
-    expect(qualityTabs(role("DEMO").permissions)).toEqual(["inward", "firstqc", "finalqc", "pdi"]);
+    expect(qualityTabs(role("DEMO").permissions)).toEqual(["inward", "firstqc", "finalqc", "pdi", "pdir"]);
   });
   it("opens the hub for a role holding any one tab, and drops it when none is held", () => {
     expect(canView(role("STORE_INCHARGE"), "quality")).toBe(true);
@@ -284,6 +284,17 @@ describe("Issue desk in the menus", () => {
   it("lights Stores while on the GRN page, and the Issue desk on its own", () => {
     expect(litPath("/grn", ["/issue-desk", "/stock"])).toBe("/stock");
     expect(litPath("/issue-desk", ["/issue-desk", "/stock"])).toBe("/issue-desk");
+  });
+});
+
+describe("one requests view, two screens", () => {
+  const entry = (r: string) => navFor(role(r).views, {}, ownScreens(role(r))).flatMap((g) => g.items).find((i) => i.view === "requests");
+  it("gives production its Material requests screen, and whoever issues the Issue desk", () => {
+    expect(entry("PRODUCTION_LEAD")).toMatchObject({ href: "/requests", name: "Material requests" });
+    expect(entry("STORE_INCHARGE")).toMatchObject({ href: "/issue-desk", name: "Issue desk" });
+    expect(entry("DEMO")?.href).toBe("/issue-desk");
+    expect(tabsFor(role("PRODUCTION_LEAD").views, ownScreens(role("PRODUCTION_LEAD"))).map((t) => t.href)).toContain("/requests");
+    expect(litPath("/requests", ["/issue-desk", "/stock"])).toBe("/issue-desk");
   });
 });
 

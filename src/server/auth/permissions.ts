@@ -151,7 +151,7 @@ export const SYSTEM_ROLES: SystemRole[] = [
     description: "Runs the machines: requests material, books shifts and downtime, packs FG, logs maintenance.",
     views: ["production", "requests", "fg", "planning", "maintenance", "bom"],
     permissions: ["downtime.log", "maintenance.manage", "request.create", "material.return", "fg.pack"],
-    home: ["my-machines", "needs-you", "quick-actions"],
+    home: ["lead-kpis", "lead-machines", "lead-actions"],
   },
   {
     key: "DISPATCH_OFFICER", name: "Dispatch Officer", allAccess: false,

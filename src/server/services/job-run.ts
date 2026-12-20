@@ -1,0 +1,271 @@
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { db as defaultDb } from "@/server/db";
+import { endRun, extendRun, changeQty, insertRun, moveRun, type PlanContext } from "@/lib/machine-plan";
+import { inRange, jobStatus, madeByRun, rangeOf, STATUS, type JobStatus, type MadeBooking, type PlannedJob, type Range } from "@/lib/production-day";
+import { DAY, fmtMoment } from "@/lib/plant-time";
+import { DomainError } from "./inventory";
+import { jobLabels, loadPlan } from "./job-materials";
+import { changeIn, checkFit, checkQty, checkTime, lockPlan, runOf } from "./planning";
+import { getShiftMinutes } from "./settings";
+
+type Db = PrismaClient;
+type Tx = Prisma.TransactionClient;
+
+// Production follows the machine plan. It books parts against a job, says whether the job is done, and may change the job itself when
+// the floor needs it. Every change it makes is written down with a reason (PlanChange) for the Planner, who reads it on Planning.
+
+const n = (x: number) => x.toLocaleString("en-IN");
+const GONE = "That job is no longer on the plan. Refresh the page.";
+const slotSelect = { machine: { select: { code: true } } } satisfies Prisma.PlanSlotInclude;
+
+export interface PlanNews { machine: string; part: string; what: string }
+
+async function jobSlot(db: Db | Tx, id: string) {
+  const slot = await db.planSlot.findUnique({ where: { id }, include: slotSelect });
+  if (!slot || slot.kind !== "JOB" || !slot.fgItemId) throw new DomainError(GONE);
+  return { ...slot, fgItemId: slot.fgItemId };
+}
+type Slot = Awaited<ReturnType<typeof jobSlot>>;
+async function openSlot(db: Db | Tx, id: string): Promise<Slot> {
+  const slot = await jobSlot(db, id);
+  if (slot.result) throw new DomainError(`This job is already marked ${slot.result === "DONE" ? "done" : "not done"}. Open it again first.`);
+  return slot;
+}
+
+const bookingSelect = { planSlotId: true, machineId: true, producedAt: true, goodParts: true, bom: { select: { fgItemId: true } } } satisfies Prisma.ProductionBookingSelect;
+const toMade = (b: Prisma.ProductionBookingGetPayload<{ select: typeof bookingSelect }>): MadeBooking => ({ planSlotId: b.planSlotId, machineId: b.machineId, fgItemId: b.bom.fgItemId, at: b.producedAt.getTime(), good: b.goodParts });
+
+/** Good parts booked for these jobs. Bookings without a job count for the one that was running (madeByRun). */
+export async function partsMade(slots: { id: string; machineId: string; fgItemId: string | null; startAt: Date; endAt: Date }[], db: Db | Tx = defaultDb): Promise<Map<string, number>> {
+  if (slots.length === 0) return new Map();
+  const machines = [...new Set(slots.map((s) => s.machineId))], parts = [...new Set(slots.flatMap((s) => s.fgItemId ?? []))];
+  const from = new Date(Math.min(...slots.map((s) => s.startAt.getTime()))), to = new Date(Math.max(...slots.map((s) => s.endAt.getTime())) + DAY);
+  const [bookings, near] = await Promise.all([
+    db.productionBooking.findMany({ where: { OR: [{ planSlotId: { in: slots.map((s) => s.id) } }, { planSlotId: null, machineId: { in: machines }, bom: { fgItemId: { in: parts } }, producedAt: { gte: from, lt: to } }] }, select: bookingSelect }),
+    // the other jobs for these parts, so a booking isn't counted for the wrong one
+    db.planSlot.findMany({ where: { kind: "JOB", machineId: { in: machines }, fgItemId: { in: parts }, startAt: { lt: to }, endAt: { gte: from } }, select: { id: true, machineId: true, fgItemId: true, startAt: true, endAt: true } }),
+  ]);
+  const all = new Map([...slots, ...near].map((s) => [s.id, { id: s.id, machineId: s.machineId, fgItemId: s.fgItemId, start: s.startAt.getTime(), end: s.endAt.getTime() }]));
+  return madeByRun([...all.values()], bookings.map(toMade));
+}
+const madeFor = async (tx: Db | Tx, slot: Slot) => (await partsMade([slot], tx)).get(slot.id) ?? 0;
+
+async function tell(tx: Tx, slot: Slot, what: string, reason: string, userId: string | undefined, now: Date): Promise<PlanNews> {
+  const part = (await tx.item.findUniqueOrThrow({ where: { id: slot.fgItemId }, select: { code: true } })).code;
+  await tx.planChange.create({ data: { planSlotId: slot.id, machine: slot.machine.code, part, what, reason, userId, createdAt: now } });
+  return { machine: slot.machine.code, part, what };
+}
+const why = (reason: string | undefined) => {
+  const r = reason?.trim().slice(0, 300) ?? "";
+  if (r.length < 3) throw new DomainError("Say why, so the planner knows.", ["reason"]);
+  return r;
+};
+
+// ── Booking parts ──
+
+/** The job a booking is for, checked against what is booked. */
+export async function jobToBook(id: string, of: { machineId: string; fgItemId: string }, db: Db = defaultDb, now = new Date()): Promise<{ id: string; demandLineId: string | null }> {
+  const slot = await openSlot(db, id);
+  if (slot.machineId !== of.machineId || slot.fgItemId !== of.fgItemId) throw new DomainError("The planner changed this job. Refresh the page.");
+  if (slot.startAt > now) throw new DomainError(`This job starts ${fmtMoment(slot.startAt.getTime())}. If it is already running, change its start to now first.`);
+  return slot;
+}
+/** Closes the job once all its parts are made. Says whether it did. */
+export async function afterBooking(tx: Tx, id: string, userId?: string, now = new Date()): Promise<boolean> {
+  const slot = await openSlot(tx, id), made = await madeFor(tx, slot);
+  if (!slot.qty || made < slot.qty) return false;
+  await closeIn(tx, slot, made, { result: "DONE", userId }, now);
+  return true;
+}
+
+// ── Done or not done ──
+
+interface Close { result: "DONE" | "NOT_DONE"; reason?: string; userId?: string }
+
+/** Marks the job and frees its machine from now on; jobs behind it move up. Parts not made go back to the Planner's list by themselves. */
+async function closeIn(tx: Tx, slot: Slot, made: number, input: Close, now: Date): Promise<PlanNews | null> {
+  const short = made < (slot.qty ?? 0), notDone = input.result === "NOT_DONE";
+  if (!notDone && slot.startAt > now) throw new DomainError("This job hasn't started yet, so it can't be done.");
+  if (!notDone && made === 0) throw new DomainError("No parts are booked for this job yet. Add the parts made, or mark it not done.");
+  const note = notDone || short ? why(input.reason) : input.reason?.trim().slice(0, 300) || null;
+  if (slot.endAt > now) await changeIn(tx, now, (ctx) => endRun(ctx, slot.id));
+  await tx.planSlot.update({ where: { id: slot.id }, data: { result: input.result, resultNote: note, closedAt: now, closedById: input.userId } });
+  return note && (notDone || short) ? tell(tx, slot, `${notDone ? "Not done" : "Finished early"}: ${n(made)} of ${n(slot.qty ?? 0)} made`, note, input.userId, now) : null;
+}
+export async function closeJob(id: string, input: Close, db: Db = defaultDb, now = new Date()) {
+  return db.$transaction(async (tx) => {
+    await lockPlan(tx);
+    const slot = await openSlot(tx, id);
+    return closeIn(tx, slot, await madeFor(tx, slot), input, now);
+  }, { timeout: 30_000 });
+}
+
+/** Takes back "done" or "not done". A job that never started goes back on its machine as soon as it can run. */
+export async function reopenJob(id: string, userId?: string, db: Db = defaultDb, now = new Date()): Promise<PlanNews | null> {
+  return db.$transaction(async (tx) => {
+    await lockPlan(tx);
+    const slot = await jobSlot(tx, id);
+    if (!slot.result) throw new DomainError("This job is already open.");
+    const never = slot.startAt.getTime() === slot.endAt.getTime();
+    if (never) {
+      await changeIn(tx, now, (ctx) => {
+        const part = checkFit(ctx, slot.machineId, slot.fgItemId);
+        const runs = ctx.runs.map((r) => (r.id === id ? { ...r, mouldId: part.mouldId } : r));
+        return moveRun({ ...ctx, runs }, id, slot.machineId, now.getTime());
+      }, userId, new Date(slot.startAt.getTime() - 1));
+    }
+    await tx.planSlot.update({ where: { id }, data: { result: null, resultNote: null, closedAt: null, closedById: null } });
+    return never || slot.result === "NOT_DONE" ? tell(tx, slot, "Opened again", "It was marked not done by mistake", userId, now) : null;
+  }, { timeout: 30_000 });
+}
+
+// ── Changing the plan from the floor ──
+
+/** How many other jobs got another time. */
+const shifted = (before: PlanContext, after: PlanContext, id: string) => {
+  const old = new Map(before.runs.map((r) => [r.id, r]));
+  return after.runs.filter((r) => r.id !== id && old.has(r.id) && old.get(r.id)!.start !== r.start).length;
+};
+const andLater = (k: number) => (k ? `. ${k} later job${k === 1 ? "" : "s"} moved` : "");
+
+export interface EditJob { id: string; machineId: string; start: number | null; qty: number; reason: string; userId?: string }
+
+/**
+ * Another machine, start or quantity. A job with parts already booked can't move as a whole: what is made stays with it, and the rest
+ * becomes a new job on the other machine.
+ */
+export async function editJob(input: EditJob, db: Db = defaultDb, now = new Date()): Promise<PlanNews> {
+  checkQty(input.qty);
+  if (input.start !== null) checkTime(input.start);
+  const reason = why(input.reason);
+  return db.$transaction(async (tx) => {
+    await lockPlan(tx);
+    const slot = await openSlot(tx, input.id), made = await madeFor(tx, slot), started = slot.startAt <= now;
+    if (slot.endAt <= now) throw new DomainError("This job's time is over. Give it more time, or mark it done or not done.");
+    if (input.qty <= made) throw new DomainError(`${n(made)} parts are already made. Mark the job done instead.`, ["qty"]);
+    const moved = input.machineId !== slot.machineId, later = input.start !== null && Math.abs(input.start - slot.startAt.getTime()) >= 60_000;
+    if (later && made > 0 && !moved) throw new DomainError("Parts are already booked for this job, so its start can't change.", ["start"]);
+    const split = moved && made > 0, said: string[] = [];
+    if (input.qty !== slot.qty) said.push(`Quantity ${n(input.qty)}, was ${n(slot.qty ?? 0)}`);
+    let to = slot.machine.code, others = 0, begins = 0;
+    await changeIn(tx, now, (ctx) => {
+      let cur = input.qty === slot.qty || split ? ctx : changeQty(ctx, slot.id, input.qty);
+      if (moved || later) {
+        const part = checkFit(ctx, input.machineId, slot.fgItemId), start = input.start ?? now.getTime();
+        to = ctx.machines.find((m) => m.id === input.machineId)!.code;
+        cur = split
+          ? insertRun(endRun(cur, slot.id), { ...runOf(slot), id: "new:rest", machineId: input.machineId, start, end: start, setupMin: 0, qty: input.qty - made, mouldId: part.mouldId, note: `Rest of the job from ${slot.machine.code}` })
+          : moveRun(cur, slot.id, input.machineId, start);
+        begins = cur.runs.find((r) => r.id === (split ? "new:rest" : slot.id))!.start;
+      }
+      others = shifted(ctx, cur, slot.id);
+      return cur;
+    }, input.userId);
+    if (split) {
+      await tx.planSlot.update({ where: { id: slot.id }, data: { result: "NOT_DONE", resultNote: `Rest moved to ${to}: ${reason}`, closedAt: now, closedById: input.userId } });
+      said.push(`${n(made)} made, the other ${n(input.qty - made)} moved to ${to}, starting ${fmtMoment(begins)}`);
+    } else if (moved) said.push(`Moved to ${to}, starting ${fmtMoment(begins)}`);
+    else if (later && Math.abs(begins - slot.startAt.getTime()) >= 60_000) said.push(`Starts ${fmtMoment(begins)}, was ${fmtMoment(slot.startAt.getTime())}`);
+    if (said.length === 0) throw new DomainError(later && !started ? "The machine is busy until then, so the start stays the same." : "Nothing is changed yet.");
+    return tell(tx, slot, said.join(". ") + andLater(others), reason, input.userId, now);
+  }, { timeout: 30_000 });
+}
+
+/** The job runs longer than planned. Jobs behind it on the machine wait. */
+export async function giveMoreTime(input: { id: string; end: number; reason: string; userId?: string }, db: Db = defaultDb, now = new Date()): Promise<PlanNews> {
+  checkTime(input.end);
+  if (input.end <= now.getTime()) throw new DomainError("Choose a finish time that is still to come.", ["end"]);
+  if (input.end > now.getTime() + 30 * DAY) throw new DomainError("That is more than 30 days away. Check the date.", ["end"]);
+  const reason = why(input.reason);
+  return db.$transaction(async (tx) => {
+    await lockPlan(tx);
+    const slot = await openSlot(tx, input.id);
+    if (slot.startAt > now) throw new DomainError("This job hasn't started. Change its start or quantity instead.");
+    if (input.end <= slot.endAt.getTime()) throw new DomainError(`It already has until ${fmtMoment(slot.endAt.getTime())}. Choose a later time.`, ["end"]);
+    const begun = await tx.planSlot.findMany({ where: { machineId: slot.machineId, startAt: { gt: slot.startAt, lt: now } }, include: slotSelect });
+    const made = await partsMade(begun, tx);
+    if (begun.some((b) => (made.get(b.id) ?? 0) > 0 || (b.kind !== "JOB" && b.endAt > now))) throw new DomainError(`Something else has already started on ${slot.machine.code} after this job. Mark this one done or not done.`);
+    let others = 0;
+    await changeIn(tx, now, (ctx) => {
+      if (ctx.runs.some((r) => r.machineId === slot.machineId && r.kind !== "JOB" && r.start > slot.startAt.getTime() && r.start < input.end && r.end > now.getTime())) throw new DomainError(`${slot.machine.code} is blocked for maintenance or a trial before then. Choose an earlier finish.`, ["end"]);
+      const next = extendRun(ctx, slot.id, input.end);
+      others = shifted(ctx, next, slot.id);
+      return next;
+    }, input.userId, new Date(Math.min(now.getTime(), slot.endAt.getTime() - 1)));
+    return tell(tx, slot, `Needs until ${fmtMoment(input.end)}${andLater(others)}`, reason, input.userId, now);
+  }, { timeout: 30_000 });
+}
+
+// ── Reading it ──
+
+export interface JobLine extends PlannedJob {
+  part: string; name: string; mould: string; po: string; made: number; note: string | null; closedAt: number | null; never: boolean;
+}
+
+/** The jobs production works from in these days, the counts for today, and the machines with nothing in them. */
+export async function productionPlan(range: Range, db: Db = defaultDb, now = new Date()): Promise<{ jobs: JobLine[]; today: Record<JobStatus, number>; unanswered: number; idle: string[] }> {
+  const t = now.getTime(), { to } = rangeOf(range, t), today = rangeOf("today", t), past = rangeOf("past", t);
+  const slots = await db.planSlot.findMany({
+    where: {
+      kind: "JOB", fgItemId: { not: null },
+      OR: [
+        { startAt: { lt: new Date(Math.max(to, today.to)) }, endAt: { gt: new Date(past.from) } }, { closedAt: { gte: new Date(today.from) } },
+      ],
+    },
+    include: { ...slotSelect, mould: { select: { code: true } } },
+  });
+  const [made, shiftMin, plan, parts] = await Promise.all([
+    partsMade(slots, db), getShiftMinutes(db), loadPlan(db, now),
+    db.item.findMany({ where: { id: { in: slots.map((s) => s.fgItemId!) } }, select: { id: true, code: true, name: true } }),
+  ]);
+  const labels = await jobLabels(plan, slots.map((s) => ({ planSlotId: s.id, machineId: s.machineId })), db), part = new Map(parts.map((p) => [p.id, p]));
+  const all = slots.map((s) => {
+    const run = runOf(s), got = made.get(s.id) ?? 0, closedAt = s.closedAt?.getTime() ?? null;
+    const line: JobLine = {
+      id: s.id, machineId: s.machineId, machine: s.machine.code, part: part.get(s.fgItemId!)?.code ?? "?", name: part.get(s.fgItemId!)?.name ?? "", mould: s.mould?.code ?? plan.ctx.parts[s.fgItemId!]?.mould ?? "—",
+      po: labels.get(s.id)?.po ?? "stock", start: run.start, end: run.end, setupMin: run.setupMin, qty: s.qty ?? 0, made: got, status: jobStatus(run, s.result, got, t, shiftMin), note: s.resultNote, closedAt, never: run.start === run.end,
+    };
+    return { line, in: (r: Range) => inRange({ start: run.start, end: run.end, closedAt }, r, t) };
+  });
+  const counts = Object.fromEntries(Object.keys(STATUS).map((k) => [k, 0])) as Record<JobStatus, number>;
+  for (const j of all) if (j.in("today")) counts[j.line.status]++;
+  const jobs = all.filter((j) => j.in(range)).map((j) => j.line), busy = new Set(jobs.map((j) => j.machineId));
+  return { jobs, today: counts, unanswered: all.filter((j) => j.in("past") && j.line.status === "over").length, idle: plan.ctx.machines.filter((m) => !busy.has(m.id)).map((m) => m.code) };
+}
+
+export interface FeedLine { itemId: string; code: string; name: string; uom: string; regrind: boolean; pct: number | null; lots: string[] }
+/** What the job is moulded from, with the lots the store gave this machine in the last two weeks (the newest first). */
+export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()): Promise<{ bomId: string; feed: FeedLine[] } | null> {
+  const slot = await db.planSlot.findUnique({ where: { id } });
+  const bom = slot?.fgItemId ? await db.bom.findUnique({ where: { fgItemId: slot.fgItemId }, include: { lines: { where: { kind: { in: ["RESIN", "MASTERBATCH", "REGRIND"] } }, include: { item: true } } } }) : null;
+  if (!slot || !bom) return null;
+  const given = await db.issueLine.findMany({
+    where: { issuedAt: { gte: new Date(now.getTime() - 14 * DAY) }, lot: { itemId: { in: bom.lines.map((l) => l.itemId) } }, requestLine: { request: { OR: [{ planSlotId: id }, { machineId: slot.machineId }] } } },
+    orderBy: { issuedAt: "desc" }, select: { lot: { select: { itemId: true, lotNumber: true } } },
+  });
+  const order = { RESIN: 0, MASTERBATCH: 1, REGRIND: 2 } as Record<string, number>;
+  return {
+    bomId: bom.id,
+    feed: [...bom.lines].sort((a, b) => order[a.kind] - order[b.kind]).map((l) => ({
+      itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, regrind: l.kind === "REGRIND", pct: l.pct === null ? null : Number(l.pct),
+      lots: [...new Set(given.filter((g) => g.lot.itemId === l.itemId).map((g) => g.lot.lotNumber))].slice(0, 10),
+    })),
+  };
+}
+
+export interface PlanChangeRow { id: string; machine: string; part: string; what: string; reason: string; who: string; at: number }
+/** What the Planner reads on Planning: changes production made that nobody has marked seen. */
+export async function unseenChanges(db: Db = defaultDb): Promise<PlanChangeRow[]> {
+  const rows = await db.planChange.findMany({ where: { seenAt: null }, orderBy: { createdAt: "desc" }, take: 100 });
+  const users = new Map((await db.user.findMany({ where: { id: { in: rows.flatMap((r) => r.userId ?? []) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
+  return rows.map((r) => ({ id: r.id, machine: r.machine, part: r.part, what: r.what, reason: r.reason, who: users.get(r.userId ?? "") ?? "Production", at: r.createdAt.getTime() }));
+}
+/** Only the ones that were on the screen: a change that came in meanwhile stays. */
+export const markSeen = (ids: string[], db: Db = defaultDb, now = new Date()) => db.planChange.updateMany({ where: { id: { in: ids }, seenAt: null }, data: { seenAt: now } });
+
+export interface JobOutcome { made: number; result: "DONE" | "NOT_DONE" | null; note: string | null }
+/** What production has booked and said for the jobs on the plan board. */
+export async function jobOutcomes(ids: string[], db: Db = defaultDb): Promise<Record<string, JobOutcome>> {
+  const slots = await db.planSlot.findMany({ where: { id: { in: ids }, kind: "JOB" } }), made = await partsMade(slots, db);
+  return Object.fromEntries(slots.map((s) => [s.id, { made: made.get(s.id) ?? 0, result: s.result, note: s.resultNote }]));
+}

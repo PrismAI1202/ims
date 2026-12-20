@@ -20,7 +20,7 @@ export interface FgTrace {
   fgLot: { lotNumber: string; itemCode: string; itemName: string; qty: number };
   booking: { number: string; producedAt: Date; shift: string; machine: string; mould: string; shots: number; good: number; rejects: number } | null;
   materials: MaterialOrigin[];
-  dispatches: { dcNumber: string; customer: string; date: Date | null; vehicle: string | null; boxes: number; qty: number }[];
+  dispatches: { dcNumber: string; customer: string; date: Date | null; vehicle: string | null; boxes: number; qty: number; pdir: string | null }[];
   warnings: string[];
 }
 
@@ -79,11 +79,11 @@ async function traceFg(db: Db, fgLotId: string, boxCode?: string, runLots: strin
   if (!booking) warnings.push("This lot was not made by a recorded production run, so its materials can't be traced.");
   else if (materials.length === 0) warnings.push(`Production run ${booking.bookingNumber} has no material lots recorded, so the resin and masterbatch can't be traced.`);
 
-  const boxes = await db.fgBox.findMany({ where: { lotId: { in: runLots }, ...(box ? { id: box.id } : {}), dispatchId: { not: null } }, include: { dispatch: { include: { customer: true } } } });
+  const boxes = await db.fgBox.findMany({ where: { lotId: { in: runLots }, ...(box ? { id: box.id } : {}), dispatchId: { not: null } }, include: { dispatch: { include: { customer: true, pdir: { select: { number: true, lots: { select: { lotId: true, status: true } } } } } } } });
   const byDc = new Map<string, FgTrace["dispatches"][number]>();
   for (const b of boxes) {
     if (!b.dispatch) continue;
-    const cur = byDc.get(b.dispatch.id) ?? { dcNumber: b.dispatch.dcNumber, customer: b.dispatch.customer.name, date: b.dispatch.dispatchedAt, vehicle: b.dispatch.vehicleNumber, boxes: 0, qty: 0 };
+    const cur = byDc.get(b.dispatch.id) ?? { dcNumber: b.dispatch.dcNumber, customer: b.dispatch.customer.name, date: b.dispatch.dispatchedAt, vehicle: b.dispatch.vehicleNumber, boxes: 0, qty: 0, pdir: b.dispatch.pdir?.lots.some((l) => l.lotId === b.lotId && l.status === "PASSED") ? b.dispatch.pdir.number : null };
     cur.boxes += 1; cur.qty += b.qty;
     byDc.set(b.dispatch.id, cur);
   }

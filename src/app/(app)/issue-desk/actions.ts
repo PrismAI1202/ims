@@ -1,26 +1,13 @@
 "use server";
 
 import { requirePermission, runAction } from "@/server/auth/guard";
-import { createMaterialRequest, DomainError, issueOnSlip } from "@/server/services/inventory";
+import { DomainError, issueOnSlip } from "@/server/services/inventory";
 import { returnMaterial } from "@/server/services/returns";
-import { pushAfter } from "@/server/push";
 
-// The Issue desk is one flow with three owners: production raises an MR slip (request.create), the store issues it FIFO on an issue
+// The Issue desk is one flow with three owners: production raises an MR slip on Material requests (request.create, requests/actions.ts), the store issues it FIFO on an issue
 // slip (stock.issue), and what isn't used comes back to the store it came from (material.return). Each action re-checks its own permission.
 const BACK = "/issue-desk";
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
-
-export async function raiseRequest(formData: FormData) {
-  const user = await requirePermission("request.create");
-  return runAction(BACK, "MR slip sent to the store.", async () => {
-    const items = formData.getAll("itemId").map(String);
-    const qtys = formData.getAll("qty").map(Number);
-    const lines = items.flatMap((itemId, i) => (itemId && qtys[i] > 0 ? [{ itemId, qty: qtys[i] }] : []));
-    if (lines.length === 0) throw new DomainError("Add at least one item with a quantity.", ["itemId", "qty"]);
-    const req = await createMaterialRequest({ machineId: str(formData, "machineId") || undefined, lines, userId: user.id });
-    pushAfter({ view: "requests", perm: "stock.issue", exceptUserId: user.id }, { title: "MR slip to issue", body: `${req.requestNumber}: ${lines.length} item${lines.length === 1 ? "" : "s"}.`, url: `${BACK}?slip=${req.id}`, tag: "issue" });
-  });
-}
 
 /**
  * Issues an MR slip on one issue slip. Each ticked lot posts as `pick` = "lineId|lot|bin" with its quantity in `q_<same>`; a line that
@@ -50,7 +37,7 @@ export async function takeBack(formData: FormData) {
     const reason = str(formData, "reason") === "Other…" ? str(formData, "reasonNote") : str(formData, "reason");
     await returnMaterial({
       lotNumber: str(formData, "lot"), locationCode: str(formData, "bin"), qty: Number(formData.get("qty") || 0),
-      note: [str(formData, "slip") && `Issue slip ${str(formData, "slip")}`, reason].filter(Boolean).join(" · "), userId: user.id,
+      note: [str(formData, "slip") && `Issue slip ${str(formData, "slip")}`, reason].filter(Boolean).join(" · "), slip: str(formData, "slip") || undefined, userId: user.id,
     });
   });
 }

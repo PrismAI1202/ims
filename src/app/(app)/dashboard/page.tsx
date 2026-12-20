@@ -4,7 +4,7 @@ import { WIDGET_COMPONENTS } from "@/components/home";
 import { Flash } from "@/components/flash";
 import { PageHeader } from "@/components/ui";
 import { ScreenButtons } from "@/components/screen-buttons";
-import { navFor } from "@/components/nav-data";
+import { navFor, ownScreens } from "@/components/nav-data";
 
 export const instant = false;
 
@@ -18,7 +18,7 @@ export default async function Dashboard({
   const { error, ok, status, dive, row } = await searchParams;
 
   // A role whose Home has its own action buttons (Quick actions) does not also get the generic screen buttons.
-  const screens = ["planner-actions", "store-actions", "quality-actions"].some((k) => (user.home as string[]).includes(k)) ? null : <ScreenButtons groups={navFor(user.views)} />;
+  const screens = (["planner-actions", "store-actions", "lead-actions", "quality-actions"] as const).some((k) => user.home.includes(k)) ? null : <ScreenButtons groups={navFor(user.views, {}, ownScreens(user))} />;
 
   return (
     <div className="space-y-4">

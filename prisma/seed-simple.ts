@@ -186,6 +186,7 @@ async function main() {
   await prisma.pmRecord.create({ data: { mouldId: mouldA.id, shotsAtPm: 50000, checks: "Clean vents\nGrease slides", photoRef: "pm-mould-a.jpg", note: "PM at 50,000 shots", userId: prod, createdAt: new Date(Date.now() - 20 * DAY) } });
   await prisma.repairTicket.create({ data: { mouldId: mouldA.id, kind: "REPAIR", summary: "Cooling line leak fixed", downtimeMin: 90, photoRef: "repair-mould-a.jpg", userId: prod, createdAt: new Date(Date.now() - 10 * DAY) } });
 
+  await prisma.customer.updateMany({ where: { segment: "AUTOMOTIVE" }, data: { pdirRequired: true } }); // QA checks their loads from now on
   await fillDummyContacts(prisma);
   console.log("Simple sample data loaded: Supplier A/B, Customer A/B, Product A/B/C, RM-1, POs, lots, a production run, a dispatch and more.");
 }
