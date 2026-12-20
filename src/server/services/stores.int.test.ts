@@ -8,6 +8,7 @@ import { packBoxes } from "./fg";
 import { pdiQueue } from "./pdi";
 import { poTracker } from "./po-tracker";
 import { stockByItem } from "./stock";
+import { returnMaterial } from "./returns";
 import { defaultBin } from "./store-bins";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
@@ -67,6 +68,17 @@ describe("issue slips", () => {
     await issueStock({ requestLineId: req.lines[0].id, lotNumber: "LOT-A", locationCode: "R1-01-01", qty: 25 }, db);
     const slips = (await db.issueLine.findMany({ orderBy: { issuedAt: "asc" } })).map((l) => l.slipNumber!.slice(-3));
     expect(slips).toEqual(["001", "002"]);
+  });
+
+  it("shows each slip what it gave, and takes a return off its own slip", async () => {
+    await lotIn("LOT-A", ids.resin, ids.rm, 200);
+    const req = await db.materialRequest.create({ data: { requestNumber: "MR-1", lines: { create: [{ itemId: ids.resin, qty: 125 }] } }, include: { lines: true } });
+    const give = (qty: number) => issueOnSlip([{ requestLineId: req.lines[0].id, lotNumber: "LOT-A", locationCode: "R1-01-01", qty }], db);
+    const a = await give(100), b = await give(25);
+    const left = async () => Object.fromEntries((await openIssueSlips(db)).map((s) => [s.slipNumber, s.lines[0].out]));
+    expect(await left()).toEqual({ [a.slipNumber]: 100, [b.slipNumber]: 25 });
+    await returnMaterial({ lotNumber: "LOT-A", locationCode: "R1-01-01", qty: 10, slip: b.slipNumber }, db);
+    expect(await left()).toEqual({ [a.slipNumber]: 100, [b.slipNumber]: 15 });
   });
 
   it("won't issue an alternate grade QA hasn't approved", async () => {

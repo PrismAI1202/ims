@@ -18,7 +18,7 @@ export class DomainError extends Error {
 export async function nextNumber(
   tx: Tx, prefix: string,
   table: "purchaseOrder" | "grn" | "gateEntry" | "materialRequest" | "lot" | "productionBooking" | "fgBox" | "dispatch"
-    | "stockCount" | "returnToVendor",
+    | "stockCount" | "returnToVendor" | "pdir",
 ) {
   const count = await (tx[table] as unknown as { count: () => Promise<number> }).count();
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, "");
@@ -436,7 +436,8 @@ async function issueStockIn(tx: Tx, input: IssueInput) {
     const seen = await tx.issueLine.findUnique({ where: { clientUuid: input.clientUuid } });
     if (seen) return { replayed: true as const };
   }
-  const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } } } });
+  const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } }, request: { select: { status: true, requestNumber: true } } } });
+  if (line.request.status === "CANCELLED") throw new DomainError(`${line.request.requestNumber} was cancelled. Refresh the page.`);
   const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber } });
   if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
   if (lot.itemId !== line.itemId) throw new DomainError("Scanned lot is a different item than requested.");

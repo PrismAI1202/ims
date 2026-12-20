@@ -199,7 +199,7 @@ describe("editing machines and moulds", () => {
 describe("Home widgets per role", () => {
   it("gives each built-in role its own Home, in order", () => {
     expect(role("DISPATCH_OFFICER").home).toEqual(["todays-shipments", "needs-you"]);
-    expect(role("PRODUCTION_LEAD").home).toEqual(["my-machines", "needs-you", "quick-actions"]);
+    expect(role("PRODUCTION_LEAD").home).toEqual(["lead-kpis", "lead-machines", "lead-actions"]);
     expect(role("QA_INSPECTOR").home).toEqual(["qc-queue", "needs-you"]);
     expect(role("ADMIN").home[0]).toBe("plant-overview");
     expect(role("STORE_INCHARGE").home).toEqual(["store-kpis", "store-stock", "store-actions"]);
@@ -221,10 +221,10 @@ describe("Home widgets per role", () => {
 
 describe("Quality hub: one screen, tabs by permission", () => {
   it("shows each role only the tabs it holds", () => {
-    expect(qualityTabs(role("QA_INSPECTOR").permissions)).toEqual(["inward", "scrap", "pdi", "firstoff"]);
+    expect(qualityTabs(role("QA_INSPECTOR").permissions)).toEqual(["inward", "scrap", "pdi", "pdir", "firstoff"]);
     expect(qualityTabs(role("STORE_INCHARGE").permissions)).toEqual(["rtv"]);
     expect(qualityTabs(role("PRODUCTION_LEAD").permissions)).toEqual(["firstoff"]);
-    expect(qualityTabs(role("DEMO").permissions)).toEqual(["inward", "scrap", "pdi", "firstoff", "rtv"]);
+    expect(qualityTabs(role("DEMO").permissions)).toEqual(["inward", "scrap", "pdi", "pdir", "firstoff", "rtv"]);
   });
   it("opens the hub for a role holding any one tab, and drops it when none is held", () => {
     expect(canView(role("STORE_INCHARGE"), "quality")).toBe(true);

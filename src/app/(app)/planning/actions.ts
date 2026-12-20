@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/server/auth/guard";
 import { DomainError } from "@/server/services/inventory";
 import { blockMachine, closePlanGaps, importPlan, moveJob, placeJobs, removeJob, setMouldChange, updateJob, type NewJob } from "@/server/services/planning";
+import { markSeen } from "@/server/services/job-run";
 import { BLANK_ROW, type PlanSheetRow } from "@/lib/plan-sheet";
 
 // The board calls these directly and stays where it is, so they answer with a message instead of redirecting. Values come from the
@@ -44,6 +45,9 @@ export async function blockAction(input: { machineId: string; start: number; hou
   return run("Time blocked.", async (userId) => {
     await blockMachine({ machineId: str(input.machineId), start: Number(input.start), hours: Number(input.hours), kind: input.kind === "TRIAL" ? "TRIAL" : "PM", note: str(input.note), userId });
   });
+}
+export async function seenAction(ids: string[]) {
+  return run("Marked as seen.", async () => { await markSeen(ids.slice(0, 100).map(str)); });
 }
 export async function closeGapsAction() {
   return run("Gaps closed.", async () => { await closePlanGaps(null); });

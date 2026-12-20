@@ -9,6 +9,7 @@ import { BLANK_ROW, readPlanRows } from "@/lib/plan-sheet";
 import { readCells } from "./customer-po-file";
 import { planWorkbook } from "./plan-file";
 import { HOUR } from "@/lib/plant-time";
+import { askExtra, askForJob, askForJobs, cancelRequest, jobLabels, jobMaterials, loadPlan } from "./job-materials";
 import { logDowntime } from "./downtime";
 import { computeMetrics } from "./metrics";
 import { getShiftMinutes, setShiftMinutes } from "./settings";
@@ -315,5 +316,111 @@ describe("downtime and metrics", () => {
     const i = m.periods[0].labels.indexOf("Tue 20");
     expect(m.periods[0].P[i]).toBeNull();
     expect(m.missingCycle).toEqual(["MD-A"]);
+  });
+});
+
+describe("material for planned jobs", () => {
+  const at = (h: number) => NOW.getTime() + h * HOUR;
+  const list = async (now = NOW) => (await jobMaterials(await loadPlan(db, now), db)).jobs;
+  const job = async (qty = 4000) => {
+    await placeJobs([{ machineId: ids.big, fgItemId: ids.fgA, qty, start: at(2) }], {}, db, NOW);
+    return (await list())[0];
+  };
+  const send = (j: Awaited<ReturnType<typeof job>>, over: object = {}) =>
+    askForJob({ planSlotId: j.id, seen: { requests: j.requests.length, jobQty: j.qty }, lines: j.lines.map((l) => ({ itemId: l.line.itemId, qty: l.ask })), ...over }, db, NOW);
+  beforeEach(() => db.materialRequest.deleteMany());
+
+  it("comes from the plan and the BOM, with the PO it is for", async () => {
+    const cust = await db.customer.create({ data: { code: "C1", name: "Acme", segment: "NON_AUTOMOTIVE" } });
+    await db.demandLine.create({ data: { customerId: cust.id, fgItemId: ids.fgA, dueDate: new Date(at(100)), qty: 4000, type: "FIRM", customerRef: "PO-77" } });
+    const j = await job();
+    // 4,000 parts x 6 g = 24 kg: 82% resin, 15% regrind, 3% masterbatch; none in the stores
+    expect(j).toMatchObject({ machine: "M-07", state: "ask", parts: 4000, po: "PO-77" });
+    expect(Object.fromEntries(j.lines.map((l) => [l.line.code, l.ask]))).toEqual({ "RM-PP": 19.68, "RG-PP": 3.6, "MB-BLK": 0.72 });
+    expect(j.short).toHaveLength(3);
+    const r = await send(j);
+    expect(r).toMatchObject({ planSlotId: j.id, machineId: ids.big, fgItemId: ids.fgA, parts: 4000, jobQty: 4000 });
+    expect((await list())[0]).toMatchObject({ state: "waiting" });
+    expect((await jobLabels(await loadPlan(db, NOW), [r], db)).get(j.id)).toMatchObject({ machine: "M-07", part: "Part A", po: "PO-77", moved: false });
+  });
+
+  it("isn't sent twice, for an old quantity, or for more than the job needs without a reason", async () => {
+    const j = await job();
+    const more = { lines: [{ itemId: ids.pp, qty: 50 }] };
+    await expect(send(j, more)).rejects.toThrow(/Say why/);
+    await expect(send(j, { lines: [{ itemId: ids.fgB, qty: 1 }] })).rejects.toThrow(/isn't in this part's BOM/);
+    await expect(send(j, { seen: { requests: 0, jobQty: 3000 } })).rejects.toThrow(/changed this job to 4,000/);
+    await send(j, { ...more, reason: "start-up scrap" });
+    await expect(send(j)).rejects.toThrow(/have changed/);
+    await expect(askExtra({ planSlotId: j.id, lines: [{ itemId: ids.pp, qty: 5 }], reason: " " }, db, NOW)).rejects.toThrow(/why/);
+  });
+
+  it("ties an extra request to the job's product and PO, without counting it as the job's own material", async () => {
+    const cust = await db.customer.create({ data: { code: "C1", name: "Acme", segment: "NON_AUTOMOTIVE" } });
+    await db.demandLine.create({ data: { customerId: cust.id, customerRef: "PO-77", fgItemId: ids.fgA, type: "FIRM", qty: 4000, dueDate: new Date("2026-11-30T00:00:00Z") } });
+    const j = await job(), extra = { lines: [{ itemId: ids.pp, qty: 5 }], reason: "A sack split open" };
+    await expect(askExtra({ ...extra, planSlotId: "" }, db, NOW)).rejects.toThrow(/product and PO/);
+    await expect(askExtra({ ...extra, planSlotId: j.id, lines: [{ itemId: ids.fgB, qty: 1 }] }, db, NOW)).rejects.toThrow(/isn't kept in the stores/);
+    const r = await askExtra({ ...extra, planSlotId: j.id }, db, NOW);
+    expect(r).toMatchObject({ planSlotId: j.id, fgItemId: ids.fgA, poNumbers: ["PO-77"], parts: null });
+    expect((await list())[0]).toMatchObject({ state: "ask", requests: [], extras: [{ id: r.id, reason: "A sack split open" }] });
+    expect((await send(j)).poNumbers).toEqual(["PO-77"]);
+    await cancelRequest(r.id, db); // though the job's own request came later
+    // long after the job has ended, the request still says which PO it was for
+    const later = new Date(at(24 * 60)), labels = await jobLabels(await loadPlan(db, later), [{ planSlotId: j.id, machineId: null, poNumbers: r.poNumbers }], db);
+    expect(labels.get(j.id)!.po).toBe("PO-77");
+  });
+
+  it("takes what the screen suggested for a running job, though it needs less by the minute", async () => {
+    const j = await job(), [open] = await list(new Date(at(4))), later = new Date(at(4) + 30 * 60_000);
+    const lines = open.lines.map((l) => ({ itemId: l.line.itemId, qty: l.ask })), seen = { requests: 0, jobQty: j.qty };
+    expect(lines.length).toBeGreaterThan(0);
+    await expect(askForJob({ planSlotId: j.id, seen, lines }, db, new Date(at(6)))).rejects.toThrow(/Say why/);
+    await askForJob({ planSlotId: j.id, seen, lines }, db, later);
+  });
+
+  it("asks for several jobs at once, one request each, all or none", async () => {
+    await placeJobs([{ machineId: ids.big, fgItemId: ids.fgA, qty: 4000, start: at(2) }, { machineId: ids.big, fgItemId: ids.fgA, qty: 2000, start: at(60) }], {}, db, NOW);
+    const jobs = await list(), all = jobs.map((j) => ({ planSlotId: j.id, seen: { requests: 0, jobQty: j.qty } }));
+    expect(jobs).toHaveLength(2);
+    await expect(askForJobs({ jobs: [] }, db, NOW)).rejects.toThrow(/at least one/);
+    await expect(askForJobs({ jobs: [all[0], all[0]] }, db, NOW)).rejects.toThrow(/picked once/);
+    await expect(askForJobs({ jobs: [all[0], { ...all[1], seen: { requests: 0, jobQty: 1 } }] }, db, NOW)).rejects.toThrow(/changed this job/);
+    expect(await db.materialRequest.count()).toBe(0);
+    const sent = await askForJobs({ jobs: all }, db, NOW);
+    expect(new Set(sent.map((r) => r.requestNumber)).size).toBe(2);
+    expect(await list()).toMatchObject(jobs.map((j) => ({ state: "waiting", requests: [{ jobQty: j.qty, lines: j.lines.filter((l) => l.ask > 0).map((l) => ({ itemId: l.line.itemId, qty: l.ask })) }] })));
+    await expect(askForJobs({ jobs: all }, db, NOW)).rejects.toThrow(/have changed/);
+  });
+
+  it("shows what the planner's changes add, and follows a moved job", async () => {
+    const j = await job();
+    await send(j);
+    await updateJob({ id: j.id, qty: 5000, demandLineId: null }, db, NOW);
+    await db.mould.update({ where: { id: ids.mouldA }, data: { minTonnage: null } });
+    await moveJob({ id: j.id, machineId: ids.small, start: at(3) }, db, NOW);
+    const [now] = await list();
+    expect(now).toMatchObject({ id: j.id, machine: "M-01", sentTo: "M-07", state: "more", change: 1000 });
+    expect(now.lines.find((l) => l.line.code === "RM-PP")!.ask).toBe(4.92);
+  });
+
+  it("carries a request over when the plan is made again, and keeps it when the job goes", async () => {
+    const j = await job();
+    const r = await send(j);
+    await placeJobs([{ machineId: ids.big, fgItemId: ids.fgA, qty: 4000, start: at(6) }], { clear: true }, db, NOW);
+    const [again] = await list();
+    expect(again.id).not.toBe(j.id);
+    expect(again).toMatchObject({ state: "waiting", requests: [{ id: r.id }] });
+    await removeJob(again.id, db, NOW);
+    expect(await db.materialRequest.findUnique({ where: { id: r.id } })).toMatchObject({ planSlotId: null, fgItemId: ids.fgA, status: "OPEN" });
+  });
+
+  it("can be cancelled until the store gives something", async () => {
+    const j = await job(), r = await send(j);
+    await cancelRequest(r.id, db);
+    expect((await list())[0].state).toBe("ask");
+    const second = await send((await list())[0]);
+    await db.materialRequest.update({ where: { id: second.id }, data: { status: "PARTIAL" } });
+    await expect(cancelRequest(second.id, db)).rejects.toThrow(/already given/);
   });
 });

@@ -164,7 +164,7 @@ export async function updateSupplier(id: string, raw: unknown, db: Db = defaultD
 
 export async function createCustomer(raw: unknown, db: Db = defaultDb) {
   const v = parse(customerSchema, raw);
-  return guarded("A customer", () => db.customer.create({ data: v }));
+  return guarded("A customer", () => db.customer.create({ data: { ...v, pdirRequired: v.pdirRequired ?? v.segment === "AUTOMOTIVE" } }));
 }
 
 export async function updateCustomer(id: string, raw: unknown, db: Db = defaultDb) {

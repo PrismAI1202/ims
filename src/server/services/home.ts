@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@prisma/client";
+import { pdirWaiting } from "./pdir";
 import { db as defaultDb } from "@/server/db";
 import { DOWNTIME_LABEL } from "./oee";
 import { computeMetrics } from "./metrics";
@@ -125,16 +126,16 @@ export async function plantOverview(db: Db = defaultDb, now = new Date()): Promi
   };
 }
 
-export interface QcQueue { inward: { n: number; oldest: string | null }; scrap: number; firstOff: number; pdi: number }
+export interface QcQueue { inward: { n: number; oldest: string | null }; scrap: number; firstOff: number; pdi: number; pdir: number }
 
 /** QA's queue: inward lots waiting (with the oldest), and rejects waiting for a scrap decision. */
 export async function qcQueue(db: Db = defaultDb, now = new Date()): Promise<QcQueue> {
-  const [n, oldest, scrap, firstOff, pdi] = await Promise.all([
+  const [n, oldest, scrap, firstOff, pdi, pdir] = await Promise.all([
     db.lot.count({ where: { qcStatus: "PENDING_QC" } }),
     db.lot.findFirst({ where: { qcStatus: "PENDING_QC" }, orderBy: { receivedAt: "asc" }, select: { receivedAt: true } }),
     pendingScrap(db),
     db.firstOff.count({ where: { status: "PENDING" } }),
-    db.lot.count({ where: { pdiStatus: "PENDING" } }),
+    db.lot.count({ where: { pdiStatus: "PENDING" } }), pdirWaiting(db),
   ]);
-  return { inward: { n, oldest: oldest ? ago(oldest.receivedAt, now) : null }, scrap: scrap.length, firstOff, pdi };
+  return { inward: { n, oldest: oldest ? ago(oldest.receivedAt, now) : null }, scrap: scrap.length, firstOff, pdi, pdir };
 }

@@ -13,7 +13,7 @@ import {
 } from "../src/server/services/inventory";
 import { cancelPurchaseOrder } from "../src/server/services/purchase";
 import { saveBom, bookProduction } from "../src/server/services/production";
-import { packBoxes } from "../src/server/services/fg";
+import { linkLoadedBoxes, packBoxes } from "../src/server/services/fg";
 import { createDispatch, scanBox, completeDispatch, cancelDispatch, recordReturnable } from "../src/server/services/dispatch";
 import { importDemand } from "../src/server/services/demand";
 import { addGrade, createGroup, decideGrade } from "../src/server/services/equivalents";
@@ -328,10 +328,9 @@ async function loadDemo() {
   }
   await prisma.scrapDisposition.updateMany({ where: {}, data: { createdAt: ts(-2, 15) } });
 
-  // Final inspection: most lots are released, two are waiting and one is on hold
-  for (const key of ["dt1", "dt2", "dt3", "bz1", "cp1", "hx1"]) await decidePdi({ lotNumber: fgLotOf.get(key)!, release: true, userId: qa });
+  // Final inspection: most lots are released, two are waiting, and one is put on hold after it was packed (below)
+  for (const key of ["dt1", "dt2", "dt3", "bz1", "cp1", "hx1", "hx2"]) await decidePdi({ lotNumber: fgLotOf.get(key)!, release: true, userId: qa });
   await decidePdi({ lotNumber: fgLotOf.get("cp2")!, release: true, userId: qa });
-  await decidePdi({ lotNumber: fgLotOf.get("hx2")!, release: false, remarks: "Sink marks on the grip of 6 of 32 samples: re-check after the mould is polished", userId: qa });
   // bz2 and hs1 stay in the queue
 
   // ── Pack and ship ──
@@ -359,8 +358,9 @@ async function loadDemo() {
   const loadingBoxes = await pack("dt3", "D-02-02", "CUS-001", 250, 40);
   const loading = await createDispatch({ customerId: customerIds.get("CUS-001")!, lines: [{ itemId: await item("FG-DT220"), qty: 10000 }], userId: disp });
   for (const b of loadingBoxes.slice(0, 31)) await scanBox({ dispatchId: loading.id, scan: b.boxCode });
-  // Packed and ready for the overdue Bharat order, and a pick list that was cancelled
+  // Packed for the overdue Bharat order, then stopped by QA; and a pick list that was cancelled
   await pack("hx2", "D-01-02", "CUS-014", 50, 20);
+  await decidePdi({ lotNumber: fgLotOf.get("hx2")!, release: false, remarks: "Sink marks on the grip of 6 of 32 samples: re-check after the mould is polished", userId: qa });
   const cancelledDc = await createDispatch({ customerId: customerIds.get("CUS-031")!, lines: [{ itemId: await item("FG-CP08"), qty: 2000 }], userId: disp });
   await cancelDispatch(cancelledDc.id);
   await prisma.dispatch.update({ where: { id: cancelledDc.id }, data: { createdAt: ts(-2, 10) } });
@@ -519,7 +519,9 @@ export async function loadAllDemo() {
   if (await prisma.lot.findFirst()) { console.log("Plant data already exists; nothing to do. Use npm run demo:reset to start over."); return; }
   await loadMasters();
   await loadDemo();
+  await linkLoadedBoxes(prisma); // the boxes left in stock are for the open orders
   await loadPlanning();
+  await prisma.customer.updateMany({ where: { segment: "AUTOMOTIVE" }, data: { pdirRequired: true } }); // QA checks their loads from now on
   await fillDummyContacts(prisma);
   console.log("Demo ready. Sign in as demo@ims.local (every screen) or <role>@ims.local, password: password123.");
 }

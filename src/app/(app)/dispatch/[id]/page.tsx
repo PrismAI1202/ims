@@ -7,6 +7,10 @@ import { db } from "@/server/db";
 import { canView } from "@/server/auth/permissions";
 import { requireViewWith, requirePermission, runAction } from "@/server/auth/guard";
 import { cancelDispatch, completeDispatch, dispatchProgress, scanBox, unscanBox, updateTransport } from "@/server/services/dispatch";
+import { loadCheck, requestPdir } from "@/server/services/pdir";
+import { pushAfter } from "@/server/push";
+import { qualityHref } from "@/lib/quality-tabs";
+import { DispatchCheck } from "@/components/dispatch-check";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { Badge, Card, DataTable, Eyebrow, Mono, PageHeader, ProgressBar } from "@/components/ui";
 
@@ -20,6 +24,18 @@ async function scan(formData: FormData) {
   return runAction(`/dispatch/${id}`, () => msg, async () => {
     const r = await scanBox({ dispatchId: id, scan: String(formData.get("scan") || "") });
     msg = `Loaded ${r.boxCode} (${r.qty.toLocaleString()}). ${r.scannedForLine.toLocaleString()} of ${r.ordered.toLocaleString()} for this part.`;
+  });
+}
+
+async function sendToQa(formData: FormData) {
+  "use server";
+  const user = await requirePermission("dispatch.manage");
+  const id = String(formData.get("dispatchId"));
+  let msg = "";
+  return runAction(`/dispatch/${id}`, () => msg, async () => {
+    const r = await requestPdir({ dispatchId: id, scan: String(formData.get("scan") || ""), userId: user.id }), n = `${r.lots.length} lot${r.lots.length === 1 ? "" : "s"}`;
+    msg = `${n} sent to QA.${r.short.length ? ` No boxes are ready yet for ${r.short.map((s) => `${s.qty.toLocaleString("en-IN")} of ${s.code}`).join(", ")}.` : " Lay the boxes out for the check."}`;
+    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Load to check", body: `${r.dcNumber} for ${r.customer}: ${n} to check before loading.`, url: qualityHref("pdir"), tag: "pdir" });
   });
 }
 
@@ -66,10 +82,10 @@ export default async function DispatchDetail({
   const [{ id }, { error, ok }] = await Promise.all([params, searchParams]);
   const d = await db.dispatch.findUnique({ where: { id }, include: { customer: true } });
   if (!d) notFound();
-  const [progress, crates] = await Promise.all([
-    dispatchProgress(id), db.item.findMany({ where: { category: "RETURNABLE", active: true }, orderBy: { code: "asc" } }),
+  const [progress, check, crates] = await Promise.all([
+    dispatchProgress(id), d.pdirRequired ? loadCheck(id) : null, db.item.findMany({ where: { category: "RETURNABLE", active: true }, orderBy: { code: "asc" } }),
   ]);
-  const loading = d.status === "LOADING";
+  const loading = d.status === "LOADING", canLoad = !check || check.lots.some((l) => l.status === "PASSED");
 
   const totalOrdered = progress.lines.reduce((a, l) => a + l.ordered, 0);
   const totalScanned = progress.lines.reduce((a, l) => a + Math.min(l.scanned, l.ordered), 0);
@@ -99,7 +115,10 @@ export default async function DispatchDetail({
         </div>
       </Card>
 
-      {loading && (
+      {check && d.status !== "CANCELLED" && <DispatchCheck id={d.id} check={check} loading={loading} action={sendToQa} />}
+
+      {loading && !canLoad && <Card><p className="text-sm text-ink-2">Boxes can be loaded once QA has passed their lot.</p></Card>}
+      {loading && canLoad && (
         <Card>
           <Form action={scan} className="flex items-end gap-3">
             <input type="hidden" name="dispatchId" value={d.id} />
@@ -110,6 +129,7 @@ export default async function DispatchDetail({
             <button className={btnCls}>Load box</button>
           </Form>
           {canView(user, "scan") && <p className="mt-2 text-xs text-ink-3">No signal at the dock? <Link href="/scan/dispatch" className="font-semibold text-accent">Load with the offline scanner</Link>: scans are kept on the phone and sent when it reconnects.</p>}
+          {!check && <Form action={sendToQa}><input type="hidden" name="dispatchId" value={d.id} /><button className="mt-1 min-h-11 cursor-pointer text-sm font-semibold text-accent">Ask QA to check this load first</button></Form>}
         </Card>
       )}
 

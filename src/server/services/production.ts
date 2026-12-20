@@ -8,6 +8,8 @@ import { DomainError, nextNumber } from "./inventory";
 import { getRule } from "./settings";
 import { defaultBin } from "./store-bins";
 import { hasApprovedFirstOff } from "./firstoff";
+import { afterBooking, jobToBook } from "./job-run";
+import { lockPlan } from "./planning";
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
@@ -107,6 +109,7 @@ export interface BookProductionInput {
   requireMaterialLots?: boolean; // when true, every resin and masterbatch in the BOM must be covered by a cited lot
   note?: string;
   userId?: string;
+  planSlotId?: string; // the planned job these parts are for; it closes by itself once its parts are made
 }
 
 /** The PO week of the job for this part on this machine: the one running now, else the last that ended in the past day. */
@@ -125,6 +128,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
   if (!bom) throw new DomainError("Unknown BOM.");
   const machine = await db.machine.findUnique({ where: { id: input.machineId } });
   if (!machine || !machine.active) throw new DomainError("Choose a machine that is in service.");
+  const job = input.planSlotId ? await jobToBook(input.planSlotId, { machineId: machine.id, fgItemId: bom.fgItemId }, db) : null;
 
   if (await getRule("requireFirstOff", db)) {
     if (!(await hasApprovedFirstOff(machine.id, bom.id, input.shift, db))) {
@@ -197,8 +201,9 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
   if (fgBin && fgBin.type !== "STORAGE") throw new DomainError("Finished goods must be stored in a storage bin.");
 
   const requirePdi = await getRule("requirePdi", db);
-  const demandLineId = fgBin ? await plannedPoWeek(machine.id, bom.fgItemId, db) : null;
+  const demandLineId = !fgBin ? null : job ? job.demandLineId : await plannedPoWeek(machine.id, bom.fgItemId, db);
   return db.$transaction(async (tx) => {
+    if (job) await lockPlan(tx); // before the numbers, so two bookings for one job can't both miss that it is finished
     const bookingNumber = await nextNumber(tx, "PB", "productionBooking");
 
     let fgLotId: string | undefined;
@@ -240,14 +245,15 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
       data: {
         bookingNumber, bomId: bom.id, machineId: machine.id, shift: input.shift,
         shots: input.shots, goodParts: input.goodParts, rejectParts: input.rejectParts,
-        runnerKg: runner, regrindLotId, fgLotId, note: input.note, userId: input.userId,
+        runnerKg: runner, regrindLotId, fgLotId, note: input.note, userId: input.userId, planSlotId: job?.id,
         consumption: { create: expected.map((e) => ({ itemId: e.itemId, expectedQty: e.expectedQty })) },
         lotUses: { create: cited.map((c) => ({ lotId: lotByNumber.get(c.lotNumber.trim())!.id, qty: c.qty })) },
       },
       include: { consumption: true },
     });
-    return { booking, regrindLotId, fgLotId, regrindSkipped: runner > 0 && !regrindItemId };
-  });
+    const jobDone = job ? await afterBooking(tx, job.id, input.userId) : false;
+    return { booking, regrindLotId, fgLotId, regrindSkipped: runner > 0 && !regrindItemId, jobDone };
+  }, { timeout: 30_000 });
 }
 
 // ───────── BOM vs actual variance ─────────

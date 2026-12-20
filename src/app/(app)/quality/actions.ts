@@ -6,7 +6,10 @@ import { requirePermission, runAction } from "@/server/auth/guard";
 import { DomainError, recordQc } from "@/server/services/inventory";
 import { saveUpload } from "@/server/services/storage";
 import { approveScrap } from "@/server/services/scrap";
+import { readyFromLot } from "@/server/services/fg-view";
 import { decidePdi } from "@/server/services/pdi";
+import { decidePdir } from "@/server/services/pdir";
+import { PDIR_CHECKS } from "@/lib/pdir";
 import { decideFirstOff, requestFirstOff } from "@/server/services/firstoff";
 import { returnToVendor } from "@/server/services/rtv";
 import { pushAfter } from "@/server/push";
@@ -72,8 +75,34 @@ export async function decideScrap(formData: FormData) {
 export async function decideFinal(formData: FormData) {
   const user = await requirePermission("pdi.release");
   const release = formData.get("decision") === "release";
-  return runAction(qualityHref("pdi"), release ? "Lot released for dispatch." : "Lot put on hold.", async () => {
-    await decidePdi({ lotNumber: String(formData.get("lot")), release, remarks: String(formData.get("remarks") || ""), userId: user.id });
+  return runAction(qualityHref("pdi"), release ? "Lot passed. It can now be packed." : "Lot put on hold.", async () => {
+    const lotNumber = String(formData.get("lot"));
+    await decidePdi({ lotNumber, release, remarks: String(formData.get("remarks") || ""), userId: user.id });
+    const ready = release ? await readyFromLot(lotNumber) : null;
+    if (ready && ready.loose > 0) {
+      pushAfter({ view: "fg", perm: "fg.pack", exceptUserId: user.id }, { title: "Ready to pack", body: `QA passed ${ready.loose.toLocaleString("en-IN")} of ${ready.name}, lot ${ready.lotNumber}.`, url: "/fg?view=pack", tag: "pack" });
+    } else if (ready && ready.boxes > 0) {
+      pushAfter({ view: "orders", perm: "dispatch.manage", exceptUserId: user.id }, { title: "Ready to send", body: `QA passed ${ready.boxes} packed box${ready.boxes === 1 ? "" : "es"} of ${ready.name}, lot ${ready.lotNumber}.`, url: "/fg?view=ready", tag: "pack" });
+    }
+  });
+}
+
+/** QA's check of one lot of a load before it goes on the truck (PDIR). */
+export async function checkLoad(formData: FormData) {
+  const user = await requirePermission("pdi.release");
+  let msg = "";
+  return runAction(qualityHref("pdir"), () => msg, async () => {
+    const answers = Object.fromEntries(PDIR_CHECKS.flatMap((c) => { const v = formData.get(c.key); return v === "ok" || v === "bad" ? [[c.key, v === "ok"]] : []; }));
+    const r = await decidePdir({ id: String(formData.get("id")), sampleQty: Number(formData.get("sampleQty")), checks: { answers, sizes: String(formData.get("sizes") || "") }, remarks: String(formData.get("remarks") || ""), userId: user.id });
+    const passed = r.result === "PASSED", url = `/dispatch/${r.dispatchId}`;
+    msg = passed ? `Lot ${r.lotNumber} passed for ${r.dcNumber}.${r.waiting ? ` ${r.waiting} more to check.` : ""}` : `Lot ${r.lotNumber} failed and is on hold. Dispatch has been asked for another lot.`;
+    if (!passed) {
+      const body = `${r.lotNumber} (${r.part}) for ${r.customer}: ${r.remarks}`;
+      pushAfter({ view: "orders", perm: "dispatch.manage", exceptUserId: user.id }, { title: `${r.dcNumber}: a lot failed QA's check`, body: `${body}. Send another lot to QA.`, url, tag: `pdir-${r.dcNumber}` });
+      pushAfter({ view: "orders", perm: "plan.manage", exceptUserId: user.id }, { title: `${r.dcNumber}: a lot failed QA's check`, body, url: "/orders?dir=sell&view=dispatches", tag: `pdir-${r.dcNumber}` });
+    } else if (r.waiting === 0) {
+      pushAfter({ view: "orders", perm: "dispatch.manage", exceptUserId: user.id }, { title: `${r.dcNumber}: QA check done`, body: `The passed lots for ${r.customer} can be loaded.`, url, tag: `pdir-${r.dcNumber}` });
+    }
   });
 }
 

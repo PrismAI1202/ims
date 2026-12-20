@@ -12,6 +12,7 @@ export async function QcQueue({ user }: HomeProps) {
     { tab: "inward", label: "Inward", n: q.inward.n, sub: q.inward.oldest ? `oldest ${q.inward.oldest}` : "nothing waiting", perm: "qc.inspect" },
     { tab: "firstoff", label: "First-off", n: q.firstOff, sub: "set-ups to check", perm: "firstoff.approve" },
     { tab: "pdi", label: "Final (PDI)", n: q.pdi, sub: "FG lots to release", perm: "pdi.release" },
+    { tab: "pdir", label: "Before loading", n: q.pdir, sub: "lots on loads to check", perm: "pdi.release" },
     { tab: "scrap", label: "Scrap", n: q.scrap, sub: "rejects to decide", perm: "scrap.approve" },
   ];
   const tabs = tiles.filter((t) => can(user, t.perm));

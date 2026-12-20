@@ -69,7 +69,7 @@ export function buildStoreKpis(inp: StoreKpiInputs): StoreKpi[] {
       tone: inp.wipPos ? "danger" : "ok", needsYou: inp.wipPos > 0,
     },
     {
-      key: "mr", label: "MR slips to approve", value: n(inp.mrToIssue), href: "/requests?store=rm",
+      key: "mr", label: "Material requests to issue", value: n(inp.mrToIssue), href: "/requests?store=rm",
       sub: inp.mrToIssue ? "Production asked for material; issue it FIFO" : "Every request is issued",
       tone: inp.mrToIssue ? "danger" : "ok", needsYou: inp.mrToIssue > 0,
     },

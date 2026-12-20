@@ -162,6 +162,7 @@ model Customer {
   phone        String?
   email        String?
   priceChanges PriceChange[]
+  pdirRequired Boolean            @default(false) // QA checks every load before it goes on the truck (automotive customers by default)
 }
 
 model Supplier {
@@ -398,8 +399,11 @@ model ProductionBooking {
   consumption   BookingConsumption[]
   lotUses       ProductionLotUse[]
   scrap         ScrapDisposition[]
+  planSlotId    String? // the planned job these parts were made for; null = work outside the plan, or booked before jobs were linked
+  planSlot      PlanSlot?            @relation(fields: [planSlotId], references: [id], onDelete: SetNull)
 
   @@index([producedAt])
+  @@index([planSlotId])
 }
 
 // Expected material use frozen at booking time, so later BOM edits don't rewrite history.
@@ -549,6 +553,7 @@ model Lot {
   lotUses       ProductionLotUse[]
   countLines    StockCountLine[]
   returns       ReturnToVendor[]
+  pdirLots      PdirLot[]
 
   @@index([itemId, qcStatus, receivedAt])
 }
@@ -608,8 +613,17 @@ model MaterialRequest {
   status        RequestStatus         @default(OPEN)
   machineId     String?
   requestedById String?
+  planSlotId    String? // the planned job the material is for; null = the job was taken off the plan, or a request from before jobs
+  planSlot      PlanSlot?             @relation(fields: [planSlotId], references: [id], onDelete: SetNull)
+  fgItemId      String? // the part that job makes, kept if the job goes
+  parts         Int? // parts covered once this request and the job's earlier ones are met; null = an extra request
+  jobQty        Int? // the job's planned quantity when this was asked: a different quantity now means the plan changed
+  poNumbers     String[]              @default([]) // the customer POs the job was for when this was asked; empty = made for stock
+  reason        String? // why, for material beyond what a planned job needs
   createdAt     DateTime              @default(now())
   lines         MaterialRequestLine[]
+
+  @@index([planSlotId])
 }
 
 model MaterialRequestLine {
@@ -660,24 +674,27 @@ enum ReturnableMove {
 // A labelled box of finished parts. Stock lives on the lot's balance; a box only reserves part of it
 // until it is scanned onto a truck.
 model FgBox {
-  id           String    @id @default(cuid())
-  boxCode      String    @unique // human + QR key
+  id           String      @id @default(cuid())
+  boxCode      String      @unique // human + QR key
   lotId        String
-  lot          Lot       @relation(fields: [lotId], references: [id])
+  lot          Lot         @relation(fields: [lotId], references: [id])
   customerId   String
-  customer     Customer  @relation(fields: [customerId], references: [id])
+  customer     Customer    @relation(fields: [customerId], references: [id])
   locationId   String
-  location     Location  @relation(fields: [locationId], references: [id])
+  location     Location    @relation(fields: [locationId], references: [id])
   qty          Int
   shift        String? // snapshot for the label
   machineCode  String?
   batchCode    String? // production booking number
   producedDate DateTime
-  status       BoxStatus @default(IN_STOCK)
+  status       BoxStatus   @default(IN_STOCK)
   dispatchId   String?
-  dispatch     Dispatch? @relation(fields: [dispatchId], references: [id])
-  createdAt    DateTime  @default(now())
+  dispatch     Dispatch?   @relation(fields: [dispatchId], references: [id])
+  demandLineId String? // the customer PO (one delivery of it) the box is for; null while in stock = "For stock", kept for a later order
+  demandLine   DemandLine? @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
+  createdAt    DateTime    @default(now())
 
+  @@index([demandLineId])
   @@index([lotId, status])
   @@index([dispatchId])
 }
@@ -696,6 +713,46 @@ model Dispatch {
   lines         DispatchLine[]
   boxes         FgBox[]
   returnables   ReturnableLedger[]
+  pdirRequired  Boolean            @default(false) // the customer's setting when the load was made
+  pdir          Pdir?
+}
+
+/// The pre-dispatch check (PDIR) of one load. See services/pdir.ts.
+model Pdir {
+  id         String    @id @default(cuid())
+  number     String    @unique
+  dispatchId String    @unique
+  dispatch   Dispatch  @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+  lots       PdirLot[]
+}
+
+/// QA's check of one lot of a load. A lot sent again gets a new row; the newest one counts.
+model PdirLot {
+  id            String     @id @default(cuid())
+  pdirId        String
+  pdir          Pdir       @relation(fields: [pdirId], references: [id], onDelete: Cascade)
+  lotId         String
+  lot           Lot        @relation(fields: [lotId], references: [id])
+  qty           Int // parts of this lot meant for the load
+  status        PdirStatus @default(PENDING)
+  sampleQty     Int?
+  checks        Json? // lib/pdir.ts PdirChecks
+  remarks       String?
+  requestedById String?
+  createdAt     DateTime   @default(now())
+  decidedById   String?
+  decidedAt     DateTime?
+
+  @@index([pdirId])
+  @@index([lotId])
+  @@index([status])
+}
+
+enum PdirStatus {
+  PENDING
+  PASSED
+  FAILED
 }
 
 model DispatchLine {
@@ -761,6 +818,7 @@ model DemandLine {
   planSlots    PlanSlot[]
   lots         Lot[]
   returnLots   Lot[]         @relation("LotReturnFor")
+  boxes        FgBox[]
   type         DemandType
   createdAt    DateTime      @default(now())
 
@@ -967,8 +1025,39 @@ model PlanSlot {
   userId       String?
   createdAt    DateTime    @default(now())
 
+  // What production says about the job. A closed job ends when it was closed, so its machine is free from then on.
+  result     PlanResult?
+  resultNote String? // why it is not done, or was finished with fewer parts
+  closedAt   DateTime?
+  closedById String?
+
+  materialRequests MaterialRequest[]
+  bookings         ProductionBooking[]
+  changes          PlanChange[]
+
   @@index([machineId, startAt])
   @@index([endAt])
+}
+
+enum PlanResult {
+  DONE
+  NOT_DONE
+}
+
+// A change production made to the plan (moved, other quantity, more time, not done), for the Planner to read. Never edited.
+model PlanChange {
+  id         String    @id @default(cuid())
+  planSlotId String?
+  planSlot   PlanSlot? @relation(fields: [planSlotId], references: [id], onDelete: SetNull)
+  machine    String
+  part       String
+  what       String
+  reason     String
+  userId     String?
+  createdAt  DateTime  @default(now())
+  seenAt     DateTime? // when the Planner marked it seen
+
+  @@index([seenAt, createdAt])
 }
 
 // Small key/value settings (e.g. shift length in minutes).

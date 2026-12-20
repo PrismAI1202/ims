@@ -34,7 +34,7 @@ export async function saveMouldChangeMin(minutes: number, db: Db | Prisma.Transa
 
 // Plant rules an admin can switch on or off under Settings. Stored as "1" / "0" in AppSetting.
 export const PLANT_RULES = {
-  requirePdi: { label: "Final inspection (PDI) required before dispatch", default: true },
+  requirePdi: { label: "Final inspection (PDI) required before packing", default: true },
   requireFirstOff: { label: "First-off approval required before production can be booked", default: false },
 } as const;
 export type PlantRule = keyof typeof PLANT_RULES;

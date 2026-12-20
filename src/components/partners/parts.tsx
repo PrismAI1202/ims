@@ -47,7 +47,7 @@ export function ContactCard({ c, extra, editHref }: { c: Contact; extra: [string
   );
 }
 
-export interface PartnerValues extends Partial<Contact> { id?: string; code?: string; name?: string; active?: boolean; leadTimeDays?: number; segment?: string; labelFormat?: string }
+export interface PartnerValues extends Partial<Contact> { id?: string; code?: string; name?: string; active?: boolean; leadTimeDays?: number; segment?: string; labelFormat?: string; pdirRequired?: boolean }
 
 /** Adding a partner, or editing one: the same fields, in a side panel. */
 export function PartnerForm({ kind, v, back }: { kind: "supplier" | "customer"; v?: PartnerValues; back: string }) {
@@ -67,6 +67,7 @@ export function PartnerForm({ kind, v, back }: { kind: "supplier" | "customer"; 
             <>
               <label className={f}>Segment<select name="segment" defaultValue={v?.segment ?? "AUTOMOTIVE"} className={inputCls}><option value="AUTOMOTIVE">Automotive</option><option value="NON_AUTOMOTIVE">Non-automotive</option></select></label>
               <label className={f}>Box label<select name="labelFormat" defaultValue={v?.labelFormat ?? "OEM"} className={inputCls}><option value="OEM">OEM QR label</option><option value="GENERIC">Our own label</option></select></label>
+              <label className={f}>QA check before loading (PDIR)<select name="pdirRequired" defaultValue={v?.pdirRequired === undefined ? "" : v.pdirRequired ? "YES" : "NO"} className={inputCls}>{!v && <option value="">Yes if automotive</option>}<option value="YES">Yes, every load</option><option value="NO">No</option></select></label>
             </>
           )}
         </Card>

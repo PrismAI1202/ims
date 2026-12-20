@@ -85,15 +85,15 @@ export const VIEWS: ViewDef[] = [
     { label: "Move stock", permissions: ["stock.transfer"] },
     { label: "Edit layout", permissions: ["stock.transfer", "bins.manage"] },
   ] },
-  { key: "requests", href: "/requests", name: "Material requests", what: "One flow from the shop floor and stores: raise a requisition, issue it FIFO, take back what is not used", group: "STORE & SHOP FLOOR", bar: "#1E7A46",
+  { key: "requests", href: "/requests", name: "Material requests", what: "One flow from the shop floor and stores: ask for what the planned jobs need, issue it FIFO, take back what is not used", group: "STORE & SHOP FLOOR", bar: "#1E7A46",
     hubNote: "One flow with different owners: tick the steps this role takes part in. The screen shows only those steps.", tabs: [
-    { tab: "request", label: "Raise requisitions", what: "Ask stores for material for a machine (production)", permission: "request.create" },
-    { tab: "issue", label: "Issue FIFO to machines", what: "Pick the oldest lot and issue it against a requisition (stores)", permission: "stock.issue" },
+    { tab: "request", label: "Ask for material", what: "Ask the store for what the jobs on the machine plan need (production)", permission: "request.create" },
+    { tab: "issue", label: "Issue FIFO to machines", what: "Pick the oldest lot and issue it against a request (stores)", permission: "stock.issue" },
     { tab: "return", label: "Return unused material", what: "Put leftover material back into the same lot (production, stores)", permission: "material.return" },
   ] },
   { key: "scan", href: "/scan", name: "Offline scanner", what: "Scan to issue, transfer or load with no signal; reached from the steps that scan, never from the menu", group: "STORE & SHOP FLOOR", bar: "#15171A" },
   { key: "production", href: "/production", name: "Production", what: "Hourly booking, downtime with reason codes, runner and regrind", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", requires: "production.book", actions: ["downtime.log"] },
-  { key: "fg", href: "/fg", name: "Finished goods", what: "Pack finished goods and print box labels, keep the returnable crate ledger, and jump to Dispatch", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", tabs: [
+  { key: "fg", href: "/fg", name: "Finished goods", what: "Which customer POs to pack next, what waits for QA, and every box with its label; the returnable crate ledger", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", tabs: [
     { tab: "pack", label: "Pack & label", what: "Pack good parts into customer boxes and print the labels", permission: "fg.pack" },
     { tab: "crates", label: "Crates", what: "Returnable crates and trolleys issued to and returned by customers", permission: "crates.manage" },
   ] },
@@ -103,7 +103,8 @@ export const VIEWS: ViewDef[] = [
   { key: "quality", href: "/quality", name: "Quality", what: "Inward QC, scrap decisions, final inspection, first-off and returns to supplier: each role sees only its own tabs", group: "QUALITY", bar: "#1D4ED8", tabs: [
     { tab: "inward", label: "Inward QC", what: "Inspect received lots: approve, accept on deviation or reject, and put away", permission: "qc.inspect" },
     { tab: "scrap", label: "Scrap decisions", what: "Decide regrind or waste for parts rejected in production", permission: "scrap.approve" },
-    { tab: "pdi", label: "Final inspection (PDI)", what: "Release finished-goods lots for dispatch, or put them on hold", permission: "pdi.release" },
+    { tab: "pdi", label: "Final inspection (PDI)", what: "Release finished-goods lots for packing, or put them on hold", permission: "pdi.release" },
+    { tab: "pdir", label: "Check before loading (PDIR)", what: "Check a sample of each lot on a load before it goes on the truck", permission: "pdi.release" },
     { tab: "firstoff", label: "First-off: request", what: "Ask QA to check the first parts of a set-up (production)", permission: "firstoff.request" },
     { tab: "firstoff", label: "First-off: approve", what: "Approve or reject a first-off sample (QA)", permission: "firstoff.approve" },
     { tab: "rtv", label: "Return to supplier", what: "Send rejected lots back with a debit note", permission: "rtv.manage" },

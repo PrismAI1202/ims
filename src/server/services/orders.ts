@@ -56,7 +56,7 @@ export async function listOrders(db: Db = defaultDb): Promise<OrderRow[]> {
     }),
     db.dispatch.findMany({
       orderBy: { createdAt: "desc" }, take: 500,
-      include: { customer: true, lines: { include: { item: true } } },
+      include: { customer: true, lines: { include: { item: true } }, pdir: { select: { lots: { select: { status: true } } } } },
     }),
   ]);
 
@@ -104,7 +104,7 @@ export async function listOrders(db: Db = defaultDb): Promise<OrderRow[]> {
       key: `dc-${x.id}`, id: x.id, type: "DISPATCH", partyId: x.customerId, segment: x.customer.segment, actions: [],
       searchText: [x.vehicleNumber, x.driverName, x.customer.segment === "AUTOMOTIVE" ? "automotive" : "non-automotive"].filter(Boolean).join(" "),
       direction: "SELL", number: x.dcNumber, party: x.customer.name, kind: "Dispatch",
-      status: x.status, state: x.status === "LOADING" ? "open" : "closed",
+      status: x.status !== "LOADING" || !x.pdirRequired ? x.status : !x.pdir ? "SEND TO QA" : x.pdir.lots.some((l) => l.status === "PENDING") ? "WITH QA" : x.status, state: x.status === "LOADING" ? "open" : "closed",
       tone: x.status === "DISPATCHED" ? "ok" : x.status === "CANCELLED" ? "danger" : "warn",
       date: x.createdAt, href: `/dispatch/${x.id}`,
       lines: x.lines.map((l) => ({

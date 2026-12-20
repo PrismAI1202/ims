@@ -1,5 +1,7 @@
 import { Form } from "@/components/form";
 import { pdiQueue } from "@/server/services/pdi";
+import { fgOverview } from "@/server/services/fg-view";
+import { fmtDate } from "@/lib/plant-time";
 import { ago } from "@/server/services/home";
 import { btnCls, btnWarnCls } from "@/components/flash";
 import { Badge, Card, Mono, ScrollArea } from "@/components/ui";
@@ -7,14 +9,17 @@ import { decideFinal } from "../actions";
 import { AssemblyCheck } from "./assembly";
 
 export async function PdiTab() {
-  const lots = await pdiQueue();
-  const now = new Date();
+  const [queue, fg] = await Promise.all([pdiQueue(), fgOverview()]);
+  const now = new Date(), orders = new Map([...fg.waiting, ...fg.held].map((l) => [l.lot, l]));
+  // Lots for the orders due first are at the top; what is already on hold comes last.
+  const due = (n: string) => orders.get(n)?.due ?? "9";
+  const lots = [...queue].sort((a, b) => Number(a.status === "HOLD") - Number(b.status === "HOLD") || due(a.lotNumber).localeCompare(due(b.lotNumber)));
   return (
     <div className="space-y-4">
       <AssemblyCheck />
       <h2 className="text-base font-semibold">Final inspection</h2>
       <p className="max-w-3xl text-sm text-ink-2">
-        Finished-goods lots can be packed and labelled straight away, but dispatch can only load boxes from a lot you have released. Put a lot on hold if the sample fails.
+        Parts can only be packed after you release their lot. Lots for the orders due first are at the top. Put a lot on hold if the sample fails.
       </p>
       {lots.length === 0 && <Card><p className="text-sm text-ink-3">No lots are waiting for final inspection.</p></Card>}
       <ScrollArea label="Lots waiting for final inspection">
@@ -28,6 +33,9 @@ export async function PdiTab() {
               </span>
               <Badge tone={l.status === "HOLD" ? "danger" : "warn"}>{l.status === "HOLD" ? "On hold" : "Waiting"}</Badge>
             </div>
+            {orders.has(l.lotNumber) && (
+              <p className="text-[13px]">For <b className="font-semibold">{orders.get(l.lotNumber)!.pos.join(", ")}</b>{orders.get(l.lotNumber)!.due && <span className={orders.get(l.lotNumber)!.due! < fg.today ? "font-semibold text-danger-ink" : ""}>, {orders.get(l.lotNumber)!.due! < fg.today ? "was due" : "due"} {fmtDate(orders.get(l.lotNumber)!.due!)}</span>}</p>
+            )}
             <div className="text-xs text-ink-3">
               {l.qty.toLocaleString()} parts · {l.boxes} boxed · booking {l.booking} · {ago(l.since, now)}
               {l.note && <span className="block text-ink-2">Hold reason: {l.note}</span>}

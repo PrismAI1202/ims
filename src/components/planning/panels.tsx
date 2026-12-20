@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { partsLeft, removeRuns, soonest, suggestPlan, type PlanContext, type PlanRun } from "@/lib/machine-plan";
 import { DAY, dueEnd, fmtDate, fmtDuration, fmtMoment, fromInput, MIN, plantDay, toInput } from "@/lib/plant-time";
 import { ordersOf, type Cover } from "@/lib/plan-orders";
+import type { JobOutcome } from "@/server/services/job-run";
 import type { NewJob, PlanBoardData, PlanPoWeek } from "@/server/services/planning";
 import { blockAction, changeTimeAction, moveAction, removeAction, savePlanAction, updateAction, type PlanResult } from "@/app/(app)/planning/actions";
 import { deliveryName, OrdersFor, poName } from "./orders-for";
@@ -18,7 +19,7 @@ const n = (x: number) => x.toLocaleString("en-IN");
 const label = "block text-[13px] font-semibold";
 
 /** One run: what it is, how its time adds up, and changing it. Everything the mouse can do on the board can be done here. */
-export function RunPanel({ run, poWeeks, cover, late, clash, manage, demandLink, ctx, send, busy, error, onClose }: Base & { run: PlanRun; poWeeks: PlanPoWeek[]; cover?: Cover<PlanPoWeek>; late: string | null; clash?: string; manage: boolean; demandLink: boolean }) {
+export function RunPanel({ run, outcome, poWeeks, cover, late, clash, manage, demandLink, ctx, send, busy, error, onClose }: Base & { run: PlanRun; outcome?: JobOutcome; poWeeks: PlanPoWeek[]; cover?: Cover<PlanPoWeek>; late: string | null; clash?: string; manage: boolean; demandLink: boolean }) {
   const part = run.fgItemId ? ctx.parts[run.fgItemId] : undefined;
   const machine = ctx.machines.find((m) => m.id === run.machineId);
   const [qty, setQty] = useState(String(run.qty ?? "")), [po, setPo] = useState(run.demandLineId ?? "");
@@ -32,7 +33,7 @@ export function RunPanel({ run, poWeeks, cover, late, clash, manage, demandLink,
       <div className="space-y-4">
         <Flash error={error ?? undefined} />
         <div className="flex flex-wrap gap-2">
-          <Badge tone={running ? "info" : "neutral"}>{done ? "Finished" : running ? "Running now" : "Waiting"}</Badge>
+          <Badge tone={outcome?.result === "NOT_DONE" ? "danger" : outcome?.result === "DONE" ? "ok" : running ? "info" : "neutral"}>{outcome?.result === "NOT_DONE" ? "Not done" : outcome?.result === "DONE" ? "Done" : done ? "Time over" : running ? "Running now" : "Waiting"}</Badge>
           {late && <Badge tone="danger">Due {fmtDate(late)}, finishes late</Badge>}
           {clash && <Badge tone="danger">Mould {part?.mould} is also on {clash} then</Badge>}
         </div>
@@ -46,7 +47,7 @@ export function RunPanel({ run, poWeeks, cover, late, clash, manage, demandLink,
                   : !orders.some((o) => o.shares.some((s) => s.delivery.id === run.demandLineId)) && "The delivery picked for it is already covered, so they go to the orders due first."}
               </p>}
             </div>
-            {done ? <p className="text-sm text-ink-2">This job has finished. Its parts count as stock once production is booked and QC has passed them.</p>
+            {done ? <p className="text-sm text-ink-2">The time planned for this job is over. Its parts count as stock once production is booked and QC has passed them.</p>
               : cover && <OrdersFor orders={orders} spare={cover.spare.get(run.id) ?? 0} today={plantDay(ctx.now)} demandLink={demandLink} mine={running ? "Still to come" : "This job"} late={(due) => run.end > dueEnd(due)} />}
           </Card>
         )}
@@ -57,6 +58,8 @@ export function RunPanel({ run, poWeeks, cover, late, clash, manage, demandLink,
             {run.kind === "JOB" && <><dt className="text-ink-3">Moulding</dt><dd>{fmtDuration((run.end - run.start) / MIN - run.setupMin)}{run.qty ? ` for ${n(run.qty)} pcs` : ""}</dd></>}
             <dt className="text-ink-3">Finishes</dt><dd className="font-semibold">{fmtMoment(run.end)}</dd>
             {part && <><dt className="text-ink-3">Mould</dt><dd>{part.mould}</dd><dt className="text-ink-3">Colour</dt><dd>{part.colour}</dd></>}
+            {outcome && <><dt className="text-ink-3">Made</dt><dd className="font-semibold">{n(outcome.made)} of {n(run.qty ?? 0)}</dd></>}
+            {outcome?.note && <><dt className="text-ink-3">Reason</dt><dd>{outcome.note}</dd></>}
             {run.note && <><dt className="text-ink-3">Note</dt><dd>{run.note}</dd></>}
           </dl>
         </Card>

@@ -7,7 +7,8 @@ import type { ViewKey } from "./views";
 export type HomeWidgetKey =
   | "planner-kpis" | "planner-actions" | "needs-you" | "stock-health" | "quick-actions"
   | "my-machines" | "todays-shipments" | "qc-queue" | "plant-overview" | "approvals"
-  | "store-kpis" | "store-stock" | "store-actions";
+  | "store-kpis" | "store-stock" | "store-actions"
+  | "lead-kpis" | "lead-machines" | "lead-actions";
 
 export interface HomeWidgetDef {
   key: HomeWidgetKey;
@@ -23,6 +24,9 @@ export const HOME_WIDGETS: HomeWidgetDef[] = [
   { key: "store-kpis", name: "Today (Store KPIs)", what: "Raw material against ROP now and after today's plan, POs waiting on WIP, MR slips to issue, issue slips with returns to check, staging tasks. Use it in place of Needs you", view: "stock" },
   { key: "store-stock", name: "Store stock (7 days)", what: "FG, WIP and RM cards: what the store has against the next 7 days of customer POs and machine plan, with what is coming in light grey", view: "stock" },
   { key: "store-actions", name: "Quick actions (Store)", what: "Approve POs, count & store, send for assembly, send to FG. Replaces the screen buttons", view: "stock" },
+  { key: "lead-kpis", name: "Today (Production KPIs)", what: "Material to ask for, machines behind the plan, moulds to service, jobs short of material, first-offs with QA and good parts today. Use it in place of Needs you", view: "production" },
+  { key: "lead-machines", name: "Machines now and next", what: "Each machine's running job against the plan, the next job, and whether its material was asked for", view: "production" },
+  { key: "lead-actions", name: "Quick actions (Production)", what: "Ask for material, first-off, book production, log a stop, pack, moulds. Replaces the screen buttons", view: "production" },
   { key: "needs-you", name: "Needs you", what: "The role's task inbox: work waiting at each hand-over" },
   { key: "plant-overview", name: "Plant overview", what: "OEE today, top downtime reason and open exceptions", view: "metrics" },
   { key: "approvals", name: "Approvals", what: "Price changes and stock counts waiting for a decision" },

@@ -147,27 +147,49 @@ export async function machineHours(db: Db = defaultDb, now = new Date()): Promis
 
 // ── Changing the plan ──
 
+/** One change to the plan, or to what was asked for it, at a time. */
+export const lockPlan = (tx: Prisma.TransactionClient) => tx.$executeRaw`SELECT pg_advisory_xact_lock(7361001)`;
+
 /** Runs one change against the plan as it is now, then saves every run that was added, moved or taken off. One change at a time. */
-async function change(db: Db, now: Date, fn: (ctx: PlanContext, tx: Prisma.TransactionClient) => Promise<PlanContext> | PlanContext, userId?: string): Promise<PlanContext> {
-  return db.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(7361001)`;
-    const before = await planContext(tx, now);
-    const after = await fn(before, tx);
-    const old = new Map(before.runs.map((r) => [r.id, r])), kept = new Set(after.runs.map((r) => r.id));
-    const gone = before.runs.filter((r) => !kept.has(r.id)).map((r) => r.id);
-    if (gone.length) await tx.planSlot.deleteMany({ where: { id: { in: gone } } });
-    const data = (r: PlanRun) => ({
-      machineId: r.machineId, kind: r.kind, startAt: new Date(r.start), endAt: new Date(r.end), setupMin: r.setupMin, qty: r.qty,
-      fgItemId: r.fgItemId, mouldId: r.mouldId, demandLineId: r.demandLineId, note: r.note || null,
-    });
-    const added = after.runs.filter((r) => !old.has(r.id));
-    if (added.length) await tx.planSlot.createMany({ data: added.map((r) => ({ ...data(r), userId: userId ?? null })) });
-    for (const r of after.runs) {
-      const o = old.get(r.id);
-      if (o && JSON.stringify(data(o)) !== JSON.stringify(data(r))) await tx.planSlot.update({ where: { id: r.id }, data: data(r) });
-    }
-    return after;
-  }, { timeout: 30_000 });
+const change = (db: Db, now: Date, fn: PlanEdit, userId?: string) => db.$transaction((tx) => changeIn(tx, now, fn, userId), { timeout: 30_000 });
+type PlanEdit = (ctx: PlanContext, tx: Prisma.TransactionClient) => Promise<PlanContext> | PlanContext;
+
+/** The same inside a transaction you already have. `from` also loads the runs that ended since then, so one of them can be changed. */
+export async function changeIn(tx: Prisma.TransactionClient, now: Date, fn: PlanEdit, userId?: string, from = now): Promise<PlanContext> {
+  await lockPlan(tx);
+  const before = await planContext(tx, now, from);
+  const after = await fn(before, tx);
+  const old = new Map(before.runs.map((r) => [r.id, r])), kept = new Set(after.runs.map((r) => r.id));
+  const gone = before.runs.filter((r) => !kept.has(r.id)).map((r) => r.id);
+  const asked = gone.length ? await tx.materialRequest.findMany({ where: { planSlotId: { in: gone } }, select: { id: true, planSlotId: true } }) : [];
+  if (gone.length) await tx.planSlot.deleteMany({ where: { id: { in: gone } } });
+  const data = (r: PlanRun) => ({
+    machineId: r.machineId, kind: r.kind, startAt: new Date(r.start), endAt: new Date(r.end), setupMin: r.setupMin, qty: r.qty,
+    fgItemId: r.fgItemId, mouldId: r.mouldId, demandLineId: r.demandLineId, note: r.note || null,
+  });
+  const added = after.runs.filter((r) => !old.has(r.id));
+  const made = added.length ? await tx.planSlot.createManyAndReturn({ data: added.map((r) => ({ ...data(r), userId: userId ?? null })) }) : [];
+  if (asked.length) await carryRequests(tx, asked, old, made);
+  for (const r of after.runs) {
+    const o = old.get(r.id);
+    if (o && JSON.stringify(data(o)) !== JSON.stringify(data(r))) await tx.planSlot.update({ where: { id: r.id }, data: data(r) });
+  }
+  return after;
+}
+
+/**
+ * Suggest plan and an Excel import take jobs off and plan them again. Material already asked for goes with the part: to its new job on
+ * the same machine, else the one that starts first. Otherwise it would be asked for twice.
+ */
+async function carryRequests(tx: Prisma.TransactionClient, asked: { id: string; planSlotId: string | null }[], old: Map<string, PlanRun>, made: { id: string; machineId: string; fgItemId: string | null; startAt: Date }[]) {
+  const free = [...made].sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
+  for (const slot of new Set(asked.map((a) => a.planSlotId!))) {
+    const was = old.get(slot)!, same = free.filter((m) => m.fgItemId === was.fgItemId);
+    const to = same.find((m) => m.machineId === was.machineId) ?? same[0];
+    if (!to) continue; // off the plan: the request stays, without a job
+    free.splice(free.indexOf(to), 1);
+    await tx.materialRequest.updateMany({ where: { id: { in: asked.filter((a) => a.planSlotId === slot).map((a) => a.id) } }, data: { planSlotId: to.id } });
+  }
 }
 
 const machineOf = (ctx: PlanContext, id: string) => {
@@ -176,15 +198,15 @@ const machineOf = (ctx: PlanContext, id: string) => {
   return m;
 };
 /** Why a part can't go on a machine, as an error. */
-function checkFit(ctx: PlanContext, machineId: string, fgItemId: string | null): PlanPart {
+export function checkFit(ctx: PlanContext, machineId: string, fgItemId: string | null): PlanPart {
   const m = machineOf(ctx, machineId), part = fgItemId ? ctx.parts[fgItemId] : undefined;
   if (!part) throw new DomainError("That part has no BOM, so there is no mould to plan.");
   if (!part.secPerPart) throw new DomainError(whyNot(part, ctx.machines));
   if (!machineFits(m, part)) throw new DomainError(`${m.code} is ${m.tonnage ?? "?"} T. ${part.mould} needs at least ${part.minTonnage} T.`, ["machineId"]);
   return part;
 }
-const checkQty = (qty: number) => { if (!Number.isInteger(qty) || qty <= 0 || qty > 1e8) throw new DomainError("Quantity must be a whole number above 0.", ["qty"]); };
-const checkTime = (t: number) => { if (!Number.isFinite(t) || t > Date.now() + 3 * 366 * DAY) throw new DomainError("Choose a start date and time.", ["start"]); };
+export const checkQty = (qty: number) => { if (!Number.isInteger(qty) || qty <= 0 || qty > 1e8) throw new DomainError("Quantity must be a whole number above 0.", ["qty"]); };
+export const checkTime = (t: number) => { if (!Number.isFinite(t) || t > Date.now() + 3 * 366 * DAY) throw new DomainError("Choose a start date and time.", ["start"]); };
 const find = (ctx: PlanContext, id: string, now: Date) => {
   const r = ctx.runs.find((x) => x.id === id);
   if (!r || r.end <= now.getTime()) throw new DomainError("That job is no longer on the plan. Refresh the page.");

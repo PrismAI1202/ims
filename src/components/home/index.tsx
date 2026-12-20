@@ -1,5 +1,8 @@
 import type { HomeWidgetKey } from "@/lib/home-widgets";
 import { Approvals } from "./approvals";
+import { LeadActions } from "./lead-actions";
+import { LeadKpis } from "./lead-kpis";
+import { LeadMachines } from "./lead-machines";
 import { MyMachines } from "./my-machines";
 import { NeedsYou } from "./needs-you";
 import { PlannerActions } from "./planner-actions";
@@ -28,4 +31,7 @@ export const WIDGET_COMPONENTS: Record<HomeWidgetKey, (p: HomeProps) => React.Re
   "store-kpis": StoreKpis,
   "store-stock": StoreStock,
   "store-actions": StoreActions,
+  "lead-kpis": LeadKpis,
+  "lead-machines": LeadMachines,
+  "lead-actions": LeadActions,
 };

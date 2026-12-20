@@ -42,7 +42,7 @@ async function poolsFor(db: Db, partIds: string[], now: Date): Promise<Map<strin
       where: { qty: { gt: 0 }, lot: { itemId: { in: partIds } } },
       select: { qty: true, location: { select: { type: true, rack: true, store: true } }, lot: { select: { itemId: true, qcStatus: true, pdiStatus: true, demandLineId: true } } },
     }),
-    db.fgBox.findMany({ where: { status: "IN_STOCK", lot: { itemId: { in: partIds } } }, select: { qty: true, customerId: true, location: { select: { type: true, rack: true, store: true } }, lot: { select: { itemId: true, demandLineId: true, pdiStatus: true } } } }),
+    db.fgBox.findMany({ where: { status: "IN_STOCK", lot: { itemId: { in: partIds } } }, select: { qty: true, customerId: true, demandLineId: true, location: { select: { type: true, rack: true, store: true } }, lot: { select: { itemId: true, demandLineId: true, pdiStatus: true } } } }),
     db.planSlot.findMany({
       where: { kind: "JOB", fgItemId: { in: partIds }, endAt: { gt: now } }, orderBy: { startAt: "asc" }, include: { machine: { select: { code: true } } },
     }),
@@ -68,8 +68,8 @@ async function poolsFor(db: Db, partIds: string[], now: Date): Promise<Map<strin
   }
   for (const b of boxes) { // boxes reserve stock that is still on the lot: move it from QC passed to packed
     if (b.lot.pdiStatus === "PENDING" || b.lot.pdiStatus === "HOLD" || storeOfLocation(b.location) === "WIP") continue; // boxed, but not ready to send: counted above
-    const p = pool(b.lot.itemId, b.lot.demandLineId);
-    p.packed.set(b.customerId, (p.packed.get(b.customerId) ?? 0) + b.qty);
+    const to = pool(b.lot.itemId, b.demandLineId ?? b.lot.demandLineId), p = pool(b.lot.itemId, b.lot.demandLineId); // the box's own PO first
+    to.packed.set(b.customerId, (to.packed.get(b.customerId) ?? 0) + b.qty);
     p.qcPassed = Math.max(0, p.qcPassed - b.qty);
   }
   for (const s of slots) {

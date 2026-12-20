@@ -31,6 +31,13 @@ export async function requirePermission(permission: Permission) {
   return user;
 }
 
+// A page that more than one role needs for its own work: any one of these permissions opens it.
+export async function requireAnyPermission(...permissions: Permission[]) {
+  const user = await requireUser();
+  if (!permissions.some((p) => can(user, p))) redirect(DENIED);
+  return user;
+}
+
 // Pages call this: the user's role must include the screen, and the permission the screen cannot work without.
 export async function requireView(view: ViewKey) {
   const user = await requireUser();

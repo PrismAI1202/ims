@@ -8,6 +8,7 @@ import { consumableRows } from "./consumables";
 import { mouldRows } from "./maintenance";
 import { planJobs } from "./planning";
 import { pendingScrap } from "./scrap";
+import { pdirWaiting } from "./pdir";
 import { pdiQueue } from "./pdi";
 import { rejectedLots } from "./rtv";
 import { stockByItem, supplyByItem } from "./stock";
@@ -81,6 +82,10 @@ const TASKS: TaskDef[] = [
     count: async (db, { now }) => (await planJobs(db, now)).jobs.length,
   },
   {
+    key: "plan-changes", view: "planning", perm: "plan.manage", kind: "act", href: "/planning", title: "Plan changes from production", sub: "Jobs moved, changed or not done, with the reason",
+    count: (db) => db.planChange.count({ where: { seenAt: null } }),
+  },
+  {
     key: "qc", view: "quality", perm: "qc.inspect", kind: "act", href: qualityHref("inward"), title: "Lots waiting for inward QC", sub: "Received and held in staging",
     count: (db) => db.lot.count({ where: { qcStatus: "PENDING_QC" } }),
   },
@@ -109,8 +114,12 @@ const TASKS: TaskDef[] = [
     count: async (db) => (await rejectedLots(db)).length,
   },
   {
-    key: "pdi", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdi"), title: "FG lots waiting for final inspection", sub: "Dispatch can't load them until released",
+    key: "pdi", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdi"), title: "FG lots waiting for final inspection", sub: "They can't be packed until released",
     count: async (db) => (await pdiQueue(db)).filter((l) => l.status === "PENDING").length,
+  },
+  {
+    key: "pdir", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdir"), title: "Lots to check before loading", sub: "Picked for a truck, which can't load them until you pass them",
+    count: (db) => pdirWaiting(db),
   },
   {
     key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: `${qualityHref("pdi")}#assembly`, title: "Parts at assembly to check", sub: "Good ones go to the FG store, bad ones leave stock",

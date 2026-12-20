@@ -1,4 +1,4 @@
-import { allocateShipment } from "./demand";
+import { allocateBoxes } from "./demand";
 import { sellingPrices, sellKey } from "./prices";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
@@ -7,6 +7,7 @@ import { DomainError, nextNumber, pickableLots } from "./inventory";
 import { company } from "@/lib/company";
 import { buildEwayData } from "./eway";
 import { parseBoxCode } from "./label";
+import { pdirBlock } from "./pdir";
 
 type Db = PrismaClient;
 
@@ -36,7 +37,7 @@ export async function createDispatch(input: CreateDispatchInput, db: Db = defaul
   return db.$transaction(async (tx) =>
     tx.dispatch.create({
       data: {
-        dcNumber: await nextNumber(tx, "DC", "dispatch"),
+        dcNumber: await nextNumber(tx, "DC", "dispatch"), pdirRequired: customer.pdirRequired,
         customerId: customer.id, vehicleNumber: input.vehicleNumber?.trim().toUpperCase() || undefined,
         driverName: input.driverName?.trim() || undefined, createdById: input.userId,
         lines: { create: input.lines },
@@ -104,6 +105,8 @@ export async function scanBox(input: { dispatchId: string; scan: string }, db: D
 
     const line = d.lines.find((l) => l.itemId === box.lot.itemId);
     if (!line) throw new DomainError(`${code} holds a part that isn't on this pick list.`);
+    const blocked = await pdirBlock(tx, d, box.lot);
+    if (blocked) throw new DomainError(`${code}: ${blocked}`);
     const scanned = d.boxes.filter((b) => b.lot.itemId === line.itemId).reduce((s, b) => s + b.qty, 0);
     if (scanned + box.qty > line.qty) {
       throw new DomainError(`Adding ${code} (${box.qty}) would exceed the pick list: ${scanned} of ${line.qty} already scanned.`);
@@ -144,6 +147,7 @@ export async function completeDispatch(input: CompleteInput, db: Db = defaultDb)
   if (crates.some((c) => !Number.isInteger(c.qty))) throw new DomainError("Crate quantities must be whole numbers.");
 
   return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Dispatch" WHERE "id" = ${input.dispatchId} FOR UPDATE`;
     const d = await tx.dispatch.findUniqueOrThrow({
       where: { id: input.dispatchId },
       include: { lines: { include: { item: true } }, boxes: { include: { lot: true } } },
@@ -153,6 +157,13 @@ export async function completeDispatch(input: CompleteInput, db: Db = defaultDb)
     for (const l of d.lines) {
       const scanned = d.boxes.filter((b) => b.lot.itemId === l.itemId).reduce((s, b) => s + b.qty, 0);
       if (scanned !== l.qty) throw new DomainError(`${l.item.code}: ${scanned} of ${l.qty} scanned — ${Math.abs(l.qty - scanned)} ${scanned < l.qty ? "short" : "over"}. Fix the pick list or scan the rest.`);
+    }
+
+    // QA may have stopped a lot after its boxes were loaded.
+    for (const lot of new Map(d.boxes.map((b) => [b.lotId, b.lot])).values()) {
+      if (lot.pdiStatus === "PENDING" || lot.pdiStatus === "HOLD") throw new DomainError(`Lot ${lot.lotNumber} is ${lot.pdiStatus === "HOLD" ? "on hold by QA" : "waiting for final inspection"}. Take its boxes off the load.`);
+      const blocked = await pdirBlock(tx, d, lot);
+      if (blocked) throw new DomainError(blocked);
     }
 
     const crateItems = crates.length ? await tx.item.findMany({ where: { id: { in: crates.map((c) => c.itemId) } } }) : [];
@@ -167,12 +178,12 @@ export async function completeDispatch(input: CompleteInput, db: Db = defaultDb)
       await tx.stockTransaction.create({
         data: { type: "DISPATCH", lotId: b.lotId, locationId: b.locationId, qty: -b.qty, refType: "DISPATCH", refId: d.dcNumber, userId: input.userId },
       });
-      await tx.fgBox.update({ where: { id: b.id }, data: { status: "DISPATCHED" } });
     }
+    const went = await allocateBoxes(tx, d.customerId, d.boxes.map((b) => ({ id: b.id, fgItemId: b.lot.itemId, qty: b.qty, demandLineId: b.demandLineId })));
+    for (const b of d.boxes) await tx.fgBox.update({ where: { id: b.id }, data: { status: "DISPATCHED", demandLineId: went.get(b.id) ?? b.demandLineId } });
     // The selling price is fixed as the load leaves, so the challan always shows what was charged that day.
     const prices = await sellingPrices(d.lines.map((l) => ({ customerId: d.customerId, itemId: l.itemId })), tx);
     for (const l of d.lines) {
-      await allocateShipment(tx, d.customerId, l.itemId, l.qty);
       await tx.dispatchLine.update({ where: { id: l.id }, data: { unitPrice: prices.get(sellKey(d.customerId, l.itemId))?.price ?? null } });
     }
     for (const c of crates) {

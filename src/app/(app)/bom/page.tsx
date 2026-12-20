@@ -7,18 +7,26 @@ import { importBoms, parseBomRows, type BomImportResult } from "@/server/service
 import { MAX_UPLOAD_BYTES, readSpreadsheet } from "@/server/services/demand-import";
 import { isBlend, kindForCategory, type BomLineInput } from "@/server/services/bom-math";
 import { saveBom } from "@/server/services/production";
-import { btnCls, Flash, inputCls } from "@/components/flash";
+import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { BomForm } from "@/components/bom-form";
 import { SidePanel } from "@/components/side-panel";
 import { DownloadLink } from "@/components/download-link";
 import { SearchBar } from "@/components/search-bar";
-import { matches } from "@/lib/url";
+import { BomTable } from "@/components/bom/bom-table";
+import { WhatToBring } from "@/components/bom/what-to-bring";
+import { bomRows, PLAN_DAYS } from "@/server/services/bom-view";
+import { paginate } from "@/server/services/orders";
+import { href, matches } from "@/lib/url";
 import Link from "next/link";
-import { BLEND_COLORS, Badge, Card, Chip, LegendDot, Mono, PageHeader, StackedBar } from "@/components/ui";
+import { Plus } from "lucide-react";
+import { Card, Chips, PageHeader } from "@/components/ui";
+import { Pager } from "@/components/ui/data-table";
 
 export const instant = false;
 
 const BOM_CATEGORIES = ["RM_RESIN", "RM_MASTERBATCH", "REGRIND", "BOP", "PACKAGING"] as const;
+
+const query = (p: Record<string, string | undefined>) => href("", p).slice(1);
 
 // Where to return when something goes wrong, so the panel stays open with the message (a form field, kept inside /bom).
 const backTo = (v: FormDataEntryValue | null, fallback: string) => {
@@ -82,39 +90,50 @@ async function importFile(formData: FormData) {
   }, "/bom?import=1");
 }
 
-export default async function BomPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; edit?: string; new?: string; import?: string; q?: string }> }) {
+type Search = { error?: string; ok?: string; edit?: string; new?: string; import?: string; q?: string; show?: string; page?: string; id?: string };
+
+/** What the New and Edit form chooses from. */
+const formOptions = () => Promise.all([
+  db.item.findMany({ where: { category: "FG", active: true }, orderBy: { code: "asc" } }),
+  db.item.findMany({ where: { category: { in: [...BOM_CATEGORIES] }, active: true }, orderBy: { code: "asc" } }),
+  db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" } }),
+  db.supplier.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
+]);
+
+/**
+ * BOMs, for the people who run the parts: what is on the machines this week and whether the stores can cover it, or every part. Opening
+ * a part works out what to bring for a quantity (components/bom/what-to-bring.tsx). Editing and importing are for roles with `bom.manage`.
+ */
+export default async function BomPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireView("bom");
-  const { error, ok, edit, new: isNew, import: isImport, q: rawQ } = await searchParams;
+  const { error, ok, edit, new: isNew, import: isImport, q: rawQ, show, page, id } = await searchParams;
   const q = rawQ?.trim() || undefined;
   const canAddItems = can(user, "masters.manage");
   const canEdit = can(user, "bom.manage");
-  const [fgItems, items, moulds, boms, suppliers] = await Promise.all([
-    db.item.findMany({ where: { category: "FG", active: true }, orderBy: { code: "asc" } }),
-    db.item.findMany({ where: { category: { in: [...BOM_CATEGORIES] }, active: true }, orderBy: { code: "asc" } }),
-    db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" } }),
-    db.bom.findMany({
-      orderBy: { createdAt: "desc" },
-      include: { fgItem: true, mould: true, lines: { include: { item: true } } },
-    }),
-    db.supplier.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
-  ]);
-  const editing = edit ? boms.find((b) => b.id === edit) : undefined;
+  const { all, planned } = await bomRows();
 
-  const visible = boms.filter((b) => matches(q, b.fgItem.code, b.fgItem.name, b.mould.code, ...b.lines.flatMap((l) => [l.item.code, l.item.name])));
-  const pctOf = (b: (typeof boms)[number], kind: string) => b.lines.filter((l) => l.kind === kind).reduce((a, l) => a + Number(l.pct ?? 0), 0);
+  // A search always looks through every part.
+  const plan = !q && (show === "plan" || (show !== "all" && planned.length > 0));
+  const found = all.filter((b) => matches(q, b.code, b.name, b.mould, ...b.lines.flatMap((l) => [l.code, l.name])));
+  const pages = paginate(found, Number(page) || 1);
+  const params = { q, show: plan ? "plan" : "all", page: !plan && pages.page > 1 ? String(pages.page) : undefined };
+  const closeHref = href("/bom", params), at = (n: number) => href("/bom", { q, show: "all", page: String(n) });
+  const open = id ? all.find((b) => b.id === id) : undefined;
+  const short = planned.filter((b) => b.plan!.short.length > 0).length;
 
+  const editing = canEdit && edit ? await db.bom.findUnique({ where: { id: edit }, include: { fgItem: true, lines: true } }) : null;
   const panel = !canEdit ? null : editing ? "edit" : isNew ? "new" : isImport ? "import" : null;
-  const closeHref = "/bom";
+  const [fgItems, items, moulds, suppliers] = panel === "new" || panel === "edit" ? await formOptions() : [[], [], [], []];
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="SET UP" title="BOMs" subtitle={`${boms.length} BOM${boms.length === 1 ? "" : "s"} · one per finished part. Open one for planned versus actual use and alternate grades`}>
-        <div className="flex flex-wrap items-center gap-2">
-          {canEdit && <Link href="/bom?new=1" className="flex min-h-10 items-center rounded-[10px] bg-accent px-3.5 text-[13px] font-semibold text-white hover:bg-accent-hover">+ New BOM</Link>}
-          {canEdit && <Link href="/bom?import=1" className="flex min-h-10 items-center rounded-[10px] border border-border-strong bg-surface text-ink px-3.5 text-[13px] font-semibold">Import from file</Link>}
-          <Link href="/bom/groups" className="flex min-h-10 items-center px-2 text-sm font-semibold">Equivalent groups →</Link>
-        </div>
-      </PageHeader>
+      <PageHeader title="BOMs" subtitle="What goes into each part. Open one to see what to bring for a run." right={
+        <>
+          <Link href="/bom/groups" className={btnSecondaryCls}>Equivalent groups</Link>
+          {canEdit && <Link href="/bom?import=1" className={btnSecondaryCls}>Import from file</Link>}
+          {canEdit && <Link href="/bom?new=1" className={btnCls}><Plus size={18} aria-hidden /> New BOM</Link>}
+        </>
+      } />
       {!panel && <Flash error={error} ok={ok} />}
 
       {panel === "import" && (
@@ -163,52 +182,28 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
         </SidePanel>
       )}
 
-      {fgItems.length === 0 && (
-        <p className="rounded-xl bg-warn-bg p-3 text-sm text-warn-ink">No finished-goods items yet. Create one from New BOM (&ldquo;New part…&rdquo;), by importing a file with new parts, or in Masters → Items.</p>
+      {open && !panel && (
+        <SidePanel narrow title={open.name} subtitle={`${open.code}, mould ${open.mould}, ${open.cavities} ${open.cavities === 1 ? "cavity" : "cavities"}, ${open.partWeightG} g a part`} closeHref={closeHref}>
+          <WhatToBring key={open.id} bom={open} />
+          <div className="flex flex-wrap gap-2">
+            <Link href={`/bom/${open.id}`} className={btnSecondaryCls}>{can(user, "reports.view") ? "Planned versus actual use, and alternate grades" : "Alternate grades for these materials"}</Link>
+            {canEdit && <Link href={`/bom?edit=${open.id}`} className={btnSecondaryCls}>Edit BOM</Link>}
+          </div>
+        </SidePanel>
       )}
 
-      <SearchBar q={q} scan={{ title: "Scan a part or material" }} placeholder="Search part, mould or material" clearHref="/bom" />
-      <div className="flex flex-wrap gap-3 text-xs text-ink-2">
-        <LegendDot color={BLEND_COLORS.virgin} label="Virgin" /><LegendDot color={BLEND_COLORS.regrind} label="Regrind" /><LegendDot color={BLEND_COLORS.masterbatch} label="Masterbatch" />
+      <SearchBar q={q} scan={{ title: "Scan a part or material" }} placeholder="Search every part by name, code, mould or material" clearHref="/bom" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Chips chips={[
+          { href: href("/bom", { show: "plan" }), label: "On the machines", active: plan, n: planned.length },
+          { href: href("/bom", { q, show: "all" }), label: q ? "Found in all parts" : "All parts", active: !plan, n: found.length },
+        ]} />
+        {plan && planned.length > 0 && <p className="text-sm text-ink-3">Next {PLAN_DAYS} days, in the order they run. {short > 0 ? <b className="font-semibold text-danger-ink">{short} short of material</b> : "Stores has enough for all of them."}</p>}
       </div>
-      <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
-        {visible.map((b) => {
-          const virgin = pctOf(b, "RESIN"), regrind = pctOf(b, "REGRIND"), mb = pctOf(b, "MASTERBATCH");
-          const limit = Math.min(...b.lines.filter((l) => l.kind === "RESIN" && l.item.maxRegrindPct !== null).map((l) => Number(l.item.maxRegrindPct)), 100);
-          return (
-            <article key={b.id} className="relative flex flex-col gap-2.5 rounded-[14px] bg-white p-3.5 transition-shadow focus-within:ring-2 focus-within:ring-accent hover:shadow-md">
-              <div className="flex items-start justify-between gap-2">
-                <span className="flex flex-col">
-                  {/* The whole card opens the BOM; Edit sits above the link so it stays its own button. */}
-                  <Link href={`/bom/${b.id}`} className="font-semibold after:absolute after:inset-0 after:rounded-[14px] after:content-['']">{b.fgItem.name}</Link>
-                  <span className="text-xs text-ink-3"><Mono>{b.fgItem.code}</Mono> · {b.mould.code} · {b.mould.cavities} cav · {Number(b.partWeightG)} g/part</span></span>
-                {canEdit && <Link href={`/bom?edit=${b.id}`} className="relative z-10 flex min-h-9 items-center text-xs font-semibold text-accent">Edit</Link>}
-              </div>
-              <StackedBar parts={[
-                { pct: virgin, color: BLEND_COLORS.virgin, label: `${virgin}%` },
-                { pct: regrind, color: BLEND_COLORS.regrind, label: `${regrind}%` },
-                { pct: mb, color: BLEND_COLORS.masterbatch, label: `${mb}%` },
-              ]} />
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-3">
-                <span>{virgin} / {regrind} / {mb} virgin · regrind · MB</span>
-                {limit < 100 && <Badge tone={regrind > limit ? "danger" : "neutral"}>Max regrind {limit}%</Badge>}
-              </div>
-              <ul className="grid gap-1 border-t border-line pt-2 text-[13px]">
-                {b.lines.map((l) => (
-                  <li key={l.id} className="flex items-center gap-2">
-                    <Chip>{l.kind === "RESIN" ? "RM" : l.kind === "MASTERBATCH" ? "MB" : l.kind === "REGRIND" ? "RG" : l.kind === "BOP" ? "BOP" : "PKG"}</Chip>
-                    <span className="min-w-0 flex-1 truncate">{l.item.name}</span>
-                    <Mono className="text-xs">{l.pct !== null ? `${Number(l.pct)}%` : `${Number(l.qtyPerPart)} ${l.item.uom}/part`}</Mono>
-                  </li>
-                ))}
-              </ul>
-              <span className="text-xs font-semibold text-accent">Variance and alternate grades →</span>
-            </article>
-          );
-        })}
-        {visible.length === 0 && <Card><p className="text-sm text-ink-3">{q ? `No BOMs match “${q}”.` : "No BOMs yet."}</p></Card>}
-      </div>
-
+      {plan ? <BomTable key="plan" rows={planned} plan query={query(params)} empty={`No jobs with a BOM are planned for the next ${PLAN_DAYS} days. Look in All parts.`} />
+        : <BomTable key="all" rows={pages.rows} plan={false} query={query(params)}
+            empty={q ? `No part, mould or material matches “${q}”. Try its code, or fewer words.` : canEdit ? "No BOMs yet. Add one with New BOM, or import a file." : "No BOMs yet."}
+            footer={pages.pages > 1 && <Pager from={pages.from} to={pages.to} total={pages.total} labels={{ of: "of", prev: "Previous", next: "Next" }} prevHref={pages.page > 1 ? at(pages.page - 1) : undefined} nextHref={pages.page < pages.pages ? at(pages.page + 1) : undefined} />} />}
     </div>
   );
 }

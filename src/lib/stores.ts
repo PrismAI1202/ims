@@ -47,7 +47,7 @@ export const STORES: StoreDef[] = [
 ];
 
 export const SECTION_LABEL: Record<StoreSection, string> = {
-  stock: "Stock", staging: "Staging", bins: "Bins", receive: "Receive (GRN)", issue: "MR & issue slips",
+  stock: "Stock", staging: "Staging", bins: "Bins", receive: "Receive (GRN)", issue: "Requests & issues",
   returns: "Returns in", send: "Send to FG / assembly", log: "In & out log",
   count: "Day-end count", restock: "Restock",
 };
