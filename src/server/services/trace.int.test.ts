@@ -4,6 +4,10 @@ import { completeDispatch, createDispatch, scanBox } from "./dispatch";
 import { packBoxes } from "./fg";
 import { bookProduction, saveBom } from "./production";
 import { traceQuery, type FgTrace, type MaterialTrace } from "./trace";
+import { setRule } from "./settings";
+import { trace, type ChainView, type ListView } from "./trace-chain";
+import { findCode, suggestCodes } from "./trace-find";
+import { holdProduct, holdRecall, type RecallView } from "./trace-recall";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
@@ -13,10 +17,11 @@ let ids: Record<string, string>;
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
+  await setRule("requireFirstQc", false, db); // parts go straight to a bin: First QC has its own tests (quality.int.test.ts)
   for (const t of [
     "ReturnableLedger", "FgBox", "DispatchLine", "Dispatch", "ProductionLotUse", "BookingConsumption", "ProductionBooking",
     "BomLine", "Bom", "QcInspection", "StockTransaction", "StockBalance", "Lot", "GrnLine", "Grn", "GateEntry",
-    "PurchaseOrderLine", "PurchaseOrder", "Mould", "Machine", "Location", "Warehouse", "Customer", "Supplier", "Item",
+    "PurchaseOrderLine", "PurchaseOrder", "DemandLine", "CustomerPo", "PlanSlot", "MaterialRequest", "Mould", "Machine", "Location", "Warehouse", "Customer", "Supplier", "Item",
   ]) await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
 
   const mk = async (code: string, category: string, extra: Record<string, unknown> = {}) =>
@@ -190,5 +195,151 @@ describe("regrind chains back to the run that made it", () => {
     // recall HEAT-PP-1: it reached run 1 directly and run 2 through regrind
     const fwd = (await traceQuery("HEAT-PP-1", db)) as MaterialTrace;
     expect(fwd.bookings.map((b) => b.number).sort()).toEqual([first.booking.bookingNumber, second.booking.bookingNumber].sort());
+  });
+});
+
+// ───────── The Traceability screen: one sequence from the customer's PO to the proof of delivery ─────────
+
+describe("the sequence from PO to POD", () => {
+  /** Two orders from Apex, a run, three boxes, and a load of 1000 parts that fills the older order. */
+  async function story() {
+    const due = (d: string) => new Date(`${d}T00:00:00Z`);
+    await db.demandLine.create({ data: { customerId: ids.apex, fgItemId: ids.fg, qty: 1000, dueDate: due("2026-12-10"), customerRef: "CPO-0871", type: "FIRM" } });
+    await db.demandLine.create({ data: { customerId: ids.apex, fgItemId: ids.fg, qty: 500, dueDate: due("2026-12-20"), customerRef: "CPO-0900", type: "FIRM" } });
+    const pp = await receivedLot(ids.pp, "HEAT-PP-1"), mb = await receivedLot(ids.mb, "HEAT-MB-1");
+    const mr = await db.materialRequest.create({ data: { requestNumber: "MR-5521", machineId: ids.machine, status: "ISSUED", lines: { create: { itemId: ids.pp, qty: 30, issuedQty: 30 } } }, include: { lines: true } });
+    await db.issueLine.create({ data: { requestLineId: mr.lines[0].id, lotId: pp.id, qty: 30, slipNumber: "IS-1", fifoOverrideReason: "Older sack torn" } });
+    const r = await produce([{ lotNumber: pp.lotNumber, qty: 30 }, { lotNumber: mb.lotNumber, qty: 2 }]);
+    const lot = await db.lot.findUniqueOrThrow({ where: { id: r.fgLotId! } });
+    const boxes = await packBoxes({ lotNumber: lot.lotNumber, binCode: "A-01-01", customerId: ids.apex, qtyPerBox: 500, boxCount: 3 }, db);
+    const d = await createDispatch({ customerId: ids.apex, vehicleNumber: "MH12", lines: [{ itemId: ids.fg, qty: 1000 }] }, db);
+    await scanBox({ dispatchId: d.id, scan: boxes[0].boxCode }, db);
+    await scanBox({ dispatchId: d.id, scan: boxes[1].boxCode }, db);
+    await completeDispatch({ dispatchId: d.id }, db);
+    return { pp, r, lot, boxes, d };
+  }
+  const chain = async (q: string, opts = {}) => { const t = await trace(q, opts, db); expect(t.kind).toBe("CHAIN"); return t as ChainView; };
+  const here = (t: ChainView) => t.stages.find((s) => s.here)?.name;
+
+  it("lands every code on the same run, with its own stage marked", async () => {
+    const { r, lot, boxes, d } = await story();
+    for (const [code, stage] of [
+      ["CPO-0871", "Customer PO"], ["GRN-HEAT-PP-1", "Material receipt & IQC"], ["INV-HEAT-PP-1", "Material receipt & IQC"], ["MR-5521", "MR slip & issue"], ["IS-1", "MR slip & issue"],
+      [r.booking.bookingNumber, "Production run"], [lot.lotNumber, "Final QC & packing"], [boxes[0].boxCode.toLowerCase(), "Final QC & packing"], [d.dcNumber, "Dispatch"],
+    ]) {
+      const t = await chain(code);
+      expect([code, here(t)]).toEqual([code, stage]);
+      expect(t.stages[5].doc).toBe(r.booking.bookingNumber);
+      expect(t.stages).toHaveLength(12);
+    }
+  });
+
+  it("works out the PO by shipping order, and says so", async () => {
+    const { lot } = await story();
+    const t = await chain(lot.lotNumber);
+    expect(t.stages[0]).toMatchObject({ doc: "CPO-0871", state: "done" });
+    expect(t.stages[0].notes[0].text).toMatch(/shipping order/);
+    expect(t.stages[10]).toMatchObject({ state: "active" });
+    expect(t.stages[4].notes.some((n) => n.text.includes("Older sack torn"))).toBe(true);
+    expect(t.stages[2].materials.map((m) => m.source)).toEqual(["HEAT-MB-1", "HEAT-PP-1"]);
+    expect(t.qty.find((q) => q.label === "Dispatched")!.value).toBe("1,000");
+  });
+
+  it("never claims a delivery it has no proof of", async () => {
+    const { lot } = await story();
+    const pod = (await chain(lot.lotNumber)).stages[11];
+    expect(pod.state).not.toBe("done");
+    expect(pod.doc).toBe("No proof of delivery recorded");
+  });
+
+  it("shows an order nothing was made for, with the stages to come", async () => {
+    await db.demandLine.create({ data: { customerId: ids.bright, fgItemId: ids.fg, qty: 50, dueDate: new Date(), customerRef: "NEW 1", type: "FIRM" } });
+    const t = await chain("new 1");
+    expect(t.stages.map((s) => s.state)).toEqual(["done", "next", ...Array(10).fill("todo")]);
+    expect(t.hold).toBeNull();
+  });
+
+  it("asks which customer when two use the same PO number", async () => {
+    for (const customerId of [ids.apex, ids.bright]) await db.demandLine.create({ data: { customerId, fgItemId: ids.fg, qty: 50, dueDate: new Date(), customerRef: "PO-1", type: "FIRM" } });
+    const t = (await trace("PO-1", {}, db)) as ListView;
+    expect(t.kind).toBe("LIST");
+    expect(t.groups[0].rows).toHaveLength(2);
+    expect((await chain("PO-1", { po: `${ids.bright}|PO-1` })).stages[0].who).toBe("Bright Home");
+  });
+
+  it("lists where a part or a material is", async () => {
+    await story();
+    expect((await trace("FG-CLIP", {}, db)) as ListView).toMatchObject({ kind: "LIST", type: "FG part" });
+    const rm = (await trace("rm-pp", {}, db)) as ListView;
+    expect(rm.groups.find((g) => g.title === "Supplier POs")!.rows[0].code).toBe("PO-HEAT-PP-1");
+  });
+
+  it("reads % and _ as typed, not as wildcards", async () => {
+    await story();
+    expect(await findCode("%", db)).toBeNull();
+    expect(await findCode("CPO_0871", db)).toBeNull();
+    expect(await suggestCodes("%%", db)).toEqual([]);
+    expect((await suggestCodes("heat-pp", db)).map((s) => s.type)).toContain("Heat lot");
+  });
+});
+
+describe("recall check and QA hold", () => {
+  async function twoRuns() {
+    const pp = await receivedLot(ids.pp, "HEAT-PP-1"), mb = await receivedLot(ids.mb, "HEAT-MB-1");
+    const first = await produce([{ lotNumber: pp.lotNumber, qty: 30 }, { lotNumber: mb.lotNumber, qty: 2 }]);
+    const regrind = await db.lot.findUniqueOrThrow({ where: { id: first.regrindLotId! } });
+    const pp2 = await receivedLot(ids.pp, "HEAT-PP-2");
+    const second = await produce([{ lotNumber: pp2.lotNumber, qty: 20 }, { lotNumber: mb.lotNumber, qty: 2 }, { lotNumber: regrind.lotNumber, qty: 8 }]);
+    await db.stockBalance.create({ data: { lotId: pp.id, locationId: ids.bin, qty: 900 } });
+    return { pp, first, second, regrind };
+  }
+  const pdi = async (id: string) => (await db.lot.findUniqueOrThrow({ where: { id } })).pdiStatus;
+
+  it("follows a heat number and its supplier PO to every run, also through regrind", async () => {
+    const { first, second } = await twoRuns();
+    for (const q of ["heat-pp-1", "PO-HEAT-PP-1", "LOT-HEAT-PP-1"]) {
+      const t = (await trace(q, {}, db)) as RecallView;
+      expect(t.kind).toBe("RECALL");
+      expect(t.rows.filter((x) => x.kind === "Run").map((x) => x.code).sort()).toEqual([first.booking.bookingNumber, second.booking.bookingNumber].sort());
+      expect(t.kpis.find((k) => k.label === "Material left")!.value).toBe("900 KG");
+    }
+  });
+
+  it("counts packs split off a lot as that lot", async () => {
+    const pp = await receivedLot(ids.pp, "HEAT-PP-9"), mb = await receivedLot(ids.mb, "HEAT-MB-9");
+    const pack = await db.lot.create({ data: { lotNumber: "LOT-HEAT-PP-9-P01", itemId: ids.pp, parentLotId: pp.id, grnLineId: pp.grnLineId, supplierLotNo: "HEAT-PP-9", receivedQty: 25, qcStatus: "APPROVED" } });
+    const r = await produce([{ lotNumber: pack.lotNumber, qty: 20 }, { lotNumber: mb.lotNumber, qty: 1 }]);
+    expect(((await trace("HEAT-PP-9", {}, db)) as RecallView).rows.some((x) => x.code === r.booking.bookingNumber)).toBe(true);
+  });
+
+  it("holds product and material that haven't left, with or without what came through regrind", async () => {
+    const { pp, first, second } = await twoRuns();
+    await expect(holdRecall({ code: "HEAT-PP-1", reason: " ", regrind: true, materials: true }, db)).rejects.toThrow(/Say why/);
+    await holdRecall({ code: "HEAT-PP-1", reason: "Wrong MFI", regrind: false, materials: true }, db);
+    expect([await pdi(first.fgLotId!), await pdi(second.fgLotId!)]).toEqual(["HOLD", "RELEASED"]);
+    expect(await db.lot.findUniqueOrThrow({ where: { id: pp.id } })).toMatchObject({ qcStatus: "PENDING_QC", pdiNote: "Wrong MFI" });
+    await holdRecall({ code: "HEAT-PP-1", reason: "Wrong MFI", regrind: true, materials: true }, db);
+    expect(await pdi(second.fgLotId!)).toBe("HOLD");
+    await expect(holdRecall({ code: "HEAT-PP-1", reason: "Again", regrind: true, materials: true }, db)).rejects.toThrow(/Nothing is left/);
+  });
+
+  it("leaves material alone for someone who can't inspect it", async () => {
+    const { pp } = await twoRuns();
+    await holdRecall({ code: "HEAT-PP-1", reason: "Wrong MFI", regrind: true, materials: false }, db);
+    expect((await db.lot.findUniqueOrThrow({ where: { id: pp.id } })).qcStatus).toBe("APPROVED");
+  });
+
+  it("refuses to hold a lot that is on a truck being loaded, and a held box can't be loaded", async () => {
+    const { first } = await twoRuns();
+    const lot = await db.lot.findUniqueOrThrow({ where: { id: first.fgLotId! } });
+    const [a, b] = await packBoxes({ lotNumber: lot.lotNumber, binCode: "A-01-01", customerId: ids.apex, qtyPerBox: 500, boxCount: 2 }, db);
+    const d = await createDispatch({ customerId: ids.apex, vehicleNumber: "MH12", lines: [{ itemId: ids.fg, qty: 1000 }] }, db);
+    await scanBox({ dispatchId: d.id, scan: a.boxCode }, db);
+    await expect(holdProduct({ lotNumber: lot.lotNumber, reason: "Complaint" }, db)).rejects.toThrow(/being loaded/);
+    expect((await holdRecall({ code: "HEAT-PP-1", reason: "Complaint", regrind: true, materials: true }, db)).loading[0]).toContain(d.dcNumber);
+    await db.fgBox.update({ where: { id: a.id }, data: { dispatchId: null } });
+    await holdProduct({ lotNumber: lot.lotNumber, reason: "Complaint" }, db);
+    await expect(scanBox({ dispatchId: d.id, scan: b.boxCode }, db)).rejects.toThrow(/on hold/);
+    expect(((await trace(lot.lotNumber, {}, db)) as ChainView).held).toMatchObject({ reason: "Complaint" });
   });
 });

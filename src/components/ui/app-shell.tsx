@@ -5,9 +5,12 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
 import { useTheme } from "next-themes";
-import { Bell, Check, ChevronDown, Factory, LogOut, Monitor, Moon, Search, Sun } from "lucide-react";
+import { Bell, Check, ChevronDown, Factory, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { ScanButton } from "@/components/scan-button";
+import { TraceSearch } from "@/components/trace-search";
 import { litPath, type NavGroup, type Tab } from "@/components/nav-data";
+import { codeOf } from "@/lib/scan-parse";
+import { traceHref } from "@/lib/trace";
 import { cn } from "./cn";
 import { iconFor } from "./nav-icons";
 import { isThemedRoute } from "./themed-routes";
@@ -27,7 +30,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, startSignOut] = useTransition();
-  const toTrace = (code: string) => { router.push(`/trace?q=${encodeURIComponent(code)}`); };
+  const toTrace = (code: string) => { router.push(traceHref(codeOf(code))); };
   const railHrefs = ["/dashboard", ...groups.flatMap((g) => g.items.map((i) => i.href))];
   const lit = litPath(pathname, railHrefs);
   const tabHrefs = tabs.filter((t) => t.href !== "/more").map((t) => t.href);
@@ -44,13 +47,8 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
             <div className="truncate font-semibold">{plantName}</div>
           </div>
         </div>
-        <form role="search" className="ml-3 hidden max-w-sm flex-1 items-center gap-2 rounded-[10px] border border-border-strong bg-surface px-3 md:flex"
-          onSubmit={(e) => { e.preventDefault(); const q = new FormData(e.currentTarget).get("q"); if (typeof q === "string" && q.trim()) toTrace(q.trim()); }}>
-          <Search size={18} aria-hidden className="text-ink-3" />
-          <input name="q" aria-label={labels.search} placeholder={labels.search} className="h-10 w-full min-w-0 bg-transparent text-[15px] placeholder:text-ink-3 focus:outline-none" />
-          <ScanButton onScan={toTrace} title={labels.scanTitle} hint={labels.scanHint} label={labels.scanLabel} variant="fab"
-            className="flex size-9 flex-none items-center justify-center rounded-md border border-border-strong bg-surface text-ink-2 hover:bg-surface-sunken" />
-        </form>
+        <TraceSearch variant="bar" label={labels.search} scanTitle={labels.scanTitle} scanHint={labels.scanHint} scanLabel={labels.scanLabel}
+          suggest={groups.some((g) => g.items.some((i) => i.view === "trace"))} />
         <div className="ml-auto flex items-center gap-1">
           <Link href="/dashboard" aria-label={labels.notifications} className="flex size-11 items-center justify-center rounded-full text-ink-2 hover:bg-surface-sunken">
             <Bell size={20} aria-hidden />

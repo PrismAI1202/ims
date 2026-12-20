@@ -10,7 +10,7 @@ import { db } from "@/server/db";
 export const instant = false;
 
 const LABELS = {
-  plant: "Plant", home: "My work", search: "Scan or search lot, box, heat no.", scanTitle: "Scan a label",
+  plant: "Plant", home: "My work", search: "Scan or search PO, lot, box, heat no.", scanTitle: "Scan a label",
   scanHint: "Point the camera at a lot tag, box label or bin label.", scanLabel: "Scan",
   notifications: "Notifications", account: "Account", theme: "Theme", menu: "Main menu", signOut: "Sign out",
   themes: { system: "System", light: "Light", dark: "Dark" },

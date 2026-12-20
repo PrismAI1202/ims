@@ -41,7 +41,7 @@ async function originOf(db: Db, lotId: string, qtyUsed: number | null, depth: nu
     include: {
       item: true,
       grnLine: { include: { grn: { include: { gateEntry: true, po: { include: { supplier: true } } } } } },
-      inspections: { orderBy: { inspectedAt: "desc" }, take: 1 },
+      inspections: { where: { reopenedAt: null }, orderBy: { inspectedAt: "desc" }, take: 1 },
     },
   });
   const g = lot.grnLine?.grn;
@@ -137,6 +137,7 @@ async function traceMaterial(db: Db, lotIds: string[]): Promise<MaterialTrace> {
 
   const customers = new Map<string, MaterialTrace["customers"][number]>();
   for (const b of boxes) {
+    if (b.status === "REJECTED" || b.status === "OPENED") continue; // not a box for the customer any more
     const c = customers.get(b.customerId) ?? { name: b.customer.name, boxes: 0, qty: 0, shipped: 0 };
     c.boxes += 1; c.qty += b.qty; if (b.status === "DISPATCHED") c.shipped += b.qty;
     customers.set(b.customerId, c);
