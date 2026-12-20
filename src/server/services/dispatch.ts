@@ -92,6 +92,8 @@ export async function scanBox(input: { dispatchId: string; scan: string }, db: D
 
     const box = await tx.fgBox.findUnique({ where: { boxCode: code }, include: { lot: true } });
     if (!box) throw new DomainError(`Unknown box ${code}.`);
+    if (box.status === "REJECTED") throw new DomainError(`${code} failed PDI, so it can't be dispatched.`);
+    if (box.status === "OPENED") throw new DomainError(`${code} was opened at PDI and is no longer a box. Pack its parts again.`);
     if (box.status === "DISPATCHED") throw new DomainError(`${code} has already been dispatched.`);
     if (box.dispatchId === d.id) throw new DuplicateScanError(`${code} is already scanned on this dispatch.`);
     if (box.dispatchId) throw new DomainError(`${code} is already loaded on another dispatch.`);

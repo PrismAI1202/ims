@@ -32,7 +32,7 @@ describe("leadMachines", () => {
 });
 
 describe("leadKpis", () => {
-  const base = { now: NOW, jobs: [], machines: [], today: { good: 0, reject: 0 }, firstOffs: 0, moulds: { overdue: 0, soon: 0 } };
+  const base = { now: NOW, jobs: [], machines: [], today: { good: 0, reject: 0 }, moulds: { overdue: 0, soon: 0 } };
   const tile = (key: string, o: object) => leadKpis({ ...base, ...o }).find((t) => t.key === key)!;
   it("asks for nothing when all is well", () => {
     expect(leadKpis(base).some((t) => t.needsYou)).toBe(false);

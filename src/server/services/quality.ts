@@ -1,0 +1,326 @@
+import type { PrismaClient } from "@prisma/client";
+import { db as defaultDb } from "@/server/db";
+import { atAssembly } from "./assembly";
+import type { QcUndo } from "./qc-edit";
+import { DomainError, nextNumber } from "./inventory";
+import { storeOfLocation } from "@/lib/stores";
+import { actionOf, rejectParts } from "./rejects";
+import { pendingScrap } from "./scrap";
+
+type Db = PrismaClient;
+
+// The Quality screen's four checks, in the order a part meets them:
+//   IQC       bought material in staging (approve, accept on deviation, or reject: return to the supplier or scrap)
+//   First QC  moulded parts booked into staging, and the rejects booked at the press (pass; failed parts to regrind or scrap)
+//   Final QC  parts back from assembly (pass to staging; failed parts to regrind or scrap)
+//   PDI       finished goods before dispatch (release where they are; failed parts to regrind or scrap)
+// What passes IQC, First QC and Final QC waits in store staging, where the store counts, labels and bins it. Every decision is a
+// numbered QC report (QcInspection.reportNumber), so the store's staging and the home page can link to it.
+
+export type QcStageKey = "IQC" | "FIRST_QC" | "FINAL_QC" | "PDI";
+export const STAGE_LABEL: Record<QcStageKey, string> = { IQC: "IQC", FIRST_QC: "First QC", FINAL_QC: "Final QC", PDI: "PDI" };
+
+export interface QcRow {
+  /** What the row opens: a lot number, or `B:<bookingId>` for rejects booked at the press. */
+  key: string;
+  kind: "inspect" | "rejected" | "press" | "assembly" | "pdi";
+  lotNumber: string | null;
+  code: string; name: string; uom: string; qty: number;
+  /** Supplier, machine, or where the parts are. */
+  from: string;
+  /** GRN or booking number. */
+  ref: string | null;
+  since: Date;
+  status: string;
+  tone: "warn" | "danger" | "info";
+  automotive?: boolean;
+}
+
+const sum = (xs: { qty: unknown }[]) => xs.reduce((a, b) => a + Number(b.qty), 0);
+
+/** Lots made here that wait for First QC: moulded parts booked into staging. */
+const firstQcWhere = { qcStatus: "PENDING_QC" as const, grnLineId: null, returnSource: null, item: { category: "FG" as const } };
+
+export async function iqcQueue(db: Db = defaultDb): Promise<QcRow[]> {
+  const [pending, rejected] = await Promise.all([
+    db.lot.findMany({
+      where: { qcStatus: "PENDING_QC", NOT: firstQcWhere }, orderBy: { receivedAt: "asc" },
+      include: { item: true, balances: true, grnLine: { include: { grn: true, poLine: { include: { po: { include: { supplier: true } } } } } } },
+    }),
+    db.lot.findMany({
+      where: { qcStatus: "REJECTED", parentLotId: null, grnLineId: { not: null }, balances: { some: { qty: { gt: 0 } } } }, orderBy: { receivedAt: "asc" },
+      include: { item: true, balances: true, grnLine: { include: { grn: true, poLine: { include: { po: { include: { supplier: true } } } } } }, inspections: { where: { reopenedAt: null }, orderBy: { inspectedAt: "desc" }, take: 1 } },
+    }),
+  ]);
+  return [
+    ...pending.map((l): QcRow => ({
+      key: l.lotNumber, kind: "inspect", lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: sum(l.balances),
+      from: l.grnLine?.poLine.po.supplier.name ?? (l.returnSource ? "Returned" : "—"), ref: l.grnLine?.grn.grnNumber ?? l.reportRef ?? null,
+      since: l.receivedAt, status: "To inspect", tone: "warn", automotive: l.grnLine?.poLine.po.segment === "AUTOMOTIVE",
+    })),
+    ...rejected.map((l): QcRow => ({
+      key: l.lotNumber, kind: "rejected", lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: sum(l.balances),
+      from: l.grnLine?.poLine.po.supplier.name ?? "—", ref: l.grnLine?.grn.grnNumber ?? null,
+      since: l.inspections[0]?.inspectedAt ?? l.receivedAt, status: l.inspections[0]?.rejectAction === "RETURN" ? "To send back" : "Return or scrap", tone: "danger", automotive: l.grnLine?.poLine.po.segment === "AUTOMOTIVE",
+    })),
+  ];
+}
+
+export async function firstQcQueue(db: Db = defaultDb): Promise<QcRow[]> {
+  const [lots, press] = await Promise.all([
+    db.lot.findMany({ where: { ...firstQcWhere, balances: { some: { qty: { gt: 0 } } } }, orderBy: { receivedAt: "asc" }, include: { item: true, balances: true } }),
+    pendingScrap(db),
+  ]);
+  const bookings = await db.productionBooking.findMany({ where: { fgLotId: { in: lots.map((l) => l.id) } }, include: { machine: true } });
+  const byLot = new Map(bookings.map((b) => [b.fgLotId, b]));
+  return [
+    ...lots.map((l): QcRow => {
+      const b = byLot.get(l.id);
+      return {
+        key: l.lotNumber, kind: "inspect", lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: sum(l.balances),
+        from: b ? `${b.machine.code} · shift ${b.shift}` : "—", ref: b?.bookingNumber ?? l.supplierLotNo, since: l.receivedAt, status: "To inspect", tone: "warn",
+      };
+    }),
+    ...press.map((p): QcRow => ({
+      key: `B:${p.bookingId}`, kind: "press", lotNumber: null, code: p.part, name: "Rejected at the press", uom: "NOS", qty: p.remaining,
+      from: p.machine, ref: p.bookingNumber, since: p.producedAt, status: "Rejects: regrind or scrap", tone: "danger",
+    })),
+  ];
+}
+
+export async function finalQcQueue(db: Db = defaultDb): Promise<QcRow[]> {
+  return (await atAssembly(db)).map((r) => ({
+    key: r.lotNumber, kind: "assembly", lotNumber: r.lotNumber, code: r.code, name: r.name, uom: "NOS", qty: r.qty,
+    from: "Assembly", ref: null, since: r.since, status: r.hold ? "On hold" : "Back from assembly", tone: r.hold ? "danger" : "warn",
+  }));
+}
+
+/** PDI is the check before dispatch, so it covers parts in a bin outside the WIP store: not staging, WIP or assembly. */
+const atPdi = (l: { type: string; rack: string; store?: string | null }) => l.type === "STORAGE" && storeOfLocation(l) !== "WIP";
+
+export async function pdiCheckQueue(db: Db = defaultDb): Promise<QcRow[]> {
+  const lots = await db.lot.findMany({
+    where: { pdiStatus: { in: ["PENDING", "HOLD"] }, qcStatus: { in: ["APPROVED", "DEVIATED"] }, balances: { some: { qty: { gt: 0 }, location: { type: "STORAGE" } } } },
+    orderBy: { receivedAt: "asc" }, include: { item: true, balances: { where: { qty: { gt: 0 } }, include: { location: true } }, boxes: { where: { status: "IN_STOCK" } } },
+  });
+  return lots.flatMap((l): QcRow[] => {
+    const here = l.balances.filter((b) => atPdi(b.location));
+    if (here.length === 0) return [];
+    const hold = l.pdiStatus === "HOLD";
+    return [{
+      key: l.lotNumber, kind: "pdi", lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: sum(here),
+      from: here.map((b) => b.location.code).join(", "), ref: l.supplierLotNo, since: l.pdiAt ?? l.receivedAt, status: hold ? "On hold" : "Before dispatch", tone: hold ? "danger" : "warn",
+    }];
+  });
+}
+
+export const QUEUES: Record<QcStageKey, (db?: Db) => Promise<QcRow[]>> = { IQC: iqcQueue, FIRST_QC: firstQcQueue, FINAL_QC: finalQcQueue, PDI: pdiCheckQueue };
+
+/** How many wait at each check, without loading the rows. */
+export async function pendingCounts(db: Db = defaultDb): Promise<Record<QcStageKey, number>> {
+  const [iqc, rejected, first, press, assembly, pdi] = await Promise.all([
+    db.lot.count({ where: { qcStatus: "PENDING_QC", NOT: firstQcWhere } }),
+    // A lot already marked for return is the store's to send back, so it isn't QA's any more.
+    db.lot.count({ where: { qcStatus: "REJECTED", parentLotId: null, grnLineId: { not: null }, balances: { some: { qty: { gt: 0 } } }, inspections: { none: { rejectAction: "RETURN", reopenedAt: null } } } }),
+    db.lot.count({ where: { ...firstQcWhere, balances: { some: { qty: { gt: 0 } } } } }),
+    pendingScrap(db).then((r) => r.length),
+    db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "ASSEMBLY" } } }),
+    pdiCheckQueue(db).then((r) => r.length),
+  ]);
+  return { IQC: iqc + rejected, FIRST_QC: first + press, FINAL_QC: assembly, PDI: pdi };
+}
+
+// ───────── Decisions ─────────
+
+/** Failed parts of a check, split between regrind and scrap. The rest of the lot passes. */
+export interface PartsCheck { lotNumber: string; regrind?: number; scrap?: number; reason?: string; userId?: string }
+
+/** A packed box at PDI: all of it fails, or it is opened and its parts are loose again. */
+export interface BoxDecision { boxCode: string; to: "REGRIND" | "SCRAP" | "OPEN" }
+
+/** Checks the split and the reason. `boxed` is what whole failed boxes add to it. */
+function checkParts(input: PartsCheck, held: number, boxed = 0) {
+  const regrind = input.regrind ?? 0, scrap = input.scrap ?? 0, at = ["regrindLoose", "scrapLoose"];
+  if ([regrind, scrap].some((x) => !Number.isInteger(x) || x < 0)) throw new DomainError("Enter the failed parts as whole numbers.", at);
+  const fail = regrind + scrap + boxed;
+  if (fail > held) throw new DomainError(`Only ${held.toLocaleString("en-IN")} parts are waiting; ${fail.toLocaleString("en-IN")} can't fail.`, at);
+  const reason = input.reason?.trim() ?? "";
+  if (fail > 0 && reason.length < 3) throw new DomainError("Say what is wrong with the failed parts.", ["reason"]);
+  return { regrind, scrap, fail, reason };
+}
+
+/** First QC of moulded parts in staging. Passed parts stay in staging, released for the store to count, label and bin. */
+export async function decideFirstQc(input: PartsCheck, db: Db = defaultDb) {
+  return db.$transaction(async (tx) => {
+    const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber.trim() }, include: { item: true, balances: { where: { qty: { gt: 0 } }, include: { location: true } } } });
+    if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
+    if (lot.qcStatus !== "PENDING_QC" || lot.grnLineId || lot.item.category !== "FG") throw new DomainError(`Lot ${lot.lotNumber} isn't waiting for First QC.`);
+    const at = lot.balances.find((b) => b.location.type === "STAGING");
+    if (!at) throw new DomainError(`Lot ${lot.lotNumber} isn't in staging.`);
+    const held = Number(at.qty);
+    const { regrind, scrap, fail, reason } = checkParts(input, held);
+    const report = await nextNumber(tx, "QR", "qcInspection");
+    const rejectLotId = fail > 0 ? await rejectParts(tx, { lot, from: [{ locationId: at.locationId, regrind, scrap }], stage: "FIRST_QC", reason, report, userId: input.userId }) : null;
+    const pass = held - fail;
+    const done = await tx.lot.updateMany({ where: { id: lot.id, qcStatus: "PENDING_QC" }, data: { qcStatus: pass > 0 ? "APPROVED" : "REJECTED" } });
+    if (done.count !== 1) throw new DomainError("This lot was just checked by someone else. Refresh the page.");
+    await tx.qcInspection.create({ data: {
+      lotId: lot.id, decision: pass > 0 ? "APPROVED" : "REJECTED", stage: "FIRST_QC", reportNumber: report, passQty: pass, failQty: fail,
+      regrindQty: regrind, scrapQty: scrap, rejectAction: actionOf(regrind, scrap), rejectLotId, remarks: reason || null, inspectedById: input.userId,
+    } });
+    return { report, pass, fail, regrind, scrap, regrindLotId: rejectLotId };
+  });
+}
+
+/**
+ * PDI: what passes is released where it is, ready to dispatch. A packed box fails whole, or is opened so that only its bad parts fail;
+ * the other failed parts come out of loose stock.
+ */
+export async function decidePdiCheck(input: PartsCheck & { boxes?: BoxDecision[] }, db: Db = defaultDb) {
+  return db.$transaction(async (tx) => {
+    const lot = await tx.lot.findUnique({
+      where: { lotNumber: input.lotNumber.trim() },
+      include: { item: true, balances: { where: { qty: { gt: 0 } }, include: { location: true } }, boxes: { where: { status: "IN_STOCK" } } },
+    });
+    if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
+    if (lot.pdiStatus !== "PENDING" && lot.pdiStatus !== "HOLD") throw new DomainError(`Lot ${lot.lotNumber} isn't waiting for PDI.`);
+    if (lot.qcStatus !== "APPROVED" && lot.qcStatus !== "DEVIATED") throw new DomainError(`Lot ${lot.lotNumber} hasn't passed its earlier QC yet.`);
+    const here = lot.balances.filter((b) => atPdi(b.location));
+    const held = sum(here);
+    if (held <= 0) throw new DomainError(`Nothing of ${lot.lotNumber} is in the FG store.`);
+    const picked = (input.boxes ?? []).map((d) => {
+      const box = lot.boxes.find((x) => x.boxCode === d.boxCode && here.some((b) => b.locationId === x.locationId));
+      if (!box) throw new DomainError(`Box ${d.boxCode} isn't in stock any more. Refresh the page.`);
+      if (box.dispatchId) throw new DomainError(`Box ${d.boxCode} is on a dispatch. Take it off the load first.`);
+      return { box, to: d.to };
+    });
+    const inBoxes = (to: BoxDecision["to"], at?: string) => picked.filter((p) => p.to === to && (!at || p.box.locationId === at)).reduce((a, p) => a + p.box.qty, 0);
+    const loose = checkParts(input, held, inBoxes("REGRIND") + inBoxes("SCRAP"));
+    const { fail, reason } = loose, regrind = loose.regrind + inBoxes("REGRIND"), scrap = loose.scrap + inBoxes("SCRAP");
+    // What is loose in each bin: the parts outside boxes, and those of the boxes opened now.
+    const free = here.map((b) => ({
+      locationId: b.locationId, regrind: inBoxes("REGRIND", b.locationId), scrap: inBoxes("SCRAP", b.locationId),
+      free: Math.max(0, Number(b.qty) - lot.boxes.filter((x) => x.locationId === b.locationId).reduce((a, x) => a + x.qty, 0)) + inBoxes("OPEN", b.locationId),
+    })).sort((a, b) => b.free - a.free);
+    const free0 = free.reduce((a, x) => a + x.free, 0);
+    if (loose.regrind + loose.scrap > free0) throw new DomainError(`Only ${free0.toLocaleString("en-IN")} parts of ${lot.lotNumber} are loose. Fail whole boxes, or open a box to fail some of its parts.`, ["regrindLoose", "scrapLoose"]);
+    for (const kind of ["regrind", "scrap"] as const) {
+      let left = loose[kind];
+      for (const x of free) { const take = Math.min(left, x.free); x[kind] += take; x.free -= take; left -= take; }
+    }
+    for (const p of picked) {
+      const done = await tx.fgBox.updateMany({ where: { id: p.box.id, status: "IN_STOCK", dispatchId: null }, data: { status: p.to === "OPEN" ? "OPENED" : "REJECTED" } });
+      if (done.count !== 1) throw new DomainError(`Box ${p.box.boxCode} was just changed by someone else. Refresh the page.`);
+    }
+    const report = await nextNumber(tx, "QR", "qcInspection");
+    const rejectLotId = fail > 0 ? await rejectParts(tx, { lot, from: free, stage: "PDI", reason, report, userId: input.userId }) : null;
+    const undo: QcUndo = { pdiStatus: lot.pdiStatus, rejected: picked.filter((p) => p.to !== "OPEN").map((p) => p.box.id), opened: picked.filter((p) => p.to === "OPEN").map((p) => p.box.id) };
+    const pass = held - fail;
+    const done = await tx.lot.updateMany({ where: { id: lot.id, pdiStatus: lot.pdiStatus }, data: { pdiStatus: "RELEASED", pdiNote: reason || null, pdiById: input.userId, pdiAt: new Date() } });
+    if (done.count !== 1) throw new DomainError("This lot was just checked by someone else. Refresh the page.");
+    await tx.qcInspection.create({ data: {
+      lotId: lot.id, decision: pass > 0 ? "APPROVED" : "REJECTED", stage: "PDI", reportNumber: report, undo: { ...undo }, passQty: pass, failQty: fail,
+      regrindQty: regrind, scrapQty: scrap, rejectAction: actionOf(regrind, scrap), rejectLotId, remarks: reason || null, inspectedById: input.userId,
+    } });
+    return { report, pass, fail, regrind, scrap };
+  });
+}
+
+/** A lot rejected at IQC that is scrapped rather than returned: all of it leaves stock, on the report that rejected it. */
+export async function scrapRejectedLot(input: { lotNumber: string; reason?: string; userId?: string }, db: Db = defaultDb) {
+  return db.$transaction(async (tx) => {
+    const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber.trim() }, include: { balances: { where: { qty: { gt: 0 } } }, inspections: { where: { reopenedAt: null }, orderBy: { inspectedAt: "desc" }, take: 1 } } });
+    if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
+    if (lot.qcStatus !== "REJECTED") throw new DomainError(`Lot ${lot.lotNumber} wasn't rejected.`);
+    if (lot.balances.length === 0) throw new DomainError(`Nothing of ${lot.lotNumber} is left in stock.`);
+    const qc = lot.inspections[0];
+    const report = qc?.reportNumber ?? await nextNumber(tx, "QR", "qcInspection");
+    for (const b of lot.balances) {
+      await tx.stockBalance.update({ where: { id: b.id }, data: { qty: 0 } });
+      await tx.stockTransaction.create({ data: { type: "SCRAP", lotId: lot.id, locationId: b.locationId, qty: -Number(b.qty), refType: "QC", refId: report, note: input.reason?.trim() || qc?.remarks || "Failed inward QC", userId: input.userId } });
+    }
+    if (qc) await tx.qcInspection.update({ where: { id: qc.id }, data: { rejectAction: "SCRAP", reportNumber: report } });
+    return { report };
+  });
+}
+
+/** A lot rejected at IQC with nothing decided about it yet (older rejects): marks it for return, and the store raises the debit note. */
+export async function returnRejectedLot(input: { lotNumber: string }, db: Db = defaultDb) {
+  return db.$transaction(async (tx) => {
+    const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber.trim() }, include: { balances: { where: { qty: { gt: 0 } } }, inspections: { where: { reopenedAt: null }, orderBy: { inspectedAt: "desc" }, take: 1 } } });
+    if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
+    const qc = lot.inspections[0];
+    if (lot.qcStatus !== "REJECTED" || !qc) throw new DomainError(`Lot ${lot.lotNumber} wasn't rejected.`);
+    if (!lot.grnLineId) throw new DomainError(`Lot ${lot.lotNumber} wasn't received against a PO, so there is no supplier to return it to.`);
+    if (lot.balances.length === 0) throw new DomainError(`Nothing of ${lot.lotNumber} is left in stock.`);
+    if (qc.rejectAction === "RETURN") throw new DomainError(`Lot ${lot.lotNumber} is already marked for return. The store sends it back.`);
+    const report = qc.reportNumber ?? await nextNumber(tx, "QR", "qcInspection");
+    await tx.qcInspection.update({ where: { id: qc.id }, data: { rejectAction: "RETURN", reportNumber: report } });
+    return { report };
+  });
+}
+
+// ───────── Reports ─────────
+
+export interface QcReport {
+  id: string; reportNumber: string | null; stage: QcStageKey; at: Date; lotNumber: string; code: string; name: string; uom: string;
+  decision: string; pass: number | null; fail: number | null; /** Of the failed parts. */ regrind: number; scrap: number; action: string | null; remarks: string | null; inspector: string | null;
+  mfi: number | null; moisturePct: number | null; density: number | null; tensile: number | null; coaUrl: string | null; regrindLot: string | null;
+  /** A decision about press rejects (kept on the booking), not a lot's report. */
+  press: boolean;
+  /** Set when the decision was taken back to be made again. */
+  edited: { at: Date; by: string | null } | null;
+}
+
+const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
+/** The reports of one check, newest first. */
+export async function qcReports(stage: QcStageKey, opts: { days?: number; take?: number; id?: string } = {}, db: Db = defaultDb): Promise<QcReport[]> {
+  const since = new Date(Date.now() - (opts.days ?? 90) * 86_400_000);
+  const rows = await db.qcInspection.findMany({
+    where: opts.id ? { stage, OR: [{ id: opts.id }, { reportNumber: opts.id }] } : { stage, inspectedAt: { gte: since } },
+    orderBy: { inspectedAt: "desc" }, take: opts.take ?? 300, include: { lot: { include: { item: true } } },
+  });
+  const [people, regrind] = await Promise.all([
+    db.user.findMany({ where: { id: { in: rows.flatMap((r) => [r.inspectedById, r.reopenedById]).filter((x): x is string => !!x) } }, select: { id: true, name: true } }),
+    db.lot.findMany({ where: { id: { in: rows.map((r) => r.rejectLotId).filter((x): x is string => !!x) } }, select: { id: true, lotNumber: true } }),
+  ]);
+  const who = new Map(people.map((p) => [p.id, p.name])), rg = new Map(regrind.map((l) => [l.id, l.lotNumber]));
+  const reports = rows.map((r): QcReport => ({
+    id: r.id, reportNumber: r.reportNumber, stage: r.stage, at: r.inspectedAt, lotNumber: r.lot.lotNumber, code: r.lot.item.code, name: r.lot.item.name, uom: r.lot.item.uom,
+    decision: r.decision,
+    // IQC decides a whole lot, so reports from before the quantities were kept still say how much.
+    pass: n(r.passQty) ?? (r.stage === "IQC" ? (r.decision === "REJECTED" ? 0 : Number(r.lot.receivedQty)) : null),
+    fail: n(r.failQty) ?? (r.stage === "IQC" ? (r.decision === "REJECTED" ? Number(r.lot.receivedQty) : 0) : null),
+    regrind: n(r.regrindQty) ?? 0, scrap: n(r.scrapQty) ?? 0, action: r.rejectAction, remarks: r.remarks, inspector: r.inspectedById ? who.get(r.inspectedById) ?? null : null,
+    mfi: n(r.mfi), moisturePct: n(r.moisturePct), density: n(r.density), tensile: n(r.tensile), coaUrl: r.coaUrl, regrindLot: r.rejectLotId ? rg.get(r.rejectLotId) ?? null : null,
+    press: false, edited: r.reopenedAt && { at: r.reopenedAt, by: r.reopenedById ? who.get(r.reopenedById) ?? null : null },
+  }));
+  if (stage !== "FIRST_QC") return reports;
+
+  // Rejects booked at the press are decided on the booking, not on a lot; their decisions belong to the same log.
+  const press = await db.scrapDisposition.findMany({
+    where: opts.id ? { id: opts.id } : { createdAt: { gte: since } }, orderBy: { createdAt: "desc" }, take: opts.take ?? 300,
+    include: { booking: { include: { bom: { include: { fgItem: true } } } } },
+  });
+  const [by, lots] = await Promise.all([
+    db.user.findMany({ where: { id: { in: press.flatMap((p) => [p.approvedById, p.reopenedById]).filter((x): x is string => !!x) } }, select: { id: true, name: true } }),
+    db.lot.findMany({ where: { id: { in: press.map((p) => p.regrindLotId).filter((x): x is string => !!x) } }, select: { id: true, lotNumber: true } }),
+  ]);
+  return [...reports, ...press.map((p): QcReport => ({
+    id: p.id, reportNumber: null, stage, at: p.createdAt, lotNumber: p.booking.bookingNumber, code: p.booking.bom.fgItem.code, name: p.booking.bom.fgItem.name, uom: "NOS",
+    decision: "REJECTED", pass: 0, fail: p.parts, regrind: p.kind === "REGRIND" ? p.parts : 0, scrap: p.kind === "REGRIND" ? 0 : p.parts, action: p.kind === "REGRIND" ? "REGRIND" : "SCRAP", remarks: p.note ?? "Rejected at the press",
+    inspector: by.find((u) => u.id === p.approvedById)?.name ?? null, mfi: null, moisturePct: null, density: null, tensile: null, coaUrl: null,
+    regrindLot: lots.find((l) => l.id === p.regrindLotId)?.lotNumber ?? null,
+    press: true, edited: p.reopenedAt && { at: p.reopenedAt, by: by.find((u) => u.id === p.reopenedById)?.name ?? null },
+  }))].sort((a, b) => b.at.getTime() - a.at.getTime());
+}
+
+/** The latest report of each lot (by lot number), for links from store staging. */
+export async function latestReports(lotNumbers: string[], db: Db = defaultDb): Promise<Map<string, { id: string; stage: QcStageKey }>> {
+  if (lotNumbers.length === 0) return new Map();
+  const rows = await db.qcInspection.findMany({ where: { reopenedAt: null, lot: { lotNumber: { in: lotNumbers } } }, orderBy: { inspectedAt: "desc" }, select: { id: true, stage: true, lot: { select: { lotNumber: true } } } });
+  const out = new Map<string, { id: string; stage: QcStageKey }>();
+  for (const r of rows) if (!out.has(r.lot.lotNumber)) out.set(r.lot.lotNumber, { id: r.id, stage: r.stage });
+  return out;
+}

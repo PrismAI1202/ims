@@ -515,7 +515,7 @@ model GrnLine {
   grn      Grn               @relation(fields: [grnId], references: [id], onDelete: Cascade)
   poLineId String
   poLine   PurchaseOrderLine @relation(fields: [poLineId], references: [id])
-  lot      Lot?
+  lots     Lot[] // the received lot, then the packs it was split into
 }
 
 model Lot {
@@ -523,8 +523,13 @@ model Lot {
   lotNumber     String             @unique // internal, printed on QR tag
   itemId        String
   item          Item               @relation(fields: [itemId], references: [id])
-  grnLineId     String?            @unique
+  grnLineId     String? // the GRN line it came in on; packs split from a lot at count & label share their parent's
   grnLine       GrnLine?           @relation(fields: [grnLineId], references: [id])
+  // A pack split from a received lot at count & label ("sack 3 of 80"): its own lot for FIFO, issue and trace, under its parent.
+  parentLotId   String?
+  parentLot     Lot?               @relation("LotPacks", fields: [parentLotId], references: [id], onDelete: Restrict)
+  packs         Lot[]              @relation("LotPacks")
+  packNo        Int?
   supplierLotNo String // manufacturer lot / heat number
   make          String? // manufacturer or brand, when the supplier is a trader
   bags          Int?
@@ -556,22 +561,53 @@ model Lot {
   pdirLots      PdirLot[]
 
   @@index([itemId, qcStatus, receivedAt])
+  @@index([grnLineId])
+  @@index([parentLotId])
 }
 
 model QcInspection {
-  id            String   @id @default(cuid())
+  id            String        @id @default(cuid())
   lotId         String
-  lot           Lot      @relation(fields: [lotId], references: [id])
-  mfi           Decimal? @db.Decimal(10, 3)
-  moisturePct   Decimal? @db.Decimal(6, 3)
-  density       Decimal? @db.Decimal(8, 4)
-  tensile       Decimal? @db.Decimal(10, 3)
+  lot           Lot           @relation(fields: [lotId], references: [id])
+  mfi           Decimal?      @db.Decimal(10, 3)
+  moisturePct   Decimal?      @db.Decimal(6, 3)
+  density       Decimal?      @db.Decimal(8, 4)
+  tensile       Decimal?      @db.Decimal(10, 3)
   decision      QcStatus
   remarks       String?
   coaUrl        String?
-  countedQty    Decimal? @db.Decimal(14, 3) // what the inspector counted in staging, against the GRN quantity
-  inspectedAt   DateTime @default(now())
+  countedQty    Decimal?      @db.Decimal(14, 3) // what the inspector counted in staging, against the GRN quantity
+  // The QC report: which check it was, how many passed and failed, and where the failed ones went.
+  stage         QcStage       @default(IQC)
+  reportNumber  String?       @unique // QR-YYMMDD-NNNN
+  passQty       Decimal?      @db.Decimal(14, 3)
+  failQty       Decimal?      @db.Decimal(14, 3)
+  regrindQty    Decimal?      @db.Decimal(14, 3) // of the failed ones: reground
+  scrapQty      Decimal?      @db.Decimal(14, 3) // of the failed ones: scrapped
+  rejectAction  RejectAction? // null when the failed parts were split between regrind and scrap
+  rejectLotId   String? // the regrind lot the failed parts became
+  inspectedAt   DateTime      @default(now())
   inspectedById String?
+  reopenedAt    DateTime? // the decision was taken back to be made again; the report stays as a record and counts nowhere
+  reopenedById  String?
+  undo          Json? // what the decision changed beyond its ledger rows (QcUndo in qc-edit.ts)
+
+  @@index([stage, inspectedAt])
+}
+
+/// The four checks a lot can go through: inward (bought material), after moulding, after assembly, and before dispatch.
+enum QcStage {
+  IQC
+  FIRST_QC
+  FINAL_QC
+  PDI
+}
+
+/// What happens to what failed a check: bought material goes back to its supplier or is scrapped; parts made here are reground or scrapped.
+enum RejectAction {
+  RETURN
+  SCRAP
+  REGRIND
 }
 
 // ───────── Stock ─────────
@@ -645,6 +681,7 @@ model IssueLine {
   lot                Lot                 @relation(fields: [lotId], references: [id])
   qty                Decimal             @db.Decimal(14, 3)
   fifoOverrideReason String?
+  varianceReason     String? // issued off the BOM (more or less than asked, or regrind in the blend), and why
   slipNumber         String? // the issue slip it went out on: IS-YYMMDD-NNN, shared by the lines issued together
   clientUuid         String?             @unique
   issuedById         String?
@@ -658,6 +695,8 @@ model IssueLine {
 enum BoxStatus {
   IN_STOCK
   DISPATCHED
+  REJECTED // failed PDI: its parts left stock
+  OPENED // opened at PDI: its parts are loose again
 }
 
 enum DispatchStatus {
@@ -886,6 +925,8 @@ model ScrapDisposition {
   note         String?
   approvedById String?
   createdAt    DateTime          @default(now())
+  reopenedAt   DateTime? // taken back: these parts wait for a decision again
+  reopenedById String?
 
   @@index([bookingId])
 }

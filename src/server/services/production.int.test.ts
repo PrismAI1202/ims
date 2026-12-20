@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createMaterialRequest, issueStock, pickableLots } from "./inventory";
 import { bomRows } from "./bom-view";
 import { bookProduction, saveBom, varianceReport } from "./production";
+import { setRule } from "./settings";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
@@ -12,6 +13,7 @@ let ids: Record<string, string>;
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
+  await setRule("requireFirstQc", false, db); // parts go straight to a bin: First QC has its own tests (quality.int.test.ts)
   for (const t of [
     "BookingConsumption", "ProductionBooking", "BomLine", "Bom", "IssueLine", "MaterialRequestLine", "MaterialRequest",
     "StockTransaction", "StockBalance", "QcInspection", "Lot", "PlanSlot", "DemandLine", "Customer", "Mould", "Machine", "Location", "Warehouse", "Item",

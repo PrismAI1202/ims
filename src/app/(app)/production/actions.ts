@@ -35,12 +35,14 @@ async function book(f: FormData, userId: string, job: Pick<BookProductionInput, 
 
   const b = r.booking;
   if (b.rejectParts > 0) {
-    pushAfter({ view: "quality", perm: "scrap.approve", exceptUserId: userId }, { title: "Rejects to decide", body: `${b.bookingNumber}: ${b.rejectParts} rejected parts need a regrind or waste decision.`, url: "/quality?tab=scrap", tag: "scrap" });
+    pushAfter({ view: "quality", perm: "scrap.approve", exceptUserId: userId }, { title: "Rejects to decide", body: `${b.bookingNumber}: ${b.rejectParts} rejected parts need a regrind or waste decision.`, url: "/quality?tab=firstqc", tag: "scrap" });
   }
   if (r.fgLotId) {
-    const lot = await db.lot.findUnique({ where: { id: r.fgLotId }, select: { lotNumber: true, pdiStatus: true } });
-    if (lot?.pdiStatus === "PENDING") {
-      pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: userId }, { title: "FG lot for final inspection", body: `${lot.lotNumber} was booked. It can't be packed until you release it.`, url: "/quality?tab=pdi", tag: "pdi" });
+    const lot = await db.lot.findUnique({ where: { id: r.fgLotId }, select: { lotNumber: true, pdiStatus: true, qcStatus: true } });
+    if (lot?.qcStatus === "PENDING_QC") {
+      pushAfter({ view: "quality", perm: "scrap.approve", exceptUserId: userId }, { title: "Parts for First QC", body: `${lot.lotNumber}: ${b.goodParts} parts from ${b.bookingNumber} are in staging.`, url: "/quality?tab=firstqc", tag: "firstqc" });
+    } else if (lot?.pdiStatus === "PENDING") {
+      pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: userId }, { title: "Parts for PDI", body: `${lot.lotNumber} was booked. It can't be packed until you release it.`, url: "/quality?tab=pdi", tag: "pdi" });
     }
   }
   // Tell maintenance only when this booking pushes a mould across into "PM due", not on every booking after.

@@ -75,6 +75,7 @@ export async function packLots(input: PackLotsInput, db: Db = defaultDb) {
       if (lot.qcStatus !== "APPROVED") throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus}.`);
       if (!loc) throw new DomainError(`Unknown bin ${pick.binCode}.`);
       if (loc.type === "ASSEMBLY" || storeOfLocation(loc) === "WIP") throw new DomainError(`The parts in ${loc.code} are still in the WIP store or at assembly. They can be packed once they are in the FG store.`);
+      if (loc.type === "STAGING") throw new DomainError(`${lot.lotNumber} is still in staging. The store puts it in an FG bin first.`);
       if (lot.pdiStatus === "HOLD") throw new DomainError(`QA has put lot ${lot.lotNumber} on hold, so it can't be packed.`);
       if (lot.pdiStatus === "PENDING") throw new DomainError(`QA hasn't passed lot ${lot.lotNumber} yet. It can be packed once QA passes it.`);
       if (part === null) {
@@ -175,4 +176,18 @@ export async function boxLabel(boxCode: string, db: Db = defaultDb): Promise<(La
     date: box.producedDate, boxCode: box.boxCode,
   });
   return { ...label, boxCode: box.boxCode, customerName: box.customer.name };
+}
+
+/**
+ * How many of a part go in a box: the pack size on the item if it has one, else the size its recent boxes were mostly packed in
+ * (a last, part-filled box doesn't count for more than the full ones).
+ */
+export async function boxSizeOf(itemId: string, db: Db = defaultDb): Promise<{ qty: number; from: "item" | "packed" } | null> {
+  const item = await db.item.findUnique({ where: { id: itemId }, select: { packSize: true } });
+  if (item?.packSize && Number(item.packSize) >= 1) return { qty: Math.round(Number(item.packSize)), from: "item" };
+  const recent = await db.fgBox.findMany({ where: { lot: { itemId } }, orderBy: { createdAt: "desc" }, take: 20, select: { qty: true } });
+  const times = new Map<number, number>();
+  for (const b of recent) times.set(b.qty, (times.get(b.qty) ?? 0) + 1);
+  const best = [...times].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0];
+  return best ? { qty: best[0], from: "packed" } : null;
 }

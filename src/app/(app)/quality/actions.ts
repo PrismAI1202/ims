@@ -1,32 +1,62 @@
 "use server";
 
 import { checkAssembly } from "@/server/services/assembly";
-import { db } from "@/server/db";
 import { requirePermission, runAction } from "@/server/auth/guard";
 import { DomainError, recordQc } from "@/server/services/inventory";
 import { saveUpload } from "@/server/services/storage";
-import { approveScrap } from "@/server/services/scrap";
+import { splitPressRejects } from "@/server/services/scrap";
+import { type BoxDecision, decideFirstQc, decidePdiCheck, returnRejectedLot, scrapRejectedLot } from "@/server/services/quality";
+import { reopenQc } from "@/server/services/qc-edit";
 import { readyFromLot } from "@/server/services/fg-view";
-import { decidePdi } from "@/server/services/pdi";
 import { decidePdir } from "@/server/services/pdir";
 import { PDIR_CHECKS } from "@/lib/pdir";
-import { decideFirstOff, requestFirstOff } from "@/server/services/firstoff";
 import { returnToVendor } from "@/server/services/rtv";
 import { pushAfter } from "@/server/push";
-import { qualityHref } from "@/lib/quality-tabs";
+import { checkHref, QUALITY_TAB_LABEL, qualityHref, tabOfStage, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 
 // The Quality hub's actions. Each re-checks the permission for its own tab, because the page-level check only says the user may
-// open the hub: a role with only the First-off tab must not be able to post an inward QC decision.
+// open the hub: a role with only PDI must not be able to post an IQC decision.
 
 const num = (v: FormDataEntryValue | null) => (v === null || v === "" ? undefined : Number(v));
+const text = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const n = (x: number) => x.toLocaleString("en-IN");
+const went = (regrind: number, scrap: number) =>
+  regrind + scrap > 0 && `${n(regrind + scrap)} failed: ${[regrind > 0 && `${n(regrind)} to regrind`, scrap > 0 && `${n(scrap)} to scrap`].filter(Boolean).join(", ")}.`;
+
+const tellStore = (userId: string, lotNumber: string, store: "rm" | "wip") =>
+  pushAfter({ view: "stock", perm: "stock.transfer", exceptUserId: userId }, { title: "Lot to count and store", body: `${lotNumber} passed QC and is in staging.`, url: `/stock?store=${store}&view=staging`, tag: "putaway" });
+
+const tellReturn = (userId: string, lotNumber: string) =>
+  pushAfter({ view: "quality", perm: "rtv.manage", exceptUserId: userId }, { title: "Lot to send back", body: `${lotNumber} failed IQC. Return it to the supplier.`, url: checkHref("inward", lotNumber), tag: "rtv" });
+
+/** Failed parts as posted by <PartsCheck> and <PressSplit>: for regrind and for scrap, full boxes of `boxSize` plus loose parts. */
+function failedParts(f: FormData) {
+  const size = Number(f.get("boxSize") || 0);
+  const of = (kind: "regrind" | "scrap") => {
+    const boxes = Number(f.get(`${kind}Boxes`) || 0), loose = Number(f.get(`${kind}Loose`) || 0);
+    for (const [v, name] of [[boxes, `${kind}Boxes`], [loose, `${kind}Loose`]] as const) {
+      if (!Number.isInteger(v) || v < 0) throw new DomainError("Enter boxes and parts as whole numbers.", [name]);
+    }
+    if (boxes > 0 && (!Number.isInteger(size) || size <= 0)) throw new DomainError("Enter how many parts are in a box.", ["boxSize"]);
+    return boxes * size + loose;
+  };
+  return { regrind: of("regrind"), scrap: of("scrap"), reason: text(f, "reason") };
+}
+
+/** What was decided about each packed box (`box_<code>`); one that passes needs nothing. */
+const boxDecisions = (f: FormData) => [...f.entries()].flatMap(([k, v]): BoxDecision[] =>
+  k.startsWith("box_") && (v === "REGRIND" || v === "SCRAP" || v === "OPEN") ? [{ boxCode: k.slice(4), to: v }] : []);
 
 export async function decideInward(formData: FormData) {
   const user = await requirePermission("qc.inspect");
-  const decision = String(formData.get("decision")) as "APPROVED" | "REJECTED" | "DEVIATED";
-  let message = `Lot ${decision.toLowerCase()}.`;
+  // "REJECTED:RETURN" and "REJECTED:SCRAP" carry where a rejected lot goes.
+  const [decision, reject] = text(formData, "decision").split(":") as ["APPROVED" | "REJECTED" | "DEVIATED", ("RETURN" | "SCRAP")?];
+  let message = "";
   return runAction(qualityHref("inward"), () => message, async () => {
+    if (!["APPROVED", "REJECTED", "DEVIATED"].includes(decision)) throw new DomainError("Choose a decision.");
+    if (decision === "REJECTED" && reject !== "RETURN" && reject !== "SCRAP") throw new DomainError("Choose whether the rejected lot goes back to the supplier or to scrap.");
     // QA may attach or replace the supplier's certificate while inspecting; an uploaded file wins over a typed reference.
-    let coaUrl = String(formData.get("coaUrl") || "").trim() || undefined;
+    let coaUrl = text(formData, "coaUrl") || undefined;
     const file = formData.get("coaFile");
     if (file instanceof File && file.size > 0) {
       try {
@@ -36,51 +66,100 @@ export async function decideInward(formData: FormData) {
       }
     }
     const lot = await recordQc({
-      coaUrl,
-      lotId: String(formData.get("lotId")),
-      decision,
-      mfi: num(formData.get("mfi")), moisturePct: num(formData.get("moisture")),
-      density: num(formData.get("density")), tensile: num(formData.get("tensile")),
-      remarks: String(formData.get("remarks") || "") || undefined,
-      putawayLocationCode: String(formData.get("bin") || "") || undefined,
-      countedQty: num(formData.get("counted")),
-      userId: user.id,
+      coaUrl, lotId: text(formData, "lotId"), decision, rejectAction: decision === "REJECTED" ? reject : undefined,
+      mfi: num(formData.get("mfi")), moisturePct: num(formData.get("moisture")), density: num(formData.get("density")), tensile: num(formData.get("tensile")),
+      remarks: text(formData, "remarks") || undefined, userId: user.id,
     });
-    // The count is part of the inspection: a difference from the GRN is a stock adjustment, so it waits for an approver and the lot
-    // stays in staging until then.
-    if (lot.countDifference !== null) {
-      message = `Lot ${decision.toLowerCase()}. You counted ${Math.abs(lot.countDifference).toLocaleString()} ${lot.countDifference < 0 ? "fewer" : "more"} than the GRN, so the difference has gone for approval and the lot stays in staging until it is decided.`;
-      pushAfter({ view: "stock", perm: "stock.adjust", exceptUserId: user.id }, { title: "Stock count to approve", body: `${lot.lotNumber}: counted ${lot.countDifference > 0 ? "+" : ""}${lot.countDifference} against the GRN at inward QC.`, url: "/stock?view=bins", tag: "approvals" });
-    }
-    // Each outcome is a task for someone else: put-away for Store, or a return for rejected material.
-    if (decision === "REJECTED") {
-      pushAfter({ view: "quality", perm: "rtv.manage", exceptUserId: user.id }, { title: "Lot rejected", body: `${lot.lotNumber} failed inward QC. Send it back to the supplier.`, url: qualityHref("rtv"), tag: "rtv" });
-    } else if (!formData.get("bin") || lot.countDifference !== null) {
-      pushAfter({ view: "stock", perm: "stock.transfer", exceptUserId: user.id }, { title: "Lot to put away", body: `${lot.lotNumber} is released. Count it and put it in a bin.`, url: "/stock?store=rm&view=staging", tag: "putaway" });
+    const saved = `Report ${lot.reportNumber} saved.`;
+    if (decision !== "REJECTED") {
+      message = `${lot.lotNumber} ${decision === "DEVIATED" ? "accepted on deviation" : "approved"}. It is in staging for the store to count, label and bin. ${saved}`;
+      tellStore(user.id, lot.lotNumber, "rm");
+    } else if (reject === "SCRAP") {
+      message = `${lot.lotNumber} rejected and scrapped. ${saved}`;
+    } else {
+      message = `${lot.lotNumber} rejected. It waits in staging for its debit note. ${saved}`;
+      tellReturn(user.id, lot.lotNumber);
     }
   });
 }
 
-export async function decideScrap(formData: FormData) {
+export async function sendBack(formData: FormData) {
+  const user = await requirePermission("rtv.manage");
+  let note = "";
+  return runAction(qualityHref("inward"), () => note, async () => {
+    const r = await returnToVendor({ lotNumber: text(formData, "lot"), qty: Number(formData.get("qty") || 0), reason: text(formData, "reason"), userId: user.id });
+    note = `Return ${r.rtvNumber} recorded and the stock removed. Debit note ${r.debitNoteNumber} is on the report in the QC log.`;
+  });
+}
+
+/** QA's side of a return: the lot is marked, and the store sends it back with a debit note. */
+export async function markForReturn(formData: FormData) {
+  const user = await requirePermission("qc.inspect");
+  const lotNumber = text(formData, "lot");
+  let message = "";
+  return runAction(qualityHref("inward"), () => message, async () => {
+    const { report } = await returnRejectedLot({ lotNumber });
+    message = `${lotNumber} will go back to the supplier. It waits in staging for the store to raise the debit note. Report ${report} saved.`;
+    tellReturn(user.id, lotNumber);
+  });
+}
+
+export async function scrapRejected(formData: FormData) {
+  const user = await requirePermission("qc.inspect");
+  return runAction(qualityHref("inward"), "Lot scrapped. It has left stock.", async () => {
+    await scrapRejectedLot({ lotNumber: text(formData, "lot"), reason: text(formData, "scrapReason"), userId: user.id });
+  });
+}
+
+export async function checkMoulded(formData: FormData) {
   const user = await requirePermission("scrap.approve");
-  const kind = String(formData.get("kind")) === "REGRIND" ? "REGRIND" : "WASTE";
-  return runAction(qualityHref("scrap"), kind === "REGRIND" ? "Approved. The parts' weight was added to regrind stock." : "Approved as waste.", async () => {
-    await approveScrap({
-      bookingId: String(formData.get("bookingId")), parts: Number(formData.get("parts")), kind,
-      regrindLocationCode: String(formData.get("bin") || "") || undefined, note: String(formData.get("note") || "") || undefined, userId: user.id,
-    });
+  let message = "";
+  return runAction(qualityHref("firstqc"), () => message, async () => {
+    const lotNumber = text(formData, "lot"), f = failedParts(formData);
+    const r = await decideFirstQc({ lotNumber, ...f, userId: user.id });
+    message = [r.pass > 0 && `${n(r.pass)} passed and are in WIP staging for the store.`, went(r.regrind, r.scrap), `Report ${r.report} saved.`].filter(Boolean).join(" ");
+    if (r.pass > 0) tellStore(user.id, lotNumber, "wip");
   });
 }
 
-export async function decideFinal(formData: FormData) {
+/** Parts rejected at the press, decided on the booking they came from. */
+export async function decidePressRejects(formData: FormData) {
+  const user = await requirePermission("scrap.approve");
+  let message = "";
+  return runAction(qualityHref("firstqc"), () => message, async () => {
+    const { regrind, scrap } = failedParts(formData);
+    const r = await splitPressRejects({ bookingId: text(formData, "bookingId"), regrind, scrap, note: text(formData, "note") || undefined, userId: user.id });
+    message = [regrind > 0 && `${n(regrind)} sent to regrind; their weight was added to regrind stock.`, scrap > 0 && `${n(scrap)} scrapped.`, r.left > 0 && `${n(r.left)} still to decide.`].filter(Boolean).join(" ");
+  });
+}
+
+export async function checkAssembled(formData: FormData) {
   const user = await requirePermission("pdi.release");
-  const release = formData.get("decision") === "release";
-  return runAction(qualityHref("pdi"), release ? "Lot passed. It can now be packed." : "Lot put on hold.", async () => {
-    const lotNumber = String(formData.get("lot"));
-    await decidePdi({ lotNumber, release, remarks: String(formData.get("remarks") || ""), userId: user.id });
-    const ready = release ? await readyFromLot(lotNumber) : null;
+  let message = "";
+  return runAction(qualityHref("finalqc"), () => message, async () => {
+    const from = text(formData, "lot"), f = failedParts(formData), checked = Number(formData.get("checked") || 0), fail = f.regrind + f.scrap;
+    if (!Number.isInteger(checked) || checked <= 0) throw new DomainError("Enter how many parts you checked.", ["checked"]);
+    if (fail > checked) throw new DomainError("More parts failed than were checked.", ["regrindLoose", "scrapLoose"]);
+    const good = checked - fail;
+    const r = await checkAssembly({ lotNumber: from, good, bad: fail, badRegrind: f.regrind, reason: f.reason, toStaging: true, userId: user.id });
+    message = [
+      good > 0 && `${n(good)} passed and are in staging for the store${r.lotNumber === from ? "" : ` as lot ${r.lotNumber}`}.`,
+      went(f.regrind, f.scrap), r.left > 0 && `${n(r.left)} still at assembly.`, `Report ${r.report} saved.`,
+    ].filter(Boolean).join(" ");
+    if (good > 0) tellStore(user.id, r.lotNumber, "wip");
+  });
+}
+
+export async function checkBeforeDispatch(formData: FormData) {
+  const user = await requirePermission("pdi.release");
+  let message = "";
+  return runAction(qualityHref("pdi"), () => message, async () => {
+    const lotNumber = text(formData, "lot"), f = failedParts(formData);
+    const r = await decidePdiCheck({ lotNumber, ...f, boxes: boxDecisions(formData), userId: user.id });
+    message = [r.pass > 0 && `${n(r.pass)} released, ready to pack and send.`, went(r.regrind, r.scrap), `Report ${r.report} saved.`].filter(Boolean).join(" ");
+    const ready = r.pass > 0 ? await readyFromLot(lotNumber) : null;
     if (ready && ready.loose > 0) {
-      pushAfter({ view: "fg", perm: "fg.pack", exceptUserId: user.id }, { title: "Ready to pack", body: `QA passed ${ready.loose.toLocaleString("en-IN")} of ${ready.name}, lot ${ready.lotNumber}.`, url: "/fg?view=pack", tag: "pack" });
+      pushAfter({ view: "fg", perm: "fg.pack", exceptUserId: user.id }, { title: "Ready to pack", body: `QA passed ${n(ready.loose)} of ${ready.name}, lot ${ready.lotNumber}.`, url: "/fg?view=pack", tag: "pack" });
     } else if (ready && ready.boxes > 0) {
       pushAfter({ view: "orders", perm: "dispatch.manage", exceptUserId: user.id }, { title: "Ready to send", body: `QA passed ${ready.boxes} packed box${ready.boxes === 1 ? "" : "es"} of ${ready.name}, lot ${ready.lotNumber}.`, url: "/fg?view=ready", tag: "pack" });
     }
@@ -106,53 +185,15 @@ export async function checkLoad(formData: FormData) {
   });
 }
 
-export async function checkAssembled(formData: FormData) {
-  const user = await requirePermission("pdi.release");
-  let msg = "";
-  return runAction(`${qualityHref("pdi")}#assembly`, () => msg, async () => {
-    const good = Number(formData.get("good") || 0), bad = Number(formData.get("bad") || 0), from = String(formData.get("lot"));
-    const r = await checkAssembly({ lotNumber: from, good, bad, reason: String(formData.get("reason") || ""), toCode: String(formData.get("bin") || "") || undefined, userId: user.id });
-    msg = [
-      good > 0 && `${good} good part${good === 1 ? "" : "s"} moved to ${r.bin}, ready to pack${r.lotNumber === from ? "" : ` as lot ${r.lotNumber}. Print its label`}.`,
-      bad > 0 && `${bad} bad part${bad === 1 ? "" : "s"} taken out of stock.`, r.left > 0 && `${r.left} still at assembly.`,
-    ].filter(Boolean).join(" ");
-    if (good > 0) pushAfter({ view: "fg", perm: "fg.pack", exceptUserId: user.id }, { title: "Parts ready to pack", body: `${good} of ${r.lotNumber} passed after assembly, in ${r.bin}.`, url: "/fg?tab=pack", tag: "pack" });
-  });
-}
+/** Who may decide at each check may also take its decisions back. */
+const DECIDES = { inward: "qc.inspect", firstqc: "scrap.approve", finalqc: "pdi.release", pdi: "pdi.release" } as const satisfies Record<CheckTab, string>;
 
-export async function requestFirst(formData: FormData) {
-  const user = await requirePermission("firstoff.request");
-  return runAction(qualityHref("firstoff"), "First-off requested. QA has been told.", async () => {
-    const f = await requestFirstOff({
-      machineId: String(formData.get("machine") || ""), bomId: String(formData.get("bom") || ""),
-      shift: String(formData.get("shift") || "A") as "A" | "B" | "C", note: String(formData.get("note") || ""), userId: user.id,
-    });
-    const what = await db.firstOff.findUniqueOrThrow({ where: { id: f.id }, include: { machine: true, bom: { include: { fgItem: true } } } });
-    pushAfter({ view: "quality", perm: "firstoff.approve", exceptUserId: user.id }, {
-      title: "First-off to approve", body: `${what.machine.code} · ${what.bom.fgItem.code} · shift ${what.shift}`, url: qualityHref("firstoff"), tag: "firstoff",
-    });
-  });
-}
-
-export async function decideFirst(formData: FormData) {
-  const user = await requirePermission("firstoff.approve");
-  const approve = formData.get("decision") === "approve";
-  return runAction(qualityHref("firstoff"), approve ? "First-off approved. Production can be booked." : "First-off rejected.", async () => {
-    const id = String(formData.get("id"));
-    await decideFirstOff({ id, approve, note: String(formData.get("note") || ""), userId: user.id });
-    const f = await db.firstOff.findUniqueOrThrow({ where: { id }, include: { machine: true, bom: { include: { fgItem: true } } } });
-    pushAfter({ view: "quality", perm: "firstoff.request", exceptUserId: user.id }, {
-      title: approve ? "First-off approved" : "First-off rejected", body: `${f.machine.code} · ${f.bom.fgItem.code}${approve ? ". You can book production." : `: ${f.decisionNote ?? ""}`}`, url: qualityHref("firstoff"), tag: "firstoff-result",
-    });
-  });
-}
-
-export async function sendBack(formData: FormData) {
-  const user = await requirePermission("rtv.manage");
-  return runAction(qualityHref("rtv"), "Return recorded and stock removed. Print the debit note below.", async () => {
-    await returnToVendor({
-      lotNumber: String(formData.get("lot") || ""), qty: Number(formData.get("qty") || 0),
-      reason: String(formData.get("reason") || ""), userId: user.id,
-    });
-  });
+/** "Edit QC", after the confirmation: the decision is taken back and its check opens again. */
+export async function editQc(formData: FormData) {
+  const tab = tabOfStage(text(formData, "stage"));
+  const user = await requirePermission(DECIDES[tab]);
+  let to = qualityHref(tab);
+  return runAction(() => to, `The decision was taken back. This waits for ${QUALITY_TAB_LABEL[tab]} until you save a new one.`, async () => {
+    to = checkHref(tab, await reopenQc({ stage: TAB_STAGE[tab], id: text(formData, "id"), press: text(formData, "press") === "1", userId: user.id }));
+  }, qualityHref(tab));
 }

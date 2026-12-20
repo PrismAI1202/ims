@@ -48,7 +48,8 @@ export interface ItemPurchases {
 /** Everything bought of one item: how much, at what price, from whom. */
 export async function itemPurchases(itemId: string, db: Db = defaultDb, now = new Date()): Promise<ItemPurchases> {
   const lots = await db.lot.findMany({
-    where: { itemId, grnLine: { poLine: { price: { gt: 0 } } } }, orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+    // Receipts only, not the packs split from them.
+    where: { itemId, parentLotId: null, grnLine: { poLine: { price: { gt: 0 } } } }, orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
     select: { receivedQty: true, receivedAt: true, grnLine: { select: { poLine: { select: { price: true, po: { select: { id: true, poNumber: true, supplierId: true, supplier: { select: { name: true } } } } } } } } },
   });
   const purchases = lots.map((l): Purchase => {

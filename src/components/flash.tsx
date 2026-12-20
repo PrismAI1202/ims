@@ -1,17 +1,12 @@
+import { FlashBox } from "./flash-box";
 import { buttonClass } from "./ui/button";
 import { cn } from "./ui/cn";
 import { inputClass } from "./ui/input-class";
 
+/** A page's message after an action or a refusal; the ✕ closes it (FlashBox). */
 export function Flash({ error, ok }: { error?: string; ok?: string }) {
   if (!error && !ok) return null;
-  return (
-    <p
-      role={error ? "alert" : "status"}
-      className={`rounded-[10px] px-3 py-2.5 text-sm font-medium ${error ? "bg-danger-bg text-danger-ink" : "bg-ok-bg text-ok-ink"}`}
-    >
-      {error ?? ok}
-    </p>
-  );
+  return <FlashBox tone={error ? "error" : "ok"} text={(error ?? ok)!} />;
 }
 
 // Old helper names, new look (docs/superpowers/specs/2026-12-13-ui-foundation-design.md): every screen updates at once.

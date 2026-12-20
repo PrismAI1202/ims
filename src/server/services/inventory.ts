@@ -18,7 +18,7 @@ export class DomainError extends Error {
 export async function nextNumber(
   tx: Tx, prefix: string,
   table: "purchaseOrder" | "grn" | "gateEntry" | "materialRequest" | "lot" | "productionBooking" | "fgBox" | "dispatch"
-    | "stockCount" | "returnToVendor" | "pdir",
+    | "stockCount" | "returnToVendor" | "qcInspection" | "pdir",
 ) {
   const count = await (tx[table] as unknown as { count: () => Promise<number> }).count();
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, "");
@@ -218,6 +218,8 @@ export interface QcInput {
   putawayLocationCode?: string; // required to move an approved lot out of staging
   /** The quantity counted in staging while inspecting. A difference from the GRN goes for approval and keeps the lot in staging. */
   countedQty?: number;
+  /** A rejected lot is scrapped here, in the same step; a return to the supplier is made after, with its debit note (`returnToVendor`). */
+  rejectAction?: "RETURN" | "SCRAP";
   userId?: string;
 }
 
@@ -228,25 +230,41 @@ export async function recordQc(input: QcInput, db: Db = defaultDb) {
       include: { item: true, grnLine: { include: { grn: { include: { po: true } } } }, balances: { include: { location: true } } },
     });
     if (lot.qcStatus !== "PENDING_QC") throw new DomainError(`Lot ${lot.lotNumber} is already ${lot.qcStatus}.`);
+    if (!lot.grnLineId && !lot.returnSource && lot.item.category === "FG") throw new DomainError(`Lot ${lot.lotNumber} was moulded here. Check it under First QC.`);
+    if (input.rejectAction && (input.remarks?.trim().length ?? 0) < 3) throw new DomainError("Say why the lot is rejected.", ["remarks"]);
     if (input.decision === "DEVIATED" && !input.remarks?.trim()) {
       throw new DomainError("A deviation needs remarks.");
     }
     // QA verifies the certificate (IATF): an automotive or COA-controlled lot is only released with one, from the GRN or attached here.
-    const coaUrl = input.coaUrl?.trim() || undefined;
+    // A certificate attached to a decision that was taken back (Edit QC) still holds.
+    const coaUrl = input.coaUrl?.trim()
+      || (await tx.qcInspection.findFirst({ where: { lotId: lot.id, reopenedAt: { not: null }, coaUrl: { not: null } }, orderBy: { inspectedAt: "desc" } }))?.coaUrl || undefined;
     const grn = lot.grnLine?.grn;
     if (input.decision !== "REJECTED" && (grn?.po.segment === "AUTOMOTIVE" || lot.item.requiresCoa) && !grn?.coaUrl && !coaUrl) {
       throw new DomainError(`Lot ${lot.lotNumber} needs the supplier's COA before it can be released. Attach it, or reject the lot.`, ["coaFile", "coaUrl"]);
     }
 
     if (input.countedQty !== undefined && (!Number.isFinite(input.countedQty) || input.countedQty < 0)) throw new DomainError("The counted quantity can't be negative.");
+    if (input.rejectAction && input.decision !== "REJECTED") throw new DomainError("Only a rejected lot is returned or scrapped.");
+    if (input.rejectAction === "RETURN" && !lot.grnLine) throw new DomainError(`Lot ${lot.lotNumber} wasn't received against a PO, so there is no supplier to return it to. Scrap it instead.`, ["rejectAction"]);
+    const held = lot.balances.reduce((a, b) => a + Number(b.qty), 0);
+    const rejected = input.decision === "REJECTED";
+    const reportNumber = await nextNumber(tx, "QR", "qcInspection");
     await tx.qcInspection.create({
       data: {
         lotId: lot.id, decision: input.decision, mfi: input.mfi, moisturePct: input.moisturePct,
         density: input.density, tensile: input.tensile, remarks: input.remarks, coaUrl,
         countedQty: input.countedQty, inspectedById: input.userId,
+        stage: "IQC", reportNumber, passQty: rejected ? 0 : held, failQty: rejected ? held : 0, rejectAction: input.rejectAction,
       },
     });
     await tx.lot.update({ where: { id: lot.id }, data: { qcStatus: input.decision } });
+    if (input.rejectAction === "SCRAP") {
+      for (const b of lot.balances.filter((x) => Number(x.qty) > 0)) {
+        await tx.stockBalance.update({ where: { id: b.id }, data: { qty: 0 } });
+        await tx.stockTransaction.create({ data: { type: "SCRAP", lotId: lot.id, locationId: b.locationId, qty: -Number(b.qty), refType: "QC", refId: reportNumber, note: input.remarks?.trim() || "Failed inward QC", userId: input.userId } });
+      }
+    }
 
     // The count and the inspection are one visit to the pallet. A difference from the GRN is a stock adjustment, so it goes to the
     // same approver as any other count; until it is decided the lot stays in staging, so nothing is stored on a quantity nobody agreed.
@@ -274,7 +292,7 @@ export async function recordQc(input: QcInput, db: Db = defaultDb) {
       }
     }
     const done = await tx.lot.findUniqueOrThrow({ where: { id: lot.id } });
-    return Object.assign(done, { countDifference: differs ? Math.round((input.countedQty! - system) * 1000) / 1000 : null });
+    return Object.assign(done, { reportNumber, countDifference: differs ? Math.round((input.countedQty! - system) * 1000) / 1000 : null });
   });
 }
 
@@ -395,9 +413,41 @@ export interface IssueInput {
   locationCode: string;
   qty: number;
   fifoOverrideReason?: string;
+  /** Why this goes off the BOM: more than the request (beyond whole packs). Logged on the slip. */
+  varianceReason?: string;
   clientUuid?: string;
   userId?: string;
   slipNumber?: string; // lines issued together share one slip; left out, the issue gets a slip of its own
+}
+
+// ───────── Regrind in the blend ─────────
+
+export interface RegrindRule { bomFor: string; regrindItemIds: string[]; share: number; regrindPct: number }
+
+/**
+ * Whether a resin line of a material request may take regrind, and how much: the BOM of the job its machine runs (machine plan) must blend this resin with that regrind. `share` is the regrind's part of resin + regrind in the BOM (20 of 80 + 20 = 0.2).
+ */
+export async function regrindRule(tx: Tx | Db, requestLineId: string): Promise<RegrindRule | null> {
+  const line = await tx.materialRequestLine.findUnique({ where: { id: requestLineId }, select: { itemId: true, request: { select: { machineId: true, createdAt: true, planSlotId: true } } } });
+  if (!line || (!line.request.machineId && !line.request.planSlotId)) return null;
+  // A request made from the machine plan names its job. Otherwise: runs on that machine from when the slip was raised until now (machine plan), the latest first: that is what the material goes into.
+  const now = new Date();
+  const slots = await tx.planSlot.findMany({
+    where: line.request.planSlotId ? { id: line.request.planSlotId, fgItemId: { not: null } }
+      : { machineId: line.request.machineId!, kind: "JOB", fgItemId: { not: null }, startAt: { lte: now }, endAt: { gt: line.request.createdAt } },
+    orderBy: { startAt: "desc" }, select: { fgItemId: true },
+  });
+  for (const slot of slots) {
+    const bom = await tx.bom.findUnique({ where: { fgItemId: slot.fgItemId! }, include: { fgItem: { select: { code: true } }, lines: true } });
+    const resin = bom?.lines.find((l) => l.kind === "RESIN" && l.itemId === line.itemId);
+    const regrind = bom?.lines.filter((l) => l.kind === "REGRIND") ?? [];
+    if (!bom || !resin || regrind.length === 0) continue;
+    const regPct = regrind.reduce((a, l) => a + Number(l.pct ?? 0), 0);
+    const resinPct = Number(resin.pct ?? 0);
+    if (!(regPct > 0) || !(resinPct + regPct > 0)) continue;
+    return { bomFor: bom.fgItem.code, regrindItemIds: regrind.map((l) => l.itemId), share: regPct / (resinPct + regPct), regrindPct: regPct };
+  }
+  return null;
 }
 
 /** The next issue slip number: IS-YYMMDD-NNN, the day and a running number within it. */
@@ -419,18 +469,55 @@ export async function issueStock(input: IssueInput, db: Db = defaultDb) {
   return db.$transaction(async (tx) => issueStockIn(tx, input));
 }
 
-/** Issues several lines of one request on one issue slip, all or nothing. */
+/**
+ * Issues an MR slip on one issue slip, all or nothing. A line may take several lots (oldest first, alternates, regrind). Per line:
+ * the total may go up to whole packs over the request, and beyond that only with a variance reason; regrind on a resin line stays
+ * within the BOM's share of the blend.
+ */
 export async function issueOnSlip(lines: Omit<IssueInput, "slipNumber" | "clientUuid">[], db: Db = defaultDb) {
   if (lines.length === 0) throw new DomainError("Enter at least one line to issue.");
   if (lines.some((l) => !(l.qty > 0))) throw new DomainError("Quantities must be positive.", ["qty"]);
   return db.$transaction(async (tx) => {
     const slipNumber = await nextSlipNumber(tx);
-    for (const l of lines) await issueStockIn(tx, { ...l, slipNumber });
+    const lotOf = new Map((await tx.lot.findMany({ where: { lotNumber: { in: lines.map((l) => l.lotNumber) } }, include: { item: { select: { category: true } } } })).map((l) => [l.lotNumber, l]));
+    const byLine = new Map<string, typeof lines>();
+    for (const l of lines) byLine.set(l.requestLineId, [...(byLine.get(l.requestLineId) ?? []), l]);
+
+    for (const [lineId, picks] of byLine) {
+      const line = await tx.materialRequestLine.findUniqueOrThrow({
+        where: { id: lineId }, include: { item: { select: { code: true, packSize: true, uom: true } }, issues: { include: { lot: { include: { item: { select: { category: true } } } } } } },
+      });
+      const total = picks.reduce((a, p) => a + p.qty, 0);
+      const remaining = Number(line.qty) - Number(line.issuedQty);
+      const packSize = line.item.packSize === null ? null : Number(line.item.packSize);
+      const cap = issueCap(remaining, packSize);
+      const reason = picks.map((p) => p.varianceReason?.trim()).find(Boolean);
+      if (total > cap + 1e-9 && !reason) {
+        throw new DomainError(`${line.item.code}: ${fmt(total)} ${line.item.uom} is more than the request (${fmt(remaining)} left${cap > remaining ? `, ${fmt(cap)} in whole packs` : ""}). Give a reason to issue off the BOM.`, [`variance_${lineId}`]);
+      }
+      const isRegrind = (p: (typeof picks)[number]) => lotOf.get(p.lotNumber)?.item.category === "REGRIND" && lotOf.get(p.lotNumber)?.itemId !== line.itemId;
+      const slipReg = picks.filter(isRegrind).reduce((a, p) => a + p.qty, 0);
+      if (slipReg > 0) {
+        const rule = await regrindRule(tx, lineId);
+        const priorTotal = line.issues.reduce((a, i) => a + Number(i.qty), 0);
+        const priorReg = line.issues.filter((i) => i.lot.itemId !== line.itemId).reduce((a, i) => a + Number(i.qty), 0);
+        const allowed = rule ? rule.share * (priorTotal + total) : 0;
+        if (rule && priorReg + slipReg > allowed + 1e-9) {
+          throw new DomainError(`${line.item.code}: regrind would be ${Math.round(((priorReg + slipReg) / (priorTotal + total)) * 100)}% of the blend; the ${rule.bomFor} BOM allows ${Math.round(rule.share * 100)}% (${fmt(allowed - priorReg)} ${line.item.uom} on this slip).`, [`line_${lineId}`]);
+        }
+      }
+      // Oldest first, regrind last, so each lot meets FIFO against what is left when its turn comes.
+      const ordered = [...picks].sort((a, b) => Number(isRegrind(a)) - Number(isRegrind(b))
+        || (lotOf.get(a.lotNumber)?.receivedAt.getTime() ?? 0) - (lotOf.get(b.lotNumber)?.receivedAt.getTime() ?? 0) || a.lotNumber.localeCompare(b.lotNumber));
+      for (const p of ordered) await issueStockIn(tx, { ...p, slipNumber, varianceReason: reason }, { lineChecked: true });
+    }
     return { slipNumber };
   });
 }
 
-async function issueStockIn(tx: Tx, input: IssueInput) {
+const fmt = (x: number) => (Math.round(x * 1000) / 1000).toLocaleString("en-IN");
+
+async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boolean } = {}) {
   if (!(input.qty > 0)) throw new DomainError("Quantity must be positive.");
   if (input.clientUuid) {
     const seen = await tx.issueLine.findUnique({ where: { clientUuid: input.clientUuid } });
@@ -438,9 +525,18 @@ async function issueStockIn(tx: Tx, input: IssueInput) {
   }
   const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } }, request: { select: { status: true, requestNumber: true } } } });
   if (line.request.status === "CANCELLED") throw new DomainError(`${line.request.requestNumber} was cancelled. Refresh the page.`);
-  const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber } });
+  const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber }, include: { item: { select: { code: true, category: true } } } });
   if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
-  if (lot.itemId !== line.itemId) throw new DomainError("Scanned lot is a different item than requested.");
+  // Regrind may stand in for part of a resin when the BOM the machine runs blends them (the share is checked per slip).
+  const regrind = lot.itemId !== line.itemId && lot.item.category === "REGRIND";
+  if (lot.itemId !== line.itemId) {
+    const rule = regrind ? await regrindRule(tx, line.id) : null;
+    if (!regrind) throw new DomainError("Scanned lot is a different item than requested.");
+    if (!rule || !rule.regrindItemIds.includes(lot.itemId)) {
+      throw new DomainError(`${lot.item.code} can't go on this line: the job on this machine today has no BOM that blends it with this resin.`);
+    }
+    if (!opts.lineChecked) throw new DomainError("Issue regrind together with the resin on the MR slip, so its share of the blend can be checked.");
+  }
   if (lot.qcStatus !== "APPROVED" && lot.qcStatus !== "DEVIATED") {
     throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus} and cannot be issued.`);
   }
@@ -448,7 +544,7 @@ async function issueStockIn(tx: Tx, input: IssueInput) {
   // Sacks aren't opened at the store: up to whole packs may go out, and what the machine doesn't use comes back as a return.
   const packSize = line.item.packSize === null ? null : Number(line.item.packSize);
   const cap = issueCap(remaining, packSize);
-  if (input.qty > cap + 1e-9) {
+  if (!opts.lineChecked && input.qty > cap + 1e-9 && !input.varianceReason?.trim()) {
     throw new DomainError(cap > remaining
       ? `Only ${remaining} ${line.item.uom} left on this request line; up to ${cap} (whole packs of ${packSize}) may go out.`
       : `Only ${remaining} left to issue on this request line.`, ["qty"]);
@@ -458,14 +554,14 @@ async function issueStockIn(tx: Tx, input: IssueInput) {
   const supplierId = lot.grnLineId
     ? (await tx.grnLine.findUnique({ where: { id: lot.grnLineId }, select: { grn: { select: { po: { select: { supplierId: true } } } } } }))?.grn.po.supplierId
     : undefined;
-  if (supplierId) {
+  if (supplierId && !regrind) {
     const grades = await tx.equivalentGrade.findMany({ where: { supplierId, group: { itemId: line.itemId } }, select: { gradeName: true, status: true } });
     if (grades.length > 0 && !grades.some((g) => g.status === "APPROVED")) {
       throw new DomainError(`Lot ${lot.lotNumber} is grade ${grades[0].gradeName}, which QA hasn't approved for this material. Issue an approved grade.`);
     }
   }
 
-  const lots = await pickableLots(line.itemId, tx);
+  const lots = await pickableLots(lot.itemId, tx);
   const fifo = checkFifo(lots, lot.id);
   if (!fifo.ok && !input.fifoOverrideReason?.trim()) {
     throw new DomainError(`FIFO/FEFO: lot ${fifo.shouldPick.lotNumber} must be issued first (or give an override reason).`, ["override"]);
@@ -487,6 +583,7 @@ async function issueStockIn(tx: Tx, input: IssueInput) {
     data: {
       requestLineId: line.id, lotId: lot.id, qty: input.qty,
       fifoOverrideReason: fifo.ok ? undefined : input.fifoOverrideReason,
+      varianceReason: input.varianceReason?.trim() || undefined,
       clientUuid: input.clientUuid, issuedById: input.userId,
       slipNumber: input.slipNumber ?? await nextSlipNumber(tx),
     },

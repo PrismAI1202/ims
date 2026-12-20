@@ -49,7 +49,7 @@ describe("issue slips", () => {
     await lotIn("LOT-A", ids.resin, ids.rm, 200);
     const req = await db.materialRequest.create({ data: { requestNumber: "MR-1", lines: { create: [{ itemId: ids.resin, qty: 60 }] } }, include: { lines: true } });
     const line = req.lines[0].id;
-    await expect(issueOnSlip([{ requestLineId: line, lotNumber: "LOT-A", locationCode: "R1-01-01", qty: 80 }], db)).rejects.toThrow(/up to 75/);
+    await expect(issueOnSlip([{ requestLineId: line, lotNumber: "LOT-A", locationCode: "R1-01-01", qty: 80 }], db)).rejects.toThrow(/75 in whole packs.*Give a reason/);
     const { slipNumber } = await issueOnSlip([{ requestLineId: line, lotNumber: "LOT-A", locationCode: "R1-01-01", qty: 75 }], db);
     expect(slipNumber).toMatch(/^IS-\d{6}-001$/);
     const ml = await db.materialRequestLine.findUniqueOrThrow({ where: { id: line }, include: { request: true } });
@@ -102,7 +102,7 @@ describe("count and store", () => {
   it("stores a lot whose count matches, in a bin of its own store", async () => {
     await lotIn("LOT-S", ids.resin, ids.stg, 100);
     await expect(countAndStore({ lotNumber: "LOT-S", countedQty: 100, toCode: "W1-01-01" }, db)).rejects.toThrow(/WIP store/);
-    expect(await countAndStore({ lotNumber: "LOT-S", countedQty: 100, toCode: "R1-01-01" }, db)).toEqual({ stored: true, difference: 0 });
+    expect(await countAndStore({ lotNumber: "LOT-S", countedQty: 100, toCode: "R1-01-01" }, db)).toEqual({ lotNumber: "LOT-S", stored: true, difference: 0, packs: [] });
     const bal = await db.stockBalance.findMany({ where: { lot: { lotNumber: "LOT-S" }, qty: { gt: 0 } }, include: { location: true } });
     expect(bal.map((b) => [b.location.code, Number(b.qty)])).toEqual([["R1-01-01", 100]]);
     expect(await stagingFor("RM", db)).toHaveLength(0);
@@ -110,7 +110,7 @@ describe("count and store", () => {
 
   it("sends a difference for approval and keeps the lot in staging until it is decided", async () => {
     await lotIn("LOT-S", ids.resin, ids.stg, 100);
-    expect(await countAndStore({ lotNumber: "LOT-S", countedQty: 98, toCode: "R1-01-01" }, db)).toEqual({ stored: false, difference: -2 });
+    expect(await countAndStore({ lotNumber: "LOT-S", countedQty: 98, toCode: "R1-01-01" }, db)).toEqual({ lotNumber: "LOT-S", stored: false, difference: -2, packs: [] });
     const count = await db.stockCount.findFirstOrThrow({ include: { lines: true } });
     expect(count.status).toBe("SUBMITTED");
     expect(Number(count.lines[0].countedQty)).toBe(98);

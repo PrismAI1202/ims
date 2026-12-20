@@ -301,7 +301,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       {!panel && <Flash error={sp.error} ok={sp.ok} />}
 
       {/* The two sides of the business, never mixed in one list. */}
-      <nav aria-label="Order direction" className="grid gap-2 sm:grid-cols-2">{sideCard("in")}{sideCard("out")}</nav>
+      <nav aria-label="Order direction" className="grid grid-cols-1 gap-2 sm:grid-cols-2">{sideCard("in")}{sideCard("out")}</nav>
 
       {side === "out" && (
         <div className="flex">

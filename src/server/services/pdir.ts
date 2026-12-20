@@ -100,7 +100,7 @@ export async function decidePdir(input: PdirDecision, db: Db = defaultDb) {
     const d = row.pdir.dispatch;
     if (!Number.isInteger(input.sampleQty) || input.sampleQty < 1 || input.sampleQty > row.qty) throw new DomainError(`Parts checked must be between 1 and ${row.qty}.`, ["sampleQty"]);
     if (d.status !== "LOADING") throw new DomainError(`${d.dcNumber} is ${d.status.toLowerCase()}, so it doesn't need this check.`);
-    if (result === "PASSED" && (row.lot.pdiStatus === "HOLD" || row.lot.pdiStatus === "PENDING")) throw new DomainError(`Lot ${row.lot.lotNumber} isn't released. Release it under Final inspection first.`);
+    if (result === "PASSED" && (row.lot.pdiStatus === "HOLD" || row.lot.pdiStatus === "PENDING")) throw new DomainError(`Lot ${row.lot.lotNumber} isn't released. Release it under PDI first.`);
     const { count } = await tx.pdirLot.updateMany({
       where: { id: row.id, status: "PENDING" },
       data: { status: result, sampleQty: input.sampleQty, checks: { answers: input.checks.answers, sizes }, remarks, decidedById: input.userId, decidedAt: new Date() },

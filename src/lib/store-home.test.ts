@@ -39,13 +39,26 @@ describe("store incharge KPIs", () => {
     const by = Object.fromEntries(k.map((t) => [t.key, t]));
     expect(k.map((t) => t.key)).toEqual(["rm-stock", "rm-after-today", "wip-release", "mr", "slips", "staging"]);
     expect(by["rm-stock"]).toMatchObject({ value: "25%", tone: "danger", needsYou: true });
-    expect(by["rm-stock"].sub).toContain("405 kg on hand");
+    expect(by["rm-stock"].sub).toBe("1 of 4 items · 1 below min · 405 kg on hand");
+    expect(by["rm-stock"].href).toBe("/stock?store=rm&status=RED");
     expect(by["rm-after-today"]).toMatchObject({ value: "50%", needsYou: true });
-    expect(by["rm-after-today"].sub).toContain("1 more drop");
+    expect(by["rm-after-today"].sub).toBe("2 items under ROP · +1 item vs now");
     expect(by["wip-release"]).toMatchObject({ value: "2", needsYou: true });
     expect(by.mr).toMatchObject({ value: "3", needsYou: true });
     expect(by.staging).toMatchObject({ value: "3", needsYou: true });
     expect(by.staging.sub).toBe("2 to count & store · 1 waiting QC");
+  });
+
+  it("says how urgent each tile is, store by store", () => {
+    const k = buildStoreKpis({
+      ...base, rm: [], todayNeed: new Map(), mrToIssue: 2, mrOldestMin: 42, slipsOut: 2, slipsOutBy: [{ label: "RM", n: 3 }, { label: "BOP", n: 1 }],
+      staging: { qc: 10, store: 8, rejected: 0 }, stagingBy: [{ key: "rm", label: "RM", n: 11 }, { key: "regrind", label: "Regrind", n: 4 }, { key: "wip", label: "WIP", n: 3 }], stagingLate: 6,
+    });
+    const by = Object.fromEntries(k.map((t) => [t.key, t]));
+    expect(by.mr.sub).toBe("For the production line · oldest 42 min");
+    expect(by.slips.sub).toBe("3 RM · 1 BOP · to check & put away");
+    expect(by.staging.sub).toBe("11 RM · 4 Regrind · 3 WIP · 6 waiting > 1 day");
+    expect(by.staging.href).toBe("/stock?store=rm&view=staging");
   });
 
   it("is all green when nothing waits", () => {
@@ -64,7 +77,9 @@ describe("store stock cards", () => {
       [line("PO-2", "p1", "2026-12-22", 100), line("PO-1", "p1", "2026-12-20", 100), line("PO-3", "p2", "2026-12-21", 50)],
       { fg: new Map([["p1", 150]]), wip: new Map([["p1", 30], ["p2", 50]]), planned: new Map([["p1", 500]]) },
     );
-    expect(r.fg.map((b) => [b.label, b.have, b.coming, b.need])).toEqual([["PO-1", 100, 0, 100], ["PO-3", 0, 50, 50], ["PO-2", 50, 30, 100]]);
+    // Shortest first: PO-2 is 20 short; the rest by due date.
+    expect(r.fg.map((b) => [b.label, b.have, b.coming, b.need])).toEqual([["PO-2", 50, 30, 100], ["PO-1", 100, 0, 100], ["PO-3", 0, 50, 50]]);
+    expect(r).toMatchObject({ due: 3, fgShort: 1, wipShort: 0 });
     expect(r.wip.map((b) => [b.label, b.have, b.coming])).toEqual([["PO-1", 100, 0], ["PO-3", 50, 0], ["PO-2", 80, 20]]);
     expect(r.posToRelease).toBe(2); // PO-3 and PO-2 wait on parts in WIP
   });

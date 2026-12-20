@@ -46,7 +46,7 @@ const notAsked = (j: LeadJob) => j.state === "ask" || j.state === "more";
 
 /** Red tiles are the lead's own work and come first. A shortage is the planner's to solve, so it warns without asking for anything. */
 export function leadKpis(inp: {
-  now: number; jobs: LeadJob[]; machines: LeadMachine[]; today: { good: number; reject: number }; firstOffs: number; moulds: { overdue: number; soon: number };
+  now: number; jobs: LeadJob[]; machines: LeadMachine[]; today: { good: number; reject: number }; moulds: { overdue: number; soon: number };
 }): KpiTile[] {
   const toAsk = inp.jobs.filter(notAsked), soon = toAsk.filter((j) => j.start < inp.now + DAY).length, later = toAsk.length - soon;
   const behind = inp.machines.filter((m) => m.now?.behind), running = inp.machines.filter((m) => m.now?.kind === "JOB").length;
@@ -69,10 +69,6 @@ export function leadKpis(inp: {
     {
       key: "short", label: "Jobs short of material", value: n(short), href: "/requests?show=all", tone: short ? "warn" : "ok", needsYou: false,
       sub: short ? "The store can't cover them yet, next 7 days" : "The store covers the next 7 days",
-    },
-    {
-      key: "firstoff", label: "First-offs with QA", value: n(inp.firstOffs), href: "/quality?tab=firstoff", tone: inp.firstOffs ? "info" : "neutral", needsYou: false,
-      sub: inp.firstOffs ? "Waiting for QA to approve" : "None waiting",
     },
     {
       key: "made", label: "Good parts today", value: n(inp.today.good), href: "/production", tone: "neutral", needsYou: false,

@@ -1,0 +1,334 @@
+import { PrismaClient } from "@prisma/client";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { checkAssembly, sendForAssembly } from "./assembly";
+import { recordQc } from "./inventory";
+import { bookProduction, saveBom } from "./production";
+import { decideFirstQc, decidePdiCheck, firstQcQueue, iqcQueue, latestReports, pdiCheckQueue, pendingCounts, qcReports, returnRejectedLot, scrapRejectedLot } from "./quality";
+import { reopenQc, whyNotReopen } from "./qc-edit";
+import { customerDefects, productDefects, qualityKpis, supplierDefects, supplierIssues } from "./quality-home";
+import { returnToVendor } from "./rtv";
+import { approveScrap, splitPressRejects } from "./scrap";
+import { setRule } from "./settings";
+import { countAndStore, stagingFor } from "./stores";
+import { boxSizeOf, packBoxes } from "./fg";
+
+const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
+const db = new PrismaClient({ datasourceUrl: url });
+let ids: Record<string, string>;
+
+beforeEach(async () => {
+  expect(url).toContain("ims_test");
+  const tables = (await db.$queryRawUnsafe<{ tablename: string }[]>(`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`)).map((t) => t.tablename).filter((t) => !["_prisma_migrations", "AccessRole"].includes(t));
+  await db.$executeRawUnsafe(`TRUNCATE TABLE ${tables.map((t) => `"${t}"`).join(", ")} RESTART IDENTITY CASCADE`);
+  const wh = await db.warehouse.create({ data: { code: "WH", name: "Main" } });
+  const loc = async (code: string, store: "RM" | "WIP" | "FG" | "REGRIND" | null, type: "STORAGE" | "STAGING" = "STORAGE") =>
+    (await db.location.create({ data: { code, rack: code.slice(0, 2), shelf: "01", bin: "01", type, store, warehouseId: wh.id } })).id;
+  const mk = async (code: string, category: string, extra: object = {}) => (await db.item.create({ data: { code, name: code, category: category as never, ...extra } })).id;
+  ids = {
+    stg: await loc("STG", null, "STAGING"), rm: await loc("R1-01-01", "RM"), wip: await loc("W1-01-01", "WIP"), fgBin: await loc("F1-01-01", "FG"), rgBin: await loc("G1-01-01", "REGRIND"),
+    clip: await mk("FG-CLIP", "FG", { uom: "NOS" }), insert: await mk("FG-INS", "FG", { uom: "NOS" }), pp: await mk("RM-PP", "RM_RESIN", { polymerGrade: "PP" }),
+    rg: await mk("RG-PP", "REGRIND", { polymerGrade: "PP" }), bop: await mk("INS", "BOP", { uom: "NOS" }),
+    machine: (await db.machine.create({ data: { code: "IMM-1", name: "90T" } })).id, mould: (await db.mould.create({ data: { code: "MLD-1", name: "Clip", cavities: 4 } })).id,
+    supplier: (await db.supplier.create({ data: { code: "SUP", name: "Polychem" } })).id, customer: (await db.customer.create({ data: { code: "APEX", name: "Apex", segment: "AUTOMOTIVE" } })).id,
+  };
+  await saveBom({ fgItemId: ids.clip, mouldId: ids.mould, partWeightG: 10, lines: [{ itemId: ids.pp, kind: "RESIN", pct: 100 }] }, db);
+  await saveBom({ fgItemId: ids.insert, mouldId: ids.mould, partWeightG: 12, lines: [{ itemId: ids.pp, kind: "RESIN", pct: 100 }, { itemId: ids.bop, kind: "BOP", qtyPerPart: 1 }] }, db);
+});
+afterAll(() => db.$disconnect());
+
+const book = async (item = ids.clip, good = 1000, rej = 0) => {
+  const bom = await db.bom.findFirstOrThrow({ where: { fgItemId: item } });
+  const r = await bookProduction({ bomId: bom.id, machineId: ids.machine, shift: "A", shots: 300, goodParts: good, rejectParts: rej }, db);
+  return { ...r, lot: await db.lot.findUniqueOrThrow({ where: { id: r.fgLotId! } }) };
+};
+/** A bought lot in staging, received on a PO. */
+const received = async (no: string, qty = 100) => {
+  const po = await db.purchaseOrder.create({ data: { poNumber: `PO-${no}`, supplierId: ids.supplier, segment: "NON_AUTOMOTIVE", status: "APPROVED", lines: { create: [{ itemId: ids.pp, qty, price: 90 }] } }, include: { lines: true } });
+  const grn = await db.grn.create({ data: { grnNumber: `GRN-${no}`, poId: po.id, lines: { create: [{ poLineId: po.lines[0].id }] } }, include: { lines: true } });
+  const lot = await db.lot.create({ data: { lotNumber: no, itemId: ids.pp, supplierLotNo: `H-${no}`, receivedQty: qty, grnLineId: grn.lines[0].id } });
+  await db.stockBalance.create({ data: { lotId: lot.id, locationId: ids.stg, qty } });
+  return lot;
+};
+const at = async (lotId: string, locationId: string) => Number((await db.stockBalance.findUnique({ where: { lotId_locationId: { lotId, locationId } } }))?.qty ?? 0);
+/** Stock must always equal the sum of its ledger. Lots this file creates by hand have no receipt row, so only lots made by a service are checked. */
+const ledger = async (lotId: string) => Number((await db.stockTransaction.aggregate({ where: { lotId }, _sum: { qty: true } }))._sum.qty ?? 0);
+
+describe("First QC", () => {
+  it("holds moulded parts in staging, then passes them to the store and reground parts to the regrind store", async () => {
+    const { lot, booking } = await book();
+    expect(lot.qcStatus).toBe("PENDING_QC");
+    expect(await at(lot.id, ids.stg)).toBe(1000);
+    expect(await firstQcQueue(db)).toMatchObject([{ key: lot.lotNumber, qty: 1000, from: "IMM-1 · shift A", ref: booking.bookingNumber }]);
+    expect(await iqcQueue(db)).toEqual([]); // not bought material
+    expect(await pdiCheckQueue(db)).toEqual([]); // nothing to inspect for dispatch yet
+
+    const r = await decideFirstQc({ lotNumber: lot.lotNumber, regrind: 40, reason: "Short shots" }, db);
+    expect(r).toMatchObject({ pass: 960, fail: 40 });
+    expect(await db.lot.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ qcStatus: "APPROVED" });
+    expect([await at(lot.id, ids.stg), await ledger(lot.id)]).toEqual([960, 960]);
+    expect((await stagingFor("WIP", db)).map((x) => [x.lotNumber, x.qc, x.qty])).toEqual([[lot.lotNumber, "APPROVED", 960]]);
+    expect(await stagingFor("REGRIND", db)).toMatchObject([{ itemCode: "RG-PP", qty: 0.4, returnSource: "FIRST_QC", reportRef: r.report }]); // 40 x 10 g
+    expect((await latestReports([lot.lotNumber], db)).get(lot.lotNumber)).toMatchObject({ stage: "FIRST_QC" });
+    expect(await qcReports("FIRST_QC", {}, db)).toMatchObject([{ reportNumber: r.report, pass: 960, fail: 40, action: "REGRIND", remarks: "Short shots" }]);
+
+    await countAndStore({ lotNumber: lot.lotNumber, toCode: "W1-01-01", countedQty: 960 }, db);
+    expect(await at(lot.id, ids.wip)).toBe(960);
+  });
+
+  it("asks for a reason, won't fail more than there are, and decides a lot once", async () => {
+    const { lot } = await book();
+    const go = (x: object) => decideFirstQc({ lotNumber: lot.lotNumber, ...x }, db);
+    await expect(go({ scrap: 5 })).rejects.toThrow(/what is wrong/);
+    await expect(go({ regrind: 600, scrap: 401, reason: "Flash" })).rejects.toThrow(/Only 1,000/);
+    await expect(go({ scrap: -1, reason: "Flash" })).rejects.toThrow(/whole numbers/);
+    await expect(go({ scrap: 1001, reason: "Flash" })).rejects.toThrow(/Only 1,000/);
+    await expect(go({ scrap: 1.5, reason: "Flash" })).rejects.toThrow(/whole number/);
+    await go({});
+    await expect(go({})).rejects.toThrow(/isn't waiting/);
+  });
+
+  it("won't regrind parts with inserts, and changes nothing when it refuses", async () => {
+    const { lot } = await book(ids.insert);
+    await expect(decideFirstQc({ lotNumber: lot.lotNumber, regrind: 10, reason: "Flash" }, db)).rejects.toThrow(/inserts/);
+    expect([await at(lot.id, ids.stg), await db.qcInspection.count()]).toEqual([1000, 0]);
+    await decideFirstQc({ lotNumber: lot.lotNumber, scrap: 1000, reason: "Wrong colour" }, db);
+    expect(await db.lot.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ qcStatus: "REJECTED" });
+    expect(await at(lot.id, ids.stg)).toBe(0);
+  });
+
+  it("can't be decided under IQC, and lists press rejects with their decision in the same log", async () => {
+    const { lot, booking } = await book(ids.clip, 900, 100);
+    await expect(recordQc({ lotId: lot.id, decision: "APPROVED" }, db)).rejects.toThrow(/First QC/);
+    expect((await firstQcQueue(db)).map((r) => r.kind)).toEqual(["inspect", "press"]);
+    await approveScrap({ bookingId: booking.id, parts: 100, kind: "WASTE", note: "Flash" }, db);
+    expect(await qcReports("FIRST_QC", {}, db)).toMatchObject([{ lotNumber: booking.bookingNumber, fail: 100, action: "SCRAP" }]);
+  });
+
+  it("splits failed parts and press rejects between regrind and scrap", async () => {
+    const { lot, booking } = await book(ids.clip, 1000, 100);
+    const r = await decideFirstQc({ lotNumber: lot.lotNumber, regrind: 30, scrap: 10, reason: "Short shots" }, db);
+    expect(r).toMatchObject({ pass: 960, fail: 40, regrind: 30, scrap: 10 });
+    expect([await at(lot.id, ids.stg), await ledger(lot.id)]).toEqual([960, 960]);
+    expect(await stagingFor("REGRIND", db)).toMatchObject([{ qty: 0.3, reportRef: r.report }]); // only the 30 reground
+    expect((await qcReports("FIRST_QC", {}, db))[0]).toMatchObject({ fail: 40, regrind: 30, scrap: 10, action: null });
+
+    await expect(splitPressRejects({ bookingId: booking.id, regrind: 0, scrap: 0 }, db)).rejects.toThrow(/whole numbers/);
+    await expect(splitPressRejects({ bookingId: booking.id, regrind: 60, scrap: 50 }, db)).rejects.toThrow(/Only 40/);
+    expect(await db.scrapDisposition.count()).toBe(0); // the regrind half wasn't kept either
+    expect(await splitPressRejects({ bookingId: booking.id, regrind: 60, scrap: 30 }, db)).toEqual({ left: 10 });
+    expect((await productDefects(90, db))[0]).toMatchObject({ regrindParts: 90, scrapParts: 40 });
+  });
+
+  it("is skipped when the plant rule is off", async () => {
+    await setRule("requireFirstQc", false, db);
+    const { lot } = await book();
+    expect([lot.qcStatus, await at(lot.id, ids.wip)]).toEqual(["APPROVED", 1000]);
+  });
+});
+
+/** Only lots QA has passed can be packed, so boxes reach PDI when a released lot is stopped again: pack while released, then back to waiting. */
+async function packedThenStopped<T>(lotId: string, pack: () => Promise<T>): Promise<T> {
+  await db.lot.update({ where: { id: lotId }, data: { pdiStatus: "RELEASED" } });
+  const boxes = await pack();
+  await db.lot.update({ where: { id: lotId }, data: { pdiStatus: "PENDING" } });
+  return boxes;
+}
+
+describe("Final QC and PDI", () => {
+  it("sends parts that pass after assembly to staging, released, and regrinds the rest", async () => {
+    await setRule("requireFirstQc", false, db);
+    const { lot } = await book();
+    await sendForAssembly({ lotNumber: lot.lotNumber, fromCode: "W1-01-01", qty: 1000 }, db);
+    const r = await checkAssembly({ lotNumber: lot.lotNumber, good: 590, bad: 10, reason: "Cracked", badRegrind: 10, toStaging: true }, db);
+    expect(r).toMatchObject({ bin: "STG", left: 400 });
+    expect((await stagingFor("WIP", db)).map((x) => [x.lotNumber, x.qty])).toEqual([[r.lotNumber, 590]]);
+    expect(await stagingFor("REGRIND", db)).toMatchObject([{ qty: 0.1, returnSource: "FINAL_QC", reportRef: r.report }]);
+    expect(await qcReports("FINAL_QC", {}, db)).toMatchObject([{ lotNumber: r.lotNumber, pass: 590, fail: 10 }]);
+    await expect(packBoxes({ lotNumber: r.lotNumber, binCode: "STG", customerId: ids.customer, qtyPerBox: 10, boxCount: 1 }, db)).rejects.toThrow(/still in staging/);
+  });
+
+  it("releases finished goods where they are, and takes failed parts only from loose ones", async () => {
+    await setRule("requireFirstQc", false, db);
+    const { lot } = await book();
+    expect(await pdiCheckQueue(db)).toEqual([]); // still in WIP
+    await db.stockBalance.updateMany({ where: { lotId: lot.id }, data: { locationId: ids.fgBin } });
+    expect(await pdiCheckQueue(db)).toMatchObject([{ key: lot.lotNumber, qty: 1000, from: "F1-01-01" }]);
+    const pack = () => packBoxes({ lotNumber: lot.lotNumber, binCode: "F1-01-01", customerId: ids.customer, qtyPerBox: 100, boxCount: 9 }, db);
+    await expect(pack()).rejects.toThrow(/hasn't passed/); // PDI comes before packing
+    await packedThenStopped(lot.id, pack);
+    await expect(decidePdiCheck({ lotNumber: lot.lotNumber, scrap: 101, reason: "Scratched" }, db)).rejects.toThrow(/Only 100 parts/);
+    const r = await decidePdiCheck({ lotNumber: lot.lotNumber, scrap: 20, reason: "Scratched" }, db);
+    expect(r).toMatchObject({ pass: 980, fail: 20 });
+    expect(await db.lot.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ pdiStatus: "RELEASED" });
+    expect(await at(lot.id, ids.fgBin)).toBe(980);
+    await expect(decidePdiCheck({ lotNumber: lot.lotNumber }, db)).rejects.toThrow(/isn't waiting/);
+  });
+});
+
+describe("Boxes at PDI", () => {
+  it("fails whole boxes, and opens one to fail some of its parts", async () => {
+    await setRule("requireFirstQc", false, db);
+    const { lot } = await book();
+    await db.stockBalance.updateMany({ where: { lotId: lot.id }, data: { locationId: ids.fgBin } });
+    expect(await boxSizeOf(ids.clip, db)).toBeNull();
+    const pack = (qtyPerBox: number, boxCount: number) => packBoxes({ lotNumber: lot.lotNumber, binCode: "F1-01-01", customerId: ids.customer, qtyPerBox, boxCount }, db);
+    const [a, b, c] = await packedThenStopped(lot.id, async () => { const four = await pack(200, 4); await pack(150, 1); return four; }); // 50 left loose
+    expect(await boxSizeOf(ids.clip, db)).toEqual({ qty: 200, from: "packed" });
+    const go = (x: object) => decidePdiCheck({ lotNumber: lot.lotNumber, reason: "Scratched", ...x }, db);
+    await expect(go({ scrap: 51 })).rejects.toThrow(/Only 50 parts .* open a box/);
+    await expect(go({ boxes: [{ boxCode: "BX-X", to: "SCRAP" }] })).rejects.toThrow(/isn't in stock/);
+    await expect(go({ boxes: [{ boxCode: a.boxCode, to: "SCRAP" }], reason: "" })).rejects.toThrow(/what is wrong/);
+
+    const r = await go({ regrind: 20, scrap: 60, boxes: [{ boxCode: a.boxCode, to: "REGRIND" }, { boxCode: b.boxCode, to: "SCRAP" }, { boxCode: c.boxCode, to: "OPEN" }] });
+    expect(r).toMatchObject({ pass: 520, fail: 480, regrind: 220, scrap: 260 });
+    expect([await at(lot.id, ids.fgBin), await ledger(lot.id)]).toEqual([520, 520]);
+    const boxes = await db.fgBox.findMany({ where: { lotId: lot.id }, orderBy: { boxCode: "asc" } });
+    expect(boxes.map((x) => x.status)).toEqual(["REJECTED", "REJECTED", "OPENED", "IN_STOCK", "IN_STOCK"]);
+    expect(await stagingFor("REGRIND", db)).toMatchObject([{ qty: 2.2 }]); // one regrind lot: 220 x 10 g
+    await expect(pack(171, 1)).rejects.toThrow(/Only 170 unboxed/); // 50 loose + 200 opened - 80 failed
+  });
+});
+
+describe("IQC", () => {
+  it("scraps a rejected lot at once, or leaves it for the store to send back", async () => {
+    const a = await received("L-A"), b = await received("L-B"), c = await received("L-C");
+    expect((await pendingCounts(db)).IQC).toBe(3);
+    await expect(recordQc({ lotId: a.id, decision: "REJECTED", rejectAction: "SCRAP" }, db)).rejects.toThrow(/why/);
+    await recordQc({ lotId: a.id, decision: "REJECTED", rejectAction: "SCRAP", remarks: "Contaminated" }, db);
+    expect([await at(a.id, ids.stg), await ledger(a.id)]).toEqual([0, -100]);
+    await recordQc({ lotId: b.id, decision: "REJECTED", rejectAction: "RETURN", remarks: "MFI out of spec" }, db);
+    expect((await iqcQueue(db)).map((r) => [r.key, r.status])).toEqual([["L-C", "To inspect"], ["L-B", "To send back"]]);
+    expect((await pendingCounts(db)).IQC).toBe(1); // the return is the store's job now
+    await returnToVendor({ lotNumber: "L-B", qty: 100, reason: "MFI out of spec" }, db);
+    expect((await iqcQueue(db)).map((r) => r.key)).toEqual(["L-C"]);
+    await recordQc({ lotId: c.id, decision: "REJECTED", remarks: "Wet" }, db); // an undecided reject, as older ones are
+    await scrapRejectedLot({ lotNumber: "L-C" }, db);
+    expect(await qcReports("IQC", {}, db)).toHaveLength(3);
+    expect(await iqcQueue(db)).toEqual([]);
+  });
+
+  it("lets QA mark an older reject for return, once", async () => {
+    const a = await received("L-A");
+    await recordQc({ lotId: a.id, decision: "REJECTED", remarks: "Wet" }, db);
+    expect(await iqcQueue(db)).toMatchObject([{ key: "L-A", status: "Return or scrap" }]);
+    await returnRejectedLot({ lotNumber: "L-A" }, db);
+    expect(await iqcQueue(db)).toMatchObject([{ key: "L-A", status: "To send back" }]);
+    expect([(await pendingCounts(db)).IQC, await at(a.id, ids.stg)]).toEqual([0, 100]); // the store's job now, still in stock
+    await expect(returnRejectedLot({ lotNumber: "L-A" }, db)).rejects.toThrow(/already marked/);
+    await returnToVendor({ lotNumber: "L-A", qty: 100, reason: "Wet" }, db);
+    expect(await iqcQueue(db)).toEqual([]);
+    const b = await received("L-B");
+    await expect(returnRejectedLot({ lotNumber: b.lotNumber }, db)).rejects.toThrow(/wasn't rejected/);
+  });
+
+  it("adds up what fails by stage, supplier, product and customer", async () => {
+    const a = await received("L-A"); await received("L-B"); const c = await received("L-C");
+    await recordQc({ lotId: a.id, decision: "REJECTED", rejectAction: "SCRAP", remarks: "Contaminated" }, db);
+    await recordQc({ lotId: c.id, decision: "APPROVED" }, db);
+    const { lot } = await book(ids.clip, 900, 100);
+    const week = await db.demandLine.create({ data: { customerId: ids.customer, fgItemId: ids.clip, type: "FIRM", dueDate: new Date(), qty: 900 } });
+    await db.lot.update({ where: { id: lot.id }, data: { demandLineId: week.id } });
+    await decideFirstQc({ lotNumber: lot.lotNumber, regrind: 50, reason: "Flash" }, db);
+
+    const [iqc, first, final] = await qualityKpis(30, db);
+    expect(iqc).toMatchObject({ pending: 1, failed: 1, checked: 2, failPct: 50 });
+    expect(first).toMatchObject({ pending: 1, failed: 150, checked: 1000, failPct: 15 }); // the press rejects still wait
+    expect(final).toMatchObject({ pending: 0, failPct: null });
+    const [s] = await supplierDefects(90, db);
+    expect(s).toMatchObject({ supplier: "Polychem", lots: 3, rejected: 1, lastIssue: "Contaminated" });
+    expect((await supplierIssues(ids.supplier, 90, db)).lots.map((l) => l.lotNumber)).toEqual(["L-A"]);
+    expect(await productDefects(90, db)).toMatchObject([{ code: "FG-CLIP", made: 1000, press: 100, firstQc: 50, failed: 150, failPct: 15, regrindParts: 50 }]);
+    expect(await customerDefects(90, db)).toMatchObject([{ customer: "Apex", regrindParts: 50, pendingParts: 100, regrindKg: 0.5 }]);
+    // A lot with no order is still Apex's while only Apex orders the part; with a second buyer nobody can say.
+    await db.lot.update({ where: { id: lot.id }, data: { demandLineId: null } });
+    expect(await customerDefects(90, db)).toMatchObject([{ customer: "Apex", regrindParts: 50 }]);
+    const other = await db.customer.create({ data: { code: "NOVA", name: "Nova", segment: "AUTOMOTIVE" } });
+    await db.demandLine.create({ data: { customerId: other.id, fgItemId: ids.clip, type: "FIRM", dueDate: new Date(), qty: 5 } });
+    expect(await customerDefects(90, db)).toMatchObject([{ customer: "No customer order", regrindParts: 50 }]);
+  });
+});
+
+describe("Editing a QC", () => {
+  type Stage = "IQC" | "FIRST_QC" | "FINAL_QC" | "PDI";
+  const last = async (stage: Stage) => (await qcReports(stage, {}, db)).find((r) => !r.edited)!;
+  const edit = async (stage: Stage) => { const r = await last(stage); return reopenQc({ stage, id: r.id, press: r.press, userId: "qa" }, db); };
+  const inFg = async (lotId: string) => db.stockBalance.updateMany({ where: { lotId }, data: { locationId: ids.fgBin } });
+
+  it("IQC: turns a scrapped lot into an accepted one, and an accepted one into a return", async () => {
+    const lot = await received("L-A");
+    await recordQc({ lotId: lot.id, decision: "REJECTED", rejectAction: "SCRAP", remarks: "By mistake", coaUrl: "COA-1" }, db);
+    expect(await edit("IQC")).toBe("L-A");
+    expect([await at(lot.id, ids.stg), await ledger(lot.id)]).toEqual([100, 0]); // -100 and +100
+    expect(await iqcQueue(db)).toMatchObject([{ key: "L-A", status: "To inspect", qty: 100 }]);
+    await recordQc({ lotId: lot.id, decision: "APPROVED" }, db);
+    expect((await last("IQC")).coaUrl).toBe("COA-1"); // the certificate is kept
+    await edit("IQC");
+    await recordQc({ lotId: lot.id, decision: "REJECTED", rejectAction: "RETURN", remarks: "Wet" }, db);
+    const log = await qcReports("IQC", {}, db);
+    expect(log.map((r) => [r.decision, !!r.edited])).toEqual([["REJECTED", false], ["APPROVED", true], ["REJECTED", true]]);
+    await expect(reopenQc({ stage: "IQC", id: log[2].id, press: false }, db)).rejects.toThrow(/already edited/);
+    await returnToVendor({ lotNumber: "L-A", qty: 100, reason: "Wet" }, db);
+    expect(await whyNotReopen({ stage: "IQC", id: log[0].id, press: false }, db)).toMatch(/gone back to the supplier/);
+  });
+
+  it("First QC: failed parts and their regrind come back, unless the store has moved on", async () => {
+    const { lot } = await book();
+    await decideFirstQc({ lotNumber: lot.lotNumber, regrind: 30, scrap: 10, reason: "Flash" }, db);
+    const first = await last("FIRST_QC");
+    expect(await whyNotReopen({ stage: "FIRST_QC", id: first.id, press: false }, db)).toBeNull();
+    expect((await last("FIRST_QC")).edited).toBeNull(); // asking changes nothing
+    expect(await edit("FIRST_QC")).toBe(lot.lotNumber);
+    expect([await at(lot.id, ids.stg), await ledger(lot.id)]).toEqual([1000, 1000]);
+    expect(await stagingFor("REGRIND", db)).toEqual([]);
+    expect((await productDefects(90, db))[0]).toMatchObject({ firstQc: 0, regrindParts: 0, scrapParts: 0 });
+
+    await decideFirstQc({ lotNumber: lot.lotNumber, regrind: 20, reason: "Flash" }, db);
+    const [rg] = await stagingFor("REGRIND", db);
+    await countAndStore({ lotNumber: rg.lotNumber, toCode: "G1-01-01", countedQty: 0.2 }, db);
+    await expect(edit("FIRST_QC")).rejects.toThrow(/already handled the regrind/);
+    expect(await at(lot.id, ids.stg)).toBe(980); // nothing half done
+    await countAndStore({ lotNumber: lot.lotNumber, toCode: "W1-01-01", countedQty: 980 }, db);
+    await expect(edit("FIRST_QC")).rejects.toThrow(/already counted or moved/);
+  });
+
+  it("press rejects wait for a decision again", async () => {
+    const { booking } = await book(ids.clip, 900, 100);
+    await splitPressRejects({ bookingId: booking.id, regrind: 100, scrap: 0 }, db);
+    expect(await edit("FIRST_QC")).toBe(`B:${booking.id}`);
+    expect((await firstQcQueue(db)).find((r) => r.kind === "press")).toMatchObject({ qty: 100 });
+    expect(await db.stockBalance.count({ where: { lot: { itemId: ids.rg }, qty: { gt: 0 } } })).toBe(0);
+    expect(await splitPressRejects({ bookingId: booking.id, regrind: 0, scrap: 100 }, db)).toEqual({ left: 0 });
+  });
+
+  it("Final QC: the parts go back to assembly, whether or not the good ones took a lot of their own", async () => {
+    await setRule("requireFirstQc", false, db);
+    const { lot } = await book();
+    await sendForAssembly({ lotNumber: lot.lotNumber, fromCode: "W1-01-01", qty: 1000 }, db);
+    const place = (await db.location.findFirstOrThrow({ where: { type: "ASSEMBLY" } })).id;
+    for (const good of [590, 990]) { // part of the lot, then all of it
+      const r = await checkAssembly({ lotNumber: lot.lotNumber, good, bad: 10, reason: "Cracked", badRegrind: 4, toStaging: true }, db);
+      expect(r.lotNumber === lot.lotNumber).toBe(good === 990);
+      expect(await edit("FINAL_QC")).toBe(lot.lotNumber);
+      expect([await at(lot.id, place), await at(lot.id, ids.stg), await ledger(lot.id)]).toEqual([1000, 0, 1000]);
+      expect(await stagingFor("WIP", db)).toEqual([]);
+      expect(await db.lot.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ pdiStatus: "PENDING" });
+    }
+  });
+
+  it("PDI: failed and opened boxes are boxes again, unless the opened parts were packed again", async () => {
+    await setRule("requireFirstQc", false, db);
+    const { lot } = await book();
+    await inFg(lot.id);
+    const pack = (qtyPerBox: number, boxCount: number) => packBoxes({ lotNumber: lot.lotNumber, binCode: "F1-01-01", customerId: ids.customer, qtyPerBox, boxCount }, db);
+    const [a, b] = await packedThenStopped(lot.id, () => pack(400, 2));
+    const go = () => decidePdiCheck({ lotNumber: lot.lotNumber, scrap: 5, reason: "Scratched", boxes: [{ boxCode: a.boxCode, to: "SCRAP" }, { boxCode: b.boxCode, to: "OPEN" }] }, db);
+    await go();
+    expect(await edit("PDI")).toBe(lot.lotNumber);
+    expect([await at(lot.id, ids.fgBin), await ledger(lot.id), await db.fgBox.count({ where: { status: "IN_STOCK" } })]).toEqual([1000, 1000, 2]);
+    expect(await pdiCheckQueue(db)).toMatchObject([{ key: lot.lotNumber, qty: 1000 }]);
+    await go();
+    await pack(500, 1);
+    await expect(edit("PDI")).rejects.toThrow(/packed again/);
+    expect((await db.fgBox.findUniqueOrThrow({ where: { id: a.id } })).status).toBe("REJECTED");
+  });
+});

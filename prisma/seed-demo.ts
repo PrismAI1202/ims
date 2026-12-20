@@ -24,6 +24,7 @@ import { returnMaterial } from "../src/server/services/returns";
 import { returnToVendor } from "../src/server/services/rtv";
 import { decidePdi } from "../src/server/services/pdi";
 import { approveScrap } from "../src/server/services/scrap";
+import { getRule, setRule } from "../src/server/services/settings";
 import { requestFirstOff, decideFirstOff } from "../src/server/services/firstoff";
 import { startCount, saveCount, submitCount, decideCount } from "../src/server/services/stockcount";
 import { fillDummyContacts } from "./dummy-contacts";
@@ -307,6 +308,9 @@ async function loadDemo() {
   ];
   const fgLotOf = new Map<string, string>(); // run key -> lot number
   const bookingOf = new Map<string, string>();
+  // These runs went through First QC long ago: book them straight into their bins. The run at the end of this function waits for it.
+  const firstQc = await getRule("requireFirstQc");
+  await setRule("requireFirstQc", false);
   for (const r of runs) {
     const res = await bookProduction({
       bomId: await bomId(r.fg), machineId: await machineId(r.m), shift: r.shift, shots: r.shots, goodParts: r.good, rejectParts: r.rej,
@@ -319,6 +323,8 @@ async function loadDemo() {
     await prisma.lot.update({ where: { id: lot.id }, data: { receivedAt: when } });
     await prisma.stockTransaction.updateMany({ where: { lotId: lot.id }, data: { createdAt: when } });
   }
+
+  await setRule("requireFirstQc", firstQc);
 
   // QA scrap decisions: the older runs are settled (regrind where allowed), the two newest are waiting
   // (parts with inserts or clips can only be scrapped as waste; the handle and the cap can be reground)
@@ -397,6 +403,11 @@ async function loadDemo() {
 
   // ── A put-away already done by Store (history in the ledger) ──
   await transferStock({ lotNumber: lotNo.get("BX-0418")!, fromCode: "C-02-03", toCode: "D-02-03", qty: 20, userId: store });
+
+  // ── Moulded this morning and waiting in staging for First QC ──
+  await setRule("requireFirstQc", true);
+  await bookProduction({ bomId: await bomId("FG-CP08"), machineId: await machineId("M-01"), shift: "A", shots: 575, goodParts: 4600, rejectParts: 0, regrindLocationCode: "A-02-01", userId: prod });
+  await setRule("requireFirstQc", firstQc);
 
   console.log("Core demo loaded: customer orders, POs, lots at every QC stage, production, dispatch, counts, first-off and returns.");
 }

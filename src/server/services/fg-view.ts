@@ -35,7 +35,7 @@ export async function boxSizes(db: Db = defaultDb, fgItemId?: string): Promise<M
   return new Map(rows.map((r) => [r.itemId, r.qty]));
 }
 
-/** Parts in the FG store that aren't in a box yet, lot by lot, oldest first. WIP and assembly aren't ready to pack. */
+/** Parts in the FG store that aren't in a box yet, lot by lot, oldest first. Staging, WIP and assembly aren't ready to pack. */
 async function looseLots(db: Db, fgItemId?: string) {
   const [balances, boxed] = await Promise.all([
     db.stockBalance.findMany({
@@ -45,7 +45,7 @@ async function looseLots(db: Db, fgItemId?: string) {
     db.fgBox.groupBy({ by: ["lotId", "locationId"], where: { status: "IN_STOCK", lot: { itemId: fgItemId } }, _sum: { qty: true } }),
   ]);
   const inBoxes = new Map(boxed.map((b) => [`${b.lotId}|${b.locationId}`, b._sum.qty ?? 0]));
-  return balances.filter((b) => b.location.active && b.location.type !== "ASSEMBLY" && storeOfLocation(b.location) !== "WIP").flatMap((b) => {
+  return balances.filter((b) => b.location.active && b.location.type !== "ASSEMBLY" && b.location.type !== "STAGING" && storeOfLocation(b.location) !== "WIP").flatMap((b) => {
     const free = Math.floor(Number(b.qty) - (inBoxes.get(`${b.lotId}|${b.locationId}`) ?? 0));
     return free > 0 ? [{ itemId: b.lot.itemId, item: b.lot.item, lotId: b.lotId, lot: b.lot.lotNumber, row: b.lot, bin: b.location.code, free, pdi: pdiOf(b.lot.pdiStatus) }] : [];
   });

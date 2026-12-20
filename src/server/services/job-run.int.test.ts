@@ -4,6 +4,7 @@ import { DAY, HOUR } from "@/lib/plant-time";
 import { closeJob, editJob, giveMoreTime, jobFeed, jobOutcomes, markSeen, productionPlan, reopenJob, unseenChanges } from "./job-run";
 import { planJobs } from "./planning";
 import { bookProduction } from "./production";
+import { setRule } from "./settings";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
@@ -17,6 +18,7 @@ beforeEach(async () => {
   for (const t of ["PlanChange", "BookingConsumption", "ProductionBooking", "BomLine", "Bom", "IssueLine", "MaterialRequestLine", "MaterialRequest", "StockTransaction", "StockBalance", "Lot", "PlanSlot", "DemandLine", "Customer", "Mould", "Machine", "Location", "Warehouse", "Item"]) {
     await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
   }
+  await setRule("requireFirstQc", false, db); // these tests are about the plan, not about QA
   const wh = await db.warehouse.create({ data: { code: "WH", name: "Main" } });
   await db.location.create({ data: { code: "A-01-01", rack: "A", shelf: "01", bin: "01", type: "STORAGE", warehouseId: wh.id } });
   const [m1, m2, small] = await Promise.all([["M-1", 200], ["M-2", 200], ["M-3", 50]].map(([code, tonnage]) => db.machine.create({ data: { code: String(code), name: String(code), tonnage: Number(tonnage) } })));
@@ -125,7 +127,7 @@ describe("changing the job from the floor", () => {
 
   it("gives a job more time, and the next one waits", async () => {
     const id = await job(-5, -1), next = await behind(-1, 2);
-    expect((await line(id)).status).toBe("over");
+    expect((await productionPlan("past", db)).jobs.find((j) => j.id === id)!.status).toBe("over"); // just after midnight it ended yesterday, so it is not in this week
     const news = await giveMoreTime({ id, end: NOW() + 3 * HOUR, reason: "Slow cycle" }, db);
     expect(news.what).toMatch(/1 later job moved$/);
     expect(hours((await slot(id)).endAt)).toBeCloseTo(3, 1);

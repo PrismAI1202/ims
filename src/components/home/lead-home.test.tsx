@@ -17,7 +17,7 @@ describe("Production lead's My work", () => {
   it("offers the six key actions, in the order a job runs", () => {
     render(<LeadActions user={userFor("PRODUCTION_LEAD")} />);
     expect(within(screen.getByRole("navigation", { name: "Quick actions" })).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
-      "/requests", "/quality?tab=firstoff", "/production?open=book", "/production?open=stop", "/fg?tab=pack", "/maintenance",
+      "/requests", "/production?open=book", "/production?open=stop", "/fg?tab=pack", "/maintenance",
     ]);
   });
   it("shows each machine now and next, with a way to ask for the material, and names the idle ones", () => {
