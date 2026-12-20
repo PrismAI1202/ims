@@ -17,6 +17,7 @@ let fgLotId: string;
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
+  await setRule("requireFirstQc", false, db); // parts go straight to a bin: First QC has its own tests (quality.int.test.ts)
   for (const t of [
     "DemandLine", "ReturnableLedger", "FgBox", "DispatchLine", "Dispatch", "BookingConsumption", "ProductionBooking", "BomLine", "Bom",
     "IssueLine", "MaterialRequestLine", "MaterialRequest", "StockTransaction", "StockBalance", "QcInspection", "Lot",

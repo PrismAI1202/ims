@@ -14,8 +14,9 @@ function entries(formData: FormData) {
   const out = [...formData.entries()]
     .filter(([k]) => k.startsWith("qty_"))
     .map(([k, v]) => ({ lotNumber: k.slice(4), countedQty: String(v).trim() === "" ? null : Number(v) }));
-  const extra = String(formData.get("extraLot") || "").trim();
-  if (extra && String(formData.get("extraQty") || "").trim() !== "") out.push({ lotNumber: extra, countedQty: Number(formData.get("extraQty")) });
+  // Lots found in the bin that the sheet doesn't list: repeated extraLot / extraQty pairs, blank rows ignored.
+  const lots = formData.getAll("extraLot").map((v) => String(v).trim()), qtys = formData.getAll("extraQty").map((v) => String(v).trim());
+  lots.forEach((lot, i) => { if (lot && (qtys[i] ?? "") !== "") out.push({ lotNumber: lot, countedQty: Number(qtys[i]) }); });
   return out;
 }
 

@@ -2,12 +2,17 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/auth";
-import { can, canView, type Permission } from "./permissions";
+import { can, canView, PERMISSION_LABELS, type Permission } from "./permissions";
 import { viewDef, type ViewKey } from "@/lib/views";
 import { INLINE_COOKIE, type ActionFailure } from "@/lib/action-result";
 import { DomainError } from "@/server/services/inventory";
 
-const DENIED = "/dashboard?error=" + encodeURIComponent("You don't have access to that.");
+// Refused: back to Home with what was refused, so the person knows what to ask an admin for.
+const ASK = "Ask an admin to add it to your role under Settings · Roles & access.";
+const deniedView = (view: ViewKey) =>
+  `/dashboard?error=${encodeURIComponent(`Your role can't open ${viewDef(view)?.name ?? view}. ${ASK}`)}`;
+const deniedPermission = (permission: Permission) =>
+  `/dashboard?error=${encodeURIComponent(`Your role can't do this: "${PERMISSION_LABELS[permission]}". ${ASK}`)}`;
 
 // Any signed-in user: Home, Account and Sync centre.
 export async function requireUser() {
@@ -20,14 +25,14 @@ export async function requireUser() {
 // A screen that several roles open for different reasons (Orders): the view, and the permission this page needs on it.
 export async function requireViewWith(view: ViewKey, permission: Permission) {
   const user = await requireView(view);
-  if (!can(user, permission)) redirect(DENIED);
+  if (!can(user, permission)) redirect(deniedPermission(permission));
   return user;
 }
 
 // Every server action calls this itself: layout-level auth does not cover server actions.
 export async function requirePermission(permission: Permission) {
   const user = await requireUser();
-  if (!can(user, permission)) redirect(DENIED);
+  if (!can(user, permission)) redirect(deniedPermission(permission));
   return user;
 }
 
@@ -35,7 +40,8 @@ export async function requirePermission(permission: Permission) {
 export async function requireView(view: ViewKey) {
   const user = await requireUser();
   const needs = viewDef(view)?.requires;
-  if (!canView(user, view) || (needs && !can(user, needs))) redirect(DENIED);
+  if (!canView(user, view)) redirect(deniedView(view));
+  if (needs && !can(user, needs)) redirect(deniedPermission(needs));
   return user;
 }
 

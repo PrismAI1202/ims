@@ -262,7 +262,7 @@ export function returnForOf(f: {
 export interface StagingRow {
   packSize: number | null; make: string | null; supplierLotNo: string | null; poId: string | null; poNumber: string | null; grnNumber: string | null;
   balanceId: string; lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; qty: number;
-  qc: string; receivedAt: Date; locationCode: string; supplier: string | null; returnSource: string | null; count: "OPEN" | "SUBMITTED" | null;
+  qc: string; receivedAt: Date; locationCode: string; supplier: string | null; returnSource: string | null; reportRef: string | null; count: "OPEN" | "SUBMITTED" | null;
 }
 
 /** What is waiting in staging for a store: lots for QC, lots QA released for counting and storing, rejected lots to send back. */
@@ -280,7 +280,7 @@ export async function stagingFor(kind: StoreKind, db: Db = defaultDb): Promise<S
   return rows.filter((b) => storeOfCategory(b.lot.item.category) === kind).map((b) => ({
     balanceId: b.id, lotNumber: b.lot.lotNumber, itemCode: b.lot.item.code, itemName: b.lot.item.name, category: b.lot.item.category,
     uom: b.lot.item.uom, qty: Number(b.qty), qc: b.lot.qcStatus, receivedAt: b.lot.receivedAt, locationCode: b.location.code,
-    supplier: b.lot.grnLine?.grn.po.supplier.name ?? null, returnSource: b.lot.returnSource, count: countOf.get(b.lotId) ?? null,
+    supplier: b.lot.grnLine?.grn.po.supplier.name ?? null, returnSource: b.lot.returnSource, reportRef: b.lot.reportRef, count: countOf.get(b.lotId) ?? null,
     packSize: b.lot.item.packSize === null ? null : Number(b.lot.item.packSize), make: b.lot.make, supplierLotNo: b.lot.supplierLotNo,
     poId: b.lot.grnLine?.grn.po.id ?? null, poNumber: b.lot.grnLine?.grn.po.poNumber ?? null, grnNumber: b.lot.grnLine?.grn.grnNumber ?? null,
   }));

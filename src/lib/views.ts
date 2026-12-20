@@ -100,13 +100,12 @@ export const VIEWS: ViewDef[] = [
   { key: "planning", href: "/planning", name: "Planning", what: "Which job runs on which machine, and when", group: "STORE & SHOP FLOOR", bar: "#4B5563", actions: ["plan.manage"] },
   { key: "maintenance", href: "/maintenance", name: "Maintenance", what: "Machines and moulds: shot life, PM, repairs, MTBF / MTTR; add, edit and remove them", group: "STORE & SHOP FLOOR", bar: "#7A4E14", actions: ["maintenance.manage", "equipment.manage"] },
 
-  { key: "quality", href: "/quality", name: "Quality", what: "Inward QC, scrap decisions, final inspection, first-off and returns to supplier: each role sees only its own tabs", group: "QUALITY", bar: "#1D4ED8", tabs: [
-    { tab: "inward", label: "Inward QC", what: "Inspect received lots: approve, accept on deviation or reject, and put away", permission: "qc.inspect" },
-    { tab: "scrap", label: "Scrap decisions", what: "Decide regrind or waste for parts rejected in production", permission: "scrap.approve" },
-    { tab: "pdi", label: "Final inspection (PDI)", what: "Release finished-goods lots for dispatch, or put them on hold", permission: "pdi.release" },
-    { tab: "firstoff", label: "First-off: request", what: "Ask QA to check the first parts of a set-up (production)", permission: "firstoff.request" },
-    { tab: "firstoff", label: "First-off: approve", what: "Approve or reject a first-off sample (QA)", permission: "firstoff.approve" },
-    { tab: "rtv", label: "Return to supplier", what: "Send rejected lots back with a debit note", permission: "rtv.manage" },
+  { key: "quality", href: "/quality", name: "Quality", what: "The four checks: IQC, First QC, Final QC and PDI, each with its QC reports. Each role sees only its own", group: "QUALITY", bar: "#1D4ED8", tabs: [
+    { tab: "inward", label: "IQC", what: "Inspect received lots: approve, accept on deviation, or reject to the supplier or scrap", permission: "qc.inspect" },
+    { tab: "firstqc", label: "First QC", what: "Pass moulded parts to the store, and send failed ones to regrind or scrap", permission: "scrap.approve" },
+    { tab: "finalqc", label: "Final QC", what: "Check parts back from assembly", permission: "pdi.release" },
+    { tab: "pdi", label: "PDI", what: "Release finished goods before dispatch", permission: "pdi.release" },
+    { tab: "inward", label: "Return to supplier", what: "Send lots rejected at IQC back with a debit note", permission: "rtv.manage" },
   ] },
 
   { key: "trace", href: "/trace", name: "Traceability", what: "Back and forward trace of any box or lot", group: "TRACE & REPORTS", bar: "#1D4ED8" },

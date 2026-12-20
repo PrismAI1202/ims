@@ -17,7 +17,7 @@ export interface PdiLot {
 /** FG lots waiting for a final-inspection decision (or held), oldest first. */
 export async function pdiQueue(db: Db = defaultDb): Promise<PdiLot[]> {
   const lots = await db.lot.findMany({
-    where: { pdiStatus: { in: [...NOT_SHIPPABLE] }, balances: { some: { qty: { gt: 0 }, location: { type: { not: "ASSEMBLY" } } } } }, orderBy: { receivedAt: "asc" },
+    where: { pdiStatus: { in: [...NOT_SHIPPABLE] }, qcStatus: { not: "PENDING_QC" }, balances: { some: { qty: { gt: 0 }, location: { type: { not: "ASSEMBLY" } } } } }, orderBy: { receivedAt: "asc" },
     include: { item: true, balances: true, boxes: { where: { status: "IN_STOCK" } } },
   });
   return lots.map((l) => ({

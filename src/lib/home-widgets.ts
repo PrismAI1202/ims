@@ -7,7 +7,8 @@ import type { ViewKey } from "./views";
 export type HomeWidgetKey =
   | "planner-kpis" | "planner-actions" | "needs-you" | "stock-health" | "quick-actions"
   | "my-machines" | "todays-shipments" | "qc-queue" | "plant-overview" | "approvals"
-  | "store-kpis" | "store-stock" | "store-actions";
+  | "store-kpis" | "store-stock" | "store-actions"
+  | "quality-kpis" | "quality-actions" | "quality-deepdive";
 
 export interface HomeWidgetDef {
   key: HomeWidgetKey;
@@ -23,10 +24,13 @@ export const HOME_WIDGETS: HomeWidgetDef[] = [
   { key: "store-kpis", name: "Today (Store KPIs)", what: "Raw material against ROP now and after today's plan, POs waiting on WIP, MR slips to issue, issue slips with returns to check, staging tasks. Use it in place of Needs you", view: "stock" },
   { key: "store-stock", name: "Store stock (7 days)", what: "FG, WIP and RM cards: what the store has against the next 7 days of customer POs and machine plan, with what is coming in light grey", view: "stock" },
   { key: "store-actions", name: "Quick actions (Store)", what: "Approve POs, count & store, send for assembly, send to FG. Replaces the screen buttons", view: "stock" },
+  { key: "quality-kpis", name: "Today (Quality KPIs)", what: "What waits at IQC, First QC, Final QC and PDI, with the share that failed each in 30 days. Use it in place of Needs you", view: "quality" },
+  { key: "quality-actions", name: "Quick actions (Quality)", what: "Perform QC, and check supplier defects, moulding failures and assembly failures. Replaces the screen buttons", view: "quality" },
+  { key: "quality-deepdive", name: "Deep dive (Quality)", what: "Defects by supplier, by product and by customer over 90 days; a row opens what is behind it", view: "quality", perm: "qc.inspect" },
   { key: "needs-you", name: "Needs you", what: "The role's task inbox: work waiting at each hand-over" },
   { key: "plant-overview", name: "Plant overview", what: "OEE today, top downtime reason and open exceptions", view: "metrics" },
   { key: "approvals", name: "Approvals", what: "Price changes and stock counts waiting for a decision" },
-  { key: "qc-queue", name: "QC queue", what: "Inward, first-off and final inspection waiting, with the oldest age", view: "quality" },
+  { key: "qc-queue", name: "QC queue", what: "What waits at IQC, First QC, Final QC and PDI", view: "quality" },
   { key: "my-machines", name: "My machines", what: "Each machine's mould, plan, last booking, open downtime and material", view: "production" },
   { key: "todays-shipments", name: "Today's shipments", what: "Demand due and FG ready to ship, per customer", view: "orders", perm: "dispatch.manage" },
   { key: "stock-health", name: "Stock health", what: "Red / yellow / green items, with PO and QC status on each", perm: "reorder.view" },

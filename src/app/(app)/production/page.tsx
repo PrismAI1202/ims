@@ -56,11 +56,13 @@ async function book(formData: FormData) {
 
     const b = r.booking;
     if (b.rejectParts > 0) {
-      pushAfter({ view: "quality", perm: "scrap.approve", exceptUserId: user.id }, { title: "Rejects to decide", body: `${b.bookingNumber}: ${b.rejectParts} rejected parts need a regrind or waste decision.`, url: "/quality?tab=scrap", tag: "scrap" });
+      pushAfter({ view: "quality", perm: "scrap.approve", exceptUserId: user.id }, { title: "Rejects to decide", body: `${b.bookingNumber}: ${b.rejectParts} rejected parts need a regrind or waste decision.`, url: "/quality?tab=firstqc", tag: "scrap" });
     }
     if (r.fgLotId) {
-      const lot = await db.lot.findUnique({ where: { id: r.fgLotId }, select: { lotNumber: true, pdiStatus: true } });
-      if (lot?.pdiStatus === "PENDING") {
+      const lot = await db.lot.findUnique({ where: { id: r.fgLotId }, select: { lotNumber: true, pdiStatus: true, qcStatus: true } });
+      if (lot?.qcStatus === "PENDING_QC") {
+        pushAfter({ view: "quality", perm: "scrap.approve", exceptUserId: user.id }, { title: "Parts for First QC", body: `${lot.lotNumber}: ${b.goodParts} parts from ${b.bookingNumber} are in staging.`, url: "/quality?tab=firstqc", tag: "firstqc" });
+      } else if (lot?.pdiStatus === "PENDING") {
         pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "FG lot for final inspection", body: `${lot.lotNumber} was booked and can't ship until released.`, url: "/quality?tab=pdi", tag: "pdi" });
       }
     }

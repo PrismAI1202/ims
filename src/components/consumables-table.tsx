@@ -17,7 +17,8 @@ const sortBy: SortBy<ConsumableRow> = {
 };
 
 /** Consumables by how long they last. The store incharge orders from here; the planner sees the same list without the button. */
-export function ConsumablesTable({ rows, canOrder }: { rows: ConsumableRow[]; canOrder: boolean }) {
+/** `initialSort` marks a column as the starting order (Stores › Restock uses "lasts"); without it rows keep the urgency order below. */
+export function ConsumablesTable({ rows, canOrder, initialSort }: { rows: ConsumableRow[]; canOrder: boolean; initialSort?: keyof typeof sortBy }) {
   const columns: Column<ConsumableRow>[] = [
     { key: "item", header: "Item", card: "title", cell: (r) => <span className="flex flex-col py-1.5"><span className="font-semibold">{r.code}</span><span className="text-xs font-normal text-ink-3">{r.name}</span></span> },
     { key: "have", header: "Have", card: "meta", align: "right", cell: (r) => <Fig label="Have">{n(r.have)} <span className="text-xs text-ink-3">{r.uom}</span></Fig> },
@@ -28,7 +29,7 @@ export function ConsumablesTable({ rows, canOrder }: { rows: ConsumableRow[]; ca
       ? <Link href={`/orders/po/new?item=${encodeURIComponent(r.code)}&qty=${r.order}`} className={btnSecondaryCls}>Order {n(r.order)} {r.uom}</Link>
       : <Badge tone="warn">{`Order ${n(r.order)} ${r.uom}`}</Badge>) },
   ];
-  const t = useSort([...rows].sort((a, b) => Number(b.order > 0) - Number(a.order > 0) || (a.lasts ?? Infinity) - (b.lasts ?? Infinity) || a.code.localeCompare(b.code)), columns, sortBy);
+  const t = useSort([...rows].sort((a, b) => Number(b.order > 0) - Number(a.order > 0) || (a.lasts ?? Infinity) - (b.lasts ?? Infinity) || a.code.localeCompare(b.code)), columns, sortBy, initialSort);
   return (
     <div>
       {rows.length > 1 && t.picker}

@@ -11,7 +11,7 @@ export const instant = false;
 export default async function BinLabelsPage({ searchParams }: { searchParams: Promise<{ bins?: string }> }) {
   // Masters used to own bins; whoever may edit the store layout needs the labels for the bins they add.
   const user = await requireUser();
-  if (!canView(user, "masters") && !can(user, "bins.manage")) redirect("/dashboard?error=" + encodeURIComponent("You don't have access to that."));
+  if (!canView(user, "masters") && !can(user, "bins.manage")) redirect("/dashboard?error=" + encodeURIComponent("Your role can't print bin labels: it needs Masters or \"Edit layout\" on Stores. Ask an admin to add it under Settings · Roles & access."));
   const only = ((await searchParams).bins ?? "").split(",").map((c) => c.trim()).filter(Boolean).slice(0, 500);
   const bins = await db.location.findMany({ where: { type: "STORAGE", active: true, ...(only.length ? { code: { in: only } } : {}) }, orderBy: { code: "asc" } });
   return (

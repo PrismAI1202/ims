@@ -3,6 +3,8 @@ import { db as defaultDb } from "@/server/db";
 import { storeOfLocation } from "@/lib/stores";
 import { DomainError, moveWithin, nextNumber, transferStock } from "./inventory";
 import { defaultBin } from "./store-bins";
+import type { QcUndo } from "./qc-edit";
+import { actionOf, rejectParts } from "./rejects";
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
@@ -80,20 +82,30 @@ export async function atAssembly(db: Db = defaultDb): Promise<AtAssembly[]> {
   }).sort((a, b) => a.since.getTime() - b.since.getTime());
 }
 
-export interface AssemblyCheck { lotNumber: string; good: number; bad: number; reason?: string; toCode?: string; userId?: string }
+export interface AssemblyCheck {
+  lotNumber: string; good: number; bad: number; reason?: string; toCode?: string; userId?: string;
+  /** Final QC on the Quality screen: good parts go to staging for the store to count, label and bin into the FG store, bad parts are
+   *  scrapped, but for the `badRegrind` of them that are reground, and the check is logged as a FINAL_QC report. */
+  toStaging?: boolean; badRegrind?: number;
+}
 
 /**
  * QA's check after assembly, for all or part of what is out. This is the final inspection of the good parts, so they are released: when
  * the rest of the lot still waits for its own, the good parts take a lot number of their own (same production run, so tracing holds).
  */
-export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): Promise<{ lotNumber: string; bin: string | null; left: number }> {
+export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): Promise<{ lotNumber: string; bin: string | null; left: number; report?: string }> {
   const { good, bad } = input, reason = input.reason?.trim() ?? "";
   if (!Number.isInteger(good) || good < 0) throw new DomainError("Enter the good parts as a whole number.", ["good"]);
   if (!Number.isInteger(bad) || bad < 0) throw new DomainError("Enter the bad parts as a whole number.", ["bad"]);
   if (good + bad === 0) throw new DomainError("Enter how many are good and how many are bad.", ["good"]);
   if (bad > 0 && reason.length < 3) throw new DomainError("Say what is wrong with the bad parts.", ["reason"]);
-  const bin = good === 0 ? null : input.toCode?.trim() ? await db.location.findFirst({ where: { code: input.toCode.trim(), active: true } }) : await defaultBin(db, ["FG"]);
-  if (good > 0 && (!bin || storeOfLocation(bin) !== "FG")) throw new DomainError("Choose a bin in the FG store.", ["toCode"]);
+  const regrind = input.badRegrind ?? 0;
+  if (!Number.isInteger(regrind) || regrind < 0 || regrind > bad) throw new DomainError("Only the bad parts can be reground.", ["regrindLoose"]);
+  const bin = good === 0 ? null
+    : input.toStaging ? await db.location.findFirst({ where: { type: "STAGING", active: true }, orderBy: { code: "asc" } })
+    : input.toCode?.trim() ? await db.location.findFirst({ where: { code: input.toCode.trim(), active: true } }) : await defaultBin(db, ["FG"]);
+  if (good > 0 && input.toStaging && !bin) throw new DomainError("There is no staging area set up.");
+  if (good > 0 && !input.toStaging && (!bin || storeOfLocation(bin) !== "FG")) throw new DomainError("Choose a bin in the FG store.", ["toCode"]);
 
   return db.$transaction(async (tx) => {
     const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber.trim() } });
@@ -103,11 +115,16 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
     const out = Number(held?.qty ?? 0);
     if (!held || good + bad > out) throw new DomainError(`Only ${out} of ${lot.lotNumber} ${out === 1 ? "is" : "are"} at assembly.`, ["good", "bad"]);
 
-    if (bad > 0) {
+    const report = input.toStaging ? await nextNumber(tx, "QR", "qcInspection") : null;
+    let rejectLotId: string | null = null;
+    if (bad > 0 && report) {
+      rejectLotId = await rejectParts(tx, { lot, from: [{ locationId: held.locationId, regrind, scrap: bad - regrind }], stage: "FINAL_QC", reason, report, refType: ASSEMBLY_QC, userId: input.userId });
+    } else if (bad > 0) {
       const took = await tx.stockBalance.updateMany({ where: { id: held.id, qty: { gte: bad } }, data: { qty: { decrement: bad } } });
       if (took.count !== 1) throw new DomainError("These parts were just checked by someone else. Refresh the page.");
       await tx.stockTransaction.create({ data: { type: "SCRAP", lotId: lot.id, locationId: held.locationId, qty: -bad, refType: ASSEMBLY_QC, note: reason, userId: input.userId } });
     }
+
     let passed = lot;
     if (bin) {
       const others = await tx.stockBalance.aggregate({ where: { lotId: lot.id }, _sum: { qty: true } });
@@ -132,6 +149,13 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
         if (lot.pdiStatus === "PENDING") await tx.lot.update({ where: { id: lot.id }, data: checked });
       }
     }
-    return { lotNumber: passed.lotNumber, bin: bin?.code ?? null, left: out - good - bad };
+    if (report) {
+      const undo: QcUndo = { sourceLotId: lot.id, fromLocationId: held.locationId, toLocationId: bin?.id ?? null, pdiStatus: lot.pdiStatus };
+      await tx.qcInspection.create({ data: {
+        lotId: passed.id, decision: good > 0 ? "APPROVED" : "REJECTED", stage: "FINAL_QC", reportNumber: report, undo: { ...undo }, passQty: good, failQty: bad,
+        regrindQty: regrind, scrapQty: bad - regrind, rejectAction: actionOf(regrind, bad - regrind), rejectLotId, remarks: reason || null, inspectedById: input.userId,
+      } });
+    }
+    return { lotNumber: passed.lotNumber, bin: bin?.code ?? null, left: out - good - bad, ...(report && { report }) };
   });
 }

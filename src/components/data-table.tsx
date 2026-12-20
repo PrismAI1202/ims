@@ -13,10 +13,13 @@ const textOf = (tr: HTMLTableRowElement, col: number) => tr.cells[col]?.dataset.
  * text in that column (a cell may carry `data-sort` when its text doesn't sort well), so no page needs sorting code of its own.
  * A column with no title, or with the same thing in every row ("Print"), has nothing to sort by and is left alone.
  * With `stack`, rows become labelled cards on a phone (see `.stack-table` in globals.css) and the column is picked from a list.
+ * A title with `data-sort-default="asc"` or `"desc"` shows the arrow for the order the server already sent; rows move only on a click.
  */
 function ColumnSortTable({ children, className, stack }: { children: React.ReactNode; className: string; stack: boolean }) {
   const ref = useRef<HTMLTableElement>(null);
-  const [sort, setSort] = useState<SortState | null>(null); // key = the column's title
+  // key = the column's title; `asis` = the server's own order, marked on its column but not re-sorted
+  const [sort, setSort] = useState<(SortState & { asis?: boolean }) | null>(null);
+  const marked = useRef(false);
   const [titles, setTitles] = useState("");
 
   // Runs after every render: the server may have sent new rows.
@@ -31,9 +34,14 @@ function ColumnSortTable({ children, className, stack }: { children: React.React
       if (ok && sort?.key === names[i]) th.setAttribute("aria-sort", sort.dir === "asc" ? "ascending" : "descending"); else th.removeAttribute("aria-sort");
     });
     setTitles(can.join("\n"));
+    if (!marked.current) {
+      marked.current = true;
+      const th = ths.find((h) => h.dataset.sortDefault === "asc" || h.dataset.sortDefault === "desc");
+      if (th && !sort) setSort({ key: th.textContent?.trim() ?? "", dir: th.dataset.sortDefault as SortState["dir"], asis: true });
+    }
 
     const col = sort ? names.indexOf(sort.key) : -1;
-    if (sort && col >= 0) for (const body of table.tBodies) {
+    if (sort && !sort.asis && col >= 0) for (const body of table.tBodies) {
       const rows = records(body), values = textValues(rows.map((tr) => textOf(tr, col)));
       const want = sortRows(rows.map((tr, i) => ({ tr, v: values[i] })), (r) => r.v, sort.dir);
       if (want.some((r, i) => r.tr !== rows[i])) body.append(...want.map((r) => r.tr));
@@ -62,6 +70,7 @@ function ColumnSortTable({ children, className, stack }: { children: React.React
     const th = (target as HTMLElement).closest<HTMLTableCellElement>("th[data-sortable]");
     if (!th || !ref.current?.contains(th)) return false;
     const key = th.textContent?.trim() ?? "";
+    marked.current = true;
     setSort((s) => ({ key, dir: s?.key === key && s.dir === "asc" ? "desc" : "asc" }));
     return true;
   };

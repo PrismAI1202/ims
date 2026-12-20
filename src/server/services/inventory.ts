@@ -18,7 +18,7 @@ export class DomainError extends Error {
 export async function nextNumber(
   tx: Tx, prefix: string,
   table: "purchaseOrder" | "grn" | "gateEntry" | "materialRequest" | "lot" | "productionBooking" | "fgBox" | "dispatch"
-    | "stockCount" | "returnToVendor",
+    | "stockCount" | "returnToVendor" | "qcInspection",
 ) {
   const count = await (tx[table] as unknown as { count: () => Promise<number> }).count();
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, "");
@@ -218,6 +218,8 @@ export interface QcInput {
   putawayLocationCode?: string; // required to move an approved lot out of staging
   /** The quantity counted in staging while inspecting. A difference from the GRN goes for approval and keeps the lot in staging. */
   countedQty?: number;
+  /** A rejected lot is scrapped here, in the same step; a return to the supplier is made after, with its debit note (`returnToVendor`). */
+  rejectAction?: "RETURN" | "SCRAP";
   userId?: string;
 }
 
@@ -228,25 +230,41 @@ export async function recordQc(input: QcInput, db: Db = defaultDb) {
       include: { item: true, grnLine: { include: { grn: { include: { po: true } } } }, balances: { include: { location: true } } },
     });
     if (lot.qcStatus !== "PENDING_QC") throw new DomainError(`Lot ${lot.lotNumber} is already ${lot.qcStatus}.`);
+    if (!lot.grnLineId && !lot.returnSource && lot.item.category === "FG") throw new DomainError(`Lot ${lot.lotNumber} was moulded here. Check it under First QC.`);
+    if (input.rejectAction && (input.remarks?.trim().length ?? 0) < 3) throw new DomainError("Say why the lot is rejected.", ["remarks"]);
     if (input.decision === "DEVIATED" && !input.remarks?.trim()) {
       throw new DomainError("A deviation needs remarks.");
     }
     // QA verifies the certificate (IATF): an automotive or COA-controlled lot is only released with one, from the GRN or attached here.
-    const coaUrl = input.coaUrl?.trim() || undefined;
+    // A certificate attached to a decision that was taken back (Edit QC) still holds.
+    const coaUrl = input.coaUrl?.trim()
+      || (await tx.qcInspection.findFirst({ where: { lotId: lot.id, reopenedAt: { not: null }, coaUrl: { not: null } }, orderBy: { inspectedAt: "desc" } }))?.coaUrl || undefined;
     const grn = lot.grnLine?.grn;
     if (input.decision !== "REJECTED" && (grn?.po.segment === "AUTOMOTIVE" || lot.item.requiresCoa) && !grn?.coaUrl && !coaUrl) {
       throw new DomainError(`Lot ${lot.lotNumber} needs the supplier's COA before it can be released. Attach it, or reject the lot.`, ["coaFile", "coaUrl"]);
     }
 
     if (input.countedQty !== undefined && (!Number.isFinite(input.countedQty) || input.countedQty < 0)) throw new DomainError("The counted quantity can't be negative.");
+    if (input.rejectAction && input.decision !== "REJECTED") throw new DomainError("Only a rejected lot is returned or scrapped.");
+    if (input.rejectAction === "RETURN" && !lot.grnLine) throw new DomainError(`Lot ${lot.lotNumber} wasn't received against a PO, so there is no supplier to return it to. Scrap it instead.`, ["rejectAction"]);
+    const held = lot.balances.reduce((a, b) => a + Number(b.qty), 0);
+    const rejected = input.decision === "REJECTED";
+    const reportNumber = await nextNumber(tx, "QR", "qcInspection");
     await tx.qcInspection.create({
       data: {
         lotId: lot.id, decision: input.decision, mfi: input.mfi, moisturePct: input.moisturePct,
         density: input.density, tensile: input.tensile, remarks: input.remarks, coaUrl,
         countedQty: input.countedQty, inspectedById: input.userId,
+        stage: "IQC", reportNumber, passQty: rejected ? 0 : held, failQty: rejected ? held : 0, rejectAction: input.rejectAction,
       },
     });
     await tx.lot.update({ where: { id: lot.id }, data: { qcStatus: input.decision } });
+    if (input.rejectAction === "SCRAP") {
+      for (const b of lot.balances.filter((x) => Number(x.qty) > 0)) {
+        await tx.stockBalance.update({ where: { id: b.id }, data: { qty: 0 } });
+        await tx.stockTransaction.create({ data: { type: "SCRAP", lotId: lot.id, locationId: b.locationId, qty: -Number(b.qty), refType: "QC", refId: reportNumber, note: input.remarks?.trim() || "Failed inward QC", userId: input.userId } });
+      }
+    }
 
     // The count and the inspection are one visit to the pallet. A difference from the GRN is a stock adjustment, so it goes to the
     // same approver as any other count; until it is decided the lot stays in staging, so nothing is stored on a quantity nobody agreed.
@@ -274,7 +292,7 @@ export async function recordQc(input: QcInput, db: Db = defaultDb) {
       }
     }
     const done = await tx.lot.findUniqueOrThrow({ where: { id: lot.id } });
-    return Object.assign(done, { countDifference: differs ? Math.round((input.countedQty! - system) * 1000) / 1000 : null });
+    return Object.assign(done, { reportNumber, countDifference: differs ? Math.round((input.countedQty! - system) * 1000) / 1000 : null });
   });
 }
 

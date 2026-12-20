@@ -52,14 +52,14 @@ describe("who gets a notification", () => {
   it("can require a permission as well as the screen", async () => {
     // Store and Production both have Stores/requests-type screens; only the holder of the permission is told
     expect(await audience({ view: "stock", perm: "stock.transfer" }, db)).toEqual([u.store]);
-    expect((await audience({ view: "quality", perm: "firstoff.approve" }, db)).sort()).toEqual([u.qa, u.qa2].sort());
-    expect(await audience({ view: "quality", perm: "firstoff.request" }, db)).toEqual([u.prod]);
+    expect((await audience({ view: "quality", perm: "scrap.approve" }, db)).sort()).toEqual([u.qa, u.qa2].sort());
+    expect(await audience({ view: "quality", perm: "firstoff.request" }, db)).toEqual([]); // first-off is no longer on the Quality screen
   });
 
-  it("tells only the tab's own holders, since Store and Production also open the Quality screen", async () => {
+  it("tells only the tab's own holders, since Store also opens the Quality screen", async () => {
     expect(await audience({ view: "quality", perm: "rtv.manage" }, db)).toEqual([u.store]);
     expect(await audience({ view: "quality", perm: "pdi.release" }, db)).toEqual([u.qa, u.qa2].sort());
-    expect((await audience({ view: "quality" }, db)).sort()).toEqual([u.qa, u.qa2, u.store, u.prod].sort());
+    expect((await audience({ view: "quality" }, db)).sort()).toEqual([u.qa, u.qa2, u.store].sort());
   });
 
   it("skips users with no subscribed device", async () => {

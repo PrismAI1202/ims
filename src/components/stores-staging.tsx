@@ -11,6 +11,8 @@ import { Badge, Card, Mono } from "@/components/ui";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { TypeTag } from "@/components/mrp-table";
 import { cn } from "@/components/ui/cn";
+import { useSort } from "@/components/use-sort";
+import type { SortBy } from "@/lib/sort";
 
 // Staging on the Stores page, in the planner's table: one row per lot with where it is on its way into a bin, how long it has waited
 // and the next step. Released lots can be ticked and counted and labelled together.
@@ -19,7 +21,7 @@ const n = (x: number) => (Math.round(x * 1000) / 1000).toLocaleString("en-IN");
 
 export interface StagingItem {
   lotNumber: string; from: string; fromSub: string; itemCode: string; itemName: string; category: string; uom: string; qty: number;
-  stage: StageTrack; links: (string | null)[]; waiting: { label: string; late: boolean };
+  stage: StageTrack; links: (string | null)[]; waiting: { hours: number; label: string; late: boolean };
   next: { kind: "count" | "qc" | "approve" | "rtv" | "wait"; label: string; href?: string };
 }
 
@@ -44,6 +46,16 @@ function Track({ t, links }: { t: StageTrack; links: (string | null)[] }) {
   );
 }
 
+// Waiting (the default) puts the lot that has waited longest first.
+const STAGING_SORT: SortBy<StagingItem> = {
+  lot: { of: (r) => r.lotNumber, first: "asc" },
+  item: { of: (r) => r.itemCode, first: "asc" },
+  qty: { of: (r) => r.qty, first: "desc" },
+  stage: { of: (r) => r.stage.at, first: "asc" },
+  wait: { of: (r) => r.waiting.hours, first: "desc" },
+  next: { of: (r) => r.next.label, first: "asc" },
+};
+
 export function StagingTable({ rows, base, canStore }: { rows: StagingItem[]; base: string; canStore: boolean }) {
   const router = useRouter();
   const countable = new Set(rows.filter((r) => r.next.kind === "count").map((r) => r.lotNumber));
@@ -65,11 +77,15 @@ export function StagingTable({ rows, base, canStore }: { rows: StagingItem[]; ba
         : <Badge tone={r.next.kind === "rtv" ? "danger" : "warn"}>{r.next.label}</Badge>,
     },
   ];
+  const t = useSort(rows, columns, STAGING_SORT, "wait");
   return (
-    <DataTable rows={rows} rowId={(r) => r.lotNumber} columns={columns} caption="Lots in staging" selectable={canStore && countable.size > 0}
+    <>
+    {t.picker}
+    <DataTable rows={t.sorted} rowId={(r) => r.lotNumber} columns={t.columns} sort={t.sort} caption="Lots in staging" selectable={canStore && countable.size > 0}
       bulk={[{ label: "Count & label selected", primary: true, onRun: (ids) => { const ok = ids.filter((id) => countable.has(id)); if (ok.length) label(ok); } }]}
       labels={{ selected: (k) => `${k} lot${k === 1 ? "" : "s"} selected`, clear: "Clear", selectAll: "Select every lot shown", selectRow: (id) => `Select ${id}` }}
       empty={<p className="p-6 text-center text-sm text-ink-3">Nothing in staging. Received lots and returns wait here until they are counted, labelled and binned.</p>} />
+    </>
   );
 }
 

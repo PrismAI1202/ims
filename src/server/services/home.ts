@@ -4,7 +4,6 @@ import { DOWNTIME_LABEL } from "./oee";
 import { computeMetrics } from "./metrics";
 import { mouldRows } from "./maintenance";
 import { parseDay } from "./planning";
-import { pendingScrap } from "./scrap";
 
 type Db = PrismaClient;
 
@@ -109,7 +108,7 @@ export async function plantOverview(db: Db = defaultDb, now = new Date()): Promi
   const monthly = m.periods[m.periods.length - 1];
   const [overrides, deviations, moulds] = await Promise.all([
     db.issueLine.count({ where: { fifoOverrideReason: { not: null }, issuedAt: { gte: week } } }),
-    db.qcInspection.count({ where: { decision: "DEVIATED", inspectedAt: { gte: week } } }),
+    db.qcInspection.count({ where: { decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: week } } }),
     mouldRows(db),
   ]);
   const top = monthly.pareto[0];
@@ -123,18 +122,4 @@ export async function plantOverview(db: Db = defaultDb, now = new Date()): Promi
       { label: "Moulds overdue for PM", n: moulds.filter((x) => x.state === "OVERDUE").length, href: "/maintenance" },
     ],
   };
-}
-
-export interface QcQueue { inward: { n: number; oldest: string | null }; scrap: number; firstOff: number; pdi: number }
-
-/** QA's queue: inward lots waiting (with the oldest), and rejects waiting for a scrap decision. */
-export async function qcQueue(db: Db = defaultDb, now = new Date()): Promise<QcQueue> {
-  const [n, oldest, scrap, firstOff, pdi] = await Promise.all([
-    db.lot.count({ where: { qcStatus: "PENDING_QC" } }),
-    db.lot.findFirst({ where: { qcStatus: "PENDING_QC" }, orderBy: { receivedAt: "asc" }, select: { receivedAt: true } }),
-    pendingScrap(db),
-    db.firstOff.count({ where: { status: "PENDING" } }),
-    db.lot.count({ where: { pdiStatus: "PENDING" } }),
-  ]);
-  return { inward: { n, oldest: oldest ? ago(oldest.receivedAt, now) : null }, scrap: scrap.length, firstOff, pdi };
 }

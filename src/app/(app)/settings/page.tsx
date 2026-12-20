@@ -171,7 +171,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <Card className="space-y-2">
           <Eyebrow>PLANT RULES</Eyebrow>
           <Form action={saveRules} className="space-y-1">
-            {rules.map(([rule, on]) => <Tick key={rule} name={rule} value="on" checked={on}>{PLANT_RULES[rule].label}</Tick>)}
+            {rules.filter(([rule, on]) => rule !== "requireFirstOff" || on).map(([rule, on]) => <Tick key={rule} name={rule} value="on" checked={on}>{PLANT_RULES[rule].label}</Tick>)}
             <button className={`${btnSecondaryCls} mt-1`}>Save rules</button>
           </Form>
         </Card>

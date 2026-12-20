@@ -18,6 +18,7 @@ import { dayStart, HOUR } from "../src/lib/plant-time";
 import { returnToVendor } from "../src/server/services/rtv";
 import { decidePdi } from "../src/server/services/pdi";
 import { approveScrap } from "../src/server/services/scrap";
+import { getRule, setRule } from "../src/server/services/settings";
 import { requestFirstOff, decideFirstOff } from "../src/server/services/firstoff";
 import { startCount, saveCount, submitCount } from "../src/server/services/stockcount";
 import { fillDummyContacts } from "./dummy-contacts";
@@ -138,11 +139,14 @@ async function main() {
   await issueStock({ requestLineId: (await lineFor("RM-1")).id, lotNumber: resinGood.lotNumber, locationCode: "A-01-01", qty: 30, userId: store });
   await issueStock({ requestLineId: (await lineFor("RM-2")).id, lotNumber: mbLot.lotNumber, locationCode: "A-01-02", qty: 1, userId: store });
 
+  const firstQc = await getRule("requireFirstQc"); // this run is already through First QC: book it straight into its bin
+  await setRule("requireFirstQc", false);
   const run = await bookProduction({
     bomId: await bomId("PROD-A"), machineId: m1.id, shift: "A", shots: 500, goodParts: 950, rejectParts: 50,
     fgLocationCode: "F-01-01", regrindLocationCode: "A-01-02",
     materialLots: [{ lotNumber: resinGood.lotNumber, qty: 28 }, { lotNumber: mbLot.lotNumber, qty: 0.6 }], requireMaterialLots: true, userId: prod,
   });
+  await setRule("requireFirstQc", firstQc);
   await approveScrap({ bookingId: run.booking.id, parts: 50, kind: "REGRIND", regrindLocationCode: "A-01-02", userId: qa });
   const fgLot = await prisma.lot.findUniqueOrThrow({ where: { id: run.fgLotId! } });
   await decidePdi({ lotNumber: fgLot.lotNumber, release: true, userId: qa });

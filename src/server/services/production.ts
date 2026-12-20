@@ -187,14 +187,18 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
   if (runner > 0 && regrindItemId && !bin) throw new DomainError("Regrind bin not found.");
   if (bin && bin.type !== "STORAGE") throw new DomainError("Regrind must be stored in a storage bin.");
 
-  // Good parts become an approved finished-goods lot so they can be packed into labelled boxes and dispatched.
+  // Good parts become a finished-goods lot. With First QC on (the default) it waits in staging for QA, who passes the parts (the store
+  // then counts, labels and bins them) or sends failed ones to regrind or scrap. With it off, the parts count as inspected at the press.
+  const firstQc = input.goodParts > 0 && await getRule("requireFirstQc", db);
   const fgBin = input.goodParts > 0
-    ? input.fgLocationCode
+    ? firstQc
+      ? await db.location.findFirst({ where: { type: "STAGING", active: true }, orderBy: { code: "asc" } })
+      : input.fgLocationCode
       ? await db.location.findFirst({ where: { code: input.fgLocationCode, active: true } })
       : await defaultBin(db, ["WIP", "FG"]) // moulded parts go to the WIP store; the store moves them to FG
     : null;
   if (input.goodParts > 0 && !fgBin) throw new DomainError("Finished-goods bin not found.");
-  if (fgBin && fgBin.type !== "STORAGE") throw new DomainError("Finished goods must be stored in a storage bin.");
+  if (fgBin && !firstQc && fgBin.type !== "STORAGE") throw new DomainError("Finished goods must be stored in a storage bin.");
 
   const requirePdi = await getRule("requirePdi", db);
   const demandLineId = fgBin ? await plannedPoWeek(machine.id, bom.fgItemId, db) : null;
@@ -207,7 +211,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
         data: {
           lotNumber: await nextNumber(tx, "LOT", "lot"),
           itemId: bom.fgItemId, supplierLotNo: bookingNumber, receivedQty: input.goodParts,
-          qcStatus: "APPROVED", // inspected at the press; rejects are booked separately
+          qcStatus: firstQc ? "PENDING_QC" : "APPROVED", // First QC, or inspected at the press; rejects are booked separately
           pdiStatus: requirePdi ? "PENDING" : "NOT_REQUIRED", // final inspection before it may ship
           demandLineId, // the PO week the plan made this run for
         },

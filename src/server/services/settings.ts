@@ -36,6 +36,7 @@ export async function saveMouldChangeMin(minutes: number, db: Db | Prisma.Transa
 export const PLANT_RULES = {
   requirePdi: { label: "Final inspection (PDI) required before dispatch", default: true },
   requireFirstOff: { label: "First-off approval required before production can be booked", default: false },
+  requireFirstQc: { label: "First QC after moulding: booked parts wait in staging until QA passes them", default: true },
 } as const;
 export type PlantRule = keyof typeof PLANT_RULES;
 

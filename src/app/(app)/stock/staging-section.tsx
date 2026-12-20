@@ -1,3 +1,5 @@
+import { checkHref, qualityTabs, reportHref, tabOfStage } from "@/lib/quality-tabs";
+import { latestReports } from "@/server/services/quality";
 import Link from "next/link";
 import { db } from "@/server/db";
 import { can, canView } from "@/server/auth/permissions";
@@ -26,7 +28,11 @@ export async function StagingSection({ user, store, sp }: {
     db.stockBalance.findMany({ where: { qty: { gt: 0 }, location: { type: "STORAGE" } }, select: { location: { select: { code: true } }, lot: { select: { item: { select: { code: true } } } } } }),
   ]);
   const canStore = can(user, "stock.transfer");
-  const canQc = can(user, "qc.inspect") && canView(user, "quality");
+  // Moulded parts are checked under First QC, everything else under IQC; a done check opens its report.
+  const tabs = canView(user, "quality") ? qualityTabs(user.permissions) : [];
+  const checkOf = (r: { category: string }) => (r.category === "FG" ? "firstqc" as const : "inward" as const);
+  const mayCheck = (r: { category: string }) => (r.category === "FG" ? tabs.includes("firstqc") : can(user, "qc.inspect") && tabs.includes("inward"));
+  const reports = await latestReports(rows.map((r) => r.lotNumber));
   const canRtv = can(user, "rtv.manage") && canView(user, "quality");
   const canApprove = can(user, "stock.adjust");
   const canPo = canView(user, "orders"), canGrn = canView(user, "grn");
@@ -36,9 +42,9 @@ export async function StagingSection({ user, store, sp }: {
   const items: StagingItem[] = rows.map((r) => {
     const stage = stageOf(store.kind, { qc: r.qc, count: r.count, returned: !!r.returnSource });
     const next: StagingItem["next"] =
-      r.qc === "PENDING_QC" ? (canQc ? { kind: "qc", label: "Do QC", href: `/quality?tab=inward&lot=${encodeURIComponent(r.lotNumber)}#lot-${r.lotNumber}` } : { kind: "wait", label: "With QA" })
-      : r.qc === "REJECTED" ? (canRtv ? { kind: "rtv", label: "Send back", href: "/quality?tab=rtv" } : { kind: "rtv", label: "Rejected" })
-      : r.count === "SUBMITTED" ? (canApprove ? { kind: "approve", label: "Approve count", href: "/stock?view=bins#counts" } : { kind: "wait", label: "Count to approve" })
+      r.qc === "PENDING_QC" ? (mayCheck(r) ? { kind: "qc", label: "Do QC", href: checkHref(checkOf(r), r.lotNumber) } : { kind: "wait", label: "With QA" })
+      : r.qc === "REJECTED" ? (canRtv ? { kind: "rtv", label: "Send back", href: checkHref("inward", r.lotNumber) } : { kind: "rtv", label: "Rejected" })
+      : r.count === "SUBMITTED" ? (canApprove ? { kind: "approve", label: "Approve count", href: `/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(r.locationCode)}` } : { kind: "wait", label: "Count to approve" })
       : { kind: "count", label: store.kind === "REGRIND" ? "Weigh & label" : "Count & label" };
     // Each step opens its record where the viewer may: the PO, the GRN, the lot in inward QC, then Count & label (or the count to approve).
     const step = (name: string): string | null => {
@@ -46,10 +52,14 @@ export async function StagingSection({ user, store, sp }: {
       switch (name) {
         case "PO": return r.poId && canPo ? `/purchase/${r.poId}` : null;
         case "GRN": return r.grnNumber && canGrn ? `/grn?store=${store.key}&q=${encodeURIComponent(r.grnNumber)}` : null;
-        case "IQC": case "QA":
-          return !canQc || r.returnSource ? null : r.qc === "PENDING_QC" ? `/quality?tab=inward&lot=${lot}#lot-${r.lotNumber}` : `/quality?tab=inward&q=${lot}`;
+        case "IQC": case "QA": case "First QC": {
+          if (r.qc === "PENDING_QC") return mayCheck(r) ? checkHref(checkOf(r), r.lotNumber) : null;
+          // Regrind from a check carries that check's report; anything else has its own.
+          const report = r.returnSource && r.reportRef?.startsWith("QR-") ? { id: r.reportRef, stage: r.returnSource } : reports.get(r.lotNumber);
+          return report && tabs.includes(tabOfStage(report.stage)) ? reportHref(report.stage, report.id) : null;
+        }
         case "Count": case "Weigh": case "Label":
-          return r.count === "SUBMITTED" ? (canApprove ? "/stock?view=bins#counts" : null) : next.kind === "count" && canStore ? `${base}&label=${lot}` : null;
+          return r.count === "SUBMITTED" ? (canApprove ? `/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(r.locationCode)}` : null) : next.kind === "count" && canStore ? `${base}&label=${lot}` : null;
         default: return null;
       }
     };

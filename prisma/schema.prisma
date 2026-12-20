@@ -561,19 +561,48 @@ model Lot {
 }
 
 model QcInspection {
-  id            String   @id @default(cuid())
+  id            String        @id @default(cuid())
   lotId         String
-  lot           Lot      @relation(fields: [lotId], references: [id])
-  mfi           Decimal? @db.Decimal(10, 3)
-  moisturePct   Decimal? @db.Decimal(6, 3)
-  density       Decimal? @db.Decimal(8, 4)
-  tensile       Decimal? @db.Decimal(10, 3)
+  lot           Lot           @relation(fields: [lotId], references: [id])
+  mfi           Decimal?      @db.Decimal(10, 3)
+  moisturePct   Decimal?      @db.Decimal(6, 3)
+  density       Decimal?      @db.Decimal(8, 4)
+  tensile       Decimal?      @db.Decimal(10, 3)
   decision      QcStatus
   remarks       String?
   coaUrl        String?
-  countedQty    Decimal? @db.Decimal(14, 3) // what the inspector counted in staging, against the GRN quantity
-  inspectedAt   DateTime @default(now())
+  countedQty    Decimal?      @db.Decimal(14, 3) // what the inspector counted in staging, against the GRN quantity
+  // The QC report: which check it was, how many passed and failed, and where the failed ones went.
+  stage         QcStage       @default(IQC)
+  reportNumber  String?       @unique // QR-YYMMDD-NNNN
+  passQty       Decimal?      @db.Decimal(14, 3)
+  failQty       Decimal?      @db.Decimal(14, 3)
+  regrindQty    Decimal?      @db.Decimal(14, 3) // of the failed ones: reground
+  scrapQty      Decimal?      @db.Decimal(14, 3) // of the failed ones: scrapped
+  rejectAction  RejectAction? // null when the failed parts were split between regrind and scrap
+  rejectLotId   String? // the regrind lot the failed parts became
+  inspectedAt   DateTime      @default(now())
   inspectedById String?
+  reopenedAt    DateTime? // the decision was taken back to be made again; the report stays as a record and counts nowhere
+  reopenedById  String?
+  undo          Json? // what the decision changed beyond its ledger rows (QcUndo in qc-edit.ts)
+
+  @@index([stage, inspectedAt])
+}
+
+/// The four checks a lot can go through: inward (bought material), after moulding, after assembly, and before dispatch.
+enum QcStage {
+  IQC
+  FIRST_QC
+  FINAL_QC
+  PDI
+}
+
+/// What happens to what failed a check: bought material goes back to its supplier or is scrapped; parts made here are reground or scrapped.
+enum RejectAction {
+  RETURN
+  SCRAP
+  REGRIND
 }
 
 // ───────── Stock ─────────
@@ -652,6 +681,8 @@ model IssueLine {
 enum BoxStatus {
   IN_STOCK
   DISPATCHED
+  REJECTED // failed PDI: its parts left stock
+  OPENED // opened at PDI: its parts are loose again
 }
 
 enum DispatchStatus {
@@ -836,6 +867,8 @@ model ScrapDisposition {
   note         String?
   approvedById String?
   createdAt    DateTime          @default(now())
+  reopenedAt   DateTime? // taken back: these parts wait for a decision again
+  reopenedById String?
 
   @@index([bookingId])
 }

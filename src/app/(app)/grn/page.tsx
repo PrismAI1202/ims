@@ -149,7 +149,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
       <SearchBar q={q} scan={{ title: "Scan a lot tag" }} placeholder="Search GRN, PO, vehicle, invoice or lot" clearHref="/grn" />
       <DataTable>
         <thead><tr>
-          <th>GRN</th><th>PO</th><th>Vehicle / Invoice</th><th>COA</th><th>Lots (pending QC → QC queue)</th>
+          <th data-sort-default="desc">GRN</th><th>PO</th><th>Vehicle / Invoice</th><th>COA</th><th>Lots (pending QC → QC queue)</th>
         </tr></thead>
         <tbody>
           {recent.filter((g) => matches(q, g.grnNumber, g.po.poNumber, g.gateEntry?.vehicleNumber, g.gateEntry?.invoiceNumber, ...g.lines.map((l) => l.lots[0]?.lotNumber))).map((g) => (

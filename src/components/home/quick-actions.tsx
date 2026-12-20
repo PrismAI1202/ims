@@ -8,7 +8,7 @@ import type { HomeProps } from "./types";
 const ACTIONS: { href: string; label: string; sub: string; view: ViewKey; perm?: Permission }[] = [
   { href: "/grn", label: "Gate entry / GRN", sub: "Inward", view: "grn" },
   { href: "/issue-desk", label: "Issue to shop floor", sub: "FIFO lot", view: "requests", perm: "stock.issue" },
-  { href: "/quality?tab=inward", label: "QC queue", sub: "Hold / release", view: "quality", perm: "qc.inspect" },
+  { href: "/quality?tab=inward", label: "IQC", sub: "Received lots", view: "quality", perm: "qc.inspect" },
   { href: "/production", label: "Book production", sub: "Shots, rejects, downtime", view: "production" },
   { href: "/issue-desk?new=1", label: "Request material", sub: "To stores", view: "requests", perm: "request.create" },
   { href: "/fg?tab=pack", label: "Pack & label", sub: "FG boxes", view: "fg", perm: "fg.pack" },

@@ -102,7 +102,7 @@ export async function sendForAssemblyAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
   return runAction(backOf(formData), "Sent for assembly. QA checks the parts when they are assembled.", async () => {
     await sendForAssembly({ lotNumber: text(formData, "lotNumber"), fromCode: text(formData, "fromCode"), qty: num(formData, "qty"), note: text(formData, "note"), userId: user.id });
-    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Parts sent for assembly", body: `${num(formData, "qty")} of ${text(formData, "lotNumber")}. Check them once they are assembled.`, url: "/quality?tab=pdi#assembly", tag: "assembly" });
+    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Parts sent for assembly", body: `${num(formData, "qty")} of ${text(formData, "lotNumber")}. Check them once they are assembled.`, url: "/quality?tab=finalqc", tag: "assembly" });
   });
 }
 

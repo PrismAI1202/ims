@@ -111,7 +111,7 @@ export async function processStages(seg: Seg, db: Db = defaultDb, now = new Date
       ...bookings.map((b) => ({ at: b.producedAt, e: E(b.bookingNumber, person(b.userId), b.producedAt, "Booked", [["Machine", `${b.machine.code} · shift ${b.shift}`], ["Part", b.bom.fgItem.code], ["Shots", n(b.shots)], ["Good / rejected", `${n(b.goodParts)} / ${n(b.rejectParts)}`], ["Runner", `${Number(b.runnerKg)} kg`]]) })),
       ...downs.map((d) => ({ at: d.createdAt, e: E(`DT-${d.machine.code}-${d.day.toISOString().slice(5, 10)}`, person(d.userId), d.createdAt, "Logged", [["Machine", `${d.machine.code} · shift ${d.shift}`], ["Reason", d.reason.replace(/_/g, " ").toLowerCase()], ["Stopped", `${d.minutes} min`]]) })),
     ].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, take).map((x) => x.e),
-    fg: boxes.map((b) => E(b.boxCode, person(null, "Packing"), b.createdAt, b.status === "IN_STOCK" ? "Boxed" : "Shipped", [["Part", b.lot.item.code], ["Qty", n(b.qty)], ["Customer", b.customer.name]])),
+    fg: boxes.map((b) => E(b.boxCode, person(null, "Packing"), b.createdAt, b.status === "IN_STOCK" ? "Boxed" : b.status === "REJECTED" ? "Failed PDI" : b.status === "OPENED" ? "Opened" : "Shipped", [["Part", b.lot.item.code], ["Qty", n(b.qty)], ["Customer", b.customer.name]])),
     disp: dispatches.map((d) => {
       const ordered = d.lines.reduce((a, l) => a + l.qty, 0), scanned = d.boxes.reduce((a, b) => a + b.qty, 0);
       return E(d.dcNumber, person(d.createdById), d.createdAt, d.status === "LOADING" ? "Picking" : d.status === "DISPATCHED" ? "Dispatched" : "Cancelled",

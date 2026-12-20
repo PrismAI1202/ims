@@ -11,6 +11,8 @@ import { Badge, Mono } from "@/components/ui";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { LinesEditor, useLines, type LineOption } from "@/components/order-lines";
 import { cn } from "@/components/ui/cn";
+import { useSort } from "@/components/use-sort";
+import type { SortBy } from "@/lib/sort";
 import { waited } from "@/lib/waited";
 
 // The Issue desk's lists, in the planner's table: MR slips from the shop floor (all stores) and what is still out on issue slips.
@@ -28,6 +30,25 @@ function StoreChip({ store }: { store: StoreKind }) {
 
 const STATUS: Record<MrSlipRow["status"], { label: string; tone: "warn" | "info" | "ok" }> = {
   OPEN: { label: "To issue", tone: "warn" }, PARTIAL: { label: "Part issued", tone: "info" }, ISSUED: { label: "Issued", tone: "ok" },
+};
+
+const time = (iso: string) => new Date(iso).getTime();
+// What each column sorts by. Status (the default) keeps slips still to issue first, oldest first, and issued ones after them.
+const MR_SORT: SortBy<MrSlipRow> = {
+  slip: { of: (r) => r.number, first: "asc" },
+  for: { of: (r) => r.job, first: "asc" },
+  items: { of: (r) => r.lines.length, first: "desc" },
+  stores: { of: (r) => [...new Set(r.lines.map((l) => storeByKind(l.store).label))].join(", "), first: "asc" },
+  raised: { of: (r) => time(r.raisedAt), first: "asc" },
+  status: { of: (r) => (r.status === "ISSUED" ? 1e13 : 0) + time(r.raisedAt), first: "asc" },
+};
+const RETURN_SORT: SortBy<ReturnRow> = {
+  slip: { of: (r) => r.slipNumber, first: "asc" },
+  item: { of: (r) => r.itemCode, first: "asc" },
+  to: { of: (r) => storeByKind(r.store).label, first: "asc" },
+  issued: { of: (r) => r.issued, first: "desc" },
+  used: { of: (r) => r.issued - r.out, first: "desc" },
+  out: { of: (r) => r.out, first: "desc" },
 };
 
 export function MrSlipTable({ rows, canIssue }: { rows: MrSlipRow[]; canIssue: boolean }) {
@@ -63,10 +84,14 @@ export function MrSlipTable({ rows, canIssue }: { rows: MrSlipRow[]; canIssue: b
       cell: (r) => (r.status !== "ISSUED" && canIssue ? <span className={cn(btnCls, "min-h-9! px-3! text-[13px]")}>Approve &amp; issue</span> : <span className="text-sm text-ink-3">View</span>),
     },
   ];
+  const t = useSort(rows, columns, MR_SORT, "status");
   return (
-    <DataTable rows={rows} rowId={(r) => r.id} columns={columns} caption="MR slips" onOpen={open}
+    <>
+    {t.picker}
+    <DataTable rows={t.sorted} rowId={(r) => r.id} columns={t.columns} sort={t.sort} caption="MR slips" onOpen={open}
       labels={{ selected: (k) => `${k} selected`, clear: "Clear", selectAll: "Select all", selectRow: (id) => `Select ${id}` }}
       empty={<p className="p-6 text-center text-sm text-ink-3">No MR slips waiting. New ones from the shop floor show here.</p>} />
+    </>
   );
 }
 
@@ -81,10 +106,14 @@ export function ReturnsTable({ rows, canTake }: { rows: ReturnRow[]; canTake: bo
     { key: "out", header: "To return", align: "right", card: "badge", cell: (r) => <b className="font-mono">{n(r.out)} {r.uom}</b> },
     { key: "act", header: "", align: "right", cell: () => (canTake ? <span className={cn(btnCls, "min-h-9! px-3! text-[13px]")}>Check &amp; put away</span> : null) },
   ];
+  const t = useSort(rows, columns, RETURN_SORT, "slip");
   return (
-    <DataTable rows={rows} rowId={(r) => r.key} columns={columns} caption="Returns to check" onOpen={canTake ? (r) => router.push(`/issue-desk?tab=returns&ret=${encodeURIComponent(r.key)}`, { scroll: false }) : undefined}
+    <>
+    {t.picker}
+    <DataTable rows={t.sorted} rowId={(r) => r.key} columns={t.columns} sort={t.sort} caption="Returns to check" onOpen={canTake ? (r) => router.push(`/issue-desk?tab=returns&ret=${encodeURIComponent(r.key)}`, { scroll: false }) : undefined}
       labels={{ selected: (k) => `${k} selected`, clear: "Clear", selectAll: "Select all", selectRow: (id) => `Select ${id}` }}
       empty={<p className="p-6 text-center text-sm text-ink-3">Nothing is out on an issue slip. Opened sacks and unused parts show here until they come back.</p>} />
+    </>
   );
 }
 

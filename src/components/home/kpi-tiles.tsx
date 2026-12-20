@@ -20,7 +20,7 @@ export function KpiTiles({ title, kpis, label = title }: { title: string; kpis: 
           {waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : "Nothing needs you"}
         </span>
       </div>
-      <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <ul className={cn("grid grid-cols-2 gap-3", kpis.length === 4 ? "md:grid-cols-4" : "md:grid-cols-3 xl:grid-cols-6")}>
         {kpis.map((k) => (
           <li key={k.key}>
             <Link href={k.href} className={cn("flex h-full min-h-28 flex-col justify-between gap-2 rounded-[10px] px-3 py-2.5 text-left", TONE_CLASS[k.tone])}>

@@ -6,6 +6,8 @@ import { Form } from "@/components/form";
 import { Badge } from "@/components/ui";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { TypeTag } from "@/components/mrp-table";
+import { useSort } from "@/components/use-sort";
+import type { SortBy } from "@/lib/sort";
 import { cn } from "@/components/ui/cn";
 
 // A store's stock in the planner's table. Bought stores: each item against Min / ROP / Max with what today's plan leaves. WIP and FG:
@@ -41,6 +43,27 @@ function LevelBar({ r }: { r: LevelRow }) {
 
 const pill = "inline-flex min-h-9 items-center rounded-[10px] px-3 text-[13px] font-semibold";
 
+const RANK = { RED: 0, YELLOW: 1, GREEN: 2 } as const;
+// Status (the default) puts below-min first, then near ROP, then optimal; within each, by item code.
+const LEVEL_SORT: SortBy<LevelRow> = {
+  item: { of: (r) => r.code, first: "asc" },
+  have: { of: (r) => r.onHand, first: "desc" },
+  level: { of: (r) => (r.rop > 0 ? r.onHand / r.rop : null), first: "asc" },
+  after: { of: (r) => r.afterToday, first: "asc" },
+  status: { of: (r) => RANK[r.status], first: "asc" },
+  bin: { of: (r) => r.bins[0] ?? null, first: "asc" },
+};
+// Status (the default) puts the part shortest against its POs first.
+const PART_SORT: SortBy<PartRow> = {
+  part: { of: (r) => r.code, first: "asc" },
+  po: { of: (r) => r.po, first: "asc" },
+  have: { of: (r) => r.onHand, first: "desc" },
+  need: { of: (r) => (r.need > 0 ? r.need : null), first: "desc" },
+  cover: { of: (r) => (r.need > 0 ? r.onHand / r.need : null), first: "asc" },
+  status: { of: (r) => (r.need > 0 ? r.onHand - r.need : null), first: "asc" },
+  bin: { of: (r) => r.bins[0] ?? null, first: "asc" },
+};
+
 export function LevelTable({ rows, binHref, canBuy, regrind }: { rows: LevelRow[]; binHref: string; canBuy: boolean; regrind: boolean }) {
   const columns: Column<LevelRow>[] = [
     {
@@ -69,7 +92,8 @@ export function LevelTable({ rows, binHref, canBuy, regrind }: { rows: LevelRow[
         : null,
     },
   ];
-  return <DataTable rows={rows} rowId={(r) => r.itemId} columns={columns} caption="Stock" labels={LABELS} empty={<p className="p-6 text-center text-sm text-ink-3">No items match this filter.</p>} />;
+  const t = useSort(rows, columns, LEVEL_SORT, "status");
+  return <>{t.picker}<DataTable rows={t.sorted} rowId={(r) => r.itemId} columns={t.columns} sort={t.sort} caption="Stock" labels={LABELS} empty={<p className="p-6 text-center text-sm text-ink-3">No items match this filter.</p>} /></>;
 }
 
 export interface PartRow {
@@ -114,5 +138,6 @@ export function PartsTable({ rows, store, binHref, can, flag, back }: {
       },
     },
   ];
-  return <DataTable rows={rows} rowId={(r) => r.itemId} columns={columns} caption="Parts in store" labels={LABELS} empty={<p className="p-6 text-center text-sm text-ink-3">Nothing in this store.</p>} />;
+  const t = useSort(rows, columns, PART_SORT, "status");
+  return <>{t.picker}<DataTable rows={t.sorted} rowId={(r) => r.itemId} columns={t.columns} sort={t.sort} caption="Parts in store" labels={LABELS} empty={<p className="p-6 text-center text-sm text-ink-3">Nothing in this store.</p>} /></>;
 }

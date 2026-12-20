@@ -31,7 +31,7 @@ export async function LogSection({ store, q }: { store: StoreDef; q?: string }) 
       </div>
       <SearchBar q={q} placeholder="Search lot, part, bin or DC" keep={{ store: store.key, view: "log" }} clearHref={`/stock?store=${store.key}&view=log`} />
       <DataTable scroll>
-        <thead><tr><th>When</th><th>What</th><th>Lot · part</th><th>Bin</th><th>Ref</th><th className="text-right">Qty</th></tr></thead>
+        <thead><tr><th data-sort-default="desc">When</th><th>What</th><th>Lot · part</th><th>Bin</th><th>Ref</th><th className="text-right">Qty</th></tr></thead>
         <tbody>
           {shown.map((m) => (
             <tr key={m.id}>

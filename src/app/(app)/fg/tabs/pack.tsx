@@ -74,7 +74,7 @@ export async function PackTab({ q, status }: { q?: string; status?: string }) {
               <td><Mono className="text-xs font-semibold">{b.boxCode}</Mono></td><td>{b.lot.item.code}</td><td>{b.customer.name}</td>
               <td className="text-right"><Mono>{b.qty.toLocaleString()}</Mono></td><td><Mono className="text-xs">{b.batchCode ?? "—"}</Mono></td>
               <td><Badge tone={b.status === "IN_STOCK" ? "info" : "ok"}>{b.status}</Badge></td>
-              <td><Link className="font-semibold text-accent" target="_blank" href={`/fg/labels?boxes=${b.boxCode}`}>Print</Link></td>
+              <td>{(b.status === "IN_STOCK" || b.status === "DISPATCHED") && <Link className="font-semibold text-accent" target="_blank" href={`/fg/labels?boxes=${b.boxCode}`}>Print</Link>}</td>
             </tr>
           ))}
           {boxes.length === 0 && <tr><td className="text-ink-3" colSpan={7}>No boxes yet.</td></tr>}

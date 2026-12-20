@@ -62,7 +62,7 @@ async function poolsFor(db: Db, partIds: string[], now: Date): Promise<Map<strin
     const q = Number(b.qty);
     const usable = b.lot.qcStatus === "APPROVED" || b.lot.qcStatus === "DEVIATED";
     if (usable && b.location.type === "ASSEMBLY") p.assembly! += q;
-    else if (usable && storeOfLocation(b.location) === "WIP") p.wip! += q;
+    else if (usable && (storeOfLocation(b.location) === "WIP" || (b.location.type === "STAGING" && b.lot.pdiStatus !== "RELEASED"))) p.wip! += q; // passed First QC, still to be put in a bin
     else if (b.lot.pdiStatus === "PENDING" || b.lot.pdiStatus === "HOLD" || b.lot.qcStatus === "PENDING_QC") p.waitingQc += q;
     else if (usable) p.qcPassed += q;
   }

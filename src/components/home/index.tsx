@@ -6,6 +6,9 @@ import { PlannerActions } from "./planner-actions";
 import { PlannerKpis } from "./planner-kpis";
 import { PlantOverview } from "./plant-overview";
 import { QcQueue } from "./qc-queue";
+import { QualityActions } from "./quality-actions";
+import { QualityDeepDive } from "./quality-deepdive";
+import { QualityKpis } from "./quality-kpis";
 import { QuickActions } from "./quick-actions";
 import { StockHealth } from "./stock-health";
 import { StoreActions } from "./store-actions";
@@ -28,4 +31,7 @@ export const WIDGET_COMPONENTS: Record<HomeWidgetKey, (p: HomeProps) => React.Re
   "store-kpis": StoreKpis,
   "store-stock": StoreStock,
   "store-actions": StoreActions,
+  "quality-kpis": QualityKpis,
+  "quality-actions": QualityActions,
+  "quality-deepdive": QualityDeepDive,
 };

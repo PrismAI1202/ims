@@ -87,7 +87,7 @@ export async function RegrindLots({ user, store, search }: { user: HomeUser; sto
   return (
     <ScrollArea label="Regrind lots">
       <DataTable>
-        <thead><tr><th>Lot</th><th>Composition</th><th className="text-right">Qty</th><th>Linked</th><th>Approval</th><th>Bin</th><th></th></tr></thead>
+        <thead><tr><th data-sort-default="desc">Lot</th><th>Composition</th><th className="text-right">Qty</th><th>Linked</th><th>Approval</th><th>Bin</th><th></th></tr></thead>
         <tbody>
           {shown.map(({ it, l }) => (
             <tr key={l.lotId}>

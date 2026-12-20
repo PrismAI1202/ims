@@ -10,8 +10,7 @@ import { Drawer, dotted, field, RemoveButton } from "@/components/edit-mode";
 import { Card, Eyebrow, Mono } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import type { HomeUser } from "@/components/home/types";
-import { CountsTab } from "./counts";
-import { startSheet } from "./count-actions";
+import { BinCount, CountsStrip } from "./counts";
 import { addBinAction, removeBinAction, removeRackAction, renameBinAction, renameRackAction, renameShelfAction, transfer } from "./actions";
 
 type BinState = "full" | "part" | "empty" | "hold";
@@ -42,7 +41,6 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
   const canMove = can(user, "stock.transfer");
   const canEdit = can(user, "bins.manage");
   const editing = canEdit && sp.edit === "1";
-  const counting = can(user, "stock.count") || can(user, "stock.adjust");
 
   const allLocations = await db.location.findMany({ where: { active: true }, orderBy: { code: "asc" } });
   const locations = allLocations.filter((l) => storeOfLocation(l) === store.kind);
@@ -75,7 +73,7 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
   const racks = [...new Set(locations.map((l) => l.rack))];
   const keep = sp.item ? `&item=${encodeURIComponent(sp.item)}` : "";
   const canQc = can(user, "qc.inspect") && canView(user, "quality");
-  const qcHref = (lot: string) => `/quality?tab=inward&lot=${encodeURIComponent(lot)}#lot-${lot}`;
+  const qcHref = (lot: string) => `/quality?tab=inward&lot=${encodeURIComponent(lot)}`;
   const canLabel = canView(user, "masters") || canEdit;
 
   // The design opens on a bin: the one asked for, else the first holding the item searched for, else the first with stock.
@@ -107,9 +105,8 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
   return (
     <div className="space-y-4">
       <Flash error={sp.error} ok={sp.ok} />
+      {canEdit && (
       <div className="flex flex-wrap items-center gap-3 text-xs text-ink-2">
-        <ScanSearch mode="locate" title="Scan a lot, box or bin" hint="A bin label opens that bin; a lot tag or box label opens the bin it is in." />
-        {canEdit && (
           <span className="ml-auto flex flex-wrap items-center gap-3">
             <Link href="/masters/bin-labels" className="font-semibold text-accent">Print bin labels</Link>
             <Link href={editing ? base : EDIT} scroll={false} aria-pressed={editing}
@@ -117,8 +114,8 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
               {editing ? <><Check size={15} aria-hidden /> Done</> : <><Pencil size={15} aria-hidden /> Edit layout</>}
             </Link>
           </span>
-        )}
       </div>
+      )}
       {editing && (
         <p className="rounded-xl bg-info-bg px-3.5 py-2.5 text-[13px] text-info-ink">
           Editing the {store.name.toLowerCase()} layout. Tap a dotted <b>+</b> to add a shelf and bin to a rack, or the dotted box at the end to start a new rack in this store. Tap a bin or a rack name to rename it. The red <b>−</b> removes an empty bin or rack; it is greyed out while anything is still stored there.
@@ -235,17 +232,21 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
             <span className="text-[13px] text-ink-3">
               {moving ? "Move stock: pick the From bin, then the To bin." : `${locations.length} bins · ${used} in use · tap a bin to see its lots, oldest first.`}
             </span>
-            {canMove && (
-              <Link href={moving ? `${base}&bin=${from?.code ?? ""}${keep}` : `${base}&move=1${shown && shownBalances.length > 0 ? `&bin=${shown.code}` : ""}${keep}`}
-                scroll={false} className={cn(moving ? btnSecondaryCls : btnCls, "ml-auto gap-1.5")}>
-                <ArrowRightLeft size={15} aria-hidden />{moving ? "Cancel move" : "Move stock"}
-              </Link>
-            )}
+            <span className="ml-auto flex flex-wrap items-center gap-2">
+              <ScanSearch mode="locate" title="Scan a lot, box or bin" hint="A bin label opens that bin; a lot tag or box label opens the bin it is in." />
+              {canMove && (
+                <Link href={moving ? `${base}&bin=${from?.code ?? ""}${keep}` : `${base}&move=1${shown && shownBalances.length > 0 ? `&bin=${shown.code}` : ""}${keep}`}
+                  scroll={false} className={cn(moving ? btnSecondaryCls : btnCls, "gap-1.5")}>
+                  <ArrowRightLeft size={15} aria-hidden />{moving ? "Cancel move" : "Move stock"}
+                </Link>
+              )}
+            </span>
           </div>
+          <CountsStrip user={user} store={store} base={base} />
           {sp.item && <p className="text-sm text-ink-2">Showing bins that hold <Mono className="font-semibold">{sp.item}</Mono> (outlined). <Link href={base} className="font-semibold text-accent">Clear</Link></p>}
 
           <div className="flex flex-wrap items-start gap-4">
-            <div className="grid max-h-[70vh] min-w-0 flex-[999_1_480px] grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-2.5 overflow-y-auto overscroll-contain p-0.5">
+            <div className="grid max-h-[70vh] min-w-0 flex-[3_1_420px] grid-cols-[repeat(auto-fill,minmax(130px,1fr))] gap-2.5 overflow-y-auto overscroll-contain p-0.5">
               {locations.map((l) => {
                 const items = itemsIn(l.id);
                 const count = countOf.get(l.id);
@@ -281,7 +282,7 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
               })}
             </div>
 
-            <aside aria-label={shown ? `Bin ${shown.code}` : "Selected bin"} className="flex min-w-0 flex-[1_1_320px] flex-col gap-3 self-start rounded-[10px] border border-line bg-canvas p-4">
+            <aside aria-label={shown ? `Bin ${shown.code}` : "Selected bin"} className="flex min-w-0 flex-[2_1_360px] flex-col gap-3 self-start rounded-[10px] border border-line bg-canvas p-4">
               {!shown ? (
                 <p className="text-sm text-ink-2">{moveTip || "Select a bin to see what is in it."}</p>
               ) : (
@@ -295,32 +296,7 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
                         : `${itemsIn(shown.id).join(", ")} · ${shownBalances.length} lot${shownBalances.length === 1 ? "" : "s"} · ${leftPct(shown.id)}% of what was put in still here`}
                     </span>
                   </div>
-                  {countOf.get(shown.id) && (
-                    <p className="rounded-lg bg-info-bg px-3 py-2 text-xs text-info-ink">
-                      {countOf.get(shown.id) === "OPEN" ? "A count of this bin is in progress." : "A count of this bin is waiting for approval."} <a href="#counts" className="font-semibold underline">See stock counts</a>
-                    </p>
-                  )}
-                  {shownBalances.map((b, i) => {
-                    const onBox = boxed.get(`${b.lotId}:${b.locationId}`) ?? 0;
-                    return (
-                      <div key={b.id} className="space-y-1 rounded-lg border border-line bg-surface p-3">
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <span className="text-xs font-semibold text-ink-2">Lot {i + 1}{i === 0 && shownBalances.length > 1 ? " · oldest, issue first" : ""}</span>
-                          <span className="font-mono text-sm">{Number(b.qty).toLocaleString("en-IN")} {b.lot.item.uom}</span>
-                        </div>
-                        <div className="text-sm"><Mono className="text-[13px]">{b.lot.lotNumber}</Mono> · {b.lot.item.code}</div>
-                        <div className="text-xs text-ink-3">
-                          Received {b.lot.receivedAt.toISOString().slice(0, 10)}{b.lot.make ? ` · make ${b.lot.make}` : ""}{b.lot.packNo ? ` · pack ${b.lot.packNo}` : ""}
-                          {b.lot.qcStatus === "APPROVED" ? "" : ` · ${b.lot.qcStatus.replace("_", " ").toLowerCase()}`}
-                        </div>
-                        {b.lot.qcStatus === "PENDING_QC" && (canQc
-                          ? <Link href={qcHref(b.lot.lotNumber)} className="inline-block text-xs font-semibold text-accent">Do QC and count for this lot →</Link>
-                          : <p className="text-xs text-ink-3">Waiting for QC. QA counts and inspects it, then it can be stored.</p>)}
-                        {onBox > 0 && <p className="text-xs text-ink-3">{onBox.toLocaleString("en-IN")} {b.lot.item.uom} are in labelled boxes and stay here.</p>}
-                      </div>
-                    );
-                  })}
-                  {shown.type === "STAGING" && <Link href={`/stock?store=${store.key}&view=staging`} className="text-xs font-semibold text-accent">Count and store staging lots from Staging →</Link>}
+                  {/* The bin's count happens here: open a sheet, fill it in, or approve it. Move mode shows only the move. */}
                   {moveTip && <p className="text-[13px] text-ink-2">{moveTip}</p>}
 
                   {from && to && movable.length > 0 && (
@@ -343,16 +319,32 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
                       </div>
                     </Form>
                   )}
+                  {!moving && <BinCount user={user} location={shown} back={`${base}&bin=${encodeURIComponent(shown.code)}${keep}`} />}
+                  {shownBalances.map((b, i) => {
+                    const onBox = boxed.get(`${b.lotId}:${b.locationId}`) ?? 0;
+                    return (
+                      <div key={b.id} className="space-y-1 rounded-lg border border-line bg-surface p-3">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <span className="text-xs font-semibold text-ink-2">Lot {i + 1}{i === 0 && shownBalances.length > 1 ? " · oldest, issue first" : ""}</span>
+                          <span className="font-mono text-sm">{Number(b.qty).toLocaleString("en-IN")} {b.lot.item.uom}</span>
+                        </div>
+                        <div className="text-sm"><Mono className="text-[13px]">{b.lot.lotNumber}</Mono> · {b.lot.item.code}</div>
+                        <div className="text-xs text-ink-3">
+                          Received {b.lot.receivedAt.toISOString().slice(0, 10)}{b.lot.make ? ` · make ${b.lot.make}` : ""}{b.lot.packNo ? ` · pack ${b.lot.packNo}` : ""}
+                          {b.lot.qcStatus === "APPROVED" ? "" : ` · ${b.lot.qcStatus.replace("_", " ").toLowerCase()}`}
+                        </div>
+                        {b.lot.qcStatus === "PENDING_QC" && (canQc
+                          ? <Link href={qcHref(b.lot.lotNumber)} className="inline-block text-xs font-semibold text-accent">Do QC and count for this lot →</Link>
+                          : <p className="text-xs text-ink-3">Waiting for QC. QA counts and inspects it, then it can be stored.</p>)}
+                        {onBox > 0 && <p className="text-xs text-ink-3">{onBox.toLocaleString("en-IN")} {b.lot.item.uom} are in labelled boxes and stay here.</p>}
+                      </div>
+                    );
+                  })}
+                  {shown.type === "STAGING" && <Link href={`/stock?store=${store.key}&view=staging`} className="text-xs font-semibold text-accent">Count and store staging lots from Staging →</Link>}
 
                   <div className="flex flex-wrap gap-2 pt-1">
                     {canLabel && shown.type === "STORAGE" && (
                       <Link href={`/masters/bin-labels?bins=${encodeURIComponent(shown.code)}`} className={cn(btnSecondaryCls, "gap-1.5")}><Printer size={15} aria-hidden />Print bin label</Link>
-                    )}
-                    {can(user, "stock.count") && !countOf.get(shown.id) && !moving && (
-                      <Form action={startSheet}>
-                        <input type="hidden" name="bin" value={shown.code} /><input type="hidden" name="back" value={base} />
-                        <button className={btnSecondaryCls}>Count this bin</button>
-                      </Form>
                     )}
                   </div>
                   {canMove && canView(user, "scan") && <p className="text-xs text-ink-3">No signal? <Link href="/scan/transfer" className="font-semibold text-accent">Move stock with the offline scanner</Link>.</p>}
@@ -363,12 +355,6 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
         </Card>
       )}
 
-      {counting && !editing && (
-        <section id="counts" className="scroll-mt-4 space-y-2 pt-2">
-          <Eyebrow>STOCK COUNTS</Eyebrow>
-          <CountsTab user={user} back={base} />
-        </section>
-      )}
     </div>
   );
 }

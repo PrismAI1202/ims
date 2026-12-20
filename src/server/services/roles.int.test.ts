@@ -49,7 +49,7 @@ describe("roles", () => {
     await updateRole("QA_INSPECTOR", { name: "QA", views: ["quality"], permissions: ["qc.inspect"] }, db);
     expect(await db.accessRole.findUniqueOrThrow({ where: { key: "QA_INSPECTOR" } })).toMatchObject({ name: "QA", views: ["quality"] });
     await resetRole("QA_INSPECTOR", db);
-    expect(await db.accessRole.findUniqueOrThrow({ where: { key: "QA_INSPECTOR" } })).toMatchObject({ name: "QA Inspector", views: ["quality", "trace", "bom"], home: ["qc-queue", "needs-you"] });
+    expect(await db.accessRole.findUniqueOrThrow({ where: { key: "QA_INSPECTOR" } })).toMatchObject({ name: "QA Inspector", views: ["quality", "trace", "bom"], home: ["quality-kpis", "quality-actions", "quality-deepdive"] });
   });
 
   it("refuses a role that holds the Quality hub with none of its tabs", async () => {

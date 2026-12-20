@@ -12,13 +12,13 @@ export const instant = false;
 export default async function Dashboard({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; ok?: string; status?: string }>;
+  searchParams: Promise<{ error?: string; ok?: string; status?: string; dive?: string; row?: string }>;
 }) {
   const user = await requireUser();
-  const { error, ok, status } = await searchParams;
+  const { error, ok, status, dive, row } = await searchParams;
 
   // A role whose Home has its own action buttons (Quick actions) does not also get the generic screen buttons.
-  const screens = user.home.includes("planner-actions") || user.home.includes("store-actions") ? null : <ScreenButtons groups={navFor(user.views)} />;
+  const screens = ["planner-actions", "store-actions", "quality-actions"].some((k) => (user.home as string[]).includes(k)) ? null : <ScreenButtons groups={navFor(user.views)} />;
 
   return (
     <div className="space-y-4">
@@ -34,7 +34,7 @@ export default async function Dashboard({
         const Widget = WIDGET_COMPONENTS[key];
         return (
           <Fragment key={key}>
-            <Widget user={user} stockStatus={status} />
+            <Widget user={user} stockStatus={status} dive={dive} row={row} />
             {key === "needs-you" && screens}
           </Fragment>
         );
