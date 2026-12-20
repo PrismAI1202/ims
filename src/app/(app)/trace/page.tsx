@@ -1,9 +1,12 @@
 import Link from "next/link";
-import { Check, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { CoaRef } from "@/components/coa-ref";
 import { Flash } from "@/components/flash";
 import { ExportPdf, Fold, HoldButton, PartPicker } from "@/components/trace-parts";
+import { Kpis } from "@/components/trace-kpis";
+import { RecallList } from "@/components/trace-recall";
 import { TraceSearch } from "@/components/trace-search";
+import { StagePanels, StagePick, StageStrip } from "@/components/trace-stages";
 import { Badge, Card, PageHeader } from "@/components/ui";
 import { buttonClass } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -18,7 +21,7 @@ import { holdAction } from "./actions";
 
 export const instant = false;
 
-type Params = { q?: string; lot?: string; part?: string; po?: string; view?: string; all?: string; ok?: string; error?: string };
+type Params = { q?: string; lot?: string; part?: string; po?: string; view?: string; ok?: string; error?: string };
 interface Who { hold: boolean; materials: boolean; opens: (href: string) => boolean }
 
 const linkCls = "font-semibold text-primary-ink hover:underline";
@@ -32,21 +35,6 @@ function Code({ q, children, className }: { q?: string | null; children: React.R
 function FactValue({ f, who }: { f: Fact; who: Who }) {
   const href = f.q ? traceHref(f.q) : f.href && who.opens(f.href) ? f.href : null;
   return <span className="text-sm font-medium [overflow-wrap:anywhere]">{href ? <Link href={href} className={linkCls}>{f.value}</Link> : f.value}</span>;
-}
-
-function Kpis({ rows }: { rows: { label: string; value: string; sub: string }[] }) {
-  if (rows.length === 0) return null;
-  return (
-    <div className="grid grid-cols-2 gap-2.5 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
-      {rows.map((k) => (
-        <div key={k.label} className="flex min-w-0 flex-col gap-0.5 rounded-[10px] border border-line px-3.5 py-3">
-          <span className="text-xs font-medium text-ink-3">{k.label}</span>
-          <span className="font-mono text-xl font-semibold [overflow-wrap:anywhere]">{k.value}</span>
-          <span className="text-xs text-ink-3">{k.sub}</span>
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function Material({ m, who }: { m: MaterialCard; who: Who }) {
@@ -83,42 +71,33 @@ function Material({ m, who }: { m: MaterialCard; who: Who }) {
   );
 }
 
-function Stage({ s, i, last, next, who }: { s: StageView; i: number; last: boolean; next?: StageState; who: Who }) {
-  const solid = s.state === "done" && (next === "done" || next === "active");
+/** One stage in full. The strip above shows one at a time (components/trace-stages.tsx); paper gets them all. */
+function Stage({ s, i, who }: { s: StageView; i: number; who: Who }) {
   return (
-    <li id={`stage-${i + 1}`} className="flex scroll-mt-20 gap-3 md:gap-4">
-      <div className="flex w-8 flex-none flex-col items-center md:w-9">
-        <span className={cn("mt-4 flex size-8 flex-none items-center justify-center rounded-full text-[13px] font-semibold", s.here && "ring-4 ring-primary/25",
-          s.state === "done" ? "bg-ok text-white" : s.state === "active" ? "border-[3px] border-primary bg-surface text-primary-ink" : "border-2 border-dashed border-border-strong bg-canvas text-ink-3")}>
-          {s.state === "done" ? <Check size={16} strokeWidth={3} aria-hidden /> : i + 1}
-        </span>
-        {!last && <span aria-hidden className={cn("min-h-4 w-0 flex-1 border-l-[3px]", solid ? "border-ok" : "border-dashed border-line")} />}
+    <article className={cn("flex min-w-0 flex-col gap-3 rounded-xl px-4 py-4 print:break-inside-avoid",
+      s.here ? "border-2 border-primary bg-surface" : s.state === "done" ? "border border-line bg-surface" : s.state === "active" ? "border border-primary/50 bg-surface" : "border border-dashed border-border-strong/60 bg-surface-sunken/40")}>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <span className="text-xs font-semibold tracking-[0.04em] text-ink-3">STAGE {i + 1}</span>
+        <h3 className="text-[17px] font-semibold">{s.name}</h3>
+        <Badge tone={CHIP[s.state]}>{s.chip}</Badge>
+        {s.here && <span className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-xs font-semibold text-on-primary"><Search size={12} strokeWidth={3} aria-hidden />You searched here</span>}
+        {s.when && <span className="ml-auto text-[13px] text-ink-3">{s.when}</span>}
       </div>
-      <article className={cn("mb-3.5 flex min-w-0 flex-1 flex-col gap-3 rounded-xl px-4 py-4 print:break-inside-avoid",
-        s.here ? "border-2 border-primary bg-surface" : s.state === "done" ? "border border-line bg-surface" : s.state === "active" ? "border border-primary/50 bg-surface" : "border border-dashed border-border-strong/60 bg-surface-sunken/40")}>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-xs font-semibold tracking-[0.04em] text-ink-3">STAGE {i + 1}</span>
-          <h3 className="text-[17px] font-semibold">{s.name}</h3>
-          <Badge tone={CHIP[s.state]}>{s.chip}</Badge>
-          {s.here && <span className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-xs font-semibold text-on-primary"><Search size={12} strokeWidth={3} aria-hidden />You searched here</span>}
-          {s.when && <span className="ml-auto text-[13px] text-ink-3">{s.when}</span>}
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+        <Code q={s.docQ} className="text-[15px] [overflow-wrap:anywhere]">{s.doc}</Code>{s.who && <span className="text-ink-3">{s.who}</span>}
+      </div>
+      {s.facts.length > 0 && (
+        <div className="grid grid-cols-2 gap-x-5 gap-y-2.5 md:grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
+          {s.facts.map((f, k) => <div key={`${f.label}${k}`} className="flex min-w-0 flex-col gap-0.5"><span className="text-xs text-ink-3">{f.label}</span><FactValue f={f} who={who} /></div>)}
         </div>
-        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
-          <Code q={s.docQ} className="text-[15px] [overflow-wrap:anywhere]">{s.doc}</Code>{s.who && <span className="text-ink-3">{s.who}</span>}
-        </div>
-        {s.facts.length > 0 && (
-          <div className="grid grid-cols-2 gap-x-5 gap-y-2.5 md:grid-cols-[repeat(auto-fit,minmax(170px,1fr))]">
-            {s.facts.map((f, k) => <div key={`${f.label}${k}`} className="flex min-w-0 flex-col gap-0.5"><span className="text-xs text-ink-3">{f.label}</span><FactValue f={f} who={who} /></div>)}
-          </div>
-        )}
-        {s.notes.map((x) => <p key={x.text} className={cn("rounded-md px-3 py-2.5 text-sm", TONE_CLASS[x.tone])}>{x.text}</p>)}
-        {s.materials.length > 0 && (
-          <Fold defaultOpen show={`Show ${s.materials.length} material lot${s.materials.length === 1 ? "" : "s"}`} hide={`Hide ${s.materials.length} material lot${s.materials.length === 1 ? "" : "s"}`}>
-            <div className="flex flex-col gap-2">{s.materials.map((m) => <Material key={m.lot} m={m} who={who} />)}</div>
-          </Fold>
-        )}
-      </article>
-    </li>
+      )}
+      {s.notes.map((x) => <p key={x.text} className={cn("rounded-md px-3 py-2.5 text-sm", TONE_CLASS[x.tone])}>{x.text}</p>)}
+      {s.materials.length > 0 && (
+        <Fold defaultOpen show={`Show ${s.materials.length} material lot${s.materials.length === 1 ? "" : "s"}`} hide={`Hide ${s.materials.length} material lot${s.materials.length === 1 ? "" : "s"}`}>
+          <div className="flex flex-col gap-2">{s.materials.map((m) => <Material key={m.lot} m={m} who={who} />)}</div>
+        </Fold>
+      )}
+    </article>
   );
 }
 
@@ -131,8 +110,9 @@ const ChoiceLinks = ({ rows }: { rows: ChainView["lots"]["rows"] }) => (
 
 function Chain({ t, who, p }: { t: ChainView; who: Who; p: Params }) {
   const at = t.lots.rows.findIndex((l) => l.on), first = at >= 8 ? [t.lots.rows[at], ...t.lots.rows.slice(0, 7)] : t.lots.rows.slice(0, 8), rest = t.lots.rows.filter((l) => !first.includes(l));
+  const strip = t.stages.map((s) => ({ name: s.name, short: s.short, doc: s.doc, state: s.state, chip: s.chip, here: s.here }));
   return (
-    <>
+    <StagePick key={`${t.code}|${t.lots.rows[at]?.code ?? ""}|${t.parts.find((x) => x.on)?.code ?? ""}`} start={Math.max(t.stages.findIndex((s) => s.here), 0)}>
       <Card className="flex flex-col gap-4 md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-1">
@@ -155,17 +135,7 @@ function Chain({ t, who, p }: { t: ChainView; who: Who; p: Params }) {
 
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap justify-between gap-2 text-sm"><b className="font-semibold">{t.status}</b><span className={t.held ? "font-semibold text-danger-ink" : "text-ink-3"}>{t.sub}</span></div>
-          <ol className="grid grid-cols-12 gap-1" aria-label="Stages">
-            {t.stages.map((s, i) => (
-              <li key={s.name} className="min-w-0">
-                <a href={`#stage-${i + 1}`} title={`${s.name}: ${s.chip}`} className="block">
-                  <span className={cn("block h-2.5 rounded-[3px] print:[print-color-adjust:exact]", s.state === "done" ? "bg-ok" : s.state === "active" ? "bg-primary" : "bg-line", s.here && "outline-2 outline-offset-2 outline-primary")} />
-                  <span className={cn("mt-1.5 hidden truncate text-center text-[11px] md:block", s.here ? "font-bold text-primary-ink" : s.state === "done" ? "text-ink-2" : "text-ink-3")}>{s.short}</span>
-                  <span className="sr-only">{s.name}, {s.chip}</span>
-                </a>
-              </li>
-            ))}
-          </ol>
+          <StageStrip stages={strip} />
         </div>
 
         <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[10px] border border-line bg-line sm:grid-cols-3 lg:grid-cols-6">
@@ -185,8 +155,8 @@ function Chain({ t, who, p }: { t: ChainView; who: Who; p: Params }) {
           </div>
         )}
       </Card>
-      <ol aria-label="Process stages" className="flex flex-col">{t.stages.map((s, i) => <Stage key={s.name} s={s} i={i} last={i === t.stages.length - 1} next={t.stages[i + 1]?.state} who={who} />)}</ol>
-    </>
+      <StagePanels names={t.stages.map((s) => s.name)}>{t.stages.map((s, i) => <Stage key={s.name} s={s} i={i} who={who} />)}</StagePanels>
+    </StagePick>
   );
 }
 
@@ -212,25 +182,11 @@ function Recall({ t, who, p }: { t: RecallView; who: Who; p: Params }) {
           )}
         </div>
       </div>
-      <Kpis rows={t.kpis} />
-      {t.heldAlready > 0 && <p className={cn("rounded-[10px] px-3.5 py-3 text-sm font-medium", TONE_CLASS.danger)}>{t.heldAlready.toLocaleString("en-IN")} product lot{t.heldAlready === 1 ? " is" : "s are"} on QA hold.</p>}
-      {t.warnings.map((w) => <p key={w} className={cn("rounded-[10px] px-3.5 py-3 text-sm", TONE_CLASS.warn)}>{w}</p>)}
-      <ul className="flex flex-col">
-        {t.rows.map((r, i) => (
-          <li key={`${r.code}${i}`} style={{ "--in": r.depth } as React.CSSProperties}
-            className={cn("flex flex-wrap items-center gap-x-3.5 gap-y-1.5 border-t border-line py-2.5 pr-2 pl-[calc(8px+var(--in)*14px)] md:pl-[calc(8px+var(--in)*32px)] print:break-inside-avoid", r.me && "rounded-md bg-primary-soft")}>
-            <span className={cn("min-w-16 rounded-md px-2 py-0.5 text-center text-xs font-semibold", TONE_CLASS[r.kind === "FG lot" ? "info" : "neutral"])}>{r.kind}</span>
-            <span className="font-mono text-sm font-semibold">{r.code}</span>
-            <span className="min-w-0 flex-[1_1_260px] text-sm text-ink-2">{r.text}</span>
-            <Badge tone={r.tone}>{r.chip}</Badge>
-            {r.open && !r.me ? <Link href={traceHref(r.code)} className={cn(buttonClass({ variant: "secondary", size: "sm" }), "print:hidden")}>Open trace</Link> : null}
-          </li>
-        ))}
-      </ul>
-      {t.shownRuns < t.runs && (
-        <p className="text-sm text-ink-3">The latest {t.shownRuns.toLocaleString("en-IN")} of {t.runs.toLocaleString("en-IN")} runs are listed. The counts above and the hold cover all of them.{" "}
-          {!p.all && <Link href={traceHref(t.code, { view: p.view, all: "1" })} className={cn(linkCls, "print:hidden")}>List {t.runs > 1000 ? "the latest 1,000" : "all"}</Link>}</p>
-      )}
+      <RecallList key={t.code} sources={t.sources} products={t.products} lots={t.lots}>
+        {t.heldAlready > 0 && <p className={cn("rounded-[10px] px-3.5 py-3 text-sm font-medium", TONE_CLASS.danger)}>{t.heldAlready.toLocaleString("en-IN")} product lot{t.heldAlready === 1 ? " is" : "s are"} on QA hold.</p>}
+        {t.warnings.map((w) => <p key={w} className={cn("rounded-[10px] px-3.5 py-3 text-sm", TONE_CLASS.warn)}>{w}</p>)}
+        {t.regrind && <p className="text-[13px] text-ink-3">{t.regrind.lots.toLocaleString("en-IN")} lot{t.regrind.lots === 1 ? "" : "s"} of regrind came from it, {t.regrind.left} still here. Parts made with that regrind are listed too.</p>}
+      </RecallList>
     </Card>
   );
 }
@@ -266,7 +222,7 @@ export default async function TracePage({ searchParams }: { searchParams: Promis
   const user = await requireView("trace");
   const p = await searchParams, q = p.q?.trim() ?? "";
   const [t, examples] = await Promise.all([
-    q ? trace(q, { lot: p.lot, part: p.part, po: p.po, all: p.all === "1", recall: p.view === "recall" }) : null,
+    q ? trace(q, { lot: p.lot, part: p.part, po: p.po, recall: p.view === "recall" }) : null,
     exampleCodes(),
   ]);
   const who: Who = {

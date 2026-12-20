@@ -300,8 +300,10 @@ describe("recall check and QA hold", () => {
     for (const q of ["heat-pp-1", "PO-HEAT-PP-1", "LOT-HEAT-PP-1"]) {
       const t = (await trace(q, {}, db)) as RecallView;
       expect(t.kind).toBe("RECALL");
-      expect(t.rows.filter((x) => x.kind === "Run").map((x) => x.code).sort()).toEqual([first.booking.bookingNumber, second.booking.bookingNumber].sort());
-      expect(t.kpis.find((k) => k.label === "Material left")!.value).toBe("900 KG");
+      expect(t.lots.map((x) => x.run).sort()).toEqual([first.booking.bookingNumber, second.booking.bookingNumber].sort());
+      expect(t.lots.map((x) => [x.run, x.regrind.length > 0])).toEqual(expect.arrayContaining([[first.booking.bookingNumber, false], [second.booking.bookingNumber, true]]));
+      expect(t.sources.map((x) => x.left)).toEqual(["900 KG"]);
+      expect(t.regrind?.lots).toBe(2);
     }
   });
 
@@ -309,7 +311,29 @@ describe("recall check and QA hold", () => {
     const pp = await receivedLot(ids.pp, "HEAT-PP-9"), mb = await receivedLot(ids.mb, "HEAT-MB-9");
     const pack = await db.lot.create({ data: { lotNumber: "LOT-HEAT-PP-9-P01", itemId: ids.pp, parentLotId: pp.id, grnLineId: pp.grnLineId, supplierLotNo: "HEAT-PP-9", receivedQty: 25, qcStatus: "APPROVED" } });
     const r = await produce([{ lotNumber: pack.lotNumber, qty: 20 }, { lotNumber: mb.lotNumber, qty: 1 }]);
-    expect(((await trace("HEAT-PP-9", {}, db)) as RecallView).rows.some((x) => x.code === r.booking.bookingNumber)).toBe(true);
+    expect(((await trace("HEAT-PP-9", {}, db)) as RecallView).lots.some((x) => x.run === r.booking.bookingNumber)).toBe(true);
+  });
+
+  it("says which material lot each product lot came from, and where it is now", async () => {
+    const a = await receivedLot(ids.pp, "HEAT-A"), b = await receivedLot(ids.pp, "HEAT-B"), mb = await receivedLot(ids.mb, "HEAT-MB-1");
+    const grn = (await db.grnLine.findUniqueOrThrow({ where: { id: a.grnLineId! } })).grnId;
+    await db.grnLine.update({ where: { id: b.grnLineId! }, data: { grnId: grn } }); // both came on one truck
+    const onlyA = await produce([{ lotNumber: a.lotNumber, qty: 30 }, { lotNumber: mb.lotNumber, qty: 2 }]);
+    const both = await produce([{ lotNumber: a.lotNumber, qty: 10 }, { lotNumber: b.lotNumber, qty: 20 }, { lotNumber: mb.lotNumber, qty: 2 }]);
+    const lot = await db.lot.findUniqueOrThrow({ where: { id: onlyA.fgLotId! } });
+    const [box] = await packBoxes({ lotNumber: lot.lotNumber, binCode: "A-01-01", customerId: ids.apex, qtyPerBox: 500, boxCount: 1 }, db);
+    await packBoxes({ lotNumber: lot.lotNumber, binCode: "A-01-01", customerId: ids.bright, qtyPerBox: 500, boxCount: 1 }, db);
+    const d = await createDispatch({ customerId: ids.apex, vehicleNumber: "MH12", lines: [{ itemId: ids.fg, qty: 500 }] }, db);
+    await scanBox({ dispatchId: d.id, scan: box.boxCode }, db);
+    await completeDispatch({ dispatchId: d.id }, db);
+
+    const t = (await trace("GRN-HEAT-A", { recall: true }, db)) as RecallView;
+    const srcOf = (run: string) => t.lots.find((x) => x.run === run)!.src.map((i) => t.sources[i].heat).sort();
+    expect([srcOf(onlyA.booking.bookingNumber), srcOf(both.booking.bookingNumber)]).toEqual([["HEAT-A"], ["HEAT-A", "HEAT-B"]]);
+    const sent = t.lots.find((x) => x.lot === lot.lotNumber)!;
+    expect(sent).toMatchObject({ shipped: 500, here: 3300, chip: "Part shipped", sentTo: ["Apex Motors"], canHold: true });
+    expect(sent.customers.sort()).toEqual(["Apex Motors", "Bright Home"]);
+    expect(sent.where).toContain(d.dcNumber);
   });
 
   it("holds product and material that haven't left, with or without what came through regrind", async () => {

@@ -2,9 +2,12 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DomainError } from "./inventory";
 import { findCode, type Found } from "./trace-find";
+import type { RecallLot, RecallProduct, RecallSource } from "@/lib/trace-recall";
+import { storeOfLocation } from "@/lib/stores";
+import type { Tone } from "@/components/ui/tones";
 
 type Db = PrismaClient;
-export type Tone = "ok" | "warn" | "danger" | "info" | "neutral";
+export type { Tone };
 
 // The recall check: from a supplier PO, a heat number or a material lot, forward to every run, finished-goods lot and customer it
 // reached, also through regrind. And the QA hold, on one product lot or on everything a recall finds that hasn't left yet.
@@ -22,45 +25,52 @@ async function inParts<T>(ids: string[], load: (part: string[]) => Promise<T[]>)
 
 const lotSelect = {
   id: true, lotNumber: true, supplierLotNo: true, parentLotId: true, qcStatus: true, pdiStatus: true, receivedQty: true, receivedAt: true,
-  item: { select: { code: true, name: true, category: true, uom: true } }, balances: { where: { qty: { gt: 0 } }, select: { qty: true, location: { select: { code: true, type: true } } } },
+  item: { select: { code: true, name: true, category: true, uom: true } }, balances: { where: { qty: { gt: 0 } }, select: { qty: true, location: { select: { code: true, type: true, rack: true, store: true } } } },
   grnLine: { select: { grn: { select: { grnNumber: true, createdAt: true, po: { select: { poNumber: true, supplier: { select: { name: true } } } } } }, poLine: { select: { qty: true, receivedQty: true } } } },
 } satisfies Prisma.LotSelect;
-type RecallLot = Prisma.LotGetPayload<{ select: typeof lotSelect }>;
+type RecallLotRow = Prisma.LotGetPayload<{ select: typeof lotSelect }>;
 
-interface Run { id: string; number: string; at: Date; machine: string; part: string; good: number; regrindTurn: number; used: number; via: string /* lot id */ }
-
-interface Reach { roots: RecallLot[]; runs: Run[]; regrind: RecallLot[]; fg: RecallLot[]; boxes: { lotId: string; customerId: string; dispatchId: string | null; status: string; qty: number }[] }
-
-const held = (l: RecallLot) => l.balances.reduce((a, b) => a + n(b.qty), 0);
+interface Run { number: string; at: Date; regrindTurn: number /* 0: used the material itself */ }
+interface Reach {
+  roots: RecallLotRow[]; runs: Run[]; regrind: RecallLotRow[]; fg: RecallLotRow[]; boxes: { lotId: string; customerId: string; dispatchId: string | null; status: string; qty: number }[];
+  /** Run number -> the root lots that reached it, and the ones it used directly. */
+  from: Map<string, { all: Set<string>; direct: Set<string> }>;
+}
+const held = (l: RecallLotRow) => l.balances.reduce((a, b) => a + n(b.qty), 0);
 
 /** Everything made from these lots. Packs split off a lot count as that lot. */
 async function reachOf(db: Db, rootIds: string[]): Promise<Reach> {
   const roots = await inParts(rootIds, (ids) => db.lot.findMany({ where: { OR: [{ id: { in: ids } }, { parentLotId: { in: ids } }] }, select: lotSelect, orderBy: { receivedAt: "asc" } }));
-  const runs = new Map<string, Run>();
-  const regrind = new Map<string, RecallLot>();
-  let frontier = roots.map((l) => l.id);
+  const rootId = new Set(roots.map((l) => l.id));
+  const runs = new Map<string, Run>(), regrind = new Map<string, RecallLotRow>(), usedBy = new Map<string, Set<string>>(); // run number -> lots it used
+  let frontier = [...rootId];
   for (let turn = 0; turn <= REGRIND_TURNS && frontier.length; turn++) {
-    const uses = await inParts(frontier, (ids) => db.productionLotUse.findMany({
-      where: { lotId: { in: ids } },
-      select: { lotId: true, qty: true, booking: { select: { id: true, bookingNumber: true, producedAt: true, goodParts: true, machine: { select: { code: true } }, bom: { select: { fgItem: { select: { code: true } } } } } } },
-    }));
+    const uses = await inParts(frontier, (ids) => db.productionLotUse.findMany({ where: { lotId: { in: ids } }, select: { lotId: true, booking: { select: { bookingNumber: true, producedAt: true } } } }));
     const fresh: string[] = [];
-    for (const u of uses) {
-      const b = u.booking, had = runs.get(b.id);
-      if (had) { if (had.regrindTurn === turn) had.used += n(u.qty); continue; }
-      runs.set(b.id, { id: b.id, number: b.bookingNumber, at: b.producedAt, machine: b.machine.code, part: b.bom.fgItem.code, good: b.goodParts, regrindTurn: turn, used: n(u.qty), via: u.lotId });
+    for (const { lotId, booking: b } of uses) {
+      usedBy.set(b.bookingNumber, (usedBy.get(b.bookingNumber) ?? new Set()).add(lotId));
+      if (runs.has(b.bookingNumber)) continue;
+      runs.set(b.bookingNumber, { number: b.bookingNumber, at: b.producedAt, regrindTurn: turn });
       fresh.push(b.bookingNumber);
     }
     const made = await inParts(fresh, (nos) => db.lot.findMany({ where: { item: { category: "REGRIND" }, supplierLotNo: { in: nos } }, select: lotSelect }));
     frontier = [];
-    for (const l of made) if (!regrind.has(l.id) && !roots.some((r) => r.id === l.id)) { regrind.set(l.id, l); frontier.push(l.id); }
+    for (const l of made) if (!regrind.has(l.id) && !rootId.has(l.id)) { regrind.set(l.id, l); frontier.push(l.id); }
   }
-  const all = [...runs.values()];
+  // Which of the starting lots reached each run. Regrind carries the lots of the run it came from, so it is repeated until nothing is added.
+  const from: Reach["from"] = new Map([...usedBy].map(([run, lots]) => { const direct = new Set([...lots].filter((id) => rootId.has(id))); return [run, { all: new Set(direct), direct }]; }));
+  for (let more = true; more;) {
+    more = false;
+    for (const [run, lots] of usedBy) for (const id of lots) {
+      const back = regrind.get(id), mine = from.get(run)!.all;
+      for (const root of (back && from.get(back.supplierLotNo)?.all) ?? []) if (!mine.has(root)) { mine.add(root); more = true; }
+    }
+  }
   // Parts split off after assembly, and packs, carry their run's number.
-  const fg = await inParts(all.map((r) => r.number), (nos) => db.lot.findMany({ where: { supplierLotNo: { in: nos }, item: { category: "FG" } }, select: lotSelect }));
+  const fg = await inParts([...runs.keys()], (nos) => db.lot.findMany({ where: { supplierLotNo: { in: nos }, item: { category: "FG" } }, select: lotSelect }));
   const boxes = await inParts(fg.map((l) => l.id), async (ids) =>
     (await db.fgBox.groupBy({ by: ["lotId", "customerId", "dispatchId", "status"], where: { lotId: { in: ids }, status: { in: ["IN_STOCK", "DISPATCHED"] } }, _sum: { qty: true } })).map((b) => ({ ...b, qty: b._sum.qty ?? 0 })));
-  return { roots, runs: all, regrind: [...regrind.values()], fg, boxes };
+  return { roots, runs: [...runs.values()], regrind: [...regrind.values()], fg, boxes, from };
 }
 
 /** The lots a recall starts from. */
@@ -73,11 +83,11 @@ async function rootsOf(db: Db, f: Found): Promise<string[]> {
   return [];
 }
 
-export interface TreeRow { depth: number; kind: string; code: string; text: string; chip: string; tone: Tone; me: boolean; open: boolean }
 export interface RecallView {
   kind: "RECALL"; type: string; code: string; line: string;
-  kpis: { label: string; value: string; sub: string }[];
-  rows: TreeRow[]; runs: number; shownRuns: number;
+  sources: RecallSource[]; products: RecallProduct[]; lots: RecallLot[];
+  /** Regrind made from it, and how much is left. */
+  regrind: { lots: number; left: string } | null;
   /** What a hold would stop: product lots, and material or regrind lots. */
   hold: { products: number; materials: number; viaRegrind: number };
   heldAlready: number; warnings: string[];
@@ -88,6 +98,8 @@ const day = (d: Date) => d.toLocaleDateString("en-GB", { day: "2-digit", month: 
 /** "RM-8 ABS High Impact", without saying the code twice when the name starts with it. */
 export const itemLabel = (i: { code: string; name: string }) => (i.name.startsWith(i.code) ? i.name : `${i.code} ${i.name}`);
 const uniq = <T,>(xs: T[]) => [...new Set(xs)];
+const some = (xs: string[], max: number) => { const u = uniq(xs.filter(Boolean)); return u.slice(0, max).join(", ") + (u.length > max ? ` +${u.length - max} more` : ""); };
+const WHERE: Record<string, string> = { FG: "FG store", WIP: "WIP store", STAGING: "Staging", ASSEMBLY: "At assembly", REGRIND: "Regrind store", RM: "RM store", PKG: "Packaging store", CONSUMABLES: "Consumables store" };
 
 /** The product and material lots a hold applies to: still here, not rejected, and not held yet. */
 function holdable(r: Reach, withRegrind: boolean) {
@@ -98,73 +110,63 @@ function holdable(r: Reach, withRegrind: boolean) {
   };
 }
 
-export async function recallView(f: Found, opts: { type: string; all?: boolean }, db: Db = defaultDb): Promise<RecallView> {
+export async function recallView(f: Found, opts: { type: string }, db: Db = defaultDb): Promise<RecallView> {
   const r = await reachOf(db, await rootsOf(db, f));
   const po = f.kind === "supplierPo" ? await db.purchaseOrder.findUnique({ where: { id: f.id }, include: { supplier: true, lines: { include: { item: true } } } }) : null;
   const [dispatches, customers] = await Promise.all([
-    inParts(uniq(r.boxes.map((b) => b.dispatchId).filter((x): x is string => !!x)), (ids) => db.dispatch.findMany({ where: { id: { in: ids } }, select: { id: true, dcNumber: true } })),
+    inParts(uniq(r.boxes.map((b) => b.dispatchId).filter((x): x is string => !!x)), (ids) => db.dispatch.findMany({ where: { id: { in: ids } }, select: { id: true, dcNumber: true, dispatchedAt: true } })),
     db.customer.findMany({ where: { id: { in: uniq(r.boxes.map((b) => b.customerId)) } }, select: { id: true, name: true } }),
   ]);
-  const dc = new Map(dispatches.map((d) => [d.id, d.dcNumber])), cust = new Map(customers.map((c) => [c.id, c.name]));
-  const boxesOf = Map.groupBy(r.boxes, (b) => b.lotId), fgOf = Map.groupBy(r.fg, (l) => l.supplierLotNo), rgOf = Map.groupBy(r.regrind, (l) => l.supplierLotNo);
-  const parentOf = new Map(r.roots.map((l) => [l.id, l.parentLotId && r.roots.some((x) => x.id === l.parentLotId) ? l.parentLotId : l.id]));
-  const parents = r.roots.filter((l) => parentOf.get(l.id) === l.id);
-  const packsOf = (id: string) => r.roots.filter((l) => parentOf.get(l.id) === id);
+  const dc = new Map(dispatches.map((d) => [d.id, d.dispatchedAt ? `${d.dcNumber} on ${day(d.dispatchedAt)}` : d.dcNumber])), cust = new Map(customers.map((c) => [c.id, c.name]));
+  const boxesOf = Map.groupBy(r.boxes, (b) => b.lotId);
 
-  const limit = opts.all ? 1000 : 60;
-  const shown = new Set([...r.runs].sort((a, b) => a.regrindTurn - b.regrindTurn || b.at.getTime() - a.at.getTime()).slice(0, limit).map((x) => x.id));
-  const rows: TreeRow[] = [];
-  const add = (depth: number, kind: string, code: string, text: string, chip: string, tone: Tone, open = false) => rows.push({ depth, kind, code, text, chip, tone, me: code === f.code, open });
+  // Packs are shown as the lot they were split from.
+  const rootId = new Set(r.roots.map((l) => l.id)), parentOf = new Map(r.roots.map((l) => [l.id, l.parentLotId && rootId.has(l.parentLotId) ? l.parentLotId : l.id]));
+  const family = Map.groupBy(r.roots, (l) => parentOf.get(l.id)!), parents = r.roots.filter((l) => parentOf.get(l.id) === l.id), place = new Map(parents.map((l, i) => [l.id, i]));
+  const sources = parents.map((l): RecallSource => {
+    const all = family.get(l.id)!, left = all.reduce((a, x) => a + held(x), 0), waits = all.some((x) => held(x) > 0 && x.qcStatus === "PENDING_QC");
+    const bins = uniq(all.flatMap((x) => x.balances.map((b) => b.location.code)));
+    return {
+      lot: l.lotNumber, item: l.item.code, heat: l.supplierLotNo, grn: l.grnLine?.grn.grnNumber ?? null, left: `${fmt(left)} ${l.item.uom}`, bins: some(bins, 4),
+      chip: l.qcStatus === "REJECTED" ? "Rejected" : waits ? "Waiting for QA" : left > 0 ? "In stock" : "Used up", tone: l.qcStatus === "REJECTED" ? "danger" : waits || left > 0 ? "warn" : "neutral",
+    };
+  });
 
-  const fgRow = (depth: number, l: RecallLot) => {
-    const mine = boxesOf.get(l.id) ?? [], sent = mine.filter((b) => b.status === "DISPATCHED"), here = held(l), out = sent.reduce((a, b) => a + b.qty, 0);
-    const text = [`${l.item.code} · ${fmt(n(l.receivedQty))} parts`, here > 0 ? `${fmt(here)} here in ${uniq(l.balances.map((b) => b.location.code)).slice(0, 3).join(", ")}` : null,
-      uniq(mine.map((b) => cust.get(b.customerId))).join(", "), uniq(sent.map((b) => dc.get(b.dispatchId!))).slice(0, 3).join(", ")].filter(Boolean).join(" · ");
-    const [chip, tone]: [string, Tone] = here > 0 && l.pdiStatus === "HOLD" ? ["On hold", "danger"] : here > 0 && out > 0 ? ["Part shipped", "warn"] : here > 0 ? [l.qcStatus === "PENDING_QC" ? "Waiting for QC" : "In stock", "warn"] : out > 0 ? ["Shipped", "ok"] : ["Nothing left", "neutral"];
-    add(depth, "FG lot", l.lotNumber, text, chip, tone, true);
-  };
-  const runRow = (depth: number, x: Run) => {
-    add(depth, "Run", x.number, `${x.machine} · ${day(x.at)} · ${x.part}${x.regrindTurn ? " · through regrind" : ""} · used ${fmt(x.used)}`, "Done", "neutral", true);
-    for (const l of fgOf.get(x.number) ?? []) fgRow(depth + 1, l);
-    for (const l of rgOf.get(x.number) ?? []) add(depth + 1, "Regrind", l.lotNumber, `${l.item.code} · ${fmt(n(l.receivedQty))} ${l.item.uom} from this run${held(l) > 0 ? ` · ${fmt(held(l))} left` : ""}`, held(l) > 0 ? "In stock" : "Used", held(l) > 0 ? "warn" : "neutral", true);
-  };
+  const at = new Map(r.runs.map((x) => [x.number, x.at.getTime()])), can = holdable(r, true), direct = holdable(r, false), canHold = new Set(can.products.map((l) => l.id));
+  const split = new Set(r.fg.map((l) => l.parentLotId));
+  const lots = r.fg.flatMap((l): RecallLot[] => {
+    const mine = boxesOf.get(l.id) ?? [], sent = mine.filter((b) => b.status === "DISPATCHED"), here = held(l), shipped = sent.reduce((a, b) => a + b.qty, 0);
+    if (here <= 0 && shipped <= 0 && split.has(l.id)) return []; // emptied into its packs, which are listed
+    const stores = uniq(l.balances.map((b) => WHERE[storeOfLocation(b.location) ?? b.location.type] ?? "Here"));
+    const [chip, tone]: [string, Tone] = here > 0 && l.pdiStatus === "HOLD" ? ["On hold", "danger"] : here > 0 && l.qcStatus === "REJECTED" ? ["Rejected", "danger"] : here > 0 && shipped > 0 ? ["Part shipped", "warn"]
+      : here > 0 ? [l.qcStatus === "PENDING_QC" ? "Waiting for QC" : "Not shipped", "warn"] : shipped > 0 ? ["Shipped", "ok"] : ["Nothing left", "neutral"];
+    const { all, direct: used } = r.from.get(l.supplierLotNo)!, index = (ids: Set<string>) => uniq([...ids].map((id) => place.get(parentOf.get(id)!)!)), src = index(all), own = index(used);
+    return [{
+      part: l.item.code, lot: l.lotNumber, run: l.supplierLotNo, qty: n(l.receivedQty), here, shipped, chip, tone, canHold: canHold.has(l.id), customers: uniq(mine.map((b) => cust.get(b.customerId)!)), sentTo: uniq(sent.map((b) => cust.get(b.customerId)!)),
+      where: [here > 0 ? `${stores.join(", ")} · ${shipped > 0 ? `${fmt(here)} in ` : ""}${some(l.balances.map((b) => b.location.code), 3)}` : "", shipped > 0 ? `${here > 0 ? `${fmt(shipped)} sent: ` : ""}${some(sent.map((b) => dc.get(b.dispatchId!) ?? ""), 2)}` : ""].filter(Boolean).join(" · ") || "None of it is here",
+      src, regrind: src.filter((i) => !own.includes(i)),
+    }];
+  }).sort((a, b) => at.get(b.run)! - at.get(a.run)! || a.lot.localeCompare(b.lot));
 
-  let top = 0;
-  if (po) { add(0, "PO", po.poNumber, `${po.lines.map((l) => `${fmt(n(l.qty))} ${l.item.uom} ${l.item.code}`).join(", ")} · ${po.supplier.name} · ${day(po.createdAt)}`, po.status === "CLOSED" ? "Fully received" : po.status === "PARTIAL" ? "Part received" : po.status.charAt(0) + po.status.slice(1).toLowerCase().replace("_", " "), po.status === "CLOSED" ? "ok" : "neutral"); top = 1; }
-  const byRoot = Map.groupBy(r.runs.filter((x) => x.regrindTurn === 0 && shown.has(x.id)), (x) => parentOf.get(x.via)!);
-  for (const [grn, lots] of Map.groupBy(parents, (l) => l.grnLine?.grn.grnNumber ?? "")) {
-    const g = lots[0].grnLine?.grn, at = g ? top + 1 : top;
-    if (g) add(top, "GRN", grn, `${lots.map((l) => `${fmt(n(l.receivedQty))} ${l.item.uom} ${l.item.code}`).join(", ")} from ${g.po.supplier.name} · ${day(g.createdAt)}`, "Received", "neutral", true);
-    for (const l of lots) {
-      const family = packsOf(l.id), left = family.reduce((a, x) => a + held(x), 0), waits = family.some((x) => held(x) > 0 && x.qcStatus === "PENDING_QC");
-      add(at, "Lot", l.lotNumber, `${l.item.code} · heat ${l.supplierLotNo} · ${fmt(left)} ${l.item.uom} left${left > 0 ? ` in ${uniq(family.flatMap((x) => x.balances.map((b) => b.location.code))).slice(0, 4).join(", ")}` : ""}${family.length > 1 ? ` · ${family.length - 1} packs` : ""}`,
-        l.qcStatus === "REJECTED" ? "Rejected" : waits ? "Waiting for QA" : left > 0 ? "In stock" : "Used up", l.qcStatus === "REJECTED" ? "danger" : waits || left > 0 ? "warn" : "neutral");
-      for (const x of (byRoot.get(l.id) ?? []).sort((a, b) => b.at.getTime() - a.at.getTime())) runRow(at + 1, x);
-    }
-  }
-  for (const x of r.runs.filter((y) => y.regrindTurn > 0 && shown.has(y.id)).sort((a, b) => b.at.getTime() - a.at.getTime())) runRow(top + 1, x);
+  // Products with the most left to stop come first.
+  const left = new Map<string, number>();
+  for (const l of lots) left.set(l.part, (left.get(l.part) ?? 0) + l.here);
+  const names = new Map(r.fg.map((l) => [l.item.code, l.item.name]));
+  const products = [...left].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "en", { numeric: true })).map(([code]) => ({ code, name: names.get(code)! }));
 
-  const sent = r.boxes.filter((b) => b.status === "DISPATCHED"), shipped = sent.reduce((a, b) => a + b.qty, 0);
-  const here = r.fg.reduce((a, l) => a + held(l), 0), rawLeft = r.roots.reduce((a, l) => a + held(l), 0), rgLeft = r.regrind.reduce((a, l) => a + held(l), 0);
-  const through = r.runs.filter((x) => x.regrindTurn > 0).length, can = holdable(r, true), direct = holdable(r, false);
-  const uoms = uniq(r.roots.map((l) => l.item.uom)), first = parents[0];
+  const made = new Set(r.fg.map((l) => l.supplierLotNo)), none = r.runs.filter((x) => !made.has(x.number)), first = parents[0], rgLeft = r.regrind.reduce((a, l) => a + held(l), 0);
   return {
     kind: "RECALL", type: opts.type, code: f.code,
-    line: po ? `${po.lines.map((l) => itemLabel(l.item)).join(", ")} · ${po.supplier.name} · ordered ${day(po.createdAt)}`
+    line: po ? `${po.lines.map((l) => `${itemLabel(l.item)}, ${fmt(n(l.qty))} ${l.item.uom} ordered and ${fmt(n(l.receivedQty))} received`).join("; ")} · ${po.supplier.name} · ${day(po.createdAt)}`
       : first ? [uniq(parents.map((l) => itemLabel(l.item))).slice(0, 3).join(", "), f.kind === "lot" ? `heat ${first.supplierLotNo}` : null, first.grnLine?.grn.po.supplier.name, first.grnLine?.grn.grnNumber].filter(Boolean).join(" · ") : "",
-    kpis: [
-      { label: "Production runs", value: fmt(r.runs.length), sub: through ? `${fmt(through)} of them through regrind` : "used it directly" },
-      { label: "FG lots", value: fmt(r.fg.length), sub: "made from it" },
-      { label: "Shipped", value: fmt(shipped), sub: shipped ? `parts to ${uniq(sent.map((b) => b.customerId)).length} customer${uniq(sent.map((b) => b.customerId)).length === 1 ? "" : "s"}` : "nothing has left" },
-      { label: "Not shipped", value: fmt(here), sub: "parts still here" },
-      { label: "Material left", value: uoms.length > 1 ? "Mixed units" : `${fmt(rawLeft)} ${uoms[0] ?? ""}`.trim(), sub: rgLeft > 0 ? `+ ${fmt(rgLeft)} kg of regrind from it` : "in our stores" },
-    ],
-    rows, runs: r.runs.length, shownRuns: shown.size,
+    sources, products, lots,
+    regrind: r.regrind.length ? { lots: r.regrind.length, left: `${fmt(rgLeft)} ${r.regrind[0].item.uom}` } : null,
     hold: { products: can.products.length, materials: can.materials.length, viaRegrind: can.products.length + can.materials.length - direct.products.length - direct.materials.length },
     heldAlready: r.fg.filter((l) => held(l) > 0 && l.pdiStatus === "HOLD").length,
     warnings: [
       ...(po && parents.length === 0 ? ["Nothing has been received against this PO yet."] : []),
-      ...(parents.length > 0 && r.runs.length === 0 ? ["No production run has recorded using this material yet."] : []),
+      ...(parents.length > 0 && r.runs.length === 0 ? ["Nothing has been made from it yet: no production run has recorded using it."] : []),
+      ...(none.length ? [`${fmt(none.length)} run${none.length === 1 ? "" : "s"} used it but no finished-goods lot is recorded: ${some(none.map((x) => x.number), 5)}.`] : []),
     ],
   };
 }

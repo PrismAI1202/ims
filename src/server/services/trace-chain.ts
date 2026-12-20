@@ -93,23 +93,23 @@ async function fromMaterials(db: Db, base: Pick<Scope, "type" | "code" | "at" | 
   };
 }
 
-export interface TraceOptions { lot?: string; part?: string; po?: string; all?: boolean; recall?: boolean }
+export interface TraceOptions { lot?: string; part?: string; po?: string; recall?: boolean }
 
 /** One search box for every code in the plant. */
 export async function trace(raw: string, opts: TraceOptions = {}, db: Db = defaultDb): Promise<TraceScreen> {
   const f = await findCode(raw, db);
   if (!f) return { kind: "NONE", query: raw.trim() };
   const open = (s: Scope) => chain(s, db);
-  if (opts.recall && (f.kind === "grn" || (f.kind === "lot" && f.category !== "FG"))) return recallView(f, { type: f.kind === "grn" ? f.what : "Regrind lot", all: opts.all }, db);
+  if (opts.recall && (f.kind === "grn" || (f.kind === "lot" && f.category !== "FG"))) return recallView(f, { type: f.kind === "grn" ? f.what : "Regrind lot" }, db);
   switch (f.kind) {
     case "box": return open({ type: "Box", code: f.code, at: AT.pack, lotId: f.lotId, boxCode: f.code });
     case "run": return open({ type: "Production run", code: f.code, at: AT.run, runId: f.id });
     case "lot":
       if (f.category === "FG") return open({ type: "Finished goods lot", code: f.code, at: AT.pack, lotId: f.id, po: await poChoice(db, f.id, opts.po) });
       if (f.category === "REGRIND") return open(await regrindScope(db, f, opts.lot));
-      return recallView(f, { type: "Material lot", all: opts.all }, db);
-    case "heat": return recallView(f, { type: "Supplier heat / lot number", all: opts.all }, db);
-    case "supplierPo": return recallView(f, { type: "Supplier PO", all: opts.all }, db);
+      return recallView(f, { type: "Material lot" }, db);
+    case "heat": return recallView(f, { type: "Supplier heat / lot number" }, db);
+    case "supplierPo": return recallView(f, { type: "Supplier PO" }, db);
     case "report": {
       if (f.stage !== "IQC" && f.category === "FG") return open({ type: "QC report", code: f.code, at: f.stage === "FIRST_QC" ? AT.firstQc : AT.pack, lotId: f.lotId });
       return open(await fromMaterials(db, { type: "IQC report", code: f.code, at: AT.receipt }, [f.lotId], opts.lot));
