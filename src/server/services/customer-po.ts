@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DomainError } from "./inventory";
 import { createItemIn } from "./masters";
-import { checkGrid, demandFromGrid, MAX_WEEKS, normCode, type PoGrid } from "@/lib/customer-po";
+import { checkGrid, demandFromGrid, MAX_WEEKS, normCode, weeksAfterClose, type PoGrid } from "@/lib/customer-po";
 
 type Db = PrismaClient;
 
@@ -16,13 +16,12 @@ export interface PoInput {
   customerId: string;
   poNumber: string;
   poDate: string;            // YYYY-MM-DD
-  month: string;             // YYYY-MM, the schedule month
+  closeDate: string;         // YYYY-MM-DD, the last day anything on the PO is due
   notes?: string;
   grid: PoGrid;
   userId?: string;
 }
 
-const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const asDate = (s: string) => new Date(`${s}T00:00:00.000Z`);
 
@@ -49,7 +48,8 @@ async function checkHeader(input: PoInput, db: Db | Prisma.TransactionClient) {
   if (!poNumber) throw new DomainError("Enter the customer's PO number.", ["poNumber"]);
   if (poNumber.length > 40) throw new DomainError("The PO number is too long (40 characters at most).", ["poNumber"]);
   if (!DAY.test(input.poDate ?? "") || Number.isNaN(asDate(input.poDate).getTime())) throw new DomainError("Give the PO date.", ["poDate"]);
-  if (!MONTH.test(input.month ?? "")) throw new DomainError("Choose the delivery month.", ["month"]);
+  if (!DAY.test(input.closeDate ?? "") || Number.isNaN(asDate(input.closeDate).getTime())) throw new DomainError("Give the PO close target date.", ["closeDate"]);
+  if (input.closeDate < input.poDate) throw new DomainError("The PO close target date can't be before the PO date.", ["closeDate"]);
   const customer = await db.customer.findUnique({ where: { id: input.customerId } });
   if (!customer || !customer.active) throw new DomainError("Choose an active customer.", ["customerId"]);
   const other = await db.customerPo.findFirst({ where: { customerId: input.customerId, poNumber, NOT: input.id ? { id: input.id } : undefined } });
@@ -65,7 +65,7 @@ async function checkHeader(input: PoInput, db: Db | Prisma.TransactionClient) {
 }
 
 const header = (input: PoInput, poNumber: string) => ({
-  customerId: input.customerId, poNumber, poDate: asDate(input.poDate), month: asDate(`${input.month}-01`),
+  customerId: input.customerId, poNumber, poDate: asDate(input.poDate), closeDate: asDate(input.closeDate),
   notes: input.notes?.trim().slice(0, 1000) || null,
 });
 
@@ -92,6 +92,8 @@ export async function confirmPo(input: PoInput, db: Db = defaultDb) {
     }
     const check = checkGrid(grid, new Set(byCode.keys()));
     if (grid.rows.length === 0) throw new DomainError("Add at least one part.");
+    const late = weeksAfterClose(grid, input.closeDate);
+    if (late.length) throw new DomainError(`Delivery week ${late.join(", ")} is due after the PO close target date. Change its date, or close the PO later.`, ["closeDate"]);
     const bad = check.rows.map((c, i) => ({ c, i })).filter(({ c }) => c.status === "error");
     if (bad.length) throw new DomainError(`${bad.length} row${bad.length === 1 ? " needs" : "s need"} fixing — ${bad.slice(0, 3).map(({ c, i }) => `row ${i + 1}: ${c.message}`).join(" | ")}`);
 
@@ -106,7 +108,7 @@ export async function confirmPo(input: PoInput, db: Db = defaultDb) {
       ? await tx.customerPo.update({ where: { id: input.id }, data: { ...header(input, poNumber), status: "CONFIRMED", draft: Prisma.DbNull, confirmedAt: new Date() } })
       : await tx.customerPo.create({ data: { ...header(input, poNumber), status: "CONFIRMED", confirmedAt: new Date(), createdById: input.userId } });
 
-    const lines = demandFromGrid(grid, input.month);
+    const lines = demandFromGrid(grid, input.closeDate);
     await tx.demandLine.createMany({
       data: lines.map((l) => ({
         customerId: input.customerId, fgItemId: byCode.get(l.code)!.id, dueDate: asDate(l.dueDate), qty: l.qty, type: l.type,
@@ -144,7 +146,7 @@ export async function draftPo(id: string, db: Db = defaultDb) {
   if (!d || d.status !== "DRAFT") return null;
   const iso = (x: Date) => x.toISOString().slice(0, 10);
   return {
-    id: d.id, customerId: d.customerId, poNumber: d.poNumber, poDate: iso(d.poDate), month: iso(d.month).slice(0, 7), notes: d.notes ?? "",
+    id: d.id, customerId: d.customerId, poNumber: d.poNumber, poDate: iso(d.poDate), closeDate: iso(d.closeDate), notes: d.notes ?? "",
     grid: cleanGrid(d.draft as unknown as PoGrid),
   };
 }

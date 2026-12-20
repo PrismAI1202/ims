@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkGrid, demandFromGrid, dueDatesOf, parseSchedule, rowsFromText, spreadEvenly, weekDueDate, type PoGrid } from "./customer-po";
+import { checkGrid, demandFromGrid, deliveryDate, dueDatesOf, parseSchedule, rowsFromText, spreadEvenly, trimWeeks, weeksAfterClose, type PoGrid } from "./customer-po";
 
 const nulls = (n: number) => Array<null>(n).fill(null);
 
@@ -66,16 +66,22 @@ describe("parseSchedule", () => {
   });
 });
 
-describe("weekDueDate", () => {
-  it("is the 7th, 14th, 21st, 28th, the month's last day for week 5, then a week apart up to week 12", () => {
-    expect([1, 2, 3, 4, 5, 6, 12].map((w) => weekDueDate("2026-12", w))).toEqual([
-      "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28", "2026-12-31", "2027-01-07", "2027-02-18",
-    ]);
-    expect(weekDueDate("2027-02", 5)).toBe("2027-02-28");
+describe("delivery week dates", () => {
+  it("the last delivery week is due on the close date, each one before it a week earlier", () => {
+    expect(dueDatesOf({ weeks: 4, rows: [] }, "2027-01-28")).toEqual(["2027-01-07", "2027-01-14", "2027-01-21", "2027-01-28"]);
+    expect(deliveryDate("2027-01-05", 1, 2)).toBe("2026-12-29");
   });
-  it("a planner's own date for a column wins over the default", () => {
-    const g: PoGrid = { weeks: 2, rows: [], dueDates: [null, "2026-12-12"] };
-    expect(dueDatesOf(g, "2026-12")).toEqual(["2026-12-07", "2026-12-12"]);
+  it("a planner's own date for a delivery week wins over the default", () => {
+    const g: PoGrid = { weeks: 2, rows: [], dueDates: ["2026-12-12", null] };
+    expect(dueDatesOf(g, "2026-12-31")).toEqual(["2026-12-12", "2026-12-31"]);
+  });
+  it("finds delivery weeks with a quantity due after the close date", () => {
+    const g = { ...grid([row("A", [1, 0, 5])], 3), dueDates: ["2027-01-29", "2027-01-30", null] };
+    expect(weeksAfterClose(g, "2027-01-28")).toEqual([1]);
+  });
+  it("drops the unused weeks at the end, keeping gaps and a row with only a total", () => {
+    expect(trimWeeks(grid([row("A", [1, null, 3]), row("B", [1])], 12)).weeks).toBe(3);
+    expect(trimWeeks(grid([row("A", [], 100)], 12)).weeks).toBe(4);
   });
 });
 
@@ -136,7 +142,7 @@ describe("checkGrid", () => {
 
 describe("demandFromGrid", () => {
   it("makes a firm line per week with a quantity, and a forecast line for tentative next month (1st of next month)", () => {
-    const lines = demandFromGrid(grid([row("A", [3000, 0, 3000, null], 6000, 12000)]), "2026-12");
+    const lines = demandFromGrid(grid([row("A", [3000, 0, 3000, null], 6000, 12000)]), "2026-12-28");
     expect(lines).toEqual([
       { code: "A", type: "FIRM", dueDate: "2026-12-07", qty: 3000 },
       { code: "A", type: "FIRM", dueDate: "2026-12-21", qty: 3000 },

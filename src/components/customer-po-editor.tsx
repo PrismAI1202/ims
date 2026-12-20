@@ -11,14 +11,14 @@ import { inputCls } from "@/components/flash";
 import { DownloadLink } from "@/components/download-link";
 import type { FormAction } from "@/lib/action-result";
 import {
-  checkGrid, dueDatesOf, MAX_WEEKS, normCode, parseQty, parseSchedule, rowsFromText, spreadEvenly, weekSum, type PoGrid,
+  checkGrid, dueDatesOf, MAX_WEEKS, normCode, parseQty, parseSchedule, rowsFromText, spreadEvenly, trimWeeks, weeksAfterClose, weekSum, type PoGrid,
 } from "@/lib/customer-po";
 
 // New Customer PO: PO details, then the grid filled by pasting the email table, uploading the template, or typing; each row is
 // checked live (lib/customer-po.ts, the same rules the server applies on confirm). Save as draft keeps it as typed.
 
 interface EditRow { code: string; description: string; weeks: string[]; total: string; tentative: string }
-export interface EditorInitial { id?: string; customerId: string; poNumber: string; poDate: string; month: string; notes: string; grid: PoGrid }
+export interface EditorInitial { id?: string; customerId: string; poNumber: string; poDate: string; closeDate: string; notes: string; grid: PoGrid }
 
 const blank = (): EditRow => ({ code: "", description: "", weeks: Array(MAX_WEEKS).fill(""), total: "", tentative: "" });
 const cell = (n: number | null) => (n === null || Number.isNaN(n) ? "" : String(n));
@@ -42,7 +42,8 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
   confirm: FormAction;
   saveDraft: FormAction;
 }) {
-  const [month, setMonth] = useState(initial.month);
+  const [poDate, setPoDate] = useState(initial.poDate);
+  const [closeDate, setCloseDate] = useState(initial.closeDate);
   const [weeks, setWeeks] = useState(initial.grid.weeks);
   const [dueDates, setDueDates] = useState<(string | null)[]>(initial.grid.dueDates ?? []);
   const [rows, setRows] = useState<EditRow[]>(initial.grid.rows.length ? fromGrid(initial.grid) : [blank()]);
@@ -53,8 +54,11 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
 
   const nameOf = useMemo(() => new Map(parts.map((p) => [p.code.toUpperCase(), p.name])), [parts]);
   const grid = toGrid(rows, weeks, dueDates);
-  const validMonth = /^\d{4}-\d{2}$/.test(month);
-  const due = validMonth ? dueDatesOf(grid, month) : [];
+  const closes = /^\d{4}-\d{2}-\d{2}$/.test(closeDate);
+  const due = closes ? dueDatesOf(grid, closeDate) : [];
+  const late = closes ? weeksAfterClose(grid, closeDate) : [];
+  // Counted back from the close date, the first weeks can fall before the PO itself: allowed, but say so.
+  const early = due.flatMap((d, i) => (poDate && d < poDate ? [i + 1] : []));
   const setDue = (i: number, v: string) => setDueDates((d) => { const x = [...d]; x[i] = v || null; return x; });
   const check = checkGrid(grid, new Set(nameOf.keys()));
   // Checks are per filled row; map them back onto the edit rows (blank rows have none).
@@ -64,7 +68,8 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
   const weekTotals = Array.from({ length: weeks }, (_, i) => grid.rows.reduce((a, r) => a + (r.weeks[i] && Number.isFinite(r.weeks[i]) ? r.weeks[i]! : 0), 0));
   const allTotal = grid.rows.reduce((a, r) => a + weekSum(r), 0);
 
-  const load = (g: PoGrid, from: string) => {
+  const load = (read: PoGrid, from: string) => {
+    const g = trimWeeks(read);
     if (!g.rows.length) { setNote({ tone: "error", text: `No part rows found in the ${from}. Each row needs a part code, a description and quantities.` }); return; }
     setRows(fromGrid(g)); setWeeks(g.weeks); setDueDates([]); setSource("type");
     setNote({ tone: "ok", text: `Read ${g.rows.length} part${g.rows.length === 1 ? "" : "s"} from the ${from}. Check the rows below, then confirm.` });
@@ -117,10 +122,11 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
             <input name="poNumber" required defaultValue={initial.poNumber} maxLength={40} placeholder="e.g. 4500012345" className={inputCls} />
           </label>
           <label className="block text-[13px] font-semibold">PO date
-            <input name="poDate" type="date" required defaultValue={initial.poDate} className={inputCls} />
+            <input name="poDate" type="date" required value={poDate} onChange={(e) => setPoDate(e.target.value)} className={inputCls} />
           </label>
-          <label className="block text-[13px] font-semibold">Delivery month
-            <input name="month" type="month" required value={month} onChange={(e) => setMonth(e.target.value)} className={inputCls} />
+          <label className="block text-[13px] font-semibold">PO close target date
+            <input name="closeDate" type="date" required min={poDate || undefined} value={closeDate} onChange={(e) => setCloseDate(e.target.value)} className={inputCls} />
+            <span className="mt-1 block text-xs font-normal text-ink-3">Everything on the PO is due by this date</span>
           </label>
           <label className="block text-[13px] font-semibold md:col-span-3">Notes from the customer <span className="font-normal text-ink-3">(optional)</span>
             <input name="notes" defaultValue={initial.notes} maxLength={1000} placeholder="e.g. Test certificate and inspection report with every consignment" className={inputCls} />
@@ -130,7 +136,7 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
 
       <Card className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-[17px] font-semibold">2 · Parts and weekly quantities</h2>
+          <h2 className="text-[17px] font-semibold">2 · Parts and delivery weeks</h2>
           <DownloadLink href="/api/v1/customer-po-template"><span className="text-sm font-semibold text-accent">Download the Excel template</span></DownloadLink>
         </div>
         <div className="flex gap-1 rounded-[10px] bg-surface-sunken p-1" role="group" aria-label="How to add the parts">
@@ -164,10 +170,10 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
             {counts.new > 0 && <span className="text-info-ink">★ {counts.new} new part{counts.new === 1 ? "" : "s"}</span>}
             {counts.error > 0 && <span className="font-semibold text-danger-ink">⚠ {counts.error} to fix</span>}
           </span>
-          <span className="flex items-center gap-2" role="group" aria-label="Weeks">
-            <span className="text-ink-3">{weeks} week{weeks === 1 ? "" : "s"}</span>
-            <button type="button" onClick={() => setWeeks((w) => Math.max(1, w - 1))} disabled={weeks <= 1} className={buttonClass({ variant: "secondary", size: "sm" })}>− Week</button>
-            <button type="button" onClick={() => setWeeks((w) => Math.min(MAX_WEEKS, w + 1))} disabled={weeks >= MAX_WEEKS} className={buttonClass({ variant: "secondary", size: "sm" })}>+ Week</button>
+          <span className="flex items-center gap-2" role="group" aria-label="Delivery weeks">
+            <span className="text-ink-3">{weeks} delivery week{weeks === 1 ? "" : "s"}</span>
+            <button type="button" onClick={() => setWeeks((w) => Math.max(1, w - 1))} disabled={weeks <= 1} className={buttonClass({ variant: "secondary", size: "sm" })}>− Delivery week</button>
+            <button type="button" onClick={() => setWeeks((w) => Math.min(MAX_WEEKS, w + 1))} disabled={weeks >= MAX_WEEKS} className={buttonClass({ variant: "secondary", size: "sm" })}>+ Delivery week</button>
           </span>
         </div>
 
@@ -179,12 +185,11 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
                 <th className="px-2 py-2">Part code</th>
                 <th className="px-2 py-2">Description</th>
                 {Array.from({ length: weeks }, (_, w) => (
-                  <th key={w} className="px-1 py-2 text-right align-top">
-                    Wk {w + 1}
-                    {validMonth && (
-                      <input type="date" aria-label={`Week ${w + 1} due date`} value={due[w]} onChange={(e) => setDue(w, e.target.value)}
-                        title={`Due ${dayLabel(due[w])}`} className={cn("mt-1 block h-8 w-[8.5rem] rounded-md border border-border bg-surface px-1 text-xs font-normal", dueDates[w] && "border-primary")} />
-                    )}
+                  <th key={w} className="whitespace-nowrap px-1 py-2 text-left">
+                    Delivery week {w + 1}
+                    <input type="date" aria-label={`Delivery week ${w + 1} due date`} value={due[w] ?? ""} max={closeDate || undefined} disabled={!closes} onChange={(e) => setDue(w, e.target.value)}
+                      title={closes ? `Due ${dayLabel(due[w])}` : "Set the PO close target date first"} aria-invalid={late.includes(w + 1) || undefined}
+                      className={cn("mt-1 block h-8 w-full min-w-[8.5rem] rounded-md border border-border bg-surface px-2 text-xs font-normal disabled:opacity-60 aria-[invalid=true]:border-danger-ink", dueDates[w] && "border-primary")} />
                   </th>
                 ))}
                 <th className="px-2 py-2 text-right">Total</th>
@@ -215,7 +220,7 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
                     </td>
                     {Array.from({ length: weeks }, (_, w) => (
                       <td key={w} className="px-1 py-1.5">
-                        <input aria-label={`Row ${i + 1} week ${w + 1}`} inputMode="numeric" value={r.weeks[w]} onChange={(e) => editWeek(i, w, e.target.value)}
+                        <input aria-label={`Row ${i + 1} delivery week ${w + 1}`} inputMode="numeric" value={r.weeks[w]} onChange={(e) => editWeek(i, w, e.target.value)}
                           aria-invalid={Number.isNaN(parseQty(r.weeks[w])) || undefined} className={numCls} />
                       </td>
                     ))}
@@ -250,13 +255,15 @@ export function CustomerPoEditor({ customers, parts, initial, confirm, saveDraft
             </tfoot>
           </table>
         </div>
-        <p className="text-xs text-ink-3">Each week is due by the date under it (change a date if the customer asked for another day). Confirmed weeks go to the plan and MRP; the tentative column is used for material planning only. New parts are created as finished parts named from the description.</p>
+        {late.length > 0 && <p role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-sm text-danger-ink">Delivery week {late.join(", ")} is due after the PO close target date. Change its date, or close the PO later.</p>}
+        {early.length > 0 && <p role="status" className="rounded-lg bg-warn-bg px-3 py-2 text-sm text-warn-ink">Delivery week {early.join(", ")} is due before the PO date. Change its date, use fewer delivery weeks, or close the PO later.</p>}
+        <p className="text-xs text-ink-3">The last delivery week is due on the PO close target date and each one before it a week earlier. Change a date if the customer asked for another day. Confirmed quantities go to the plan and Materials to buy; the tentative column is used for material planning only. New parts are created as finished parts named from the description.</p>
       </Card>
 
       <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-canvas/95 px-1 py-3 backdrop-blur">
         {check.blocking > 0 && <span className="mr-auto text-sm text-danger-ink">{grid.rows.length === 0 ? "Add at least one part to confirm." : `Fix ${counts.error} row${counts.error === 1 ? "" : "s"} to confirm. You can save a draft any time.`}</span>}
         <button type="submit" name="intent" value="draft" formNoValidate className={buttonClass({ variant: "secondary" })}>Save as draft</button>
-        <button type="submit" disabled={check.blocking > 0} className={buttonClass({ variant: "primary" })}>Confirm PO</button>
+        <button type="submit" disabled={check.blocking > 0 || late.length > 0} className={buttonClass({ variant: "primary" })}>Confirm PO</button>
       </div>
     </Form>
   );

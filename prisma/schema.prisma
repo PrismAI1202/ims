@@ -879,7 +879,7 @@ model CustomerPo {
   customer    Customer         @relation(fields: [customerId], references: [id])
   poNumber    String
   poDate      DateTime         @db.Date
-  month       DateTime         @db.Date // first day of the schedule month; Wk1..Wk5 are weeks of this month
+  closeDate   DateTime         @db.Date // PO close target date: the last day anything on it is due; delivery weeks count back from it
   notes       String?
   status      CustomerPoStatus @default(DRAFT)
   draft       Json? // the grid while DRAFT (see lib/customer-po.ts PoGrid)

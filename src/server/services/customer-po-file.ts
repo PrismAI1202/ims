@@ -3,7 +3,7 @@ import Papa from "papaparse";
 
 // Files for New Customer PO: the Excel template, and reading an uploaded sheet into plain cell text for lib/customer-po.ts.
 
-export const TEMPLATE_HEADERS = ["part_code", "description", ...Array.from({ length: 12 }, (_, i) => `wk${i + 1}`), "total", "tentative_next_month"];
+export const TEMPLATE_HEADERS = ["part_code", "description", ...Array.from({ length: 12 }, (_, i) => `Delivery week ${i + 1}`), "total", "tentative_next_month"];
 const gap = (n: number) => Array<null>(n).fill(null);
 
 export async function customerPoTemplate(): Promise<Buffer> {
@@ -17,11 +17,11 @@ export async function customerPoTemplate(): Promise<Buffer> {
   const help = wb.addWorksheet("How to fill");
   for (const line of [
     "One row per part. part_code is our part code (the same number as the customer's material code).",
-    "wk1..wk12: quantity to deliver in each week, counted from the start of the delivery month. Leave unused weeks blank.",
-    "Due dates: wk1 by the 7th, wk2 the 14th, wk3 the 21st, wk4 the 28th, wk5 the month's last day, then a week apart. Change them on the screen if needed.",
-    "total: the customer's confirmed quantity for the month. Optional; if given, the weeks must add up to it.",
-    "tentative_next_month: the customer's tentative quantity for next month. Optional; used for material planning only.",
-    "Replace the two example rows. The delivery month, customer and PO number are chosen on the screen.",
+    "Delivery week 1 to 12: quantity to deliver in each week. Leave the weeks you don't need at the end blank.",
+    "Due dates: the last delivery week is due on the PO close target date, and each one before it a week earlier. Change them on the screen if needed.",
+    "total: the customer's confirmed quantity for the PO. Optional; if given, the weeks must add up to it.",
+    "tentative_next_month: the customer's tentative quantity for the month after the PO closes. Optional; used for material planning only.",
+    "Replace the two example rows. The PO close target date, customer and PO number are chosen on the screen.",
   ]) help.addRow([line]);
   help.getColumn(1).width = 110;
   return Buffer.from(await wb.xlsx.writeBuffer());

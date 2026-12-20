@@ -17,7 +17,7 @@ const DAY = 86_400_000;
 export interface WeekCell extends LineProgress { id: string; dueDate: string; qty: number; type: string }
 export interface PartRow { fgItemId: string; code: string; name: string; qty: number; delivered: number; weeks: WeekCell[]; forecast: number }
 export interface PoRow {
-  key: string; poNumber: string | null; customer: string; customerId: string; customerPoId: string | null; poDate: string | null; notes: string | null;
+  key: string; poNumber: string | null; customer: string; customerId: string; customerPoId: string | null; poDate: string | null; closeDate: string | null; notes: string | null;
   status: PoState; qty: number; delivered: number; packed: number; qcPassed: number; waitingQc: number; assembly: number; wip: number; planned: number; notPlanned: number;
   nextDue: string | null; firstDue: string; lastDue: string; mouldingNow: string[]; parts: PartRow[]; forecast: number;
 }
@@ -91,7 +91,7 @@ export async function poTracker(opts: { filter?: TrackerFilter; q?: string; cust
     select: {
       id: true, customerId: true, fgItemId: true, dueDate: true, qty: true, shippedQty: true, type: true, customerRef: true, customerPoId: true,
       customer: { select: { name: true } }, fgItem: { select: { code: true, name: true } },
-      customerPo: { select: { poNumber: true, poDate: true, notes: true } },
+      customerPo: { select: { poNumber: true, poDate: true, closeDate: true, notes: true } },
     },
   });
   const open = all.filter((l) => l.type !== "FORECAST" && l.shippedQty < l.qty);
@@ -131,7 +131,7 @@ export async function poTracker(opts: { filter?: TrackerFilter; q?: string; cust
     const dues = weeks.map((w) => w.dueDate).sort();
     rows.push({
       key, customerId: head.customerId, customerPoId: head.customerPoId, poNumber: head.customerPo?.poNumber ?? basePo(head.customerRef), customer: head.customer.name,
-      poDate: head.customerPo ? iso(head.customerPo.poDate) : null, notes: head.customerPo?.notes ?? null,
+      poDate: head.customerPo ? iso(head.customerPo.poDate) : null, closeDate: head.customerPo ? iso(head.customerPo.closeDate) : null, notes: head.customerPo?.notes ?? null,
       status: poStatus(weeks, today),
       qty: sum("qty"), delivered: sum("delivered"), packed: sum("packed"), qcPassed: sum("qcPassed"), waitingQc: sum("waitingQc"), assembly: sum("assembly"), wip: sum("wip"), planned: sum("planned"), notPlanned: sum("notPlanned"),
       nextDue: weeks.filter((w) => w.delivered < w.qty).map((w) => w.dueDate).sort()[0] ?? null,

@@ -6,8 +6,8 @@ export const MAX_WEEKS = 12;
 export interface PoGridRow {
   code: string;                 // our part code (the customer's material code is the same number)
   description: string;          // the customer's short text; the name given to a new part
-  weeks: (number | null)[];     // always MAX_WEEKS long: Wk1..Wk12 from the start of the schedule month; NaN = not a whole number
-  total: number | null;         // the customer's confirmed total for the month, if given
+  weeks: (number | null)[];     // always MAX_WEEKS long: delivery weeks 1..12, the last one in use due on the PO close date; NaN = not a whole number
+  total: number | null;         // the customer's confirmed total, if given
   tentative: number | null;     // the tentative schedule for next month, if given (saved as forecast)
 }
 /** `weeks`: how many week columns are in use (1..12). `dueDates`: each column's due date (YYYY-MM-DD) when the planner changed it. */
@@ -81,26 +81,32 @@ export function parseSchedule(cells: string[][]): PoGrid {
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const lastDay = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate(); // m is 1-based
 
 /**
- * Default due date (YYYY-MM-DD) of week `wk` counted from the schedule month "YYYY-MM": the 7th, 14th, 21st, 28th, then the
- * month's last day for week 5, then a week later for each week after that (up to week 12, about three months).
+ * Default due date (YYYY-MM-DD) of delivery week `wk` of `weeks`: the last one is due on the PO close date and each one before it a
+ * week earlier.
  */
-export function weekDueDate(month: string, wk: number): string {
-  const [y, m] = month.split("-").map(Number);
-  if (wk <= 4) return `${y}-${pad(m)}-${pad(wk * 7)}`;
-  const end = Date.UTC(y, m - 1, lastDay(y, m)) + (wk - 5) * 7 * 86_400_000;
-  return new Date(end).toISOString().slice(0, 10);
+export const deliveryDate = (closeDate: string, wk: number, weeks: number): string =>
+  new Date(Date.parse(`${closeDate}T00:00:00Z`) - (weeks - wk) * 7 * 86_400_000).toISOString().slice(0, 10);
+
+/** The due date of each delivery week in use: the planner's own date where set, else the default. */
+export const dueDatesOf = (grid: PoGrid, closeDate: string) =>
+  Array.from({ length: grid.weeks }, (_, i) => grid.dueDates?.[i] || deliveryDate(closeDate, i + 1, grid.weeks));
+
+/** Delivery weeks (1-based) that have a quantity but are due after the PO closes. They block confirming. */
+export function weeksAfterClose(grid: PoGrid, closeDate: string): number[] {
+  return dueDatesOf(grid, closeDate).flatMap((d, i) => (d > closeDate && grid.rows.some((r) => r.weeks[i]) ? [i + 1] : []));
 }
 
-/** The due date of each week column in use: the planner's own date where set, else the default. */
-export const dueDatesOf = (grid: PoGrid, month: string) =>
-  Array.from({ length: grid.weeks }, (_, i) => grid.dueDates?.[i] || weekDueDate(month, i + 1));
+/** Drops unused weeks at the end (our template has 12 columns), so the last delivery read from a file is the one due on the close date. */
+export function trimWeeks(grid: PoGrid): PoGrid {
+  const used = Math.max(0, ...grid.rows.map((r) => r.weeks.findLastIndex((x) => x !== null) + 1));
+  return { ...grid, weeks: used || Math.min(grid.weeks, 4) };
+}
 
-/** First day of the month after "YYYY-MM", as YYYY-MM-DD: when a tentative next-month quantity is due. */
-export function nextMonthStart(month: string): string {
-  const [y, m] = month.split("-").map(Number);
+/** First day of the month after the PO closes, as YYYY-MM-DD: when a tentative next-month quantity is due. */
+export function nextMonthStart(closeDate: string): string {
+  const [y, m] = closeDate.split("-").map(Number);
   return m === 12 ? `${y + 1}-01-01` : `${y}-${pad(m + 1)}-01`;
 }
 
@@ -146,14 +152,14 @@ export function checkGrid(grid: PoGrid, known: Set<string>): { rows: RowCheck[];
 
 export interface DemandOut { code: string; type: "FIRM" | "FORECAST"; dueDate: string; qty: number }
 
-/** What a confirmed PO becomes: a firm line per week with a quantity, and a forecast line for next month's tentative quantity. */
-export function demandFromGrid(grid: PoGrid, month: string): DemandOut[] {
+/** What a confirmed PO becomes: a firm line per delivery week with a quantity, and a forecast line for next month's tentative quantity. */
+export function demandFromGrid(grid: PoGrid, closeDate: string): DemandOut[] {
   const out: DemandOut[] = [];
-  const due = dueDatesOf(grid, month);
+  const due = dueDatesOf(grid, closeDate);
   for (const r of grid.rows) {
     const code = normCode(r.code);
     r.weeks.slice(0, grid.weeks).forEach((q, i) => { if (q && q > 0) out.push({ code, type: "FIRM", dueDate: due[i], qty: q }); });
-    if (r.tentative && r.tentative > 0) out.push({ code, type: "FORECAST", dueDate: nextMonthStart(month), qty: r.tentative });
+    if (r.tentative && r.tentative > 0) out.push({ code, type: "FORECAST", dueDate: nextMonthStart(closeDate), qty: r.tentative });
   }
   return out;
 }

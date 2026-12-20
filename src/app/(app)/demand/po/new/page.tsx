@@ -16,7 +16,7 @@ function readInput(formData: FormData, userId: string): PoInput {
   return {
     id: String(formData.get("id") ?? "") || undefined,
     customerId: String(formData.get("customerId") ?? ""), poNumber: String(formData.get("poNumber") ?? ""),
-    poDate: String(formData.get("poDate") ?? ""), month: String(formData.get("month") ?? ""), notes: String(formData.get("notes") ?? ""),
+    poDate: String(formData.get("poDate") ?? ""), closeDate: String(formData.get("closeDate") ?? ""), notes: String(formData.get("notes") ?? ""),
     grid, userId,
   };
 }
@@ -52,7 +52,7 @@ export default async function NewCustomerPoPage({ searchParams }: { searchParams
   const [data, draft] = await Promise.all([poFormData(), sp.draft ? draftPo(sp.draft) : Promise.resolve(null)]);
   const now = new Date();
   const initial: EditorInitial = draft ?? {
-    customerId: "", poNumber: "", poDate: now.toISOString().slice(0, 10), month: now.toISOString().slice(0, 7), notes: "", grid: { weeks: 4, rows: [] },
+    customerId: "", poNumber: "", poDate: now.toISOString().slice(0, 10), closeDate: "", notes: "", grid: { weeks: 4, rows: [] },
   };
   const others = data.drafts.filter((d) => d.id !== draft?.id);
 

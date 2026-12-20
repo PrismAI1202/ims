@@ -12,7 +12,7 @@ const row = (code: string, weeks: (number | null)[], total: number | null = null
   ({ code, description, weeks: [...weeks, ...Array(12 - weeks.length).fill(null)], total, tentative });
 const grid = (rows: PoGrid["rows"]): PoGrid => ({ weeks: 4, rows });
 const input = (over: Partial<PoInput> = {}): PoInput => ({
-  customerId, poNumber: "4500012345", poDate: "2026-12-01", month: "2026-12", notes: "COA with every consignment",
+  customerId, poNumber: "4500012345", poDate: "2026-12-01", closeDate: "2026-12-28", notes: "COA with every consignment",
   grid: grid([row("PART-A", [2500, 2500, 2500, 2500], 10000, 12000), row("PART-B", [500, 500, 500, 500], 2000)]), ...over,
 });
 
@@ -42,11 +42,21 @@ describe("customer PO", () => {
     ]);
   });
 
-  it("uses the planner's own due date for a week column, and weeks past the month", async () => {
+  it("uses the planner's own due date for a delivery week, the rest counting back from the close date", async () => {
     const g: PoGrid = { weeks: 6, dueDates: [null, "2026-12-12"], rows: [row("PART-A", [1, 2, 0, 0, 0, 6])] };
-    await confirmPo(input({ grid: g }), db);
+    await confirmPo(input({ grid: g, closeDate: "2027-01-11" }), db);
     const due = (await db.demandLine.findMany({ orderBy: { dueDate: "asc" } })).map((l) => [l.dueDate.toISOString().slice(0, 10), l.qty]);
-    expect(due).toEqual([["2026-12-07", 1], ["2026-12-12", 2], ["2027-01-07", 6]]);
+    expect(due).toEqual([["2026-12-07", 1], ["2026-12-12", 2], ["2027-01-11", 6]]);
+  });
+
+  it("closes on a date: not before the PO date, and nothing on it due later", async () => {
+    await expect(saveDraftPo(input({ closeDate: "" }), db)).rejects.toThrow(/close target date/);
+    await expect(confirmPo(input({ closeDate: "2026-11-30" }), db)).rejects.toThrow(/before the PO date/);
+    const g: PoGrid = { weeks: 2, dueDates: ["2026-12-29", null], rows: [row("PART-A", [1, 2])] };
+    await expect(confirmPo(input({ grid: g }), db)).rejects.toThrow(/Delivery week 1 is due after/);
+    expect(await db.demandLine.count()).toBe(0);
+    const d = await saveDraftPo(input(), db);
+    expect((await draftPo(d.id, db))?.closeDate).toBe("2026-12-28");
   });
 
   it("creates a part we don't have yet as a finished part, named from the customer's description", async () => {

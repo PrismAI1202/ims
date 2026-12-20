@@ -160,7 +160,7 @@ function PoDetail({ po, got, today, onRetry }: { po: PoSummary; got: Loaded; tod
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-ink-2">
         <span>
-          {n(po.delivered)} of {n(po.qty)} delivered{po.poDate && `. PO date ${day(po.poDate)}`}{po.forecast > 0 && `. Next month, not firm yet: ${n(po.forecast)}`}
+          {n(po.delivered)} of {n(po.qty)} delivered{po.poDate && `. PO date ${day(po.poDate)}`}{po.closeDate && `, closes by ${day(po.closeDate)}`}{po.forecast > 0 && `. Next month, not firm yet: ${n(po.forecast)}`}
           {po.notes && <span className="block text-xs text-ink-3">{po.notes}</span>}
         </span>
         {unfinished.length > 0 && unfinished.length < parts.length && (

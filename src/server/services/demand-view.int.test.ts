@@ -16,7 +16,7 @@ beforeEach(async () => {
   const item = async (code: string) => (await db.item.create({ data: { code, name: `Part ${code}`, category: "FG", uom: "NOS" } })).id;
   const customer = async (code: string) => (await db.customer.create({ data: { code, name: `Customer ${code}`, segment: "AUTOMOTIVE", labelFormat: "OEM" } })).id;
   ids = { p1: await item("P-1"), p2: await item("P-2"), a: await customer("A"), b: await customer("B") };
-  ids.po = (await db.customerPo.create({ data: { customerId: ids.a, poNumber: "PO-A-1", poDate: new Date("2026-12-01"), month: new Date("2026-12-01"), status: "CONFIRMED" } })).id;
+  ids.po = (await db.customerPo.create({ data: { customerId: ids.a, poNumber: "PO-A-1", poDate: new Date("2026-12-01"), closeDate: new Date("2026-12-01"), status: "CONFIRMED" } })).id;
   const line = (customerId: string, fgItemId: string, due: string, qty: number, shippedQty: number, over: object = {}) => ({ customerId, fgItemId, dueDate: new Date(due), qty, shippedQty, type: "FIRM" as const, ...over });
   await db.demandLine.createMany({
     data: [

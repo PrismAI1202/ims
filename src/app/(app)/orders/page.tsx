@@ -285,23 +285,24 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       <PageHeader eyebrow="OVERVIEW" title="Orders"
         subtitle={side === "in"
           ? `Supplier POs · ${nActive} active · ${nOverdue} late${nAmended ? ` · ${nAmended} amended, not yet seen` : ""}`
-          : outView === "pos" && track ? `Customer POs · ${track.counts.open.toLocaleString()} open · ${track.counts.overdue.toLocaleString()} overdue` : `Dispatches · ${nActive} loading`}>
-        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none] md:flex-wrap">
-          {side === "in" && canPo && <>
-            <Link href="/orders/po/new" className={btnLink}><Plus size={16} aria-hidden /> New supplier PO</Link>
-            <Link href={u({ new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import supplier POs</Link>
-          </>}
-          {side === "out" && <>
-            {canCustomer && <Link href="/demand/po/new" className={btnLink}><Plus size={16} aria-hidden /> New customer PO</Link>}
-            {canDispatch && <Link href={href("/orders", { dir: "sell", view: "dispatches", new: "dispatch" })} scroll={false} className={btnLink}><Plus size={16} aria-hidden /> New pick list</Link>}
-            {canCustomer && <Link href={href("/orders", { dir: "sell", new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import customer orders</Link>}
-          </>}
-        </div>
-      </PageHeader>
+          : outView === "pos" && track ? `Customer POs · ${track.counts.open.toLocaleString()} open · ${track.counts.overdue.toLocaleString()} overdue` : `Dispatches · ${nActive} loading`} />
       {!panel && <Flash error={sp.error} ok={sp.ok} />}
 
       {/* The two sides of the business, never mixed in one list. */}
       <nav aria-label="Order direction" className="grid grid-cols-1 gap-2 sm:grid-cols-2">{sideCard("in")}{sideCard("out")}</nav>
+
+      {/* What can be added on the side that is open. */}
+      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none] empty:hidden md:flex-wrap">
+        {side === "in" && canPo && <>
+          <Link href="/orders/po/new" className={btnLink}><Plus size={16} aria-hidden /> New supplier PO</Link>
+          <Link href={u({ new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import supplier POs</Link>
+        </>}
+        {side === "out" && <>
+          {canCustomer && <Link href="/demand/po/new" className={btnLink}><Plus size={16} aria-hidden /> New customer PO</Link>}
+          {canDispatch && <Link href={href("/orders", { dir: "sell", view: "dispatches", new: "dispatch" })} scroll={false} className={btnLink}><Plus size={16} aria-hidden /> New pick list</Link>}
+          {canCustomer && <Link href={href("/orders", { dir: "sell", new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import customer orders</Link>}
+        </>}
+      </div>
 
       {side === "out" && (
         <div className="flex">
