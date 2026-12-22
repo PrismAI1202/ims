@@ -13,7 +13,7 @@ import { tellApprovers, tellPriceOnPo } from "@/server/po-approval-push";
 
 export const instant = false;
 
-// New supplier PO, full screen: supplier and delivery, then the items (search, the supplier's catalogue, or lines picked by hand).
+// New supplier PO, full screen: supplier and delivery, then items from what they supply.
 // The PO number is given by the app (PO-YYMMDD-NNN); the number shown is the next free one when the page opened.
 
 async function createPo(formData: FormData) {
@@ -60,10 +60,10 @@ export default async function NewSupplierPoPage({ searchParams }: { searchParams
   return (
     <div className="space-y-4">
       <PageHeader eyebrow="BUY & RECEIVE" title="New supplier PO"
-        subtitle={can(user, "po.approve") ? "Pick the supplier, then search or tap the items. It is approved as soon as you create it." : "Pick the supplier, then search or tap the items. The store incharge approves it before it goes to the supplier."}
+        subtitle={can(user, "po.approve") ? "It is approved as soon as you create it." : "The store incharge approves it before it goes to the supplier."}
         right={<span className="rounded-[10px] border border-line bg-surface px-3 py-2 text-right text-xs text-ink-3">PO number<Mono className="block text-sm font-bold text-ink">{poNumber}</Mono></span>} />
       <Flash error={sp.error} />
-      <NewPoForm needsApproval={!can(user, "po.approve")} action={createPo} today={today} poNumber={poNumber}
+      <NewPoForm needsApproval={!can(user, "po.approve")} action={createPo} today={today}
         suppliers={suppliers.map((s) => ({ id: s.id, name: s.name, leadTimeDays: s.leadTimeDays }))} items={options}
         pre={{ itemId: pre?.id, qty: pre ? qty : undefined }} />
       <p className="text-xs text-ink-3">Changed your mind? <a href={href("/orders", { kind: "po" })} className="font-semibold text-accent">Back to orders</a></p>

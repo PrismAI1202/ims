@@ -44,7 +44,7 @@ async function poolsFor(db: Db, partIds: string[], now: Date): Promise<Map<strin
     }),
     db.fgBox.findMany({ where: { status: "IN_STOCK", lot: { itemId: { in: partIds } } }, select: { qty: true, customerId: true, demandLineId: true, location: { select: { type: true, rack: true, store: true } }, lot: { select: { itemId: true, demandLineId: true, pdiStatus: true } } } }),
     db.planSlot.findMany({
-      where: { kind: "JOB", fgItemId: { in: partIds }, endAt: { gt: now } }, orderBy: { startAt: "asc" }, include: { machine: { select: { code: true } } },
+      where: { kind: "JOB", forStock: false, fgItemId: { in: partIds }, endAt: { gt: now } }, orderBy: { startAt: "asc" }, include: { machine: { select: { code: true } } },
     }),
   ]);
   const pools = new Map<string, PartPools>();

@@ -21,6 +21,12 @@ describe("Combobox", () => {
     await userEvent.click(screen.getByRole("option", { name: /PP black masterbatch/ }));
     expect(data().get("itemId")).toBe("m3");
   });
+  it("never matches the hidden id: typing Customer F must not offer Customer C", async () => {
+    render(<Combobox name="customerId" label="Customer" options={[{ value: "cmxf1", label: "Customer C" }, { value: "cmxa2", label: "Customer F" }]} placeholder="Pick" searchPlaceholder="Type" emptyText="None" />);
+    await userEvent.click(screen.getByRole("combobox"));
+    await userEvent.type(screen.getByPlaceholderText("Type"), "Customer F");
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([expect.stringContaining("Customer F")]);
+  });
   it("lists recent picks first", async () => {
     render(<form data-testid="f"><Combobox name="itemId" label="Material" options={MATERIALS} recent={["m2"]} recentLabel="Recent" allLabel="All"
       placeholder="Pick" searchPlaceholder="Type" emptyText="None" /></form>);

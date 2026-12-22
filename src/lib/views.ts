@@ -86,7 +86,7 @@ export const VIEWS: ViewDef[] = [
     { tab: "issue", label: "Issue FIFO to machines", what: "Issue MR slips FIFO, with supplier and make on the slip (stores)", permission: "stock.issue" },
     { tab: "return", label: "Return unused material", what: "Check what is left of an issue slip back into its store (stores)", permission: "material.return" },
   ] },
-  { key: "stock", href: "/stock", name: "Stores", what: "Stock and bins, put-away, bin-to-bin transfer, and stock counts with their approval", actions: ["stock.count", "stock.adjust"], group: "STORE & SHOP FLOOR", bar: "#1E7A46", levels: [
+  { key: "stock", href: "/stock", name: "Stores", what: "Stock and bins, put-away, bin-to-bin transfer, and stock counts", actions: ["stock.count", "stock.adjust"], group: "STORE & SHOP FLOOR", bar: "#1E7A46", levels: [
     { label: "View", permissions: [] },
     { label: "Move stock", permissions: ["stock.transfer"] },
     { label: "Edit layout", permissions: ["stock.transfer", "bins.manage"] },
@@ -100,7 +100,7 @@ export const VIEWS: ViewDef[] = [
   { key: "planning", href: "/planning", name: "Planning", what: "Which job runs on which machine, and when", group: "STORE & SHOP FLOOR", bar: "#4B5563", actions: ["plan.manage"] },
   { key: "maintenance", href: "/maintenance", name: "Maintenance", what: "Machines and moulds: shot life, PM, repairs, MTBF / MTTR; add, edit and remove them", group: "STORE & SHOP FLOOR", bar: "#7A4E14", actions: ["maintenance.manage", "equipment.manage"] },
 
-  { key: "quality", href: "/quality", name: "Quality", what: "The four checks: IQC, First QC, Final QC and PDI, each with its QC reports, and the check before loading. Each role sees only its own", group: "QUALITY", bar: "#1D4ED8", tabs: [
+  { key: "quality", href: "/quality", name: "Quality", what: "The four checks: IQC, First QC, Final QC and PDI, each with its QC reports, and the check before loading. Everyone with this screen sees all of them, and decides only where given below", group: "QUALITY", bar: "#1D4ED8", tabs: [
     { tab: "inward", label: "IQC", what: "Inspect received lots: approve, accept on deviation, or reject to the supplier or scrap", permission: "qc.inspect" },
     { tab: "firstqc", label: "First QC", what: "Pass moulded parts to the store, and send failed ones to regrind or scrap", permission: "scrap.approve" },
     { tab: "finalqc", label: "Final QC", what: "Check parts back from assembly", permission: "pdi.release" },

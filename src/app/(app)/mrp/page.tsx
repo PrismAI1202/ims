@@ -21,7 +21,7 @@ const clamp = (v: string | undefined, def: number, min: number, max: number) => 
   return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : def;
 };
 const typeOf = (v: unknown) => (TYPE_GROUPS.some((g) => g.key === v) ? String(v) : "all");
-const TABS: MatTab[] = ["buy", "make", "enough", "consumables", "requests"];
+const TABS: MatTab[] = ["buy", "stock", "consumables", "make", "covered", "requests"];
 
 async function order(formData: FormData) {
   "use server";
@@ -50,7 +50,8 @@ async function order(formData: FormData) {
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
-const listOf = (r: PlanRow): MatRow["list"] => (r.suggested <= 0 ? "enough" : r.buyable ? "buy" : "make");
+// A product is made, a raw material is bought. Regrind is neither: it comes from our own rejects, so it only shows under Stock.
+const listOf = (r: PlanRow): MatRow["list"] => (r.suggested <= 0 ? "enough" : r.buyable ? "buy" : r.category === "FG" ? "make" : "enough");
 
 export default async function MrpPage({
   searchParams,
@@ -67,20 +68,20 @@ export default async function MrpPage({
   const list: MatRow[] = [
     ...[...rows].sort((a, b) => urgency(a) - urgency(b) || a.code.localeCompare(b.code)).map((r): MatRow => { const need = roundUp(r.gross, r.uom); return {
       itemId: r.itemId, code: r.code, name: r.name, uom: r.uom, category: r.category, list: listOf(r),
-      have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: r.inProduction, plannedDays: r.plannedDays, pendingQc: r.pendingQc,
+      have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: r.inProduction, forStock: r.forStock, plannedDays: r.plannedDays, pendingQc: r.pendingQc,
       need, left: r.onHand + r.incoming - need, amount: r.suggested, policy: r.policy,
       safeLevel: Math.max(r.policy === "KANBAN" ? r.minStock : r.reorderPointLevel, r.safetyStock),
-      needBy: iso(r.earliestDue), options: r.options, rejected: r.rejected && { poId: r.rejected.poId, poNumber: r.rejected.poNumber, reason: r.rejected.reason, by: r.rejected.by }, ...priceOf(r.itemId),
+      needBy: iso(r.earliestDue), next: r.role === "FG" ? r.demandLines.map((d) => ({ due: iso(d.dueDate)!, qty: d.qty })) : [], options: r.options, rejected: r.rejected && { poId: r.rejected.poId, poNumber: r.rejected.poNumber, reason: r.rejected.reason, by: r.rejected.by }, ...priceOf(r.itemId),
     }; }),
     ...idle.filter((r) => r.category !== "CONSUMABLE").map((r): MatRow => ({
       itemId: r.itemId, code: r.code, name: r.name, uom: r.uom, category: r.category, list: "enough",
-      have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: 0, plannedDays: 0, pendingQc: r.pendingQc,
-      need: 0, left: r.projected, amount: 0, policy: "ROP", safeLevel: 0, needBy: null, options: [], rejected: null, ...priceOf(r.itemId),
+      have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: 0, forStock: 0, plannedDays: 0, pendingQc: r.pendingQc,
+      need: 0, left: r.projected, amount: 0, policy: "ROP", safeLevel: 0, needBy: null, next: [], options: [], rejected: null, ...priceOf(r.itemId),
     })),
   ];
   const toBuy = rows.filter((r) => listOf(r) === "buy"), late = toBuy.filter((r) => r.late).length;
   const items = (n: number) => `${n} item${n === 1 ? "" : "s"}`;
-  const headline = toBuy.length === 0 ? "Nothing to buy right now."
+  const headline = toBuy.length === 0 ? "Nothing needs buying right now."
     : `${items(toBuy.length)} to buy. ${late === 0 ? "None are late." : late === toBuy.length ? (late === 1 ? "It is late to order." : `All ${late} are late to order.`) : `${late} ${late === 1 ? "is" : "are"} late to order.`}`;
 
   return (
@@ -90,7 +91,7 @@ export default async function MrpPage({
       <Flash error={sp.error} ok={sp.ok} />
       <MrpWorkspace
         rows={list} money={money} consumables={consumables} horizonDays={horizonDays} scrapPct={scrapPct} presets={HORIZON_PRESETS} today={new Date().toISOString().slice(0, 10)}
-        initialTab={TABS.find((t) => t === sp.tab) ?? "buy"} initialType={typeOf(sp.type)} action={order}
+        initialTab={sp.tab === "enough" ? "stock" : TABS.find((t) => t === sp.tab) ?? "buy"} initialType={typeOf(sp.type)} action={order}
         requests={requests.map((r) => ({ ...r, askedAt: r.askedAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null }))}
         can={{
           orders: canView(user, "orders"), planning: canView(user, "planning"), quality: canView(user, "quality"), bom: canView(user, "bom"),

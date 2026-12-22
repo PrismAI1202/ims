@@ -30,7 +30,7 @@ const BY_CAT = new Map(KINDS.map((k) => [k.cat, k]));
 const g = (n: number) => `${(Math.round(n * 1000) / 1000).toLocaleString()} g`;
 const pct = (n: number) => `${Math.round(n * 1000) / 1000}%`;
 
-export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, suppliers, canAddItems, initial, back }: {
+export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, suppliers, canAddItems, initial, back, requested }: {
   action: FormAction;
   fgItems: { id: string; code: string; name: string }[];
   moulds: { id: string; code: string; cavities: number }[];
@@ -38,6 +38,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   suppliers: { id: string; name: string }[];
   canAddItems: boolean; // may create new parts and materials (Masters access)
   initial?: BomInitial;
+  requested?: { id: string; code: string; name: string; have: boolean }; // a BOM the planner asked for; `have`: the part exists already
   back: string; // where the page returns on an error, so the editor stays open
 }) {
   // Parts and materials created from inside this form join the lists straight away, without a reload that would lose the BOM.
@@ -99,8 +100,13 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   return (
     <Form action={action} className="space-y-4">
       <input type="hidden" name="back" value={back} />
+      {requested && <input type="hidden" name="requestId" value={requested.id} />}
       <div className="grid gap-3 md:grid-cols-3">
-        <label className="text-[13px]">
+        {requested ? (
+          <label className="text-[13px]">{requested.have ? "Finished part" : "New finished part"} {requested.code}
+            <input name="partName" required maxLength={120} readOnly={requested.have} defaultValue={requested.name} aria-label="Part name" className={inputCls} />
+          </label>
+        ) : <label className="text-[13px]">
           <span className="flex items-baseline justify-between gap-2">Finished part
             {canAddItems && <button type="button" onClick={() => setAdding({ cat: "FG", lock: true })} className="cursor-pointer text-xs font-semibold text-accent">New part…</button>}
           </span>
@@ -108,7 +114,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
             {fgItems.length === 0 && <option value="">No finished parts yet</option>}
             {fgItems.map((i) => <option key={i.id} value={i.id}>{i.code} · {i.name}</option>)}
           </select>
-        </label>
+        </label>}
         <label className="text-[13px]">Mould
           <select name="mouldId" required defaultValue={initial?.mouldId} className={inputCls}>
             {moulds.map((m) => <option key={m.id} value={m.id}>{m.code} · {m.cavities}-cavity</option>)}

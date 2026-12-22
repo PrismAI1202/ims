@@ -25,6 +25,7 @@ export interface PlanRun {
   id: string; machineId: string; kind: RunKind; start: number; end: number;
   setupMin: number;               // mould change or purge at the start of the run, inside start..end
   qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; note: string;
+  forStock?: boolean;             // made for stock: no order gets its parts
 }
 export interface PlanContext { now: number; changeMin: number; machines: PlanMachine[]; parts: Record<string, PlanPart>; runs: PlanRun[] }
 
@@ -200,15 +201,18 @@ function spotsOn(ctx: PlanContext, m: PlanMachine, part: PlanPart, qty: number, 
   return out;
 }
 
-/** On time first. Among those, the least mould changing, then the mould's usual machine, then the earliest finish. Late ones: earliest finish. */
-const better = (size: Map<string, number>) => (a: Spot, b: Spot) =>
-  Number(a.late) - Number(b.late)
-  || (a.late ? a.end - b.end : a.setupMin - b.setupMin || Number(b.home) - Number(a.home) || a.end - b.end)
+type Order = (size: Map<string, number>) => (a: Spot, b: Spot) => number;
+/** On time first, then the earliest finish, so a free machine is used before a job queues. Then the mould's usual machine, then the smallest that fits. */
+const soonestDone: Order = (size) => (a, b) =>
+  Number(a.late) - Number(b.late) || a.end - b.end || Number(b.home) - Number(a.home) || a.setupMin - b.setupMin || (size.get(a.machineId) ?? 0) - (size.get(b.machineId) ?? 0);
+/** Keeps to a mould's usual machine and to few changes while the job is still on time. Leaves the big machines free for the parts that need them. */
+const usualMachine: Order = (size) => (a, b) =>
+  Number(a.late) - Number(b.late) || (a.late ? a.end - b.end : a.setupMin - b.setupMin || Number(b.home) - Number(a.home) || a.end - b.end)
   || Number(b.home) - Number(a.home) || (size.get(a.machineId) ?? 0) - (size.get(b.machineId) ?? 0);
 
 /** The best place on each machine that can take the job, best first. */
-export function bestSpots(ctx: PlanContext, part: PlanPart, qty: number, dueDay: string | null): Spot[] {
-  const cmp = better(new Map(ctx.machines.map((m) => [m.id, m.tonnage ?? 0])));
+export function bestSpots(ctx: PlanContext, part: PlanPart, qty: number, dueDay: string | null, order: Order = soonestDone): Spot[] {
+  const cmp = order(new Map(ctx.machines.map((m) => [m.id, m.tonnage ?? 0])));
   const due = dueDay ? dueEnd(dueDay) : null;
   return ctx.machines.flatMap((m) => spotsOn(ctx, m, part, qty, due).sort(cmp).slice(0, 1)).sort(cmp);
 }
@@ -216,13 +220,23 @@ export function bestSpots(ctx: PlanContext, part: PlanPart, qty: number, dueDay:
 export interface JobToPlan { fgItemId: string; qty: number; due: string | null; demandLineId: string | null }
 export interface Suggestion extends JobToPlan { spot: Spot | null; reason: string }
 
-/** A plan for the jobs not on a machine yet: earliest due first, each in its best place. Nothing already planned is moved. */
+/**
+ * A plan for the jobs not on a machine yet: earliest due first, each where it is done soonest, so free machines are used. Nothing already
+ * planned is moved. When that makes more jobs late (small jobs took the big machines), jobs keep to their usual machines instead.
+ */
 export function suggestPlan(ctx: PlanContext, jobs: JobToPlan[]): { suggestions: Suggestion[]; ctx: PlanContext } {
+  const late = (p: { suggestions: Suggestion[] }) => p.suggestions.filter((s) => s.spot?.late).length;
+  const wide = planIn(soonestDone, ctx, jobs);
+  if (late(wide) === 0) return wide;
+  const usual = planIn(usualMachine, ctx, jobs);
+  return late(usual) < late(wide) ? usual : wide;
+}
+function planIn(order: Order, ctx: PlanContext, jobs: JobToPlan[]): { suggestions: Suggestion[]; ctx: PlanContext } {
   let cur = ctx;
   const suggestions: Suggestion[] = [];
   [...jobs].sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.fgItemId.localeCompare(b.fgItemId)).forEach((j, i) => {
     const part = ctx.parts[j.fgItemId];
-    const spot = part ? bestSpots(cur, part, j.qty, j.due)[0] ?? null : null;
+    const spot = part ? bestSpots(cur, part, j.qty, j.due, order)[0] ?? null : null;
     if (!spot || !part) {
       suggestions.push({ ...j, spot: null, reason: !part ? "No BOM, so no mould to plan." : whyNot(part, ctx.machines) });
       return;

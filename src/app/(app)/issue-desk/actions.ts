@@ -1,5 +1,7 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
+import { db } from "@/server/db";
 import { requirePermission, runAction } from "@/server/auth/guard";
 import { DomainError, issueOnSlip } from "@/server/services/inventory";
 import { returnMaterial } from "@/server/services/returns";
@@ -16,8 +18,10 @@ const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 export async function issueSlip(formData: FormData) {
   const user = await requirePermission("stock.issue");
   const requestId = str(formData, "requestId");
-  let slip = "";
-  return runAction(`${BACK}?issued=${requestId}`, () => `Issue slip ${slip} generated. Stock is deducted; anything over the request (an opened sack) is tracked under Returns.`, async () => {
+  let slip = "", left: string[] = [];
+  return runAction(`${BACK}?issued=${requestId}`, () => left.length === 0
+    ? `Issue slip ${slip} made. Everything asked for is issued. Anything over the request (an opened sack) is under Returns.`
+    : `Issue slip ${slip} made. Still to issue: ${left.join(", ")}. The request stays in the list as Part issued until the rest goes out.`, async () => {
     const picks = formData.getAll("pick").map(String).flatMap((key) => {
       const qty = Number(formData.get(`q_${key}`));
       if (!(qty > 0)) return [];
@@ -27,6 +31,9 @@ export async function issueSlip(formData: FormData) {
     });
     if (picks.length === 0) throw new DomainError("Tick at least one lot and give it a quantity.");
     slip = (await issueOnSlip(picks)).slipNumber;
+    revalidatePath("/", "layout"); // the menu shows how many slips can be issued
+    const lines = await db.materialRequestLine.findMany({ where: { requestId }, include: { item: { select: { code: true, uom: true } } } });
+    left = lines.map((l) => ({ l, qty: Math.round((Number(l.qty) - Number(l.issuedQty)) * 1000) / 1000 })).filter((x) => x.qty > 0).map(({ l, qty }) => `${l.item.code} ${qty.toLocaleString("en-IN")} ${l.item.uom}`);
   });
 }
 

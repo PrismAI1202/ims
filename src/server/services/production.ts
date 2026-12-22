@@ -63,6 +63,8 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
   const lineData = input.lines.map((l) => ({
     itemId: l.itemId, kind: l.kind, pct: l.pct ?? null, qtyPerPart: l.qtyPerPart ?? null,
   }));
+  // Whoever asked for this part's BOM has it now, whichever way it was made (the form or an import).
+  await db.partRequest.updateMany({ where: { code: fg.code, status: "PENDING" }, data: { status: "DONE", decidedAt: new Date() } });
   const existing = await db.bom.findUnique({ where: { fgItemId: input.fgItemId } });
   if (existing) {
     await db.bomLine.deleteMany({ where: { bomId: existing.id } });

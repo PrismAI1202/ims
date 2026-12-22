@@ -10,7 +10,7 @@ import { pdirQueue, type PdirRow } from "@/server/services/pdir";
 import { checkLoad } from "../actions";
 
 /** Loads waiting for QA's check before they go on the truck (PDIR), lot by lot, and what was decided this week. */
-export async function PdirTab({ check }: { check?: string }) {
+export async function PdirTab({ check, mayCheck }: { check?: string; mayCheck: boolean }) {
   const now = new Date(), { waiting, decided } = await pdirQueue(), here = qualityHref("pdir"), open = waiting.find((r) => r.id === check);
   const loads = new Map<string, PdirRow[]>();
   for (const r of waiting) loads.set(r.pdir.dispatch.id, [...(loads.get(r.pdir.dispatch.id) ?? []), r]);
@@ -30,7 +30,7 @@ export async function PdirTab({ check }: { check?: string }) {
                   <tr key={r.id}>
                     <td><span className="flex flex-col"><span className="font-semibold">{r.lot.item.name}</span><span className="text-xs text-ink-3">{r.lot.item.code}</span></span></td>
                     <td className="whitespace-nowrap">{r.lot.lotNumber}</td><td className="text-right font-semibold">{num(r.qty)}</td><td data-sort={r.createdAt.toISOString()}>{ago(r.createdAt, now)}</td>
-                    <td><Link href={`${here}&check=${r.id}`} scroll={false} aria-label={`Check ${r.lot.lotNumber}`} className={buttonClass({ size: "sm" })}>Check</Link></td>
+                    <td>{mayCheck ? <Link href={`${here}&check=${r.id}`} scroll={false} aria-label={`Check ${r.lot.lotNumber}`} className={buttonClass({ size: "sm" })}>Check</Link> : <span className="text-sm text-ink-3">With QA</span>}</td>
                   </tr>
                 ))}
               </tbody>

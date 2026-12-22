@@ -38,6 +38,7 @@ beforeEach(async () => {
   supplierId = (await db.supplier.create({ data: { code: "S1", name: "Sup", leadTimeDays: 5 } })).id;
   resinId = (await db.item.create({ data: { code: "RM1", name: "PP", category: "RM_RESIN", minStock: 100, reorderPoint: 200, maxStock: 1000 } })).id;
   boxId = (await db.item.create({ data: { code: "BX1", name: "Box", category: "PACKAGING", uom: "NOS", requiresCoa: false } })).id;
+  await db.priceMaster.createMany({ data: [resinId, boxId].map((itemId) => ({ itemId, supplierId, price: 10 })) });
 });
 
 async function receiveLot(qty: number, lotNo: string, opts: { coa?: string; segment?: "AUTOMOTIVE" | "NON_AUTOMOTIVE"; itemId?: string } = {}) {

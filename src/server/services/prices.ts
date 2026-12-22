@@ -33,7 +33,11 @@ export async function applyDuePrices(db: Db | Tx = defaultDb, now = new Date()) 
   const due = await db.priceChange.findMany({ where: { status: "APPROVED", appliedAt: null, effectiveFrom: { lte: today } } });
   for (const c of due) {
     const cur = await inForce(db, c, today);
-    if (cur && c.side === "BUY") await db.priceMaster.updateMany({ where: { itemId: c.itemId, supplierId: c.supplierId! }, data: { price: cur.newPrice, validFrom: cur.effectiveFrom } });
+    // An approved first price is what puts the item on the supplier's list.
+    if (cur && c.side === "BUY" && c.oldPrice === null && c.requestedById) {
+      const key = { itemId: c.itemId, supplierId: c.supplierId! }, data = { price: cur.newPrice, validFrom: cur.effectiveFrom };
+      await db.priceMaster.upsert({ where: { itemId_supplierId: key }, create: { ...key, ...data }, update: data });
+    } else if (cur && c.side === "BUY") await db.priceMaster.updateMany({ where: { itemId: c.itemId, supplierId: c.supplierId! }, data: { price: cur.newPrice, validFrom: cur.effectiveFrom } });
     if (cur && c.side === "SELL" && !c.customerId) await db.item.update({ where: { id: c.itemId }, data: { unitPrice: cur.newPrice } });
     await db.priceChange.update({ where: { id: c.id }, data: { appliedAt: now } });
   }
@@ -87,9 +91,14 @@ export async function proposePrice(input: ProposeInput, db: Db = defaultDb, now 
     let old: number | null;
     if (input.side === "BUY") {
       const row = await tx.priceMaster.findUnique({ where: { itemId_supplierId: { itemId: item.id, supplierId: input.supplierId ?? "" } } });
-      if (!row) throw new DomainError("That supplier doesn't list this item. Add it to what they supply first.");
-      old = Number(row.price);
-      await keepBaseline(tx, { side: "BUY", itemId: item.id, supplierId: row.supplierId }, old, row.validFrom);
+      if (row) {
+        old = Number(row.price);
+        await keepBaseline(tx, { side: "BUY", itemId: item.id, supplierId: row.supplierId }, old, row.validFrom);
+      } else { // an item they don't supply yet: this is its first price, and approving it lists the item under them
+        if (item.category === "FG" || item.category === "REGRIND") throw new DomainError("Pick something we buy. Finished parts and regrind are made here.", ["itemId"]);
+        if (!(await tx.supplier.findFirst({ where: { id: input.supplierId ?? "", active: true } }))) throw new DomainError("Choose an active supplier.");
+        old = null;
+      }
     } else {
       if (item.category !== "FG") throw new DomainError("Only finished parts have a selling price.");
       if (input.customerId && !(await tx.customer.findFirst({ where: { id: input.customerId, active: true } }))) throw new DomainError("Choose an active customer.");
@@ -112,7 +121,7 @@ export async function decidePrice(input: { id: string; approve: boolean; note?: 
   return db.$transaction(async (tx) => {
     const c = await tx.priceChange.findUnique({ where: { id: input.id } });
     if (!c) throw new DomainError("That price change doesn't exist any more.");
-    if (input.approve && c.side === "BUY" && !(await tx.priceMaster.findUnique({ where: { itemId_supplierId: { itemId: c.itemId, supplierId: c.supplierId! } } }))) {
+    if (input.approve && c.side === "BUY" && c.oldPrice !== null && !(await tx.priceMaster.findUnique({ where: { itemId_supplierId: { itemId: c.itemId, supplierId: c.supplierId! } } }))) {
       throw new DomainError("That supplier no longer lists this item, so the price can't be used. Reject it instead.");
     }
     // A selling price approved after the day it was asked for starts today, not in the past.

@@ -17,7 +17,7 @@ export function stageOf(store: StoreKind, lot: { qc: string; count: "OPEN" | "SU
   const qcAt = steps.length - 4; // QC is the step before Count / Weigh
   if (lot.qc === "PENDING_QC") return { steps, at: qcAt, blocked: false, note: "Waiting for QC" };
   if (lot.qc === "REJECTED") return { steps, at: qcAt, blocked: true, note: "Rejected: send back" };
-  if (lot.count === "SUBMITTED") return { steps, at: qcAt + 1, blocked: true, note: "Count difference waiting for approval" };
+  if (lot.count === "SUBMITTED") return { steps, at: qcAt + 1, blocked: true, note: "Count difference not confirmed yet" };
   return { steps, at: qcAt + 1, blocked: false, note: lot.qc === "DEVIATED" ? "Released on deviation" : "Released: count and label" };
 }
 

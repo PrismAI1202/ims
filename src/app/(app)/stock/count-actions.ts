@@ -1,11 +1,10 @@
 "use server";
 
-import { db } from "@/server/db";
 import { requirePermission, runAction } from "@/server/auth/guard";
-import { decideCount, saveCount, startCount, submitCount } from "@/server/services/stockcount";
-import { pushAfter } from "@/server/push";
+import { confirmCount, decideCount, saveCount, startCount } from "@/server/services/stockcount";
 
-// Stock counts live in Stores (Counts tab). Counting needs stock.count; approving needs stock.adjust. Each action re-checks its own.
+// Stock counts live in Stores (Counts tab). Counting, and confirming the change it makes, needs stock.count.
+// Counts sent for approval under the old rule are decided with stock.adjust. Each action re-checks its own.
 const BACK = "/stock?view=bins";
 /** Back to the store whose bin map the form was on. */
 const backOf = (f: FormData) => { const b = String(f.get("back") ?? ""); return b.startsWith("/stock") ? b : BACK; };
@@ -34,23 +33,20 @@ export async function saveSheet(formData: FormData) {
   });
 }
 
-export async function submitSheet(formData: FormData) {
+/** The person who counted has seen what will change and confirms it: the stock becomes what they counted. */
+export async function confirmSheet(formData: FormData) {
   const user = await requirePermission("stock.count");
-  return runAction(backOf(formData), "Sent for approval.", async () => {
-    const id = String(formData.get("id"));
-    await saveCount(id, entries(formData), user.id);
-    await submitCount(id, user.id);
-    const c = await db.stockCount.findUniqueOrThrow({ where: { id }, include: { location: true } });
-    pushAfter({ view: "stock", perm: "stock.adjust", exceptUserId: user.id }, {
-      title: "Stock count to approve", body: `${c.countNumber} for bin ${c.location.code} is waiting for a decision.`, url: BACK, tag: "approvals",
-    });
+  let msg = "";
+  return runAction(backOf(formData), () => msg, async () => {
+    const r = await confirmCount(String(formData.get("id")), entries(formData), user.id);
+    msg = r.adjusted === 0 ? "Count finished. Everything matched, so nothing changed." : `Count finished. The stock of ${r.adjusted} lot${r.adjusted === 1 ? "" : "s"} was changed to what you counted.`;
   });
 }
 
 export async function decideSheet(formData: FormData) {
   const user = await requirePermission("stock.adjust");
   const approve = formData.get("decision") === "approve";
-  return runAction(backOf(formData), approve ? "Count approved and stock adjusted." : "Count rejected. Stock is unchanged.", async () => {
+  return runAction(backOf(formData), approve ? "Count confirmed and the stock changed." : "Count dropped. The stock is unchanged.", async () => {
     await decideCount({ id: String(formData.get("id")), approve, note: String(formData.get("note") || ""), userId: user.id });
   });
 }

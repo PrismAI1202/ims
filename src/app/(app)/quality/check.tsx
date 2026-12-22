@@ -45,20 +45,23 @@ function boxSizes(boxes: { qty: number }[]) {
 }
 
 /** One row of a Quality table, opened: what it is, the values to enter, and the decision. */
-export async function CheckDetail({ tab, id, user, back }: { tab: CheckTab; id: string; user: HomeUser; back: string }) {
+export async function CheckDetail({ tab, id, user, back, mayCheck }: { tab: CheckTab; id: string; user: HomeUser; back: string; mayCheck: boolean }) {
   const row = (await QUEUES[TAB_STAGE[tab]]()).find((r) => r.key === id);
-  if (!row || (row.kind === "inspect" && tab === "inward" && !can(user, "qc.inspect"))) {
+  if (!row) {
     return (
       <DetailView back={back} backLabel="Back to the list" title={id.startsWith("B:") ? "Press rejects" : id}>
         <p className="text-sm text-ink-2">This isn&apos;t waiting here any more. It may have just been decided: look under <Link href={`${qualityHref(tab)}&show=log`} className="font-semibold text-accent underline">QC log</Link>.</p>
       </DetailView>
     );
   }
-  if (row.kind === "press") return <PressRejects bookingId={id.slice(2)} row={row} back={back} />;
+  if (row.kind === "press") return <PressRejects bookingId={id.slice(2)} row={row} back={back} mayCheck={mayCheck} />;
   if (row.kind === "rejected") return <Rejected row={row} user={user} back={back} />;
-  if (tab === "inward") return <Inward row={row} back={back} />;
-  return <Parts row={row} tab={tab} back={back} />;
+  if (tab === "inward") return <Inward row={row} back={back} mayCheck={mayCheck} />;
+  return <Parts row={row} tab={tab} back={back} mayCheck={mayCheck} />;
 }
+
+/** In place of the decision, for someone who may only look. */
+const WithQa = () => <p className="rounded-lg bg-info-bg px-3 py-2 text-sm text-info-ink">Waiting for QA to decide.</p>;
 
 /** The decision that was taken back, if this lot is here to have its QC edited. */
 async function earlier(lotId: string, stage: "IQC" | "FIRST_QC" | "PDI") {
@@ -71,7 +74,7 @@ const Editing = ({ was }: { was: NonNullable<Awaited<ReturnType<typeof earlier>>
   </p>
 );
 
-async function Inward({ row, back }: { row: QcRow; back: string }) {
+async function Inward({ row, back, mayCheck }: { row: QcRow; back: string; mayCheck: boolean }) {
   const lot = await db.lot.findUniqueOrThrow({
     where: { lotNumber: row.lotNumber! },
     include: { item: true, grnLine: { include: { grn: { include: { po: true, lines: { include: { lots: { where: { parentLotId: null }, include: { item: true } } } } } } } } },
@@ -80,7 +83,7 @@ async function Inward({ row, back }: { row: QcRow; back: string }) {
   const was = await earlier(lot.id, "IQC"), val = (v: unknown) => (v === null || v === undefined ? undefined : Number(v));
   const needsCoa = !grn?.coaUrl && !was?.coaUrl && (grn?.po.segment === "AUTOMOTIVE" || lot.item.requiresCoa);
   return (
-    <DetailView accent back={back} backLabel="Back to IQC" title={<>Inspect <Mono>{lot.lotNumber}</Mono></>} subtitle={`${lot.item.code} ${lot.item.name}`}
+    <DetailView accent back={back} backLabel="Back to IQC" title={<>{mayCheck ? "Inspect" : "Received lot"} <Mono>{lot.lotNumber}</Mono></>} subtitle={`${lot.item.code} ${lot.item.name}`}
       right={<Badge tone={row.automotive ? "info" : "neutral"}>{row.automotive ? "Automotive" : "Non-auto"}</Badge>}>
       <Facts items={[
         ["Supplier", row.from], ["Quantity", `${n(row.qty)} ${row.uom}`], ["Supplier lot / heat no.", lot.supplierLotNo], ["Make", lot.make],
@@ -92,7 +95,7 @@ async function Inward({ row, back }: { row: QcRow; back: string }) {
           <span key={o.id}>{i > 0 && ", "}{o.qcStatus === "PENDING_QC" ? <Link href={checkHref("inward", o.lotNumber)} scroll={false} className="font-semibold text-accent underline">{o.item.code}</Link> : `${o.item.code} (${o.qcStatus.toLowerCase()})`}</span>
         ))}</p>
       )}
-      <Form key={lot.id} action={decideInward} className="space-y-4">
+      {!mayCheck ? <WithQa /> : <Form key={lot.id} action={decideInward} className="space-y-4">
         <input type="hidden" name="lotId" value={lot.id} />
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <label className="text-[13px]">MFI (g/10min)<input name="mfi" type="number" step="any" defaultValue={val(was?.mfi)} className={inputCls} /></label>
@@ -113,7 +116,7 @@ async function Inward({ row, back }: { row: QcRow; back: string }) {
           <button name="decision" value="REJECTED:RETURN" disabled={!grn} className={`${btnDangerCls} disabled:opacity-40`}>Reject, return to supplier</button>
           <button name="decision" value="REJECTED:SCRAP" className={btnDangerCls}>Reject, scrap</button>
         </div>
-      </Form>
+      </Form>}
     </DetailView>
   );
 }
@@ -162,14 +165,14 @@ async function Rejected({ row, user, back }: { row: QcRow; user: HomeUser; back:
   );
 }
 
-async function PressRejects({ bookingId, row, back }: { bookingId: string; row: QcRow; back: string }) {
+async function PressRejects({ bookingId, row, back, mayCheck }: { bookingId: string; row: QcRow; back: string; mayCheck: boolean }) {
   const p = (await pendingScrap()).find((x) => x.bookingId === bookingId)!;
   const [size, booking] = await Promise.all([boxSizeOf(p.itemId), db.productionBooking.findUniqueOrThrow({ where: { id: p.bookingId }, select: { id: true, bookingNumber: true } })]);
   const regrind = await canRegrind(db, { id: "", supplierLotNo: booking.bookingNumber });
   return (
     <DetailView accent back={back} backLabel="Back to First QC" title={<>Press rejects of <Mono>{p.bookingNumber}</Mono></>} subtitle={p.part} right={<Badge tone="danger">{`${n(p.remaining)} to decide`}</Badge>}>
       <Facts items={[["Machine", p.machine], ["Booked", day(row.since)], ["Rejected", `${n(p.rejectParts)} parts`], ["Part weight", `${n(p.partWeightG)} g`], ["Box size", boxFact(size, p.remaining)]]} />
-      <PressSplit action={decidePressRejects} bookingId={p.bookingId} qty={p.remaining} size={size} noRegrind={regrind.ok ? undefined : regrind.why} />
+      {mayCheck ? <PressSplit action={decidePressRejects} bookingId={p.bookingId} qty={p.remaining} size={size} noRegrind={regrind.ok ? undefined : regrind.why} /> : <WithQa />}
     </DetailView>
   );
 }
@@ -180,7 +183,7 @@ const PARTS = {
   pdi: { title: "PDI of", back: "Back to PDI", action: checkBeforeDispatch, passTo: "are released where they are, ready to dispatch" },
 } as const;
 
-async function Parts({ row, tab, back }: { row: QcRow; tab: Exclude<CheckTab, "inward">; back: string }) {
+async function Parts({ row, tab, back, mayCheck }: { row: QcRow; tab: Exclude<CheckTab, "inward">; back: string; mayCheck: boolean }) {
   const t = PARTS[tab];
   const lot = await db.lot.findUniqueOrThrow({
     where: { lotNumber: row.lotNumber! },
@@ -202,6 +205,7 @@ async function Parts({ row, tab, back }: { row: QcRow; tab: Exclude<CheckTab, "i
       ]} />
       {was && <Editing was={was} />}
       {held ? <p className="text-sm text-danger-ink">This lot is on hold, so it can&apos;t be checked here.</p>
+        : !mayCheck ? <WithQa />
         : <PartsCheck key={lot.id} action={t.action} lotNumber={lot.lotNumber} qty={row.qty} partial={tab === "finalqc"} noRegrind={regrind.ok ? undefined : regrind.why} passTo={t.passTo} size={size}
           boxes={boxes.map((b) => ({ code: b.boxCode, qty: b.qty, bin: b.location.code }))} />}
     </DetailView>

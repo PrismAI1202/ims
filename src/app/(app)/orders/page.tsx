@@ -17,6 +17,8 @@ import {
   type OrderFilters, type OrderRow, type OrderStateFilter,
 } from "@/server/services/orders";
 import { poTracker, summaryOf, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
+import { draftPos } from "@/server/services/customer-po";
+import { CustomerPoDrafts } from "@/components/customer-po-drafts";
 import { PoTrackerList } from "@/components/po-tracker";
 import { SortLink } from "@/components/sort-link";
 import { parseSort, sortParam, sortRows, type SortBy } from "@/lib/sort";
@@ -216,6 +218,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const trackFilter = (TRACKER_FILTERS.find(([k]) => k === sp.state)?.[0] ?? (sp.state === "closed" ? "delivered" : "open")) as TrackerFilter;
   const track = side === "out" && outView === "pos" ? await poTracker({ filter: trackFilter, q: sp.q?.trim() || undefined, customerId: sp.party || undefined }) : null;
   const customers = side === "out" && outView === "pos" ? await db.customer.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
+  const drafts = track && canCustomer && !sp.q && !sp.party ? await draftPos() : [];
   const trackParams = { dir: "sell", q: sp.q?.trim() || undefined, party: sp.party || undefined, state: trackFilter === "open" ? undefined : trackFilter };
   const t = (over: Record<string, string | undefined>) => href("/orders", { ...trackParams, ...over, page: undefined });
 
@@ -423,6 +426,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
               {seg(TRACKER_FILTERS.map(([k, label]) => ({ href: t({ state: k === "open" ? undefined : k }), label, n: track.counts[k], active: k === trackFilter })), "PO status")}
             </div>
           </section>
+          <CustomerPoDrafts drafts={drafts} title="Draft POs, not confirmed" />
           <PoTrackerList key={`${trackFilter}|${sp.q}|${sp.party}`} rows={track.rows.map(summaryOf)} today={new Date().toISOString().slice(0, 10)} />
         </>
       )}

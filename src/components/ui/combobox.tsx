@@ -12,7 +12,7 @@ import { useIsPhone } from "./use-is-phone";
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
 
-/** Search-and-pick for long lists (materials, parts, suppliers, lots). Matches any part of the label, value or hint. */
+/** Search-and-pick for long lists (materials, parts, suppliers, lots). Matches any part of the label or hint, never the value: that is a hidden id. */
 export function Combobox({ name, label, options, defaultValue = "", placeholder, searchPlaceholder, emptyText, recent = [],
   recentLabel = "Recent", allLabel = "All", create, required, onChange, hideLabel }: {
   name: string; label: string; options: Option[]; defaultValue?: string; placeholder: string; searchPlaceholder: string; emptyText: string;
@@ -31,7 +31,7 @@ export function Combobox({ name, label, options, defaultValue = "", placeholder,
 
   const shown = useMemo(() => {
     const words = norm(q).split(" ").filter(Boolean);
-    const hit = (o: Option) => words.every((w) => norm(`${o.label} ${o.value} ${o.hint ?? ""}`).includes(w));
+    const hit = (o: Option) => words.every((w) => norm(`${o.label} ${o.hint ?? ""}`).includes(w));
     const matches = options.filter(hit);
     if (words.length || recent.length === 0) return matches;
     const rec = recent.map((v) => matches.find((o) => o.value === v)).filter((o): o is Option => !!o);

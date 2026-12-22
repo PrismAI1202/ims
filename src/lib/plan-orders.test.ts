@@ -19,6 +19,11 @@ describe("coverOrders", () => {
   it("stock comes before a job picked for the same delivery, so the job's parts go on to the next", () => {
     expect(flat(coverOrders([d("w1", 100), d("w2", 50)], 60, [j("a", 90, "w1")]))).toEqual([[60, "a:40", 0], [0, "a:50", 0]]);
   });
+  it("a job made for stock covers no order", () => {
+    const c = coverOrders([d("w1", 100)], 0, [{ ...j("a", 50), forStock: true }, j("b", 30)]);
+    expect(flat(c)).toEqual([[0, "b:30", 70]]);
+    expect(c.spare.get("a")).toBe(50);
+  });
   it("keeps what no order needs as spare", () => {
     const c = coverOrders([d("w1", 10)], 0, [j("a", 25), j("b", 5, "sent-already")]);
     expect([c.spare.get("a"), c.spare.get("b")]).toEqual([15, 5]);

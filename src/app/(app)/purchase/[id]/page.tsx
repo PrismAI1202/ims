@@ -11,11 +11,12 @@ import {
 } from "@/server/services/purchase";
 import { pushAfter } from "@/server/push";
 import { approvePoRequest, rejectPoRequest } from "@/server/services/po-approval";
-import { tellApprovers, tellPlanner, tellPriceOnPo } from "@/server/po-approval-push";
+import { tellApprovers, tellLatePromise, tellPlanner, tellPriceOnPo } from "@/server/po-approval-push";
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { EditPoLines, type LineOption } from "@/components/order-lines";
 import { rupees } from "@/lib/price-history";
+import { plantDay } from "@/lib/plant-time";
 import { dateField, readLines } from "@/server/line-form";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
 import { SortTable } from "@/components/data-table";
@@ -95,10 +96,19 @@ async function sent(formData: FormData) {
 
 async function accepted(formData: FormData) {
   "use server";
-  await requirePermission("po.manage");
+  const user = await requirePermission("po.manage");
   const id = String(formData.get("id"));
-  return runAction(back(id), "Marked as accepted by the supplier. Changes from now on are amendments.", async () => {
-    await markPoAccepted(id, String(formData.get("ack") ?? ""));
+  let msg = "";
+  return runAction(back(id), () => msg, async () => {
+    const day = (v: FormDataEntryValue | null) => dateField(String(v ?? ""))!;
+    const perLine = [...formData.keys()].filter((k) => k.startsWith("date_"));
+    const po = await markPoAccepted(id, {
+      date: perLine.length ? undefined : day(formData.get("date")),
+      dates: perLine.length ? Object.fromEntries(perLine.map((k) => [k.slice(5), day(formData.get(k))])) : undefined,
+      note: String(formData.get("note") ?? ""), ack: String(formData.get("ack") ?? ""),
+    });
+    tellLatePromise(po, po.later, user);
+    msg = `Accepted by the supplier.${po.later.length ? " It comes later than asked, so the planner has been told." : ""} Changes from now on are amendments.`;
   }, back(id));
 }
 
@@ -178,9 +188,14 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
     db.item.findMany({ where: { active: true, category: { notIn: ["FG", "REGRIND"] } }, orderBy: { code: "asc" } }),
     db.priceMaster.findMany({ where: { supplierId: po.supplierId } }),
   ]) : [[], []];
-  const options: LineOption[] = items.map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom, prices: Object.fromEntries(prices.filter((p) => p.itemId === it.id).map((p) => [po.supplierId, Number(p.price)])) }));
+  // Only what this supplier supplies, and what is on the order already.
+  const options: LineOption[] = items.filter((it) => prices.some((p) => p.itemId === it.id) || po.lines.some((l) => l.itemId === it.id)).map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom, prices: Object.fromEntries(prices.filter((p) => p.itemId === it.id).map((p) => [po.supplierId, Number(p.price)])) }));
   const initial = po.lines.map((l) => ({ itemId: l.itemId, qty: String(Number(l.qty)), price: String(Number(l.price)), date: l.expectedDate?.toISOString().slice(0, 10) ?? "" }));
   const stage = supplierStage(po);
+  // The supplier's promise: one date when everything was asked for on the same day, otherwise a date per item.
+  const today = plantDay(new Date().getTime()), toCome = po.lines.filter((l) => Number(l.receivedQty) < Number(l.qty));
+  const oneDate = new Set(toCome.map((l) => l.expectedDate?.getTime() ?? 0)).size <= 1;
+  const toDate = (d: Date | null | undefined) => { const v = d?.toISOString().slice(0, 10); return v && v >= today ? v : undefined; };
   const unseen = po.amendments.filter((a) => !a.reviewedAt).length;
   const priceNote = po.amendments.find((a) => a.revision === 0);
   const tone = po.status === "CLOSED" ? "ok" : po.status === "CANCELLED" || po.status === "REJECTED" ? "danger" : po.status === "PARTIAL" || po.status === "PENDING_APPROVAL" ? "warn" : "info";
@@ -237,18 +252,39 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
                 ) : <span className="text-ink-3">Not yet</span>}
             </Step>
             <Step n={3} title="Accepted by supplier" done={!!po.acceptedAt}>
-              {po.acceptedAt ? <span className="text-ink-3">{when(po.acceptedAt)}{po.supplierAck && <> · their ref <Mono className="text-ink">{po.supplierAck}</Mono></>}</span>
-                : canPo && open ? (
-                  <Form action={accepted} className="flex flex-wrap items-end gap-2">
-                    <input type="hidden" name="id" value={po.id} />
-                    <label className="min-w-36 flex-1 text-xs text-ink-3">Their order or acknowledgement no. (optional)
-                      <input name="ack" maxLength={60} className={inputCls} />
-                    </label>
-                    <button className={btnSecondaryCls}>Mark as accepted</button>
-                  </Form>
-                ) : <span className="text-ink-3">Not yet</span>}
+              {po.acceptedAt ? <span className="text-ink-3">{when(po.acceptedAt)}{po.supplierAck && <> , their number <Mono className="text-ink">{po.supplierAck}</Mono></>}</span>
+                : <span className="text-ink-3">{canPo && open ? "Fill in what they promised below" : "Not yet"}</span>}
+              {po.supplierNote && <span className="block">&ldquo;{po.supplierNote}&rdquo;</span>}
             </Step>
           </ol>
+          {canPo && open && !po.acceptedAt && (
+            <Form action={accepted} className="space-y-3 rounded-xl border border-border bg-canvas p-3.5">
+              <input type="hidden" name="id" value={po.id} />
+              <h3 className="text-sm font-semibold">What did the supplier promise?</h3>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {oneDate ? (
+                  <label className="text-[13px]">Expected delivery date
+                    <input type="date" name="date" required min={today} defaultValue={toDate(toCome[0]?.expectedDate)} className={inputCls} />
+                    <span className="mt-1 block text-xs text-ink-3">{toCome[0]?.expectedDate ? `You asked for ${day(toCome[0].expectedDate)}` : "No date was asked for"}</span>
+                  </label>
+                ) : toCome.map((l) => (
+                  <label key={l.id} className="text-[13px]">{l.item.code} expected on
+                    <input type="date" name={`date_${l.id}`} required min={today} defaultValue={toDate(l.expectedDate)} className={inputCls} />
+                    <span className="mt-1 block text-xs text-ink-3">{l.expectedDate ? `You asked for ${day(l.expectedDate)}` : "No date was asked for"}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                <label className="text-[13px]">Comment
+                  <input name="note" required minLength={3} maxLength={300} placeholder="e.g. confirmed by phone, full quantity in one lot" className={inputCls} />
+                </label>
+                <label className="text-[13px]">Their order number <span className="text-ink-3">(optional)</span>
+                  <input name="ack" maxLength={60} className={inputCls} />
+                </label>
+              </div>
+              <button className={btnCls}>Mark as accepted</button>
+            </Form>
+          )}
           {!po.acceptedAt && open && <p className="text-xs text-ink-3">Until the supplier accepts, the lines can be edited. After that they are locked, and a change is an amendment with a reason that admins are told about.</p>}
         </Card>
       )}
@@ -292,7 +328,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
                       <td className="py-2 pr-3 text-right"><Mono>{Number(l.qty).toLocaleString()} {l.item.uom}</Mono></td>
                       <td className="py-2 pr-3 text-right"><Mono>{Number(l.receivedQty).toLocaleString()}</Mono></td>
                       <td className="py-2 pr-3 text-right"><Mono>{Number(l.price).toLocaleString()}</Mono></td>
-                      <td className="py-2">{l.expectedDate ? day(l.expectedDate) : "—"}</td>
+                      <td className="py-2">{l.expectedDate ? day(l.expectedDate) : "—"}{l.askedDate && l.expectedDate && l.askedDate.getTime() !== l.expectedDate.getTime() && <span className={`block text-xs ${l.expectedDate > l.askedDate ? "text-danger-ink" : "text-ink-3"}`}>asked for {day(l.askedDate)}</span>}</td>
                     </tr>
                   ))}
                 </tbody>

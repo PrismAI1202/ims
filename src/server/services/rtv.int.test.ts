@@ -17,6 +17,7 @@ beforeEach(async () => {
   await db.location.create({ data: { code: "STG", rack: "S", shelf: "1", bin: "1", type: "STAGING", warehouseId: wh.id } });
   const sup = await db.supplier.create({ data: { code: "S1", name: "PolyChem", leadTimeDays: 5 } });
   const item = await db.item.create({ data: { code: "RM-1", name: "Resin", category: "RM_RESIN", uom: "KG", hsnCode: "3902" } });
+  await db.priceMaster.create({ data: { itemId: item.id, supplierId: sup.id, price: 120 } });
   const po = await createPurchaseOrder({ supplierId: sup.id, segment: "NON_AUTOMOTIVE", lines: [{ itemId: item.id, qty: 1000, price: 120 }] }, db);
   const poLine = await db.purchaseOrderLine.findFirstOrThrow({ where: { poId: po.id } });
   const grn = await createGrn({ poId: po.id, vehicleNumber: "MH12", invoiceNumber: "INV1", lines: [{ poLineId: poLine.id, qty: 400, supplierLotNo: "HEAT-9" }] }, db);

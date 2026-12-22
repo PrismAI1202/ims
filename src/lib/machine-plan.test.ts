@@ -127,3 +127,23 @@ describe("plant time", () => {
     expect(MIN).toBe(60000);
   });
 });
+
+describe("suggestPlan and free machines", () => {
+  const two = [{ fgItemId: "A", qty: 7200, due: "2026-12-30", demandLineId: null }, { fgItemId: "B", qty: 7200, due: "2026-12-30", demandLineId: null }];
+  const home = { ...base().parts, A: part("A", "X", { homeMachineId: "m1" }), B: part("B", "Y", { homeMachineId: "m1" }) };
+  it("two parts whose moulds share a usual machine run side by side when another machine is free", () => {
+    const { suggestions } = suggestPlan({ ...base(), parts: home }, two);
+    expect(suggestions.map((s) => [s.spot!.machineId, s.spot!.start])).toEqual([["m1", NOW], ["m2", NOW]]);
+  });
+  it("two parts of one mould still follow each other: there is only one mould", () => {
+    const { suggestions } = suggestPlan(base(), [two[0], { ...two[1], fgItemId: "A2" }]);
+    expect(suggestions[1].spot!.start).toBe(suggestions[0].spot!.end);
+  });
+  it("keeps small jobs off the big machine when that would make a big part late", () => {
+    const { suggestions } = suggestPlan({ ...base(), parts: home }, [
+      { fgItemId: "A", qty: 3600 * 10, due: "2026-12-30", demandLineId: null }, { fgItemId: "B", qty: 3600 * 24, due: "2026-12-30", demandLineId: null },
+      { fgItemId: "C", qty: 3600 * 215, due: "2026-12-30", demandLineId: null },
+    ]);
+    expect(suggestions.map((s) => [s.fgItemId, s.spot!.machineId, s.spot!.late])).toEqual([["A", "m1", false], ["B", "m1", false], ["C", "m2", false]]);
+  });
+});

@@ -37,7 +37,7 @@ export async function PriceRequestCard({ r, back, canDecide, mine }: { r: PriceR
     <Card className="space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="min-w-0"><p className="font-semibold">{r.item.name}</p><p className="text-sm text-ink-3"><span className="font-mono">{r.item.code}</span>, {r.side === "BUY" ? "bought from" : "sold to"} {partyOf(r)}</p></div>
-        <div className="sm:text-right"><PriceMove r={r} big /><p className="text-xs text-ink-3">per {r.item.uom}, from {dayYear(starts)}</p></div>
+        <div className="sm:text-right"><PriceMove r={r} big /><p className="text-xs text-ink-3">{r.side === "BUY" && r.oldPrice === null && "First price from them, "}per {r.item.uom}, from {dayYear(starts)}</p></div>
       </div>
       <div className={ctx?.points.length ? "grid gap-4 md:grid-cols-2" : ""}>
         <div className="space-y-2 text-sm">

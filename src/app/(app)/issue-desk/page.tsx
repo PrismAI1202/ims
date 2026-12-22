@@ -34,10 +34,17 @@ export default async function IssueDeskPage({ searchParams }: {
 
   const [slips, returns] = await Promise.all([mrSlips(), seeReturns ? returnsToCheck() : []]);
   const open = slips.filter((s) => s.status !== "ISSUED");
-  const oldest = Math.max(0, ...open.map((s) => s.waitedMin));
-  const late = open.filter((s) => s.late).length;
+  // Slips the store can act on now; the others wait for stock to be put away, so they aren't work.
+  const now = open.filter((s) => s.supply !== "none"), stuck = open.length - now.length;
+  const fresh = now.filter((s) => s.status === "OPEN");
+  const oldest = Math.max(0, ...fresh.map((s) => s.waitedMin));
+  const late = fresh.filter((s) => s.late).length;
   const subtitle = open.length === 0 ? "No MR slips waiting."
-    : `${open.length} MR slip${open.length === 1 ? "" : "s"} to issue${late ? `, ${late} waiting over 30 min` : ""}. Oldest ${waited(oldest)}.`;
+    : [
+      fresh.length ? `${fresh.length} MR slip${fresh.length === 1 ? "" : "s"} to issue${late ? `, ${late} waiting over 30 min` : ""}. Oldest ${waited(oldest)}.` : "No new MR slips.",
+      now.length > fresh.length && `${now.length - fresh.length} part issued, with stock for the rest.`,
+      stuck && `${stuck} more wait${stuck === 1 ? "s" : ""} for stock.`,
+    ].filter(Boolean).join(" ");
 
   // A slip, a return or a new MR slip takes the list's place (opened from the address, so it survives a reload).
   const slipRow = sp.slip ? slips.find((s) => s.id === sp.slip) : undefined;
@@ -52,7 +59,7 @@ export default async function IssueDeskPage({ searchParams }: {
 
       {seeReturns && (
         <ViewTabs label="Issue desk views" tabs={[
-          { href: "/issue-desk", label: "MR slips", n: open.length, active: tab === "slips" },
+          { href: "/issue-desk", label: "MR slips", n: now.length, active: tab === "slips" },
           { href: "/issue-desk?tab=returns", label: "Returns", n: returns.length, active: tab === "returns" },
         ]} />
       )}

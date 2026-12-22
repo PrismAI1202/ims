@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { FoundLots } from "@/components/found-lots";
+import { CountSheet } from "@/components/count-sheet";
 import { db } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { storeOfCategory, storeOfLocation, type StoreDef } from "@/lib/stores";
@@ -8,10 +8,11 @@ import { Form } from "@/components/form";
 import { Badge, Mono } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import type { HomeUser } from "@/components/home/types";
-import { decideSheet, saveSheet, startSheet, submitSheet } from "./count-actions";
+import { decideSheet, confirmSheet, saveSheet, startSheet } from "./count-actions";
 
 // Stock counts on the bin map, as in the design: a bin's count happens in the selected-bin panel beside the grid. Counting needs
-// stock.count; deciding needs stock.adjust (the Store Incharge and the Admin by default; someone with both may approve their own count).
+// stock.count, and whoever counts confirms the change themselves. A count sent for approval under the old rule still shows its differences,
+// for someone with stock.adjust to confirm or drop.
 
 const fmt = (v: number) => (Math.round(v * 1000) / 1000).toLocaleString("en-IN");
 
@@ -36,8 +37,8 @@ export async function CountsStrip({ user, store, base }: { user: HomeUser; store
   return (
     <div id="counts" className="flex scroll-mt-4 flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] bg-canvas px-3 py-2 text-[13px]">
       <span className="font-semibold">Stock counts</span>
-      {toDecide.length > 0 && <span className="flex flex-wrap items-center gap-1.5"><span className="text-ink-2">{can(user, "stock.adjust") ? "To approve" : "Waiting for approval"} · {toDecide.length}</span>{toDecide.map(chip)}</span>}
-      {counting.length > 0 && <span className="flex flex-wrap items-center gap-1.5"><span className="text-ink-2">Counting · {counting.length}</span>{counting.map(chip)}</span>}
+      {toDecide.length > 0 && <span className="flex flex-wrap items-center gap-1.5"><span className="text-ink-2">To confirm: {toDecide.length}</span>{toDecide.map(chip)}</span>}
+      {counting.length > 0 && <span className="flex flex-wrap items-center gap-1.5"><span className="text-ink-2">Counting: {counting.length}</span>{counting.map(chip)}</span>}
     </div>
   );
 }
@@ -66,40 +67,18 @@ export async function BinCount({ user, location, back }: {
   if (c.status === "OPEN") {
     if (!counting) return <p className="rounded-lg bg-info-bg px-3 py-2 text-xs text-info-ink">{c.countNumber}: this bin is being counted.</p>;
     return (
-      <Form action={saveSheet} intents={{ submit: submitSheet }} className={box}>
-        <input type="hidden" name="back" value={back} /><input type="hidden" name="id" value={c.id} />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm font-semibold">Count <Mono>{location.code}</Mono></p>
-          <Badge tone="info">{c.countNumber}</Badge>
-        </div>
-        <p className="text-xs text-ink-3">Enter what is really in the bin, 0 for a lot that isn&apos;t there. Nothing changes in stock until the count is approved.</p>
-        {c.lines.length === 0 && <p className="text-xs text-ink-3">The system shows nothing in this bin. Add anything you find below.</p>}
-        {c.lines.map((l) => (
-          <label key={l.id} className="grid grid-cols-[minmax(0,1fr)_6.5rem] items-center gap-2 text-xs">
-            <span className="flex min-w-0 flex-col">
-              <Mono className="truncate text-[13px] text-ink">{l.lot.lotNumber}</Mono>
-              <span className="text-ink-3">{l.lot.item.code} · system {fmt(Number(l.systemQty))} {l.lot.item.uom}</span>
-            </span>
-            <input name={`qty_${l.lot.lotNumber}`} type="number" step="any" min="0" inputMode="decimal"
-              defaultValue={l.countedQty === null ? "" : Number(l.countedQty)} aria-label={`Counted ${l.lot.lotNumber}`} className={cn(inputCls, "text-right font-mono")} />
-          </label>
-        ))}
-        <FoundLots />
-        <div className="flex flex-wrap gap-2">
-          <button name="intent" value="submit" className={btnCls}>Submit for approval</button>
-          <button className={btnSecondaryCls}>Save</button>
-        </div>
-      </Form>
+      <CountSheet id={c.id} number={c.countNumber} bin={location.code} back={back} save={saveSheet} confirm={confirmSheet}
+        lines={c.lines.map((l) => ({ lot: l.lot.lotNumber, code: l.lot.item.code, uom: l.lot.item.uom, system: Number(l.systemQty), counted: l.countedQty === null ? null : Number(l.countedQty) }))} />
     );
   }
 
-  // Submitted: the differences, and the decision for whoever approves.
+  // Sent for approval under the old rule: the differences, to confirm or drop.
   const counter = c.countedById ? await db.user.findUnique({ where: { id: c.countedById }, select: { name: true } }) : null;
   const diffs = c.lines.map((l) => ({ l, delta: Number(l.countedQty ?? 0) - Number(l.systemQty) })).filter((x) => Math.abs(x.delta) > 1e-9);
   return (
     <div className={box}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-semibold">Count <Mono>{location.code}</Mono> · {approving ? "to approve" : "waiting for approval"}</p>
+        <p className="text-sm font-semibold">Count <Mono>{location.code}</Mono>, not confirmed yet</p>
         <Badge tone={diffs.length ? "warn" : "ok"}>{diffs.length ? `${diffs.length} difference${diffs.length === 1 ? "" : "s"}` : "No differences"}</Badge>
       </div>
       <p className="text-xs text-ink-3">{c.countNumber} · {c.lines.length} lot{c.lines.length === 1 ? "" : "s"} counted{counter?.name ? ` by ${counter.name}` : ""}</p>
@@ -112,13 +91,13 @@ export async function BinCount({ user, location, back }: {
       {approving ? (
         <Form action={decideSheet} className="space-y-2">
           <input type="hidden" name="back" value={back} /><input type="hidden" name="id" value={c.id} />
-          <label className="block text-xs">Remark <span className="text-ink-3">(needed to reject)</span><input name="note" className={inputCls} /></label>
+          <label className="block text-xs">Remark <span className="text-ink-3">(needed to drop it)</span><input name="note" className={inputCls} /></label>
           <div className="flex flex-wrap gap-2">
-            <button name="decision" value="approve" className={btnCls}>Approve &amp; adjust stock</button>
-            <button name="decision" value="reject" className={btnDangerCls}>Reject</button>
+            <button name="decision" value="approve" className={btnCls}>Confirm and change stock</button>
+            <button name="decision" value="reject" className={btnDangerCls}>Drop this count</button>
           </div>
         </Form>
-      ) : <p className="text-xs text-ink-3">An approver (Settings: &ldquo;Approve stock counts&rdquo;) accepts or rejects it. Stock is unchanged until then.</p>}
+      ) : <p className="text-xs text-ink-3">The store incharge confirms or drops it. The stock is unchanged until then.</p>}
     </div>
   );
 }

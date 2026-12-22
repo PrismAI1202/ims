@@ -17,6 +17,8 @@ import { Plus, Search, Upload } from "lucide-react";
 import Link from "next/link";
 import { Card, Mono, PageHeader } from "@/components/ui";
 import { poTracker, summaryOf, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
+import { draftPos } from "@/server/services/customer-po";
+import { CustomerPoDrafts } from "@/components/customer-po-drafts";
 import { PoTrackerList } from "@/components/po-tracker";
 import { DEMAND_STATUSES, DEMAND_TYPES, demandFilter, demandLines, timelineTree } from "@/server/services/demand-view";
 
@@ -180,7 +182,7 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
 /** The PO tracker: every customer PO, most urgent first, each opening to its parts. */
 async function PoView({ sp, q, today }: { sp: Search; q?: string; today: string }) {
   const filter = (TRACKER_FILTERS.find(([f]) => f === sp.state)?.[0] ?? "open") as TrackerFilter;
-  const { rows, counts } = await poTracker({ filter, q });
+  const [{ rows, counts }, drafts] = await Promise.all([poTracker({ filter, q }), draftPos()]);
   const u = (over: Record<string, string | undefined>) => href("/demand", { q, state: filter === "open" ? undefined : filter, ...over });
   const btnLink = "flex min-h-10 flex-none items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3.5 text-[13px] font-semibold";
   const seg = (list: { href: string; label: string; active: boolean }[]) => (
@@ -216,6 +218,7 @@ async function PoView({ sp, q, today }: { sp: Search; q?: string; today: string 
           {seg([{ href: u({}), label: "POs", active: true }, { href: href("/demand", { view: "timeline", q }), label: "Timeline", active: false }])}
         </div>
       </section>
+      {!q && <CustomerPoDrafts drafts={drafts} title="Draft POs, not confirmed" />}
       <PoTrackerList key={`${filter}|${q}`} rows={rows.map(summaryOf)} today={today} />
     </div>
   );

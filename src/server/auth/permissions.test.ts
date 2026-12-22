@@ -1,4 +1,4 @@
-import { qualityTabs, readTab } from "@/lib/quality-tabs";
+import { QUALITY_TABS, qualityTabs, readTab } from "@/lib/quality-tabs";
 import { describe, expect, it } from "vitest";
 import { assertCan, can, canView, ForbiddenError, resolveAccess, SYSTEM_ROLES } from "./permissions";
 import { normalize } from "@/server/services/roles";
@@ -219,9 +219,10 @@ describe("Home widgets per role", () => {
 });
 
 describe("Quality hub: one screen, tabs by permission", () => {
-  it("shows each role only the tabs it holds", () => {
+  it("knows which checks each role has a say in; every tab shows to all", () => {
     expect(qualityTabs(role("QA_INSPECTOR").permissions)).toEqual(["inward", "firstqc", "finalqc", "pdi", "pdir"]);
     expect(qualityTabs(role("STORE_INCHARGE").permissions)).toEqual(["inward"]); // to send rejected lots back
+    expect(QUALITY_TABS).toEqual(["inward", "firstqc", "finalqc", "pdi", "pdir"]); // all show; these are the ones a role decides on
     expect(qualityTabs(role("PRODUCTION_LEAD").permissions)).toEqual([]);
     expect(qualityTabs(role("DEMO").permissions)).toEqual(["inward", "firstqc", "finalqc", "pdi", "pdir"]);
   });

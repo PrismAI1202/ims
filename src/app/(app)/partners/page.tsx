@@ -10,19 +10,21 @@ import { ENOUGH_DELIVERIES, periodDays, type OnTime, type Usual } from "@/lib/pa
 import { itemType } from "@/lib/item-types";
 import { matches } from "@/lib/url";
 import { Form } from "@/components/form";
-import { btnCls, btnSecondaryCls, Flash } from "@/components/flash";
+import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { CatalogueRows } from "@/components/catalogue-rows";
 import { PartnerTimeline, type TimelineOrder } from "@/components/partner-timeline";
 import { PoTrackerList } from "@/components/po-tracker";
 import { SearchBar } from "@/components/search-bar";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, Chips, Mono, PageHeader, ScrollArea, SectionTitle, SegmentedTabs, type Tone } from "@/components/ui";
+import { Combobox } from "@/components/ui/combobox";
 import { StatTile } from "@/components/ui/data";
 import { day, num, plural, shortRupees } from "@/components/partners/format";
 import { ContactCard, PartnerForm, PeriodFilter } from "@/components/partners/parts";
 import { PricePanel } from "@/components/partners/price-panel";
 import { CustomerPartsTable, CustomerTable, SupplierItemsTable, SupplierTable } from "@/components/partners/tables";
 import { saveSupplierCatalogue } from "../masters/actions";
+import { askPrice } from "./actions";
 
 export const instant = false;
 
@@ -99,7 +101,9 @@ async function Supplier({ user, id, days, sp }: { user: User; id: string; days: 
   if (!p) notFound();
   const s = p.supplier, here = `/partners?tab=suppliers&id=${id}&days=${days}`, canEdit = can(user, "partners.manage"), canList = can(user, "masters.manage");
   const late = p.coming.filter((c) => c.daysLate > 0).length, slower = p.usual.days !== null && p.usual.deliveries >= ENOUGH_DELIVERIES ? p.usual.days - s.leadTimeDays : null;
-  const options = sp.panel === "items" && canList ? await db.item.findMany({ where: { active: true, category: { notIn: ["FG", "REGRIND"] } }, orderBy: { code: "asc" } }) : null;
+  const options = (sp.panel === "items" || (sp.panel === "ask" && !can(user, "price.buy"))) && canList ? await db.item.findMany({ where: { active: true, category: { notIn: ["FG", "REGRIND"] } }, orderBy: { code: "asc" } }) : null;
+  const canAsk = can(user, "price.buy") && s.active;
+  const unlisted = sp.panel === "ask" && canAsk ? await db.item.findMany({ where: { active: true, category: { notIn: ["FG", "REGRIND"] }, prices: { none: { supplierId: id } } }, orderBy: { code: "asc" } }) : null;
   const timeline = sp.v === "timeline";
   const orders: TimelineOrder[] = p.orders.map((o) => ({ key: o.id, id: o.poNumber, href: `/purchase/${o.id}`, date: o.raised, until: o.due ?? undefined, what: o.what, meta: `${o.meta}, ${day(o.raised)}`, status: statusText(o.status), open: o.status === "APPROVED" || o.status === "PARTIAL" }));
 
@@ -130,6 +134,7 @@ async function Supplier({ user, id, days, sp }: { user: User; id: string; days: 
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div><SectionTitle>What they supply</SectionTitle><p className="text-sm text-ink-3">Open an item for its price history{can(user, "price.buy") ? ", or to ask for a new price" : ""}.</p></div>
           {canList && <Link href={`${here}&panel=items`} scroll={false} className={btnSecondaryCls}>Add or remove items</Link>}
+          {!canList && canAsk && <Link href={`${here}&panel=ask`} scroll={false} className={btnSecondaryCls}>Ask to add an item</Link>}
         </div>
         <SupplierItemsTable rows={p.items} days={days} agreed={s.leadTimeDays} href={here} />
       </section>
@@ -163,6 +168,22 @@ async function Supplier({ user, id, days, sp }: { user: User; id: string; days: 
             <CatalogueRows compact kind="item" options={options.map((i) => ({ id: i.id, label: `${i.code} · ${i.name}`, hint: `${itemType(i.category).name}, priced per ${i.uom}`, category: i.category, unit: i.uom }))}
               initial={p.items.map((i) => ({ id: i.itemId, price: String(i.price) }))} emptyNote="No items listed yet. Add the ones this supplier provides." />
             <button className={btnCls}>Save items</button>
+          </Form>
+        </SidePanel>
+      )}
+      {unlisted && (
+        <SidePanel narrow title="Ask to add an item" subtitle={s.name} closeHref={here}>
+          <Form action={askPrice} className="space-y-3">
+            <input type="hidden" name="side" value="BUY" /><input type="hidden" name="supplierId" value={id} /><input type="hidden" name="back" value={here} />
+            <p className="text-sm text-ink-3">Once the admin approves the price, the item is on this supplier&apos;s list and can go on a PO.</p>
+            <Combobox name="itemId" label="Item" required placeholder="Search code or name" searchPlaceholder="Type a code or part of the name" emptyText="Nothing matches." options={unlisted.map((i) => ({ value: i.id, label: `${i.code} · ${i.name}`, hint: `per ${i.uom}` }))} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="text-sm">Their price (₹)<input name="price" type="number" inputMode="decimal" step="any" min="0.0001" required className={inputCls} /></label>
+              <label className="text-sm">Starts on<input name="effectiveFrom" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className={inputCls} /></label>
+            </div>
+            <label className="block text-sm">Reason<textarea name="reason" required minLength={5} maxLength={500} rows={2} placeholder="Why we want to buy it from them" className={inputCls} /></label>
+            <label className="block text-sm">Quotation (optional, PDF or photo)<input name="attachment" type="file" accept=".pdf,.png,.jpg,.jpeg" className={`${inputCls} py-2`} /></label>
+            <button className={btnCls}>Send to admin</button>
           </Form>
         </SidePanel>
       )}

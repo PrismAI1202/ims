@@ -25,7 +25,7 @@ export async function planWorkbook(db: PrismaClient = defaultDb, now = new Date(
     const p = r.fgItemId ? ctx.parts[r.fgItemId] : undefined;
     const main: Record<keyof PlanSheetRow, string | number | Date> = {
       ...BLANK_ROW, machine: m.code, part: r.kind === "JOB" ? p?.code ?? "" : r.kind === "PM" ? "PM" : "Trial", qty: r.qty ?? "", start: cellDate(r.start),
-      po: safeCell(r.demandLineId ? po.get(r.demandLineId) ?? "" : ""), hours: r.kind === "JOB" ? "" : Math.round((r.end - r.start) / 36_000) / 100, note: safeCell(r.note),
+      po: safeCell(r.forStock ? "Stock" : r.demandLineId ? po.get(r.demandLineId) ?? "" : ""), hours: r.kind === "JOB" ? "" : Math.round((r.end - r.start) / 36_000) / 100, note: safeCell(r.note),
     };
     ws.addRow([...PLAN_COLUMNS.map((c) => main[c.key]), p?.mould ?? "", r.kind === "JOB" ? r.setupMin : "", cellDate(r.end), safeCell(p?.name ?? "")]);
   }
@@ -40,7 +40,7 @@ export async function planWorkbook(db: PrismaClient = defaultDb, now = new Date(
     "One row per job: Machine, Part and Quantity. You don't enter how long it takes: the mould change, start and finish are worked out when you upload.",
     "Rows on a machine run in the order you list them. Leave Start empty and a job follows the one above it on that machine.",
     "Fill Start only when a job must not begin before that time, for example 21/12/2026 08:00.",
-    "Customer PO is optional. Left empty, the job is for the order due first.",
+    "Customer PO is optional. Left empty, the job is for the order due first. Write Stock to make it for stock.",
     "For maintenance or a trial, write PM or Trial under Part and give the Hours.",
     "The plan can cover a few days, a month or longer. The grey columns are only for reading.",
     "Machines and parts are listed on the next two sheets.",

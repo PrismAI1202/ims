@@ -62,7 +62,7 @@ describe("the demo data", () => {
     expect(await db.materialRequest.count({ where: { status: { in: ["OPEN", "PARTIAL"] } } })).toBe(4);
     expect(await db.dispatch.count({ where: { status: "LOADING" } })).toBe(1);
     const counts = await db.stockCount.groupBy({ by: ["status"], _count: true });
-    expect(Object.fromEntries(counts.map((c) => [c.status, c._count]))).toEqual({ OPEN: 1, SUBMITTED: 2, APPROVED: 1 }); // one SUBMITTED comes from the QC count
+    expect(Object.fromEntries(counts.map((c) => [c.status, c._count]))).toEqual({ OPEN: 2, SUBMITTED: 1, APPROVED: 1 }); // the SUBMITTED one comes from the QC count
     expect(await db.returnToVendor.count()).toBe(1);
   });
 

@@ -5,7 +5,7 @@ export const MAX_WEEKS = 12;
 
 export interface PoGridRow {
   code: string;                 // our part code (the customer's material code is the same number)
-  description: string;          // the customer's short text; the name given to a new part
+  description: string;          // the part name: ours for a part we have, else the customer's text, which names the new product
   weeks: (number | null)[];     // always MAX_WEEKS long: delivery weeks 1..12, the last one in use due on the PO close date; NaN = not a whole number
   total: number | null;         // the customer's confirmed total, if given
   tentative: number | null;     // the tentative schedule for next month, if given (saved as forecast)
@@ -119,14 +119,15 @@ export function spreadEvenly(total: number, weeks: number): number[] {
 export const weekSum = (r: PoGridRow) => r.weeks.reduce<number>((a, x) => a + (x && Number.isFinite(x) ? x : 0), 0);
 export const normCode = (s: string) => s.trim().toUpperCase();
 
-export type RowStatus = "ok" | "new" | "error";
+/** `new`: we don't have the part. `nobom`: we have it, without a BOM. Neither can be planned, so both keep the PO a draft. */
+export type RowStatus = "ok" | "new" | "nobom" | "error";
 export interface RowCheck { status: RowStatus; message: string }
 
 /**
- * Review of the grid. `error` rows block confirming (a draft can still be saved); a part code we don't have is `new` and is created
- * on confirm. `known` holds our finished-part codes, upper-case.
+ * Review of the grid. `error` rows need the planner; `new` and `nobom` rows need a BOM from the admin. Both block confirming, and a
+ * draft can always be saved. `known` holds our finished-part codes, upper-case, and `noBom` the ones without a BOM.
  */
-export function checkGrid(grid: PoGrid, known: Set<string>): { rows: RowCheck[]; blocking: number; newParts: string[] } {
+export function checkGrid(grid: PoGrid, known: Set<string>, noBom: Set<string> = new Set()): { rows: RowCheck[]; blocking: number; needBom: string[] } {
   const firstRow = new Map<string, number>();
   const rows = grid.rows.map((r, i): RowCheck => {
     const code = normCode(r.code);
@@ -142,12 +143,13 @@ export function checkGrid(grid: PoGrid, known: Set<string>): { rows: RowCheck[];
       return { status: "error", message: `Weeks add up to ${sum}, total says ${r.total} (${Math.abs(gap)} ${gap > 0 ? "short" : "over"})` };
     }
     if (sum === 0 && !r.tentative) return { status: "error", message: "No quantity in any week" };
-    if (!known.has(code)) return { status: "new", message: "New part: it will be created as a finished part" };
+    if (!known.has(code)) return r.description.trim() ? { status: "new", message: "New product: it needs a BOM first" } : { status: "error", message: "New product: give its part name" };
+    if (noBom.has(code)) return { status: "nobom", message: "No BOM yet, so it can't be planned" };
     return { status: "ok", message: "" };
   });
-  const blocking = rows.filter((r) => r.status === "error").length + (grid.rows.length === 0 ? 1 : 0);
-  const newParts = grid.rows.filter((_, i) => rows[i].status === "new").map((r) => normCode(r.code));
-  return { rows, blocking, newParts };
+  const blocking = rows.filter((r) => r.status !== "ok").length + (grid.rows.length === 0 ? 1 : 0);
+  const needBom = grid.rows.filter((_, i) => rows[i].status === "new" || rows[i].status === "nobom").map((r) => normCode(r.code));
+  return { rows, blocking, needBom };
 }
 
 export interface DemandOut { code: string; type: "FIRM" | "FORECAST"; dueDate: string; qty: number }

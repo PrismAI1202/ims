@@ -1,6 +1,6 @@
 import { hubTabs, viewDef } from "@/lib/views";
 
-// The tabs of the Quality hub: the four checks, in the order a part meets them, then the check of a load. Which of them a role sees comes from the permissions
+// The tabs of the Quality hub: the four checks, in the order a part meets them, then the check of a load. Which of them a role works on comes from the permissions
 // it holds (see the `tabs` of the quality view in views.ts), so Settings and the screen itself read from the same list.
 
 export type QualityTab = "inward" | "firstqc" | "finalqc" | "pdi" | "pdir";
@@ -17,7 +17,10 @@ export const tabOfStage = (stage: string): CheckTab => (Object.keys(TAB_STAGE) a
 /** Tabs that were merged into others: old bookmarks and notifications still open the right list. */
 const MERGED: Record<string, QualityTab> = { scrap: "firstqc", rtv: "inward" };
 
-/** The Quality tabs a user may open, in the hub's order. */
+/** Every tab, in the order a part meets them. Whoever has the Quality screen sees them all, so nobody has to guess what else is checked. */
+export const QUALITY_TABS = Object.keys(QUALITY_TAB_LABEL) as QualityTab[];
+
+/** The checks a user has a say in (decides, or sends rejected lots back). On the others they can look but not change anything. */
 export function qualityTabs(permissions: readonly string[]): QualityTab[] {
   return hubTabs(viewDef("quality")!, permissions) as QualityTab[];
 }

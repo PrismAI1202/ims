@@ -3,7 +3,7 @@ import Papa from "papaparse";
 
 // Files for New Customer PO: the Excel template, and reading an uploaded sheet into plain cell text for lib/customer-po.ts.
 
-export const TEMPLATE_HEADERS = ["part_code", "description", ...Array.from({ length: 12 }, (_, i) => `Delivery week ${i + 1}`), "total", "tentative_next_month"];
+export const TEMPLATE_HEADERS = ["part_code", "part_name", ...Array.from({ length: 12 }, (_, i) => `Delivery week ${i + 1}`), "total", "next month (estimate)"];
 const gap = (n: number) => Array<null>(n).fill(null);
 
 export async function customerPoTemplate(): Promise<Buffer> {
@@ -20,7 +20,7 @@ export async function customerPoTemplate(): Promise<Buffer> {
     "Delivery week 1 to 12: quantity to deliver in each week. Leave the weeks you don't need at the end blank.",
     "Due dates: the last delivery week is due on the PO close target date, and each one before it a week earlier. Change them on the screen if needed.",
     "total: the customer's confirmed quantity for the PO. Optional; if given, the weeks must add up to it.",
-    "tentative_next_month: the customer's tentative quantity for the month after the PO closes. Optional; used for material planning only.",
+    "next month (estimate): what the customer expects to order in the month after the PO closes. Optional and not an order; it only helps to buy material early.",
     "Replace the two example rows. The PO close target date, customer and PO number are chosen on the screen.",
   ]) help.addRow([line]);
   help.getColumn(1).width = 110;

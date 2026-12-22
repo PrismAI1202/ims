@@ -441,6 +441,7 @@ model PurchaseOrder {
   sentAt       DateTime?
   acceptedAt   DateTime?
   supplierAck  String? // the supplier's own order or acknowledgement number
+  supplierNote String? // what the supplier said when accepting (required then)
   revision     Int                 @default(0)
   lines        PurchaseOrderLine[]
   gateEntries  GateEntry[]
@@ -459,7 +460,8 @@ model PurchaseOrderLine {
   qty          Decimal       @db.Decimal(14, 3)
   receivedQty  Decimal       @default(0) @db.Decimal(14, 3)
   price        Decimal       @db.Decimal(14, 4)
-  expectedDate DateTime?
+  expectedDate DateTime? // what was asked for, then what the supplier promised on accepting
+  askedDate    DateTime? // the date asked for, kept when the supplier accepts
   grnLines     GrnLine[]
 }
 
@@ -874,23 +876,51 @@ enum CustomerPoStatus {
 
 // A customer's PO as received (usually a monthly week-wise schedule by email): header here, one DemandLine per part per week.
 model CustomerPo {
-  id          String           @id @default(cuid())
-  customerId  String
-  customer    Customer         @relation(fields: [customerId], references: [id])
-  poNumber    String
-  poDate      DateTime         @db.Date
-  closeDate   DateTime         @db.Date // PO close target date: the last day anything on it is due; delivery weeks count back from it
-  notes       String?
-  status      CustomerPoStatus @default(DRAFT)
-  draft       Json? // the grid while DRAFT (see lib/customer-po.ts PoGrid)
-  createdById String?
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
-  confirmedAt DateTime?
-  lines       DemandLine[]
+  id           String           @id @default(cuid())
+  customerId   String
+  customer     Customer         @relation(fields: [customerId], references: [id])
+  poNumber     String
+  poDate       DateTime         @db.Date
+  closeDate    DateTime         @db.Date // PO close target date: the last day anything on it is due; delivery weeks count back from it
+  notes        String?
+  status       CustomerPoStatus @default(DRAFT)
+  draft        Json? // the grid while DRAFT (see lib/customer-po.ts PoGrid)
+  createdById  String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  confirmedAt  DateTime?
+  lines        DemandLine[]
+  partRequests PartRequest[]
 
   @@unique([customerId, poNumber])
   @@index([status])
+}
+
+enum PartRequestStatus {
+  PENDING // the admin still has to create the product and its BOM
+  DONE // the part has a BOM (set by saving one, however it was reached)
+  REJECTED
+}
+
+// A product on a customer PO that can't be planned yet: we don't have it, or it has no BOM. The planner asks, the admin creates the BOM,
+// and the PO stays a draft until then (services/part-requests.ts).
+model PartRequest {
+  id            String            @id @default(cuid())
+  code          String // upper-case part code
+  name          String
+  note          String?
+  status        PartRequestStatus @default(PENDING)
+  customerPoId  String? // the draft it was first asked from
+  customerPo    CustomerPo?       @relation(fields: [customerPoId], references: [id], onDelete: SetNull)
+  requestedById String?
+  requestedBy   String? // names as they were at the time
+  createdAt     DateTime          @default(now())
+  decidedAt     DateTime?
+  decidedBy     String?
+  reason        String? // why the admin said no
+
+  @@index([status])
+  @@index([code])
 }
 
 // ───────── Phase 5: traceability and scrap ─────────
@@ -1062,6 +1092,7 @@ model PlanSlot {
   fgItemId     String? // the part being made, for JOB runs
   demandLineId String? // the customer PO week this job is made for (JOB runs); null = not tied to a PO
   demandLine   DemandLine? @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
+  forStock     Boolean     @default(false) // JOB runs: made for stock, so open orders do not get its parts by themselves
   note         String?
   userId       String?
   createdAt    DateTime    @default(now())

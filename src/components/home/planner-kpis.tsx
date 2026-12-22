@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
+import { CustomerPoDrafts } from "@/components/customer-po-drafts";
+import { draftPos } from "@/server/services/customer-po";
 import { plannerKpis } from "@/server/services/planner-kpis";
 import { Card, Eyebrow, Mono, ProgressBar } from "@/components/ui";
 import { TONE_CLASS } from "@/components/ui/tones";
@@ -11,8 +13,10 @@ import type { Kpi, MachineLoad } from "@/lib/planner-kpis";
 
 // Same data for every planner, so the user prop (every widget gets one) is not used.
 export async function PlannerKpis(): Promise<React.ReactNode> {
-  const { kpis, load } = await plannerKpis();
-  return <PlannerKpisView kpis={kpis} load={load} />;
+  const [{ kpis, load }, drafts] = await Promise.all([plannerKpis(), draftPos()]);
+  // Only the drafts the admin has answered about: the planner can go on with those.
+  const answered = drafts.filter((d) => d.rejected.length > 0 || (d.asked && d.ready));
+  return <><PlannerKpisView kpis={kpis} load={load} /><CustomerPoDrafts drafts={answered} title="Customer POs to go on with" /></>;
 }
 
 export function PlannerKpisView({ kpis, load }: { kpis: Kpi[]; load: MachineLoad }) {

@@ -7,6 +7,7 @@ export interface MrpItem {
   minStock: number; reorderPoint: number; maxStock: number; safetyStock: number;
   onHand: number; // usable (approved) stock
   incoming: number; // open purchase order quantity not yet received
+  forStock?: number; // finished goods being made "for stock": it refills the stock, but never covers an order
 }
 
 export interface MrpBom {
@@ -55,6 +56,12 @@ export function replenishment(policy: Policy, projected: number, i: Pick<MrpItem
   if (!(projected <= rop && (rop > 0 || projected < 0))) return 0;
   const target = i.maxStock > rop ? i.maxStock : Math.max(rop * 2, rop + 1);
   return Math.max(target - projected, 0);
+}
+
+/** What to make when some parts are already being made for stock: those count towards the stock level only, so orders that are short are still made in full. */
+export function replenishBeside(policy: Policy, projected: number, forStock: number, i: Pick<MrpItem, "minStock" | "reorderPoint" | "maxStock" | "safetyStock">): number {
+  if (!(forStock > 0)) return replenishment(policy, projected, i);
+  return Math.max(-projected, 0) + replenishment(policy, Math.max(projected, 0) + forStock, i);
 }
 
 /** How many shots, and how much of each BOM line, making this many good parts takes (rejects and runners included). */
@@ -115,7 +122,7 @@ export function runMrp(input: { items: MrpItem[]; boms: MrpBom[]; demand: MrpDem
     r.gross = d.gross;
     r.earliestDue = d.due;
     r.projected = it.onHand + it.incoming - d.gross;
-    r.suggested = roundUp(replenishment(r.policy, r.projected, it), it.uom);
+    r.suggested = roundUp(replenishBeside(r.policy, r.projected, it.forStock ?? 0, it), it.uom);
     r.reason = r.suggested > 0
       ? r.projected < 0 ? `Demand ${d.gross} exceeds stock ${it.onHand}` : `Buffer would fall to ${r.projected}`
       : "Covered by stock";

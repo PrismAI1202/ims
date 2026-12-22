@@ -1,13 +1,16 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { confirmPo, deleteDraftPo, draftPo, poFormData, saveDraftPo, type PoInput } from "./customer-po";
+import { confirmPo, deleteDraftPo, draftPo, draftPos, saveDraftAndAsk, saveDraftPo, type PoInput } from "./customer-po";
+import { makeRequestedPart, partRequests, rejectPartRequest } from "./part-requests";
+import { saveBom } from "./production";
 import type { PoGrid } from "@/lib/customer-po";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
 afterAll(() => db.$disconnect());
 
-let customerId: string;
+let customerId: string, resin: string, mould: string;
+const recipe = () => ({ mouldId: mould, partWeightG: 10, lines: [{ itemId: resin, kind: "RESIN" as const, pct: 100 }] });
 const row = (code: string, weeks: (number | null)[], total: number | null = null, tentative: number | null = null, description = `${code} part`) =>
   ({ code, description, weeks: [...weeks, ...Array(12 - weeks.length).fill(null)], total, tentative });
 const grid = (rows: PoGrid["rows"]): PoGrid => ({ weeks: 4, rows });
@@ -18,19 +21,22 @@ const input = (over: Partial<PoInput> = {}): PoInput => ({
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
-  for (const t of ["DemandLine", "CustomerPo", "Customer", "Item"]) await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
+  for (const t of ["DemandLine", "CustomerPo", "PartRequest", "Customer", "Bom", "Mould", "Item"]) await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
   customerId = (await db.customer.create({ data: { code: "OEM", name: "OEM Ltd", segment: "AUTOMOTIVE", labelFormat: "OEM" } })).id;
   await db.item.createMany({ data: [
     { code: "PART-A", name: "Part A", category: "FG", uom: "NOS" },
     { code: "PART-B", name: "Part B", category: "FG", uom: "NOS" },
     { code: "RM-PP", name: "PP resin", category: "RM_RESIN" },
   ] });
+  resin = (await db.item.findUniqueOrThrow({ where: { code: "RM-PP" } })).id;
+  mould = (await db.mould.create({ data: { code: "MLD-1", name: "Mould 1" } })).id;
+  for (const code of ["PART-A", "PART-B"]) await saveBom({ ...recipe(), fgItemId: (await db.item.findUniqueOrThrow({ where: { code } })).id }, db);
 });
 
 describe("customer PO", () => {
   it("confirming writes a firm line per week and a forecast line for next month, linked to the PO", async () => {
     const r = await confirmPo(input(), db);
-    expect(r).toMatchObject({ poNumber: "4500012345", lines: 9, newParts: [] });
+    expect(r).toMatchObject({ poNumber: "4500012345", lines: 9 });
     const po = await db.customerPo.findUniqueOrThrow({ where: { id: r.id }, include: { lines: { include: { fgItem: true }, orderBy: [{ dueDate: "asc" }] } } });
     expect(po.status).toBe("CONFIRMED");
     expect(po.notes).toBe("COA with every consignment");
@@ -59,10 +65,53 @@ describe("customer PO", () => {
     expect((await draftPo(d.id, db))?.closeDate).toBe("2026-12-28");
   });
 
-  it("creates a part we don't have yet as a finished part, named from the customer's description", async () => {
-    const r = await confirmPo(input({ grid: grid([row("5011010", [3000, 3000, 3000, 3000], 12000, null, "ALNGC WINDOW WINDING CAP BLACK")]) }), db);
-    expect(r.newParts).toEqual(["5011010"]);
-    expect(await db.item.findUnique({ where: { code: "5011010" } })).toMatchObject({ name: "ALNGC WINDOW WINDING CAP BLACK", category: "FG", uom: "NOS" });
+  it("a new product keeps the PO a draft: the admin makes it with its BOM, then the PO can be confirmed", async () => {
+    const g = grid([row("PART-A", [10]), row("5011010", [3000], null, null, "WINDOW CAP BLACK")]);
+    await expect(confirmPo(input({ grid: g }), db)).rejects.toThrow(/5011010 has no BOM yet/);
+    expect(await db.item.findUnique({ where: { code: "5011010" } })).toBeNull();
+
+    const d = await saveDraftAndAsk({ ...input({ grid: g }), userName: "Pat" }, db);
+    expect(d.asked).toEqual(["5011010"]);
+    expect(await draftPos(db)).toMatchObject([{ id: d.id, parts: 2, waiting: ["5011010"], ready: false, asked: true }]);
+    expect((await saveDraftAndAsk(input({ id: d.id, grid: g }), db)).asked).toEqual([]); // not asked for twice
+
+    const [r] = await partRequests(db);
+    expect(r).toMatchObject({ code: "5011010", name: "WINDOW CAP BLACK", requestedBy: "Pat", customerPo: { poNumber: "4500012345" } });
+    await makeRequestedPart({ ...recipe(), requestId: r.id, name: "Window cap", userName: "Ada" }, db);
+    expect(await db.item.findUnique({ where: { code: "5011010" }, include: { boms: true } })).toMatchObject({ name: "Window cap", category: "FG", boms: [{ mouldId: mould }] });
+    expect(await partRequests(db)).toEqual([]);
+    await expect(makeRequestedPart({ ...recipe(), requestId: r.id }, db)).rejects.toThrow(/has its BOM already/);
+
+    expect(await draftPos(db)).toMatchObject([{ waiting: [], rejected: [], ready: true }]);
+    expect((await confirmPo(input({ id: d.id, grid: g }), db)).lines).toBe(2);
+  });
+
+  it("a part of ours without a BOM waits too, and a BOM made any other way closes the request", async () => {
+    const item = await db.item.create({ data: { code: "PART-C", name: "Part C", category: "FG", uom: "NOS" } });
+    const g = grid([row("PART-C", [5])]);
+    await expect(confirmPo(input({ grid: g }), db)).rejects.toThrow(/PART-C has no BOM yet/);
+    const d = await saveDraftAndAsk(input({ grid: g }), db);
+    await saveBom({ ...recipe(), fgItemId: item.id }, db);
+    expect(await partRequests(db)).toEqual([]);
+    expect((await draftPos(db))[0].ready).toBe(true);
+    await expect(saveDraftAndAsk(input({ id: d.id, grid: g }), db)).rejects.toThrow(/has a BOM already/);
+  });
+
+  it("the admin can refuse with a reason, which the draft shows, and the planner can ask again", async () => {
+    const g = grid([row("X-1", [5])]);
+    const d = await saveDraftAndAsk(input({ grid: g }), db);
+    const [r] = await partRequests(db);
+    await expect(rejectPartRequest(r.id, " ", "Ada", db)).rejects.toThrow(/reason/);
+    await rejectPartRequest(r.id, "Use PART-A", "Ada", db);
+    expect(await draftPos(db)).toMatchObject([{ waiting: [], rejected: [{ code: "X-1", reason: "Use PART-A" }], ready: false }]);
+    expect((await saveDraftAndAsk(input({ id: d.id, grid: g }), db)).asked).toEqual(["X-1"]);
+    expect(await draftPos(db)).toMatchObject([{ waiting: ["X-1"], rejected: [] }]);
+  });
+
+  it("asking needs a part name, and never works for a material", async () => {
+    await expect(saveDraftAndAsk(input({ grid: grid([row("X-1", [5], null, null, "")]) }), db)).rejects.toThrow(/part name of X-1/);
+    await expect(saveDraftAndAsk(input({ grid: grid([row("RM-PP", [5])]) }), db)).rejects.toThrow(/not a finished part/);
+    expect(await db.customerPo.count()).toBe(0); // the draft isn't half-saved
   });
 
   it("refuses to confirm while a row has a problem, and writes nothing", async () => {
@@ -87,7 +136,7 @@ describe("customer PO", () => {
     const d = await saveDraftPo(input({ grid: bad }), db);
     expect(await db.demandLine.count()).toBe(0);
     expect((await draftPo(d.id, db))?.grid.rows[0]).toMatchObject({ code: "PART-A", total: 10 });
-    expect((await poFormData(db)).drafts).toMatchObject([{ id: d.id, poNumber: "4500012345", customer: "OEM Ltd", rows: 1 }]);
+    expect(await draftPos(db)).toMatchObject([{ id: d.id, poNumber: "4500012345", customer: "OEM Ltd", parts: 1, ready: false }]);
 
     await saveDraftPo(input({ id: d.id, notes: "edited" }), db); // saving again updates the same draft
     expect(await db.customerPo.count()).toBe(1);

@@ -4,14 +4,12 @@ import type { FormAction } from "@/lib/action-result";
 import { Form } from "@/components/form";
 import { useState } from "react";
 import { ReasonButton } from "@/components/notice";
-import { Check, Minus, Plus, Search } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 import { ScanButton } from "@/components/scan-button";
 import { normalizeCode } from "@/lib/scan-parse";
 import { btnCls, inputCls } from "@/components/flash";
-import { ExpediteBox } from "@/components/expedite-box";
 import { addDays, daysBetween, longDate } from "@/lib/lead-time";
 import { Combobox } from "@/components/ui/combobox";
-import { Mono } from "@/components/ui";
 
 // The line items of an order form (supplier PO, PO edit, pick list): as many rows as the order needs, each its own numbered card
 // with a red minus to drop it and a dotted "+ Add line" to grow the list. Rows post as repeated fields (itemId, qty, price, date).
@@ -45,6 +43,10 @@ export function useLines(initial: LineSeed[] = [{}]) {
       return { next: st.next + 1, rows: [...st.rows, rowOf(st.next, seed)] };
     }),
     remove: (key: number) => change((st) => (st.rows.length > 1 ? { ...st, rows: st.rows.filter((x) => x.key !== key) } : st)),
+    keep: (ok: (itemId: string) => boolean) => change((st) => { // another supplier: drop what they don't supply, and prices typed for the last one
+      const rows = st.rows.filter((x) => !x.itemId || ok(x.itemId)).map((x) => ({ ...x, price: "" }));
+      return rows.length ? { ...st, rows } : { next: st.next + 1, rows: [rowOf(st.next)] };
+    }),
     set: (key: number, patch: Partial<Omit<Row, "key">>) => change((st) => ({ ...st, rows: st.rows.map((x) => (x.key === key ? { ...x, ...patch } : x)) })),
   };
 }
@@ -179,7 +181,7 @@ export function LinesEditor({ lines, options, mode, supplierId, ready, showDate,
 
               {o && (
                 <p className="mt-1.5 pl-0 text-xs text-ink-3 md:pl-[2.75rem]">
-                  {po && <>{m !== undefined ? <>Price master {money(m)} / {o!.uom}{r.price === "" ? " (used when blank)" : ""}</> : <>No price master for this supplier: enter a price or set one later</>}{Number.isFinite(q) && q > 0 && p !== undefined && <> · line value <strong className="text-ink-2">{money(q * p)}</strong></>}</>}
+                  {po && <>{m !== undefined ? <>Price on file {money(m)} / {o!.uom}{r.price === "" ? ", used when the price is left blank" : ""}</> : <>This supplier has no price on file for it</>}{Number.isFinite(q) && q > 0 && p !== undefined && <> · line value <strong className="text-ink-2">{money(q * p)}</strong></>}</>}
                   {order && note?.(o!)}
                   {!po && !order && stock !== undefined && (
                     <span className={short ? "font-semibold text-warn-ink" : ""}>
@@ -225,197 +227,84 @@ function PriceReason({ lines, options, supplierId, was }: { lines: Lines; option
 
 // ───────── New supplier PO ─────────
 
-export function NewPoForm({ action, suppliers, items, pre, today, poNumber, needsApproval = false }: {
+/** A supplier, a date and items. Only what the supplier has a price on file for can be picked. A date inside their lead time asks them to expedite. */
+export function NewPoForm({ action, suppliers, items, pre, today, needsApproval = false }: {
   needsApproval?: boolean; // the store incharge approves it first (see po.approve)
   action: FormAction;
   suppliers: { id: string; name: string; leadTimeDays: number }[]; items: LineOption[];
-  pre?: { supplierId?: string; itemId?: string; qty?: string };
+  pre?: { itemId?: string; qty?: string };
   today: string; // the server's date, so the first render matches on the server and in the browser
-  poNumber: string; // the number this PO will get, read when the page opened
 }) {
-  const lines = useLines([{ itemId: pre?.itemId, qty: pre?.qty }]);
-
-  // Who supplies what comes from the price master, so it works from either end: pick a supplier and see its products, or pick a
-  // product and see who supplies it (cheapest first). Everything below reads the same `prices` on each item.
-  const supplying = (itemId: string) => suppliers
-    .flatMap((s) => { const price = items.find((i) => i.id === itemId)?.prices?.[s.id]; return price === undefined ? [] : [{ ...s, price }]; })
-    .sort((a, b) => a.price - b.price);
-  const catalogueOf = (sid: string) => items.filter((i) => i.prices?.[sid] !== undefined);
-
-  const [supplierId, setSupplierId] = useState(pre?.supplierId ?? (pre?.itemId ? supplying(pre.itemId)[0]?.id : undefined) ?? suppliers[0]?.id ?? "");
-  const [want, setWant] = useState(pre?.itemId ?? ""); // "find a supplier for…": the product the person started from
-  const [onlyMine, setOnlyMine] = useState(true);
-  const [q, setQ] = useState(""); // the item search
-  const [allChips, setAllChips] = useState(false);
+  const wanted = items.find((i) => i.id === pre?.itemId);
+  const priceAt = (sid: string) => wanted?.prices?.[sid];
+  const sources = suppliers.filter((s) => priceAt(s.id) !== undefined).sort((a, b) => priceAt(a.id)! - priceAt(b.id)!);
+  const lines = useLines([sources.length ? { itemId: wanted!.id, qty: pre?.qty } : {}]);
+  const [supplierId, setSupplierId] = useState(sources[0]?.id ?? "");
+  const [dropped, setDropped] = useState<string[]>([]);
   const supplier = suppliers.find((s) => s.id === supplierId);
-  const mine = catalogueOf(supplierId);
-  const wanted = want ? items.find((i) => i.id === want) : undefined;
-  const sources = want ? supplying(want) : [];
-  const startFrom = (itemId: string) => {
-    setWant(itemId);
-    if (!itemId) return;
-    lines.put({ itemId });
-    const best = supplying(itemId)[0];
-    if (best) setSupplierId(best.id); // the cheapest supplier of that product; the person can change it below
+  const mine = items.filter((i) => i.prices?.[supplierId] !== undefined);
+  const choose = (sid: string) => {
+    const has = (id: string) => items.find((i) => i.id === id)?.prices?.[sid] !== undefined;
+    setDropped(lines.rows.filter((r) => r.itemId && !has(r.itemId)).map((r) => items.find((i) => i.id === r.itemId)!.code));
+    setSupplierId(sid);
+    lines.keep(has);
   };
-  // Lines offer this supplier's products by default; the box lets a buyer add something it isn't listed for (priced by hand).
-  const chosenIds = new Set(lines.rows.map((r) => r.itemId).filter(Boolean));
-  const offered = onlyMine && mine.length > 0 ? items.filter((i) => i.prices?.[supplierId] !== undefined || chosenIds.has(i.id)) : items;
-  // Search: every word must appear in the code or name. This supplier's products first, then the rest (priced by hand).
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = words.length
-    ? items.filter((i) => words.every((w) => `${i.code} ${i.name}`.toLowerCase().includes(w)))
-      .sort((a, b) => Number(b.prices?.[supplierId] !== undefined) - Number(a.prices?.[supplierId] !== undefined) || a.code.localeCompare(b.code))
-    : [];
-  const CHIPS = 16;
-  const chips = allChips ? mine : mine.slice(0, CHIPS);
-  const lead = supplier?.leadTimeDays ?? 0;
-  const earliest = addDays(today, lead);
-  // The expected date follows the chosen supplier's lead time until the person picks a date of their own.
-  const [picked, setPicked] = useState<string | null>(null);
-  const expected = picked ?? earliest;
-  const early = expected < earliest;
-  const [expedite, setExpedite] = useState<boolean | null>(null);
-  const asked = expedite ?? early;
-  const filled = lines.rows.filter((r) => r.itemId && Number(r.qty) > 0).length;
-  const step = "flex items-center gap-2 text-[15px] font-bold";
-  const num = "flex size-6 items-center justify-center rounded-full bg-ink font-mono text-xs text-white";
+
+  const lead = supplier?.leadTimeDays ?? 0, earliest = addDays(today, lead);
+  const [picked, setPicked] = useState<string | null>(null); // follows the supplier's lead time until the person picks a date
+  const expected = picked ?? earliest, early = !!supplier && expected < earliest, days = early ? daysBetween(expected, earliest) : 0;
 
   return (
     <Form action={action} className="space-y-4">
-      <section className="space-y-4 rounded-[14px] border border-line bg-surface p-4 md:p-5" aria-labelledby="po-step-1">
-        <h2 id="po-step-1" className={step}><span className={num} aria-hidden>1</span>Supplier and delivery</h2>
-        <div className="grid gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-          <label className="text-[13px]">Supplier
-            <select name="supplierId" required value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={inputCls}>
-              {wanted ? (
-                <>
-                  <optgroup label={`Supply ${wanted.code}`}>
-                    {sources.map((s, i) => <option key={s.id} value={s.id}>{s.name} · ₹{s.price}/{wanted.uom} · {s.leadTimeDays}d{i === 0 && sources.length > 1 ? " · cheapest" : ""}</option>)}
-                  </optgroup>
-                  <optgroup label="Don't list it yet">
-                    {suppliers.filter((s) => !sources.some((x) => x.id === s.id)).map((s) => <option key={s.id} value={s.id}>{s.name} · {s.leadTimeDays}d lead time</option>)}
-                  </optgroup>
-                </>
-              ) : suppliers.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.leadTimeDays}d lead time · {catalogueOf(s.id).length} products</option>)}
-            </select>
+      <section className="space-y-5 rounded-[14px] border border-line bg-surface p-4 md:p-5">
+        {wanted && sources.length === 0 && <p role="status" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm text-warn-ink">No supplier has a price on file for {wanted.code} yet. Ask for one on a supplier&apos;s page, then raise the PO.</p>}
+        <div className="grid items-start gap-x-4 gap-y-3 md:grid-cols-[minmax(0,1fr)_13rem]">
+          <Combobox name="supplierId" label="Supplier" required defaultValue={supplierId} placeholder="Choose a supplier" searchPlaceholder="Type a supplier's name" emptyText="No supplier matches." onChange={choose}
+            options={[...sources, ...suppliers.filter((s) => !sources.includes(s))].map((s) => {
+              const p = priceAt(s.id), n = items.filter((i) => i.prices?.[s.id] !== undefined).length;
+              return { value: s.id, label: s.name, hint: p !== undefined ? `${wanted!.code} ${money(p)}/${wanted!.uom}, ${s.leadTimeDays} days` : `${n} item${n === 1 ? "" : "s"}, ${s.leadTimeDays} days` };
+            })} />
+          <label className="text-sm">Delivery date
+            <input name="expected" type="date" required min={today} value={supplier ? expected : ""} disabled={!supplier} onChange={(e) => setPicked(e.target.value)} className={inputCls} />
           </label>
-          <label className="text-[13px]">Segment
-            <select name="segment" className={inputCls}><option value="NON_AUTOMOTIVE">Non-automotive</option><option value="AUTOMOTIVE">Automotive (COA at GRN)</option></select>
-          </label>
+          {supplier && (
+            <p className={`text-sm md:col-span-2 ${early ? "text-warn-ink" : "text-ink-3"}`} aria-live="polite">
+              {early ? `${days} day${days === 1 ? "" : "s"} sooner than ${supplier.name} normally delivers (${longDate(earliest)}). The PO will ask them to hurry.` : `${supplier.name} normally delivers in ${lead} day${lead === 1 ? "" : "s"}.`}
+            </p>
+          )}
+          {early && (
+            <>
+              <input type="hidden" name="expedite" value="1" />
+              <label className="text-sm md:col-span-2">Note for the supplier <span className="text-ink-3">(optional)</span>
+                <input name="expediteNote" maxLength={200} placeholder="e.g. line stops on the 30th without it" className={inputCls} />
+              </label>
+            </>
+          )}
         </div>
 
-        <details className="group rounded-xl border border-border bg-white" open={!!want}>
-          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-3.5 text-[13px] font-semibold [&::-webkit-details-marker]:hidden">
-            <span>Starting from a product? Find who supplies it</span><span className="text-xs font-normal text-ink-3 group-open:hidden">optional</span>
-          </summary>
-          <div className="space-y-2 border-t border-line p-3.5">
-            <Combobox name="findProduct" label="Product" defaultValue={want} placeholder="Search code or name" searchPlaceholder="Type a code or part of the name" emptyText="Nothing matches."
-              onChange={startFrom}
-              options={items.map((i) => { const n = supplying(i.id).length; return { value: i.id, label: `${i.code} · ${i.name}`, hint: `${n} supplier${n === 1 ? "" : "s"}` }; })} />
-            {wanted && (sources.length === 0
-              ? <p className="text-xs text-warn-ink">No supplier lists {wanted.code} yet. Pick any supplier above and enter a price by hand, or add the supplier on the item in Masters.</p>
-              : <p className="text-xs text-ink-2">{sources.length} supplier{sources.length === 1 ? "" : "s"} supply {wanted.code}: the cheapest, <b>{sources[0].name}</b> at ₹{sources[0].price}/{wanted.uom}, is picked. Change the supplier above to compare lead times.</p>)}
-          </div>
-        </details>
-
+        {!supplier && <p className="text-sm text-ink-3">Choose a supplier to see the items they supply.</p>}
         {supplier && (
-          <div className="grid gap-3 rounded-xl bg-canvas p-3.5 md:grid-cols-[1fr_auto] md:items-end" aria-live="polite">
-            <div className="space-y-0.5 text-[13px]">
-              <div><strong>Lead time {lead} day{lead === 1 ? "" : "s"}</strong> <span className="text-ink-2">· earliest delivery <b>{longDate(earliest)}</b></span></div>
-              <p className={`text-xs ${early ? "font-semibold text-warn-ink" : "text-ink-3"}`}>
-                {early ? `${daysBetween(expected, earliest)} day${daysBetween(expected, earliest) === 1 ? "" : "s"} before ${supplier.name} can normally deliver.` : `Normal delivery. Pick an earlier date to ask ${supplier.name} to expedite.`}
-              </p>
-            </div>
-            <label className="text-[13px] md:w-52">Expected delivery
-              <input name="expected" type="date" required min={today} value={expected} onChange={(e) => setPicked(e.target.value)} className={inputCls} />
+          <div className="space-y-3 border-t border-line pt-4">
+            {dropped.length > 0 && <p role="status" className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-sm text-warn-ink">{dropped.join(", ")} came off this PO: {supplier.name} doesn&apos;t supply {dropped.length === 1 ? "it" : "them"}.</p>}
+            {mine.length > 0 ? <LinesEditor lines={lines} options={mine} mode="po" supplierId={supplierId} /> : <p className="text-sm text-ink-2">{supplier.name} has no items with a price on file yet.</p>}
+            <PriceReason lines={lines} options={mine} supplierId={supplierId} />
+            <p className="text-sm text-ink-3">Only items with a price from {supplier.name} are listed. Something missing? <a href={`/partners?tab=suppliers&id=${supplierId}&panel=ask`} target="_blank" rel="noreferrer" className="font-semibold text-accent">Ask the admin to add it</a> (opens in a new tab).</p>
+          </div>
+        )}
+
+        <details className="group border-t border-line pt-3">
+          <summary className="flex min-h-9 w-fit cursor-pointer list-none items-center gap-1 text-sm font-semibold text-ink-2 [&::-webkit-details-marker]:hidden"><Plus size={14} className="group-open:rotate-45" aria-hidden /> More options</summary>
+          <div className="mt-2 grid gap-3 md:grid-cols-2">
+            <label className="text-sm">Used for
+              <select name="segment" className={inputCls}><option value="NON_AUTOMOTIVE">Non-automotive</option><option value="AUTOMOTIVE">Automotive (quality certificate needed on receipt)</option></select>
+            </label>
+            <label className="text-sm">PO number in Tally or SAP <span className="text-ink-3">(optional)</span>
+              <input name="externalRef" maxLength={40} autoComplete="off" className={inputCls} />
             </label>
           </div>
-        )}
-        <ExpediteBox asked={asked} early={early} leadTimeDays={lead} onChange={setExpedite} />
-
-        <details className="group">
-          <summary className="flex min-h-9 w-fit cursor-pointer list-none items-center gap-1 text-[13px] font-semibold text-ink-3 [&::-webkit-details-marker]:hidden">
-            <Plus size={14} className="group-open:rotate-45" aria-hidden /> Reference in another system
-          </summary>
-          <label className="mt-1 block max-w-md text-[13px]">Other system&apos;s PO number <span className="text-ink-3">(optional)</span>
-            <input name="externalRef" maxLength={40} placeholder="e.g. the number in Tally or SAP" autoComplete="off" className={inputCls} />
-            <span className="mt-1 block text-xs text-ink-3">Only if this PO is also raised in another tool. This app&apos;s number, {poNumber}, is given automatically.</span>
-          </label>
         </details>
       </section>
-
-      <section className="space-y-4 rounded-[14px] border border-line bg-surface p-4 md:p-5" aria-labelledby="po-step-2">
-        <h2 id="po-step-2" className={step}><span className={num} aria-hidden>2</span>Items</h2>
-        <label className="block text-[13px]">Search items to add
-          <span className="relative mt-1 block">
-            <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" aria-hidden />
-            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Code or name, e.g. BOP-24 or insert M6" autoComplete="off"
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); const first = found.find((i) => !chosenIds.has(i.id)); if (first) { lines.put({ itemId: first.id }); setQ(""); } } }}
-              className={`${inputCls} mt-0 pl-9`} />
-          </span>
-        </label>
-
-        {words.length > 0 && (
-          <ul className="max-h-80 divide-y divide-line overflow-y-auto rounded-xl border border-border" aria-label="Matching items">
-            {found.slice(0, 30).map((i) => {
-              const price = i.prices?.[supplierId];
-              const on = chosenIds.has(i.id);
-              return (
-                <li key={i.id}>
-                  <button type="button" disabled={on} onClick={() => { lines.put({ itemId: i.id }); setQ(""); }}
-                    className="flex min-h-11 w-full cursor-pointer items-center gap-3 px-3 py-2 text-left text-[13px] hover:bg-primary-soft disabled:cursor-default disabled:opacity-60">
-                    {on ? <Check size={16} className="flex-none text-ok" aria-hidden /> : <Plus size={16} className="flex-none text-accent" aria-hidden />}
-                    <span className="min-w-0 flex-1"><b className="font-mono">{i.code}</b> · {i.name}</span>
-                    <span className={`flex-none text-xs ${price === undefined ? "text-warn-ink" : "text-ink-3"}`}>
-                      {on ? "On this PO" : price !== undefined ? `₹${price}/${i.uom}` : `not listed with ${supplier?.name ?? "this supplier"}: price by hand`}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-            {found.length === 0 && <li className="px-3 py-3 text-[13px] text-ink-3">No item matches &ldquo;{q}&rdquo;.</li>}
-            {found.length > 30 && <li className="px-3 py-2 text-xs text-ink-3">{found.length - 30} more: type more of the code or name.</li>}
-          </ul>
-        )}
-
-        {words.length === 0 && supplier && mine.length > 0 && (
-          <div className="space-y-1.5">
-            <p className="text-xs font-semibold text-ink-3">Or tap one of {supplier.name}&apos;s {mine.length} product{mine.length === 1 ? "" : "s"}</p>
-            <div className="flex flex-wrap gap-1.5">
-              {chips.map((i) => (
-                <button key={i.id} type="button" onClick={() => lines.put({ itemId: i.id })} disabled={chosenIds.has(i.id)} title={i.name}
-                  className="flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border-[1.5px] border-border bg-white px-3 text-[13px] font-semibold hover:border-accent hover:text-accent disabled:cursor-not-allowed disabled:opacity-50">
-                  {chosenIds.has(i.id) ? <Check size={14} aria-hidden /> : <Plus size={14} aria-hidden />} {i.code} <span className="font-normal text-ink-3">₹{i.prices?.[supplierId]}/{i.uom}</span>
-                </button>
-              ))}
-              {mine.length > CHIPS && (
-                <button type="button" onClick={() => setAllChips(!allChips)} className="min-h-9 cursor-pointer px-2 text-[13px] font-semibold text-accent">
-                  {allChips ? "Show fewer" : `Show all ${mine.length}`}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-        {supplier && mine.length === 0 && <p className="rounded-xl bg-warn-bg px-3 py-2.5 text-xs text-warn-ink">{supplier.name} has no products listed yet, so every line needs a price by hand. Add what it supplies on the supplier (Customers &amp; suppliers) or on each item (Masters).</p>}
-
-        {mine.length > 0 && (
-          <label className="flex min-h-9 w-fit cursor-pointer items-center gap-2 text-[13px]">
-            <input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} className="size-4 accent-[#c2410c]" />
-            Only offer {supplier?.name}&apos;s products when picking a line
-          </label>
-        )}
-        <LinesEditor lines={lines} options={offered} mode="po" supplierId={supplierId} />
-        <PriceReason lines={lines} options={items} supplierId={supplierId} />
-        <p className="text-xs text-ink-3">Blank prices use the price master. Every line is expected on the delivery date above.</p>
-      </section>
-
-      <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-canvas/95 px-1 py-3 backdrop-blur">
-        <span className="mr-auto text-[13px] text-ink-2">
-          <Mono className="font-semibold text-ink">{poNumber}</Mono> · {filled} line{filled === 1 ? "" : "s"}{supplier ? ` · ${supplier.name}` : ""}
-        </span>
-        <button className={`${btnCls} w-full md:w-auto`}>{needsApproval ? "Send for approval" : "Create & approve PO"}</button>
-      </div>
+      <div className="flex justify-end"><button className={`${btnCls} w-full md:w-auto`}>{needsApproval ? "Send for approval" : "Create PO"}</button></div>
     </Form>
   );
 }

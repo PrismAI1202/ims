@@ -34,9 +34,9 @@ const colourOf = (lines: { kind: string; item: { id: string; name: string } }[])
 };
 
 /** A saved run in the plan's own terms. */
-export const runOf = (s: { id: string; machineId: string; kind: PlanRun["kind"]; startAt: Date; endAt: Date; setupMin: number; qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; note: string | null }): PlanRun => ({
+export const runOf = (s: { id: string; machineId: string; kind: PlanRun["kind"]; startAt: Date; endAt: Date; setupMin: number; qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; forStock: boolean; note: string | null }): PlanRun => ({
   id: s.id, machineId: s.machineId, kind: s.kind, start: s.startAt.getTime(), end: s.endAt.getTime(), setupMin: s.setupMin, qty: s.qty,
-  fgItemId: s.fgItemId, mouldId: s.mouldId, demandLineId: s.demandLineId, note: s.note ?? "",
+  fgItemId: s.fgItemId, mouldId: s.mouldId, demandLineId: s.demandLineId, forStock: s.forStock, note: s.note ?? "",
 });
 
 /** Everything needed to place a job: machines, parts with a BOM, and every run from `from` (or still to finish) on, plus the mould each machine had last. */
@@ -165,7 +165,7 @@ export async function changeIn(tx: Prisma.TransactionClient, now: Date, fn: Plan
   if (gone.length) await tx.planSlot.deleteMany({ where: { id: { in: gone } } });
   const data = (r: PlanRun) => ({
     machineId: r.machineId, kind: r.kind, startAt: new Date(r.start), endAt: new Date(r.end), setupMin: r.setupMin, qty: r.qty,
-    fgItemId: r.fgItemId, mouldId: r.mouldId, demandLineId: r.demandLineId, note: r.note || null,
+    fgItemId: r.fgItemId, mouldId: r.mouldId, demandLineId: r.demandLineId, forStock: !!r.forStock, note: r.note || null,
   });
   const added = after.runs.filter((r) => !old.has(r.id));
   const made = added.length ? await tx.planSlot.createManyAndReturn({ data: added.map((r) => ({ ...data(r), userId: userId ?? null })) }) : [];
@@ -213,7 +213,7 @@ const find = (ctx: PlanContext, id: string, now: Date) => {
   return r;
 };
 
-export interface NewJob { machineId: string; fgItemId: string; qty: number; start: number; demandLineId?: string | null }
+export interface NewJob { machineId: string; fgItemId: string; qty: number; start: number; demandLineId?: string | null; forStock?: boolean }
 
 /** Puts jobs on machines. Jobs planned after them move back as needed. `clear` first takes off every job that hasn't started (Suggest plan, starting over). */
 export async function placeJobs(jobs: NewJob[], opts: { clear?: boolean; userId?: string } = {}, db: Db = defaultDb, now = new Date()) {
@@ -223,8 +223,8 @@ export async function placeJobs(jobs: NewJob[], opts: { clear?: boolean; userId?
     for (const [i, j] of jobs.entries()) {
       checkQty(j.qty); checkTime(j.start);
       const part = checkFit(ctx, j.machineId, j.fgItemId);
-      const demandLineId = j.demandLineId ? await checkPoWeek(j.demandLineId, j.fgItemId, tx) : null;
-      cur = insertRun(cur, { id: `new:${i}`, machineId: j.machineId, kind: "JOB", start: j.start, end: j.start, setupMin: 0, qty: j.qty, fgItemId: j.fgItemId, mouldId: part.mouldId, demandLineId, note: "" });
+      const demandLineId = j.demandLineId && !j.forStock ? await checkPoWeek(j.demandLineId, j.fgItemId, tx) : null;
+      cur = insertRun(cur, { id: `new:${i}`, machineId: j.machineId, kind: "JOB", start: j.start, end: j.start, setupMin: 0, qty: j.qty, fgItemId: j.fgItemId, mouldId: part.mouldId, demandLineId, forStock: !!j.forStock, note: "" });
     }
     return cur;
   }, opts.userId);
@@ -243,15 +243,15 @@ export async function moveJob(input: { id: string; machineId: string; start: num
   });
 }
 
-/** Changes a job's quantity and the PO week it is for. The time follows from the quantity. */
-export async function updateJob(input: { id: string; qty: number; demandLineId: string | null }, db: Db = defaultDb, now = new Date()) {
+/** Changes a job's quantity and what it is for: a PO delivery, stock, or neither (the orders due first). The time follows from the quantity. */
+export async function updateJob(input: { id: string; qty: number; demandLineId: string | null; forStock?: boolean }, db: Db = defaultDb, now = new Date()) {
   checkQty(input.qty);
   return change(db, now, async (ctx, tx) => {
     const r = find(ctx, input.id, now);
     if (r.kind !== "JOB") throw new DomainError("Only a job has a quantity and a PO.");
-    const demandLineId = input.demandLineId && input.demandLineId !== r.demandLineId ? await checkPoWeek(input.demandLineId, r.fgItemId, tx) : input.demandLineId;
+    const forStock = !!input.forStock, demandLineId = forStock ? null : input.demandLineId && input.demandLineId !== r.demandLineId ? await checkPoWeek(input.demandLineId, r.fgItemId, tx) : input.demandLineId;
     const next = input.qty === r.qty ? ctx : changeQty(ctx, r.id, input.qty);
-    return { ...next, runs: next.runs.map((x) => (x.id === r.id ? { ...x, demandLineId } : x)) };
+    return { ...next, runs: next.runs.map((x) => (x.id === r.id ? { ...x, demandLineId, forStock } : x)) };
   });
 }
 

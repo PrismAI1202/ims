@@ -24,6 +24,7 @@ beforeEach(async () => {
   await db.location.create({ data: { code: "STG-01", rack: "STG", shelf: "01", bin: "01", type: "STAGING", warehouseId: wh.id } });
   const resin = await db.item.create({ data: { code: "RM-PP", name: "PP resin", category: "RM_RESIN", uom: "KG" } });
   const sup = await db.supplier.create({ data: { code: "SUP", name: "Polymers Ltd", leadTimeDays: 7 } });
+  await db.priceMaster.create({ data: { itemId: resin.id, supplierId: sup.id, price: 90 } });
   ids = { resin: resin.id, sup: sup.id };
 });
 

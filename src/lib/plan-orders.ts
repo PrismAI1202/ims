@@ -3,12 +3,12 @@ import { partsLeft, type PlanContext, type PlanRun } from "./machine-plan";
 // Which customer deliveries each job on the machine plan is for. One rule, used by the server (what is left to plan) and the board:
 //   1. stock goes to the deliveries due first, because it can be sent now;
 //   2. a job picked for a delivery fills what that delivery still needs;
-//   3. whatever the jobs have left, in the order they run, goes to the deliveries due first.
+//   3. whatever the jobs have left, in the order they run, goes to the deliveries due first, unless the job is made for stock.
 // Only parts still to be made count. What a job has already made is stock once production is booked and QC has passed it.
 
 /** One delivery date of a customer PO that isn't fully sent. `open` is ordered less sent. Lists are in due date order. */
 export interface OpenDelivery { id: string; open: number }
-export interface JobParts { id: string; demandLineId: string | null; qty: number }
+export interface JobParts { id: string; demandLineId: string | null; qty: number; forStock?: boolean }
 export interface Covered<D> { delivery: D; stock: number; jobs: { id: string; qty: number }[]; left: number }
 export interface Cover<D> { lines: Covered<D>[]; spare: Map<string, number> }
 
@@ -27,7 +27,7 @@ export function coverOrders<D extends OpenDelivery>(deliveries: D[], stock: numb
   let have = Math.max(0, stock);
   for (const l of lines) { l.stock = Math.min(l.left, have); l.left -= l.stock; have -= l.stock; }
   for (const j of jobs) { const own = lines.find((l) => l.delivery.id === j.demandLineId); if (own) give(own, j); }
-  for (const j of jobs) for (const l of lines) give(l, j);
+  for (const j of jobs) if (!j.forStock) for (const l of lines) give(l, j);
   const order = new Map(jobs.map((j, i) => [j.id, i]));
   for (const l of lines) l.jobs.sort((a, b) => order.get(a.id)! - order.get(b.id)!);
   return { lines, spare };
@@ -36,7 +36,7 @@ export function coverOrders<D extends OpenDelivery>(deliveries: D[], stock: numb
 /** The jobs of one part that still have parts to make, in the order they run. */
 export const jobsOf = (runs: PlanRun[], fgItemId: string, now: number): JobParts[] =>
   runs.filter((r) => r.kind === "JOB" && r.fgItemId === fgItemId && r.end > now).sort((a, b) => a.start - b.start)
-    .map((r) => ({ id: r.id, demandLineId: r.demandLineId, qty: partsLeft(r, now) }));
+    .map((r) => ({ id: r.id, demandLineId: r.demandLineId, qty: partsLeft(r, now), forStock: r.forStock }));
 
 /** What the plan covers for one part, with `extra` as a job that isn't on the plan yet. */
 export const coverPart = <D extends OpenDelivery>(ctx: Pick<PlanContext, "runs" | "now">, fgItemId: string, deliveries: D[] = [], stock = 0, extra?: JobParts) =>

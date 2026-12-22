@@ -27,26 +27,9 @@ export async function transfer(formData: FormData) {
   });
 }
 
-export async function countAndStoreAction(formData: FormData) {
-  const user = await requirePermission("stock.transfer");
-  let msg = "";
-  return runAction(backOf(formData), () => msg, async () => {
-    const lotNumber = text(formData, "lotNumber");
-    const r = await countAndStore({ lotNumber, countedQty: num(formData, "countedQty"), toCode: text(formData, "toCode"), userId: user.id });
-    if (r.stored) {
-      msg = `${lotNumber} counted and stored in ${text(formData, "toCode")}. Print its label from the bin if the tag is missing.`;
-    } else {
-      msg = `${lotNumber}: you counted ${Math.abs(r.difference).toLocaleString()} ${r.difference < 0 ? "fewer" : "more"} than the system. The difference has gone for approval; store it once that is decided.`;
-      pushAfter({ view: "stock", perm: "stock.adjust", exceptUserId: user.id }, {
-        title: "Stock count to approve", body: `${lotNumber}: counted ${r.difference > 0 ? "+" : ""}${r.difference} in staging.`, url: "/stock?view=bins#counts", tag: "approvals",
-      });
-    }
-  });
-}
-
 /**
  * Count & label several staged lots at once. Each posts as a repeated `lotNumber` with `counted_<lot>`, `pack_<lot>`, `bin_<lot>` and
- * `reason_<lot>` (why the count differs). All are stored or none; the labels of what was stored open next, one per pack.
+ * for a count that differs `reason_<lot>` and `confirm_<lot>`: the person counting says why and confirms the stock should change. All are stored or none; the labels of what was stored open next, one per pack.
  */
 export async function countAndLabelAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
@@ -58,23 +41,19 @@ export async function countAndLabelAction(formData: FormData) {
     const inputs = lots.map((lot) => {
       const pack = num(formData, `pack_${lot}`);
       const reason = text(formData, `reason_${lot}`);
+      if (reason && formData.get(`confirm_${lot}`) === null) throw new DomainError(`Tick that your count of ${lot} is right, or correct it.`, [`confirm_${lot}`]);
       return {
         lotNumber: lot, countedQty: num(formData, `counted_${lot}`), toCode: text(formData, `bin_${lot}`), userId: user.id,
         packSize: Number.isFinite(pack) ? pack : undefined, reason: reason === "Other…" ? text(formData, `reasonNote_${lot}`) : reason || undefined,
       };
     });
     const done = await countAndStoreMany(inputs);
-    const stored = done.filter((r) => r.stored), held = done.filter((r) => !r.stored);
+    const stored = done.filter((r) => r.stored), changed = done.filter((r) => r.difference !== 0);
     labels = stored.flatMap((r) => (r.packs.length ? r.packs : [r.lotNumber]));
     msg = [
       stored.length && `${stored.length} lot${stored.length === 1 ? "" : "s"} put away; ${labels.length} label${labels.length === 1 ? "" : "s"} to print.`,
-      held.length && `${held.map((r) => r.lotNumber).join(", ")} counted differently and went for approval; ${held.length === 1 ? "it waits" : "they wait"} in staging.`,
+      changed.length && `Stock changed to your count: ${changed.map((r) => `${r.lotNumber} ${r.difference > 0 ? "+" : ""}${r.difference}`).join(", ")}.`,
     ].filter(Boolean).join(" ");
-    if (held.length) {
-      pushAfter({ view: "stock", perm: "stock.adjust", exceptUserId: user.id }, {
-        title: "Stock count to approve", body: held.map((r) => `${r.lotNumber}: ${r.difference > 0 ? "+" : ""}${r.difference}`).join(", "), url: "/stock?view=bins#counts", tag: "approvals",
-      });
-    }
   });
 }
 

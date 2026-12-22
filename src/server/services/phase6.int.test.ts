@@ -83,6 +83,7 @@ describe("equivalent groups", () => {
       await decideGrade({ gradeId: grade.id, decision: "APPROVE_ALL" }, db);
     }
     for (const [supplierId, qty, heat] of [[ids.sA, 880, "H1"], [ids.sB, 550, "P1"]] as const) {
+      await db.priceMaster.create({ data: { itemId: ids.pp, supplierId, price: 100 } });
       const po = await createPurchaseOrder({ supplierId, segment: "NON_AUTOMOTIVE", lines: [{ itemId: ids.pp, qty }] }, db);
       const grn = await createGrn({ poId: po.id, vehicleNumber: "V", invoiceNumber: "I", lines: [{ poLineId: po.lines[0].id, qty, supplierLotNo: heat }] }, db);
       const lot = await db.lot.findFirstOrThrow({ where: { grnLine: { grnId: grn.id } } });

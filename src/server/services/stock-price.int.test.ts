@@ -25,7 +25,8 @@ beforeEach(async () => {
   ids = { loc: loc.id, item: item.id, a: a.id, b: b.id };
 });
 
-const order = (price?: number, priceReason?: string, supplierId = ids.a) => createPurchaseOrder({ supplierId, segment: "NON_AUTOMOTIVE", lines: [{ itemId: ids.item, qty: 100, price }], priceReason, userId: by.id, userName: by.name }, db);
+// A purchase from supplier B, who has no price on file, stands for one brought in from the old tool.
+const order = (price?: number, priceReason?: string, supplierId = ids.a) => createPurchaseOrder({ supplierId, segment: "NON_AUTOMOTIVE", lines: [{ itemId: ids.item, qty: 100, price }], priceReason, userId: by.id, userName: by.name, imported: supplierId === ids.b }, db);
 const note = (poId: string) => db.poAmendment.findUnique({ where: { poId_revision: { poId, revision: 0 } } });
 
 /** Goods received: `left` of `qty` still in stock. */
@@ -69,8 +70,15 @@ describe("a PO at a price other than the one on file", () => {
     expect(Number((await db.priceMaster.findFirstOrThrow()).price)).toBe(100);
   });
 
-  it("asks nothing at the price on file, for an unlisted item, or for an imported PO", async () => {
-    for (const po of [await order(), await order(100), await order(77, undefined, ids.b)]) expect(await note(po.id)).toBeNull();
+  it("only takes what the supplier has a price on file for", async () => {
+    const po = () => createPurchaseOrder({ supplierId: ids.b, segment: "NON_AUTOMOTIVE", lines: [{ itemId: ids.item, qty: 1, price: 90 }] }, db);
+    await expect(po()).rejects.toThrow(/B Co has no price on file for RM/);
+    await db.priceMaster.create({ data: { itemId: ids.item, supplierId: ids.b, price: 90 } });
+    expect((await po()).status).toBe("APPROVED");
+  });
+
+  it("asks nothing at the price on file, or for an imported PO", async () => {
+    for (const po of [await order(), await order(100)]) expect(await note(po.id)).toBeNull();
     const po = await db.$transaction((tx) => createPurchaseOrderIn(tx, { supplierId: ids.a, segment: "NON_AUTOMOTIVE", imported: true, lines: [{ itemId: ids.item, qty: 1, price: 90 }] }));
     expect(await note(po.id)).toBeNull();
   });

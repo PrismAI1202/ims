@@ -4,6 +4,7 @@ import { storeByKind, storeOfCategory, storeOfLocation, type StoreKind } from "@
 import { DomainError, moveWithin, nextNumber, transferStock } from "./inventory";
 import { leftOut } from "@/lib/job-materials";
 import { MACHINE_RETURN } from "./returns";
+import { adjust } from "./stockcount";
 
 type Db = PrismaClient;
 const DAY = 86_400_000;
@@ -18,7 +19,7 @@ export interface CountAndStoreInput {
   lotNumber: string; countedQty: number; toCode: string; userId?: string;
   /** Count & label: one label per pack of this size. Smaller than the count, the lot is split into packs (child lots) in the bin. */
   packSize?: number;
-  /** Why the count differs from the system, for the approver (and QA and purchase). */
+  /** Why the count differs from the system. Required when it does: the stock changes at once, so the reason stays with it. */
   reason?: string;
 }
 
@@ -38,7 +39,8 @@ export const packLotNumber = (parent: string, n: number, of: number) => `${paren
 
 /**
  * The store's last step for a lot QA has released: count it in staging and put it in a bin of its store. A count that differs
- * from the system goes to an approver (stock.adjust) as a stock count, and the lot waits in staging until that is decided.
+ * from the system changes the stock at once, with the reason, and is kept as a stock count; what was counted is then stored. A lot
+ * counted as 0 leaves the stock, and nothing is stored.
  */
 export interface CountAndStoreResult { lotNumber: string; stored: boolean; difference: number; packs: string[] }
 type Tx = Parameters<Parameters<Db["$transaction"]>[0]>[0];
@@ -72,19 +74,29 @@ export async function countAndStoreIn(tx: Tx, input: CountAndStoreInput): Promis
     if (lot.qcStatus === "REJECTED") throw new DomainError(`Lot ${lot.lotNumber} was rejected by QC; send it back to the supplier instead.`);
     if (lot.balances.length === 0) throw new DomainError(`Nothing of lot ${lot.lotNumber} is left in staging.`);
     const pending = await tx.stockCount.findFirst({ where: { status: { in: ["OPEN", "SUBMITTED"] }, lines: { some: { lotId: lot.id } }, locationId: { in: lot.balances.map((b) => b.locationId) } } });
-    if (pending) throw new DomainError(`A count of ${lot.lotNumber} (${pending.countNumber}) is waiting for a decision. Store it once that is approved.`);
+    if (pending) throw new DomainError(`A count of ${lot.lotNumber} (${pending.countNumber}) is still open in staging. Finish that count first.`);
 
     const system = lot.balances.reduce((a, b) => a + Number(b.qty), 0);
     const difference = r3(input.countedQty - system);
     if (Math.abs(difference) > 1e-9) {
-      await tx.stockCount.create({
+      if ((input.reason?.trim().length ?? 0) < 3) throw new DomainError(`You counted ${input.countedQty} of ${lot.lotNumber}, but the system has ${system}. Say why it is different.`, [`reason_${lot.lotNumber}`]);
+      const now = new Date();
+      const count = await tx.stockCount.create({
         data: {
-          countNumber: await nextNumber(tx, "SC", "stockCount"), locationId: lot.balances[0].locationId, status: "SUBMITTED",
-          countedById: input.userId, submittedAt: new Date(), note: input.reason?.trim() ? `Store: ${input.reason.trim()}` : null,
+          countNumber: await nextNumber(tx, "SC", "stockCount"), locationId: lot.balances[0].locationId, status: "APPROVED",
+          countedById: input.userId, submittedAt: now, decidedAt: now, decidedById: input.userId, note: `Store: ${input.reason!.trim()}`,
           lines: { create: [{ lotId: lot.id, systemQty: system, countedQty: input.countedQty }] },
         },
       });
-      return { lotNumber: lot.lotNumber, stored: false, difference, packs: [] };
+      // More than expected is added where the lot stands; less is taken from each place in turn.
+      let left = difference;
+      for (const b of lot.balances) {
+        const change = r3(left > 0 ? left : Math.max(left, -Number(b.qty)));
+        if (Math.abs(change) < 1e-9) break;
+        await adjust(tx, { lotId: lot.id, lotNumber: lot.lotNumber }, b.locationId, b.location.code, change, count.id, input.userId);
+        left = r3(left - change);
+      }
+      if (input.countedQty < 1e-9) return { lotNumber: lot.lotNumber, stored: false, difference, packs: [] };
     }
 
     const dest = await tx.location.findFirst({ where: { code: input.toCode.trim(), active: true } });
@@ -95,16 +107,17 @@ export async function countAndStoreIn(tx: Tx, input: CountAndStoreInput): Promis
     if (got !== want && !(want === "WIP" && got === "FG")) {
       throw new DomainError(`${dest.code} is in the ${storeByKind(got!).label} store; ${lot.item.code} belongs in the ${storeByKind(want).label} store.`, ["toCode"]);
     }
-    for (const b of lot.balances) {
+    const staged = await tx.stockBalance.findMany({ where: { lotId: lot.id, locationId: { in: lot.balances.map((b) => b.locationId) }, qty: { gt: 0 } } });
+    for (const b of staged) {
       await moveWithin(tx, lot.id, b.locationId, dest.id, Number(b.qty), { type: "TRANSFER", userId: input.userId, refType: "PUTAWAY" });
     }
-    if (split.length <= 1) return { lotNumber: lot.lotNumber, stored: true, difference: 0, packs: [] };
+    if (split.length <= 1) return { lotNumber: lot.lotNumber, stored: true, difference, packs: [] };
 
     // Split into packs in the bin: the parent goes out of it and each pack comes in, so the bin's balance and the ledger still agree.
     // Packs keep everything that traces the lot (GRN line, supplier lot, make, received date for FIFO, QC and return details).
     const packs: string[] = [];
-    await tx.stockBalance.update({ where: { lotId_locationId: { lotId: lot.id, locationId: dest.id } }, data: { qty: { decrement: system } } });
-    await tx.stockTransaction.create({ data: { type: "TRANSFER", lotId: lot.id, locationId: dest.id, qty: -system, refType: "PACK_SPLIT", refId: lot.id, userId: input.userId } });
+    await tx.stockBalance.update({ where: { lotId_locationId: { lotId: lot.id, locationId: dest.id } }, data: { qty: { decrement: r3(input.countedQty) } } });
+    await tx.stockTransaction.create({ data: { type: "TRANSFER", lotId: lot.id, locationId: dest.id, qty: -r3(input.countedQty), refType: "PACK_SPLIT", refId: lot.id, userId: input.userId } });
     for (const [i, qty] of split.entries()) {
       const pack = await tx.lot.create({
         data: {
@@ -118,7 +131,7 @@ export async function countAndStoreIn(tx: Tx, input: CountAndStoreInput): Promis
       await tx.stockTransaction.create({ data: { type: "TRANSFER", lotId: pack.id, locationId: dest.id, qty, refType: "PACK_SPLIT", refId: lot.id, userId: input.userId } });
       packs.push(pack.lotNumber);
     }
-    return { lotNumber: lot.lotNumber, stored: true, difference: 0, packs };
+    return { lotNumber: lot.lotNumber, stored: true, difference, packs };
   }
 }
 

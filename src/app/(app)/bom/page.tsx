@@ -9,6 +9,9 @@ import { isBlend, kindForCategory, type BomLineInput } from "@/server/services/b
 import { saveBom } from "@/server/services/production";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { BomForm } from "@/components/bom-form";
+import { makeRequestedPart, openPartRequest, partRequests, rejectPartRequest } from "@/server/services/part-requests";
+import { tellPoPlanner } from "@/server/part-request-push";
+import { BomRequests } from "@/components/bom/bom-requests";
 import { SidePanel } from "@/components/side-panel";
 import { DownloadLink } from "@/components/download-link";
 import { SearchBar } from "@/components/search-bar";
@@ -36,8 +39,9 @@ const backTo = (v: FormDataEntryValue | null, fallback: string) => {
 
 async function save(formData: FormData) {
   "use server";
-  await requirePermission("bom.manage");
-  return runAction("/bom", "BOM saved.", async () => {
+  const user = await requirePermission("bom.manage");
+  let msg = "BOM saved.";
+  return runAction("/bom", () => msg, async () => {
     // One itemId and one value per material row, in row order, however many rows the form had.
     const ids = formData.getAll("itemId").map(String), values = formData.getAll("value").map(String);
     const wanted = ids.map((itemId, i) => ({ itemId, value: Number(values[i] || 0) })).filter((r) => r.itemId);
@@ -47,11 +51,24 @@ async function save(formData: FormData) {
       if (!kind) throw new DomainError("That item type can't be used in a BOM.");
       return isBlend(kind) ? { itemId: w.itemId, kind, pct: w.value } : { itemId: w.itemId, kind, qtyPerPart: w.value };
     });
-    await saveBom({
-      fgItemId: String(formData.get("fgItemId")), mouldId: String(formData.get("mouldId")),
-      partWeightG: Number(formData.get("partWeightG")), lines,
-    });
+    const bom = { mouldId: String(formData.get("mouldId")), partWeightG: Number(formData.get("partWeightG")), lines };
+    const requestId = String(formData.get("requestId") ?? "");
+    if (requestId) { // one the planner asked for: the product is made with it when we don't have it yet
+      const { code } = await makeRequestedPart({ ...bom, requestId, name: String(formData.get("partName") ?? ""), userName: user.name });
+      msg = `BOM saved for ${code}. The planner can confirm the customer PO now.`;
+      tellPoPlanner(code, {}, user);
+    } else await saveBom({ ...bom, fgItemId: String(formData.get("fgItemId")) });
   }, backTo(formData.get("back"), "/bom?new=1"));
+}
+
+async function refuse(formData: FormData) {
+  "use server";
+  const user = await requirePermission("bom.manage");
+  return runAction("/bom", "The planner was told.", async () => {
+    const reason = String(formData.get("reason") ?? "");
+    const r = await rejectPartRequest(String(formData.get("id")), reason, user.name);
+    tellPoPlanner(r.code, { rejected: reason }, user);
+  });
 }
 
 function importSummary(r: BomImportResult) {
@@ -90,7 +107,7 @@ async function importFile(formData: FormData) {
   }, "/bom?import=1");
 }
 
-type Search = { error?: string; ok?: string; edit?: string; new?: string; import?: string; q?: string; show?: string; page?: string; id?: string };
+type Search = { error?: string; ok?: string; edit?: string; new?: string; import?: string; q?: string; show?: string; page?: string; id?: string; request?: string };
 
 /** What the New and Edit form chooses from. */
 const formOptions = () => Promise.all([
@@ -106,7 +123,7 @@ const formOptions = () => Promise.all([
  */
 export default async function BomPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireView("bom");
-  const { error, ok, edit, new: isNew, import: isImport, q: rawQ, show, page, id } = await searchParams;
+  const { error, ok, edit, new: isNew, import: isImport, q: rawQ, show, page, id, request } = await searchParams;
   const q = rawQ?.trim() || undefined;
   const canAddItems = can(user, "masters.manage");
   const canEdit = can(user, "bom.manage");
@@ -122,7 +139,9 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
   const short = planned.filter((b) => b.plan!.short.length > 0).length;
 
   const editing = canEdit && edit ? await db.bom.findUnique({ where: { id: edit }, include: { fgItem: true, lines: true } }) : null;
-  const panel = !canEdit ? null : editing ? "edit" : isNew ? "new" : isImport ? "import" : null;
+  const requests = canEdit ? await partRequests() : [];
+  const requested = canEdit && request ? await openPartRequest(request) : null;
+  const panel = !canEdit ? null : requested ? "new" : editing ? "edit" : isNew ? "new" : isImport ? "import" : null;
   const [fgItems, items, moulds, suppliers] = panel === "new" || panel === "edit" ? await formOptions() : [[], [], [], []];
 
   return (
@@ -134,7 +153,7 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
           {canEdit && <Link href="/bom?new=1" className={btnCls}><Plus size={18} aria-hidden /> New BOM</Link>}
         </>
       } />
-      {!panel && <Flash error={error} ok={ok} />}
+      {!panel && <Flash error={error ?? (request && canEdit ? "That request was already dealt with." : undefined)} ok={ok} />}
 
       {panel === "import" && (
         <SidePanel title="Import BOMs from a file" subtitle="Excel or CSV, one row per material" closeHref={closeHref}>
@@ -169,16 +188,17 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
       )}
 
       {(panel === "new" || panel === "edit") && (
-        <SidePanel title={editing ? `Edit BOM · ${editing.fgItem.code}` : "New BOM"} subtitle={editing ? editing.fgItem.name : "One BOM per finished part; saving a part that already has one replaces it"} closeHref={closeHref}>
+        <SidePanel title={requested ? `BOM for ${requested.code}` : editing ? `Edit BOM · ${editing.fgItem.code}` : "New BOM"} subtitle={requested ? `Asked for by ${requested.requestedBy ?? "the planner"}${requested.customerPo ? `, for ${requested.customerPo.customer.name} PO ${requested.customerPo.poNumber}` : ""}` : editing ? editing.fgItem.name : "One BOM per finished part; saving a part that already has one replaces it"} closeHref={closeHref}>
           <Flash error={error} />
           <Card className="space-y-3">
-            <BomForm key={editing?.id ?? "new"} action={save} back={editing ? `/bom?edit=${editing.id}` : "/bom?new=1"} suppliers={suppliers.map((x) => ({ id: x.id, name: x.name }))} canAddItems={canAddItems}
+            <BomForm key={requested?.id ?? editing?.id ?? "new"} action={save} back={requested ? `/bom?request=${requested.id}` : editing ? `/bom?edit=${editing.id}` : "/bom?new=1"} suppliers={suppliers.map((x) => ({ id: x.id, name: x.name }))} canAddItems={canAddItems}
+              requested={requested ? { id: requested.id, code: requested.code, name: requested.item?.name ?? requested.name, have: !!requested.item } : undefined}
               fgItems={fgItems.map((x) => ({ id: x.id, code: x.code, name: x.name }))}
               moulds={moulds.map((m) => ({ id: m.id, code: m.code, cavities: m.cavities }))}
               items={items.map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom, category: it.category, polymerGrade: it.polymerGrade, maxRegrindPct: it.maxRegrindPct === null ? null : Number(it.maxRegrindPct) }))}
               initial={editing ? { fgItemId: editing.fgItemId, mouldId: editing.mouldId, partWeightG: Number(editing.partWeightG), lines: editing.lines.map((l) => ({ itemId: l.itemId, value: Number(l.pct ?? l.qtyPerPart) })) } : undefined} />
           </Card>
-          <p className="max-w-3xl text-xs text-ink-3">Resin + masterbatch + regrind must add up to 100% by weight, and regrind can&apos;t exceed the resin&apos;s max-regrind limit.</p>
+          <p className="max-w-3xl text-xs text-ink-3">Resin + masterbatch + regrind must add up to 100% by weight, and regrind can&apos;t exceed the resin&apos;s max-regrind limit. {can(user, "equipment.manage") && <>The mould isn&apos;t in the list? <Link href="/maintenance" className="font-semibold text-accent">Add it under Maintenance</Link> first.</>}</p>
         </SidePanel>
       )}
 
@@ -191,6 +211,8 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
           </div>
         </SidePanel>
       )}
+
+      <BomRequests rows={requests.map((r) => ({ id: r.id, code: r.code, name: r.name, note: r.note, by: r.requestedBy, on: r.createdAt.toISOString(), po: r.customerPo?.poNumber ?? null, customer: r.customerPo?.customer.name ?? null }))} refuse={refuse} />
 
       <SearchBar q={q} scan={{ title: "Scan a part or material" }} placeholder="Search every part by name, code, mould or material" clearHref="/bom" />
       <div className="flex flex-wrap items-center justify-between gap-2">

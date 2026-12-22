@@ -20,7 +20,7 @@ import { decidePdi } from "../src/server/services/pdi";
 import { approveScrap } from "../src/server/services/scrap";
 import { getRule, setRule } from "../src/server/services/settings";
 import { requestFirstOff, decideFirstOff } from "../src/server/services/firstoff";
-import { startCount, saveCount, submitCount } from "../src/server/services/stockcount";
+import { startCount, saveCount } from "../src/server/services/stockcount";
 import { fillDummyContacts } from "./dummy-contacts";
 
 const prisma = new PrismaClient();
@@ -171,7 +171,6 @@ async function main() {
   const count = await startCount({ locationCode: "A-01-01", userId: store });
   const sheet = await prisma.stockCountLine.findMany({ where: { countId: count.id }, include: { lot: true } });
   await saveCount(count.id, sheet.map((l) => ({ lotNumber: l.lot.lotNumber, countedQty: l.lotId === resinGood.id ? 968 : Number(l.systemQty) })), store);
-  await submitCount(count.id, store);
 
   const monday = mondayOf(new Date());
   const dayOf = (i: number) => new Date(monday.getTime() + i * DAY).toISOString().slice(0, 10);

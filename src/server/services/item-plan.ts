@@ -4,6 +4,11 @@ import { remainingQty } from "./demand";
 import { DomainError } from "./inventory";
 import { materialFor } from "./mrp-engine";
 import { basePo } from "@/lib/po-key";
+import { mouldingMin, secPerPart } from "@/lib/machine-plan";
+import { coverOrders, jobsOf } from "@/lib/plan-orders";
+import { runOf } from "./planning";
+import { getMouldChangeMin } from "./settings";
+import { stockByItem } from "./stock";
 import { applyDuePrices } from "./prices";
 import { itemPurchases, type ItemPurchases } from "./stock-price";
 
@@ -25,11 +30,16 @@ export interface ItemSupplier {
   actualDays: number | null; deliveries: number; // the average of real deliveries of this item, and how many
   lastOrderedAt: Date | null;
 }
-export interface ItemPlan { usage: ItemUsage[]; usesTotal: number; coming: PastOrder[]; orders: PastOrder[]; suppliers: ItemSupplier[]; paid: ItemPurchases }
+export interface ItemPlan { usage: ItemUsage[]; usesTotal: number; coming: PastOrder[]; orders: PastOrder[]; suppliers: ItemSupplier[]; paid: ItemPurchases; make: MakePlan | null }
+/** One delivery of a product, by due date: what stock and the machine plan cover, and what is still to be planned. An estimate is next month's guess, not an order. */
+export interface MakeDelivery { due: Date; customer: string; customerPo: string | null; open: number; stock: number; planned: number; ready: Date | null; left: number; estimate: boolean }
+/** One material for the quantity to make: `needs` is for this product only, `coming` what is on its way and when. */
+export interface MakeMaterial { itemId: string; code: string; name: string; uom: string; category: string; needs: number; have: number; coming: { qty: number; on: Date | null; waiting: boolean }[] }
+export interface MakePlan { deliveries: MakeDelivery[]; materials: MakeMaterial[]; mould: string | null; minTonnage: number | null; minutes: number | null }
 
 const num = (v: unknown) => (v === null || v === undefined ? undefined : Number(v));
 
-export async function itemPlan(itemId: string, opts: { horizonDays: number; scrapPct: number; today?: Date }, db: Db = defaultDb): Promise<ItemPlan> {
+export async function itemPlan(itemId: string, opts: { horizonDays: number; scrapPct: number; qty?: number; today?: Date }, db: Db = defaultDb): Promise<ItemPlan> {
   const item = await db.item.findUnique({ where: { id: itemId } });
   if (!item) throw new DomainError("That item doesn't exist.");
   await applyDuePrices(db);
@@ -96,5 +106,45 @@ export async function itemPlan(itemId: string, opts: { horizonDays: number; scra
     };
   }).sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity) || a.leadTimeDays - b.leadTimeDays);
 
-  return { usage, usesTotal: usage.reduce((a, u) => a + u.uses, 0), coming: past.filter((p) => p.open).map(strip), orders: orders.map(strip), suppliers, paid };
+  return { usage, usesTotal: usage.reduce((a, u) => a + u.uses, 0), coming: past.filter((p) => p.open).map(strip), orders: orders.map(strip), suppliers, paid,
+    make: item.category === "FG" ? await makePlan(itemId, horizonEnd, opts.qty ?? 0, opts.scrapPct, now, db) : null };
+}
+
+/** For a product: its deliveries on a timeline, and what making `qty` of it takes, against what is in the stores and on its way. */
+async function makePlan(itemId: string, horizonEnd: Date, qty: number, scrapPct: number, now: Date, db: Db): Promise<MakePlan> {
+  const [demand, stock, slots, bom, changeMin] = await Promise.all([
+    db.demandLine.findMany({ where: { fgItemId: itemId, dueDate: { lte: horizonEnd } }, include: { customer: true, customerPo: { select: { poNumber: true } } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }] }),
+    db.stockBalance.findMany({ where: { qty: { gt: 0 }, lot: { itemId, qcStatus: "APPROVED" } }, select: { qty: true } }),
+    db.planSlot.findMany({ where: { kind: "JOB", fgItemId: itemId, endAt: { gt: now } } }),
+    db.bom.findUnique({ where: { fgItemId: itemId }, include: { mould: true, lines: { include: { item: true } } } }),
+    getMouldChangeMin(db),
+  ]);
+  // the same rule as the machine plan (lib/plan-orders.ts), so both screens say the same
+  const open = demand.map((d) => ({ d, id: d.id, open: remainingQty(d) })).filter((x) => x.open > 0);
+  const cover = coverOrders(open.filter((x) => x.d.type !== "FORECAST"), stock.reduce((a, b) => a + Number(b.qty), 0), jobsOf(slots.map(runOf), itemId, now.getTime()));
+  const lineOf = new Map(cover.lines.map((l) => [l.delivery.id, l])), endOf = new Map(slots.map((s) => [s.id, s.endAt.getTime()]));
+  const deliveries = open.map(({ d, id, open: qtyOpen }): MakeDelivery => {
+    const l = lineOf.get(id);
+    return {
+      due: d.dueDate, customer: d.customer.name, customerPo: basePo(d.customerPo?.poNumber ?? d.customerRef), open: qtyOpen, estimate: d.type === "FORECAST",
+      stock: Math.floor(l?.stock ?? 0), planned: l?.jobs.reduce((a, j) => a + j.qty, 0) ?? 0, left: Math.ceil(l?.left ?? qtyOpen),
+      ready: l?.jobs.length ? new Date(Math.max(...l.jobs.map((j) => endOf.get(j.id)!))) : null,
+    };
+  });
+  if (!bom) return { deliveries, materials: [], mould: null, minTonnage: null, minutes: null };
+
+  const ids = bom.lines.map((l) => l.itemId);
+  const [levels, coming] = await Promise.all([
+    stockByItem(db),
+    db.purchaseOrderLine.findMany({ where: { itemId: { in: ids }, po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, include: { po: { select: { status: true } } }, orderBy: { expectedDate: "asc" } }),
+  ]);
+  const have = new Map(levels.map((s) => [s.itemId, s.onHand]));
+  const need = materialFor({ cavities: bom.mould.cavities, partWeightG: Number(bom.partWeightG), runnerWeightG: Number(bom.mould.runnerWeightG ?? 0), scrapPct, lines: [] }, qty);
+  const materials = bom.lines.map((l): MakeMaterial => ({
+    itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, category: l.item.category, have: have.get(l.itemId) ?? 0,
+    needs: qty > 0 ? need.qtyOf({ itemId: l.itemId, kind: l.kind, pct: num(l.pct), qtyPerPart: num(l.qtyPerPart) }) : 0,
+    coming: coming.filter((c) => c.itemId === l.itemId && Number(c.receivedQty) < Number(c.qty)).map((c) => ({ qty: Number(c.qty) - Number(c.receivedQty), on: c.expectedDate, waiting: c.po.status === "PENDING_APPROVAL" })),
+  }));
+  const sec = secPerPart(bom.mould.cavities, bom.mould.idealCycleSec === null ? null : Number(bom.mould.idealCycleSec));
+  return { deliveries, materials, mould: bom.mould.code, minTonnage: bom.mould.minTonnage, minutes: sec && qty > 0 ? mouldingMin(qty, sec) + (bom.mould.changeMin ?? changeMin) : null };
 }

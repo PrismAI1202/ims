@@ -1,8 +1,10 @@
+import { requestsToIssue } from "./issue-desk";
 import { qualityHref } from "@/lib/quality-tabs";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { can, canView, type Permission } from "@/server/auth/permissions";
 import type { ViewKey } from "@/lib/views";
+import { draftPos } from "./customer-po";
 import { consumableRows } from "./consumables";
 import { mouldRows } from "./maintenance";
 import { planJobs } from "./planning";
@@ -54,6 +56,14 @@ const TASKS: TaskDef[] = [
     count: (db, { userId, now }) => db.priceChange.count({ where: { side, status: "REJECTED", requestedById: userId, decidedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   })),
   {
+    key: "part-requests", view: "bom", perm: "bom.manage", kind: "act", href: "/bom", title: "Products that need a BOM", sub: "A customer PO waits for each; the planner asked",
+    count: (db) => db.partRequest.count({ where: { status: "PENDING" } }),
+  },
+  {
+    key: "drafts-ready", view: "demand", perm: "mrp.plan", kind: "act", href: "/demand", title: "Draft customer POs to go on with", sub: "The admin has answered about the BOM they waited for",
+    count: async (db) => (await draftPos(db)).filter((d) => d.rejected.length > 0 || (d.asked && d.ready)).length,
+  },
+  {
     key: "po-approve", view: "orders", perm: "po.approve", kind: "act", href: "/purchase/approvals", title: "Supplier orders to approve",
     sub: "Asked for by the planner; they go to the supplier once approved",
     count: (db) => db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
@@ -100,8 +110,8 @@ const TASKS: TaskDef[] = [
     count: async (db, { now }) => (await consumableRows(db, now)).filter((c) => c.order > 0).length,
   },
   {
-    key: "issue", view: "requests", perm: "stock.issue", kind: "act", href: "/issue-desk", title: "MR slips to issue", sub: "Open shop-floor MR slips, FIFO lot shown",
-    count: (db) => db.materialRequest.count({ where: OPEN_REQUEST }),
+    key: "issue", view: "requests", perm: "stock.issue", kind: "act", href: "/issue-desk", title: "MR slips to issue", sub: "Asked for by the shop floor, with stock to give",
+    count: async (db) => (await requestsToIssue(db)).length,
   },
   {
     key: "my-requests", view: "requests", perm: "request.create", kind: "watch", href: "/requests#all-requests", title: "Your MR slips not yet issued", sub: "Waiting on stores",
@@ -124,11 +134,11 @@ const TASKS: TaskDef[] = [
     count: async (db) => (await pendingCounts(db)).FINAL_QC,
   },
   {
-    key: "counting", view: "stock", perm: "stock.count", kind: "act", href: "/stock?view=bins", title: "Count sheets in progress", sub: "Opened but not yet sent for approval",
+    key: "counting", view: "stock", perm: "stock.count", kind: "act", href: "/stock?view=bins", title: "Count sheets in progress", sub: "Opened but not finished",
     count: (db) => db.stockCount.count({ where: { status: "OPEN" } }),
   },
   {
-    key: "adjustments", view: "stock", perm: "stock.adjust", kind: "act", href: "/stock?view=bins", title: "Stock counts to approve", sub: "Submitted by Store, waiting for a decision",
+    key: "adjustments", view: "stock", perm: "stock.adjust", kind: "act", href: "/stock?view=bins", title: "Older stock counts to confirm", sub: "Sent for approval before; confirm or drop them",
     count: (db) => db.stockCount.count({ where: { status: "SUBMITTED" } }),
   },
   {

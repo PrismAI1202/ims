@@ -10,6 +10,7 @@ import { Badge, Card, Mono, SectionTitle } from "@/components/ui";
 import { avgRupees, rupees } from "@/lib/price-history";
 import { dayYear } from "@/components/partners/format";
 import { PriceChart } from "@/components/partners/price-chart";
+import { dueEnd, fmtDate, fmtDuration, fmtMoment, MIN, plantDay } from "@/lib/plant-time";
 import { SidePanel } from "@/components/side-panel";
 import { money, num, orderByOf, shortDay, type MatCan, type MatRow } from "@/components/mrp-table";
 
@@ -88,8 +89,75 @@ function PaidCard({ r, paid, today, orders }: { r: MatRow; paid: Plan["paid"]; t
   );
 }
 
-export function ItemPlanPanel({ row: r, horizonDays, scrapPct, today, can, supplierId, qty, onSupplier, onQty, onClose, onOrder }: {
-  row: MatRow; horizonDays: number; scrapPct: number; today: string; can: MatCan; supplierId: string | null; qty: string;
+const cellCls = "px-3 py-2 align-top", numCls = `${cellCls} text-right tabular-nums`;
+
+/** A product to make: every delivery by date with what covers it, then the raw materials the quantity takes and when any on order arrive. */
+function MakeCards({ r, make, components, today, planning }: { r: MatRow; make: NonNullable<Plan["make"]>; components: Map<string, MatRow>; today: string; planning: boolean }) {
+  const toMake = r.list === "make", first = make.deliveries.find((d) => d.left > 0 && !d.estimate);
+  const startBy = first && make.minutes ? new Date(dueEnd(first.due.slice(0, 10)) - make.minutes * MIN).getTime() : null;
+  return (
+    <>
+      <Card className="space-y-3">
+        <div className="flex flex-wrap items-baseline justify-between gap-2"><SectionTitle>Deliveries</SectionTitle>{planning && <Link href="/planning" className="text-[13px] font-semibold text-accent">Open machine plan</Link>}</div>
+        {make.deliveries.length === 0 ? <p className="text-sm text-ink-3">No customer order in this time.</p> : (
+          <div className="-mx-4 overflow-x-auto border-y border-line">
+            <table className="w-full min-w-[34rem] text-[13px]">
+              <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={`${cellCls} font-medium`}>Due</th><th className={`${cellCls} font-medium`}>Customer</th><th className={`${numCls} font-medium`}>To send</th><th className={`${numCls} font-medium`}>In stock</th><th className={`${numCls} font-medium`}>On the plan</th><th className={`${numCls} font-medium`}>To plan</th></tr></thead>
+              <tbody className="divide-y divide-line">
+                {make.deliveries.map((d, i) => {
+                  const due = d.due.slice(0, 10), late = !d.estimate && due < today, readyLate = d.ready && Date.parse(d.ready) > dueEnd(due);
+                  return (
+                    <tr key={i}>
+                      <th scope="row" className={`${cellCls} whitespace-nowrap text-left font-semibold`}>{shortDay(due)}{late && <span className="block font-normal text-danger-ink">Overdue</span>}</th>
+                      <td className={cellCls}>{d.customer}<span className="block text-ink-3">{d.customerPo ?? "No PO number"}{d.estimate ? ", next month estimate" : ""}</span></td>
+                      <td className={numCls}>{num(d.open)}</td><td className={numCls}>{d.estimate ? "—" : num(d.stock)}</td>
+                      <td className={numCls}>{d.planned > 0 ? <>{num(d.planned)}<span className={`block ${readyLate ? "text-danger-ink" : "text-ink-3"}`}>done {fmtDate(plantDay(Date.parse(d.ready!)))}</span></> : d.estimate ? "—" : "0"}</td>
+                      <td className={`${numCls} font-semibold`}>{num(d.left)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {toMake && make.minutes !== null && (
+          <p className="text-sm text-ink-2">Making {num(r.amount)} takes about <b className="font-semibold">{fmtDuration(make.minutes)}</b> on mould {make.mould}{make.minTonnage ? `, on a machine of ${make.minTonnage} T or bigger` : ""}.
+            {startBy !== null && <> To send the first uncovered delivery on time with the whole lot, {startBy < Date.parse(`${today}T00:00:00Z`) ? <b className="font-semibold text-danger-ink">it should have started already</b> : <b className="font-semibold">start by {fmtMoment(startBy)}</b>}.</>}</p>
+        )}
+      </Card>
+      {toMake && (
+        <Card className="space-y-3">
+          <SectionTitle>Raw materials for {num(r.amount)} {r.uom}</SectionTitle>
+          {make.materials.length === 0 ? <p className="text-sm text-ink-3">This product has no BOM yet, so its materials can&apos;t be worked out.</p> : (
+            <div className="-mx-4 overflow-x-auto border-y border-line">
+              <table className="w-full min-w-[34rem] text-[13px]">
+                <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={`${cellCls} font-medium`}>Material</th><th className={`${numCls} font-medium`}>Needs</th><th className={`${numCls} font-medium`}>In stock</th><th className={`${cellCls} font-medium`}>Coming</th><th className={`${cellCls} font-medium`}>For all products</th></tr></thead>
+                <tbody className="divide-y divide-line">
+                  {make.materials.map((m) => {
+                    const all = components.get(m.itemId);
+                    return (
+                      <tr key={m.itemId}>
+                        <th scope="row" className={`${cellCls} text-left font-semibold`}>{m.code}<span className="block max-w-56 truncate font-normal text-ink-3">{m.name}</span></th>
+                        <td className={numCls}>{num(roundUp(m.needs, m.uom))} {m.uom}</td>
+                        <td className={`${numCls} ${m.have < m.needs ? "font-semibold text-danger-ink" : ""}`}>{num(m.have)}</td>
+                        <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {c.waiting ? "waiting for approval" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "late since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
+                        <td className={cellCls}>{all?.list === "buy" ? <Badge tone="danger">Buy {num(all.amount)} {m.uom}</Badge> : (all?.left ?? 0) < 0 ? <Badge tone="warn">Short</Badge> : <Badge tone="ok">Enough</Badge>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="text-xs text-ink-3">Other products can use the same stock. The last column looks at all of them together, with what is on order.</p>
+        </Card>
+      )}
+    </>
+  );
+}
+
+export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today, can, supplierId, qty, onSupplier, onQty, onClose, onOrder }: {
+  row: MatRow; components: Map<string, MatRow>; horizonDays: number; scrapPct: number; today: string; can: MatCan; supplierId: string | null; qty: string;
   onSupplier: (id: string) => void; onQty: (v: string) => void; onClose: () => void; onOrder: () => void;
 }) {
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -102,7 +170,7 @@ export function ItemPlanPanel({ row: r, horizonDays, scrapPct, today, can, suppl
     const stop = new AbortController();
     (async () => {
       try {
-        const res = await fetch(`/api/v1/item-plan?item=${encodeURIComponent(r.itemId)}&horizon=${horizonDays}&scrap=${scrapPct}`, { signal: stop.signal });
+        const res = await fetch(`/api/v1/item-plan?item=${encodeURIComponent(r.itemId)}&horizon=${horizonDays}&scrap=${scrapPct}${r.list === "make" ? `&qty=${r.amount}` : ""}`, { signal: stop.signal });
         const body = await res.json();
         if (!res.ok) throw new Error(body.error);
         setPlan(body); setError(null);
@@ -111,7 +179,7 @@ export function ItemPlanPanel({ row: r, horizonDays, scrapPct, today, can, suppl
       }
     })();
     return () => stop.abort();
-  }, [r.itemId, horizonDays, scrapPct, attempt]);
+  }, [r.itemId, r.list, r.amount, horizonDays, scrapPct, attempt]);
 
   const made = r.category === "FG" || r.category === "REGRIND";
   const buying = r.list === "buy";
@@ -139,11 +207,11 @@ export function ItemPlanPanel({ row: r, horizonDays, scrapPct, today, can, suppl
         <Sum r={r} />
         <p className="text-sm text-ink-2">{why(r)}</p>
         {r.pendingQc > 0 && <p className="text-sm text-ink-2">{num(r.pendingQc)} {r.uom} more is waiting for quality check and is not counted yet. {can.quality && <Link href="/quality?tab=inward" className={link}>Open quality check</Link>}</p>}
-        {r.plannedDays > 0 && r.inProduction === 0 && <p className="text-sm text-ink-2">This part is planned on a machine, but its mould has no cycle time, so the output can&apos;t be counted.</p>}
+        {r.forStock > 0 && <p className="text-sm text-ink-2">{num(r.forStock)} {r.uom} more is being made for stock. It fills the stock back up and is not counted for customer orders.</p>}
+        {r.plannedDays > 0 && r.inProduction + r.forStock === 0 && <p className="text-sm text-ink-2">This part is planned on a machine, but its mould has no cycle time, so the output can&apos;t be counted.</p>}
         {r.rejected && <p className="rounded-[10px] bg-danger-bg px-3 py-2.5 text-sm text-danger-ink"><strong>Last request rejected{r.rejected.by ? ` by ${r.rejected.by}` : ""}:</strong> {r.rejected.reason}</p>}
         <div className="flex flex-wrap gap-4">
           {can.stock && <Link href={`/stock?q=${encodeURIComponent(r.code)}`} className={link}>See it in Stores</Link>}
-          {can.planning && r.category === "FG" && <Link href="/planning" className={link}>Open machine plan</Link>}
         </div>
       </Card>
 
@@ -154,8 +222,9 @@ export function ItemPlanPanel({ row: r, horizonDays, scrapPct, today, can, suppl
       ) : (
         <>
           {!made && <PaidCard r={r} paid={plan.paid} today={today} orders={can.orders} />}
-          <Card className="space-y-3">
-            <SectionTitle>{r.category === "FG" ? "Customer orders" : "Where it is used"}</SectionTitle>
+          {plan.make && <MakeCards r={r} make={plan.make} components={components} today={today} planning={can.planning} />}
+          {!plan.make && <Card className="space-y-3">
+            <SectionTitle>Where it is used</SectionTitle>
             {plan.usage.length === 0 ? <p className="text-sm text-ink-3">No customer order needs this in the next {days(horizonDays)}.</p> : (
               <>
                 <ul className="divide-y divide-line text-sm">
@@ -176,10 +245,10 @@ export function ItemPlanPanel({ row: r, horizonDays, scrapPct, today, can, suppl
                   <span>{plan.usage.length} customer PO{plan.usage.length === 1 ? "" : "s"}, <strong>{use(plan.usesTotal)} {r.uom}</strong> in all</span>
                   {plan.usage.length > FEW && <button type="button" onClick={() => setAllUsage((v) => !v)} className={`${link} min-h-9 cursor-pointer`}>{allUsage ? "Show fewer" : `Show all ${plan.usage.length}`}</button>}
                 </div>
-                {!made && <p className="text-xs text-ink-3">This can differ from Need above. Finished parts already in stock don&apos;t have to be made again, and Need also covers parts made to refill stock.</p>}
+                <p className="text-xs text-ink-3">This can differ from Need above. Finished parts already in stock don&apos;t have to be made again, and Need also covers parts made to refill stock.</p>
               </>
             )}
-          </Card>
+          </Card>}
 
           {!made && (
             <Card className="space-y-3">

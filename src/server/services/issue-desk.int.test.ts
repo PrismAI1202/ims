@@ -85,7 +85,7 @@ describe("count & label into packs", () => {
   it("puts the reason for a count difference on the count", async () => {
     await lotIn("LOT-1", ids.resin, ids.stg, 50);
     const [r] = await countAndStoreMany([{ lotNumber: "LOT-1", countedQty: 48, toCode: "R1-01-01", reason: "Damaged in transit" }], db);
-    expect(r).toMatchObject({ stored: false, difference: -2 });
+    expect(r).toMatchObject({ stored: true, difference: -2 });
     expect((await db.stockCount.findFirstOrThrow()).note).toBe("Store: Damaged in transit");
   });
 });
@@ -163,6 +163,27 @@ describe("the Issue desk lists", () => {
     expect(rows[0].job).toMatch(/^Cap · PO-9, starts /);
     expect((await slipToIssue(asked.id, db))!.lines[0].regrind).toMatchObject({ bomFor: "FG-1" }); // the job starts tomorrow; nothing runs now
     expect(await slipToIssue(dropped.id, db)).toBeNull();
+  });
+
+  it("says which items the store can't cover, and puts slips with nothing in stock after those it can act on", async () => {
+    await lotIn("LOT-R", ids.resin, ids.rm, 40);
+    await lotIn("LOT-HELD", ids.resin, ids.rm, 500, { qcStatus: "PENDING_QC" });
+    const none = await db.materialRequest.create({ data: { requestNumber: "MR-RG", createdAt: new Date(Date.now() - 5 * 86_400_000), lines: { create: [{ itemId: ids.regrind, qty: 12 }] } } });
+    const some = await request(60, false), all = await request(10, false);
+    const rows = await mrSlips(db);
+    expect(rows.map((r) => [r.id, r.supply, r.lines[0].have, r.lines[0].short])).toEqual([[some.id, "some", 40, 20], [all.id, "all", 40, 0], [none.id, "none", 0, 12]]);
+    await issueOnSlip([{ requestLineId: some.lines[0].id, lotNumber: "LOT-R", locationCode: "R1-01-01", qty: 40 }], db);
+    const after = new Map((await mrSlips(db)).map((r) => [r.id, r]));
+    expect(after.get(some.id)).toMatchObject({ status: "PARTIAL", supply: "none", lines: [{ issued: 40, short: 20 }] });
+  });
+
+  it("never lets old part-issued slips hide a new request", async () => {
+    await db.materialRequest.createMany({ data: Array.from({ length: 301 }, (_, i) => ({ requestNumber: `MR-OLD-${i}`, status: "PARTIAL" as const, createdAt: new Date(Date.now() - (10 + i) * 86_400_000) })) });
+    await lotIn("LOT-R", ids.resin, ids.rm, 40);
+    const fresh = await request(5, false);
+    const rows = await mrSlips(db);
+    expect(rows).toHaveLength(302);
+    expect(rows[0].id).toBe(fresh.id); // nothing went out on it yet, so it comes before the part-issued ones
   });
 
   it("lists what is still out on an issue slip, with the bins of the store it goes back to, the one it came from first", async () => {

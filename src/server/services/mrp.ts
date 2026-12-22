@@ -45,8 +45,9 @@ export interface PlanRow extends MrpRow {
   options: { id: string; name: string; price: number; leadTimeDays: number }[]; // every active supplier with a price for it, cheapest first
   orderBy: Date | null;
   late: boolean;
-  /** `incoming` split by where it comes from: open POs and orders waiting for approval for materials, machine-plan output for a finished good. */
-  onOrder: number; waiting: number; inProduction: number; plannedDays: number;
+  /** `incoming` split by where it comes from: open POs and orders waiting for approval for materials, machine-plan output for a finished good.
+   *  `forStock` is planned output marked For stock: it is not in `incoming`, because it refills the stock and never covers an order. */
+  onOrder: number; waiting: number; inProduction: number; forStock: number; plannedDays: number;
   pendingQc: number;
   minStock: number; maxStock: number; reorderPointLevel: number; safetyStock: number;
   /** Quantity needed from demand in each preset horizon and the one being viewed, keyed by days. */
@@ -93,7 +94,7 @@ async function loadInputs(db: Db, today: Date, maxDays: number) {
 }
 type Inputs = Awaited<ReturnType<typeof loadInputs>>;
 
-/** The engine's rows for one horizon. A finished good counts what the machine plan will make in that time as already coming. */
+/** The engine's rows for one horizon. A finished good counts what the machine plan will make in that time as already coming, except jobs marked For stock, which only refill the stock. */
 function rowsFor(inp: Inputs, days: number, scrapPct: number) {
   const horizonEnd = new Date(inp.startOfToday.getTime() + days * DAY_MS);
   const levels = new Map(inp.itemRows.map((i) => [i.id, i]));
@@ -105,12 +106,12 @@ function rowsFor(inp: Inputs, days: number, scrapPct: number) {
     to.set(l.itemId, (to.get(l.itemId) ?? 0) + Math.max(Number(l.qty) - Number(l.receivedQty), 0));
   }
 
-  const made = new Map<string, { parts: number; days: number }>();
+  const made = new Map<string, { parts: number; forStock: number; days: number }>();
   for (const sl of inp.slots) {
     if (!sl.fgItemId || sl.startAt.getTime() >= horizonEnd.getTime() + DAY_MS) continue;
     const parts = qtyBetween(runOf(sl), inp.now.getTime(), horizonEnd.getTime() + DAY_MS); // only what is still to be made
-    const cur = made.get(sl.fgItemId) ?? { parts: 0, days: 0 };
-    cur.parts += parts; cur.days += 1;
+    const cur = made.get(sl.fgItemId) ?? { parts: 0, forStock: 0, days: 0 };
+    cur[sl.forStock ? "forStock" : "parts"] += parts; cur.days += 1;
     made.set(sl.fgItemId, cur);
   }
 
@@ -127,6 +128,7 @@ function rowsFor(inp: Inputs, days: number, scrapPct: number) {
       minStock: s.minStock, reorderPoint: s.reorderPoint, maxStock: s.maxStock,
       safetyStock: Number(levels.get(s.itemId)?.safetyStock ?? 0), onHand: s.onHand,
       incoming: (onOrder.get(s.itemId) ?? 0) + (waiting.get(s.itemId) ?? 0) + (made.get(s.itemId)?.parts ?? 0),
+      forStock: made.get(s.itemId)?.forStock ?? 0,
     })),
     boms: mrpBoms,
     demand: demand.map((d) => ({ segment: d.customer.segment, fgItemId: d.fgItemId, dueDate: d.dueDate, qty: d.qty })),
@@ -190,11 +192,11 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
     const options = buyable ? suppliers.get(r.itemId) ?? [] : [];
     const supplier = options[0] ?? null;
     const ob = supplier ? orderByDate(r.earliestDue, supplier.leadTimeDays, today) : null;
-    const inProduction = r.role === "FG" ? main.made.get(r.itemId)?.parts ?? 0 : 0;
+    const inProduction = r.role === "FG" ? main.made.get(r.itemId)?.parts ?? 0 : 0, forStock = r.role === "FG" ? main.made.get(r.itemId)?.forStock ?? 0 : 0;
     const lv = levels.get(r.itemId);
     return {
       ...r, buyable, supplier, options, orderBy: ob?.orderBy ?? null, late: ob?.late ?? false,
-      onOrder: main.onOrder.get(r.itemId) ?? 0, waiting: main.waiting.get(r.itemId) ?? 0, inProduction, plannedDays: r.role === "FG" ? main.made.get(r.itemId)?.days ?? 0 : 0,
+      onOrder: main.onOrder.get(r.itemId) ?? 0, waiting: main.waiting.get(r.itemId) ?? 0, inProduction, forStock, plannedDays: r.role === "FG" ? main.made.get(r.itemId)?.days ?? 0 : 0,
       pendingQc: stockOf.get(r.itemId)?.pendingQc ?? 0,
       minStock: Number(lv?.minStock ?? 0), maxStock: Number(lv?.maxStock ?? 0), reorderPointLevel: Number(lv?.reorderPoint ?? 0), safetyStock: Number(lv?.safetyStock ?? 0),
       needBy: Object.fromEntries(horizons.map((h) => [h, needByHorizon.get(h)?.get(r.itemId) ?? 0])),

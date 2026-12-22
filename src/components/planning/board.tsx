@@ -15,7 +15,7 @@ import type { JobOutcome } from "@/server/services/job-run";
 import type { PlanBoardData, PlanPoWeek } from "@/server/services/planning";
 import { closeGapsAction, moveAction, placeAction } from "@/app/(app)/planning/actions";
 import { JobList } from "./job-list";
-import { poName } from "./orders-for";
+import { ALL, pickedFor, poName } from "./orders-for";
 import { BlockPanel, ChangeTimePanel, RunPanel, SuggestPanel, type Send } from "./panels";
 import { VIEWS, type PlanView } from "./views";
 
@@ -37,7 +37,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
   const [ctx, setCtx] = useOptimistic<PlanContext>(data.ctx);
   const [busy, start] = useTransition();
   const [note, setNote] = useState<{ ok?: string; error?: string }>(flash);
-  const [picked, setPicked] = useState<string | null>(null), [qty, setQty] = useState("");
+  const [picked, setPicked] = useState<string | null>(null), [qty, setQty] = useState(""), [what, setWhat] = useState<string>(ALL);
   const [panel, setPanel] = useState<"suggest" | "block" | "change" | { run: string } | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const suppressClick = useRef(false);
@@ -59,7 +59,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
   const late = ahead.filter((r) => lateBy(r)).length;
 
   const job = jobs.find((j) => j.fgItemId === picked), part = job ? ctx.parts[job.fgItemId] : undefined;
-  const pick = (id: string | null) => { setPicked(id); setQty(String(jobs.find((j) => j.fgItemId === id)?.qty ?? "")); setNote({}); };
+  const pick = (id: string | null) => { setPicked(id); setWhat(ALL); setQty(String(jobs.find((j) => j.fgItemId === id)?.qty ?? "")); setNote({}); };
 
   const act = (action: Parameters<Send>[0], done?: () => void, guess?: () => PlanContext) => start(async () => {
     if (guess) setCtx(guess());
@@ -82,8 +82,9 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
     const m = ctx.machines.find((x) => x.id === machineId)!;
     if (!machineFits(m, part)) { setNote({ error: `${m.code} is ${m.tonnage ?? "?"} T. ${part.mould} needs at least ${part.minTonnage} T.` }); return; }
     if (!part.secPerPart) return;
-    act(() => placeAction({ machineId, fgItemId: job.fgItemId, qty: count, start: at, demandLineId: job.demandLineId }), () => setPicked(null),
-      () => insertRun(ctx, { id: "new:placed", machineId, kind: "JOB", start: at, end: at, setupMin: 0, qty: count, fgItemId: job.fgItemId, mouldId: part.mouldId, demandLineId: job.demandLineId, note: "" }));
+    const goal = pickedFor(what, job.demandLineId);
+    act(() => placeAction({ machineId, fgItemId: job.fgItemId, qty: count, start: at, ...goal }), () => setPicked(null),
+      () => insertRun(ctx, { id: "new:placed", machineId, kind: "JOB", start: at, end: at, setupMin: 0, qty: count, fgItemId: job.fgItemId, mouldId: part.mouldId, ...goal, note: "" }));
   };
 
   // Dragging a waiting job with the mouse. Touch scrolls the board instead; the job's panel moves it there.
@@ -145,7 +146,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
       {news}
 
       <div className={cn("grid gap-4", jobs.length > 0 && "xl:grid-cols-[21rem_minmax(0,1fr)]")}>
-        <JobList jobs={jobs} ctx={ctx} poWeeks={poWeeks} stock={stock} demandLink={demandLink} manage={manage} picked={picked} qty={qty} busy={busy} onPick={pick} onQty={setQty} onPlace={(_, s) => place(s.machineId, s.start)} />
+        <JobList jobs={jobs} ctx={ctx} poWeeks={poWeeks} stock={stock} demandLink={demandLink} manage={manage} picked={picked} qty={qty} what={what} busy={busy} onPick={pick} onQty={setQty} onWhat={(w, q) => { setWhat(w); if (q) setQty(String(q)); }} onPlace={(_, s) => place(s.machineId, s.start)} />
 
         <Card className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -241,7 +242,7 @@ function Bar({ run, ctx, lines, left, width, t0, late, clash, outcome, machine, 
   const kind = outcome?.result === "NOT_DONE" ? "notDone" : run.end <= ctx.now ? "done" : run.kind !== "JOB" ? "blocked" : late || clash ? "late" : run.start < ctx.now ? "running" : "waiting";
   const shown = run.end - Math.max(run.start, t0), setup = Math.max(0, run.start + run.setupMin * MIN - Math.max(run.start, t0));
   const what = `${name}${run.qty ? ` ${run.qty.toLocaleString("en-IN")} pcs` : ""}`;
-  const who = lines ? `, for ${lines[0].customer}, ${poName(lines[0])}${lines.length > 1 ? ` and ${lines.length - 1} more deliver${lines.length === 2 ? "y" : "ies"}` : ""}` : "";
+  const who = lines ? `, for ${lines[0].customer}, ${poName(lines[0])}${lines.length > 1 ? ` and ${lines.length - 1} more deliver${lines.length === 2 ? "y" : "ies"}` : ""}` : run.forStock ? ", for stock" : "";
   const about = `${machine}, ${fmtMoment(run.start)} to ${fmtMoment(run.end)}${run.setupMin ? `, mould change ${fmtDuration(run.setupMin)}` : ""}${late ? ", finishes late" : ""}${clash ? ", mould in two places" : ""}${outcome ? `, ${outcome.made.toLocaleString("en-IN")} made` : ""}${kind === "notDone" ? ", not done" : ""}${who}`;
   return (
     <button type="button" title={`${what}, ${about}`} aria-label={`${what}, ${about}`} onClick={onOpen}

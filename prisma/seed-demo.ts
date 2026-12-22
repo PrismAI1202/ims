@@ -26,7 +26,7 @@ import { decidePdi } from "../src/server/services/pdi";
 import { approveScrap } from "../src/server/services/scrap";
 import { getRule, setRule } from "../src/server/services/settings";
 import { requestFirstOff, decideFirstOff } from "../src/server/services/firstoff";
-import { startCount, saveCount, submitCount, decideCount } from "../src/server/services/stockcount";
+import { confirmCount, startCount, saveCount } from "../src/server/services/stockcount";
 import { fillDummyContacts } from "./dummy-contacts";
 
 const prisma = new PrismaClient();
@@ -214,6 +214,7 @@ async function loadDemo() {
   for (const l of LOTS) {
     const po = await createPurchaseOrder({
       supplierId: await sup(l.sup), segment: spec(l.item).coa ? "AUTOMOTIVE" : "NON_AUTOMOTIVE", userId: store, externalRef: l.ref,
+      imported: true, // past purchases: one was a trial lot from a supplier with no price on file
       lines: [{ itemId: await item(l.item), qty: l.ordered ?? l.qty, expectedDate: l.ordered ? day(3) : day(-l.age) }],
     });
     const grn = await createGrn({
@@ -391,14 +392,13 @@ async function loadDemo() {
     const c = await startCount({ locationCode: bin, userId: store });
     const sheet = await prisma.stockCountLine.findMany({ where: { countId: c.id }, include: { lot: true } });
     if (fin !== "open") {
-      await saveCount(c.id, sheet.map((l) => ({ lotNumber: l.lot.lotNumber, countedQty: diffs[l.lot.supplierLotNo] ?? Number(l.systemQty) })), store);
-      await submitCount(c.id, store);
-      if (fin === "approve") await decideCount({ id: c.id, approve: true, note: "Recount agreed; bag weights re-checked", userId: admin });
+      const counted = sheet.map((l) => ({ lotNumber: l.lot.lotNumber, countedQty: diffs[l.lot.supplierLotNo] ?? Number(l.systemQty) }));
+      if (fin === "approve") await confirmCount(c.id, counted, store); else await saveCount(c.id, counted, store);
     }
     await prisma.stockCount.update({ where: { id: c.id }, data: { createdAt: ts(-agoDays, 9), ...(fin === "approve" ? { decidedAt: ts(-agoDays, 14) } : {}) } });
   };
   await count("C-01-02", { "CB40-12": 48 }, "approve", 6);   // history: adjusted by -2
-  await count("A-01-03", { "1200MC-2201": 396 }, "submit", 0); // waiting for the Admin
+  await count("A-01-03", { "1200MC-2201": 396 }, "submit", 0); // counted, not confirmed yet
   await count("B-01-01", {}, "open", 0);                       // sheet open, not counted yet
 
   // ── A put-away already done by Store (history in the ledger) ──

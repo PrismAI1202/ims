@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
-import { DomainError, notePoPrices } from "./inventory";
+import { DomainError, mustSupply, notePoPrices } from "./inventory";
+import { plantDay } from "@/lib/plant-time";
 
 type Db = PrismaClient;
 
@@ -17,7 +18,7 @@ function checkLines(lines: PoLineInput[]) {
 }
 
 async function loadEditable(db: Db | Parameters<Parameters<Db["$transaction"]>[0]>[0], poId: string) {
-  const po = await db.purchaseOrder.findUnique({ where: { id: poId }, include: { lines: true } });
+  const po = await db.purchaseOrder.findUnique({ where: { id: poId }, include: { lines: true, supplier: true } });
   if (!po) throw new DomainError("Unknown purchase order.");
   return po;
 }
@@ -39,6 +40,7 @@ export async function updatePurchaseOrder(poId: string, lines: PoLineInput[], db
     if (items.length !== lines.length) throw new DomainError("A line uses an item that doesn't exist or is inactive.");
 
     const before = new Map(po.lines.map((l) => [l.itemId, snap(l)]));
+    await mustSupply(tx, po.supplier, lines.map((l) => l.itemId).filter((id) => !before.has(id)));
     const changed = lines.length !== po.lines.length || lines.some((l) => { const b = before.get(l.itemId); return !b || !same(b, snap({ ...l, expectedDate: l.expectedDate ?? null })); });
     if (askAgain && changed && po.status === "APPROVED") {
       // The old decision was about the old lines. `sentAt` goes too: the supplier must be sent the new version once it is approved.
@@ -112,14 +114,41 @@ export async function markPoSent(poId: string, db: Db = defaultDb, now = new Dat
   return db.purchaseOrder.update({ where: { id: poId }, data: { sentAt: now } });
 }
 
-/** Records the supplier's acceptance. From here on the lines are locked: a change is an amendment with a reason. */
-export async function markPoAccepted(poId: string, supplierAck: string | undefined, db: Db = defaultDb, now = new Date()) {
-  const po = await db.purchaseOrder.findUnique({ where: { id: poId } });
+export interface SupplierPromise {
+  date?: Date;                   // one delivery date for everything still to come
+  dates?: Record<string, Date>;  // or a date per line id, which wins over `date`
+  note: string;                  // what the supplier said
+  ack?: string;                  // their own order number
+}
+
+/**
+ * Records the supplier's acceptance: the delivery date it promises for every line still to come, and a comment. Both are required.
+ * The date that was asked for is kept beside the promise. From here on the lines are locked: a change is an amendment with a reason.
+ */
+export async function markPoAccepted(poId: string, promise: SupplierPromise, db: Db = defaultDb, now = new Date()) {
+  const po = await db.purchaseOrder.findUnique({ where: { id: poId }, include: { lines: { include: { item: { select: { code: true } } } } } });
   if (!po) throw new DomainError("Unknown purchase order.");
   if (po.status === "PENDING_APPROVAL") throw new DomainError(`${po.poNumber} is waiting for the store incharge's approval; it can go to the supplier once approved.`);
   if (!OPEN.includes(po.status)) throw new DomainError(`${po.poNumber} is ${po.status.toLowerCase()}.`);
   if (po.acceptedAt) throw new DomainError(`${po.poNumber} is already accepted.`);
-  return db.purchaseOrder.update({ where: { id: poId }, data: { sentAt: po.sentAt ?? now, acceptedAt: now, supplierAck: supplierAck?.trim() || null } });
+  const note = promise.note.trim();
+  const toCome = po.lines.filter((l) => Number(l.receivedQty) < Number(l.qty)).map((l) => ({ ...l, promised: promise.dates?.[l.id] ?? promise.date }));
+  const today = plantDay(now.getTime());
+  for (const l of toCome) {
+    const field = promise.dates ? `date_${l.id}` : "date";
+    if (!l.promised || Number.isNaN(l.promised.getTime())) throw new DomainError(`Enter the date the supplier will deliver${promise.dates ? ` ${l.item.code}` : ""}.`, [field]);
+    if (l.promised.toISOString().slice(0, 10) < today) throw new DomainError("The delivery date can't be in the past.", [field]);
+  }
+  if (note.length < 3) throw new DomainError("Write what the supplier said, for example \"confirmed by phone, full quantity\".", ["note"]);
+  const later = toCome.filter((l) => l.expectedDate && l.promised! > l.expectedDate).map((l) => ({ code: l.item.code, asked: l.expectedDate!, promised: l.promised! }));
+  const accepted = await db.$transaction(async (tx) => {
+    // Claimed first, so two people pressing at once can't both record a promise.
+    const claim = await tx.purchaseOrder.updateMany({ where: { id: poId, acceptedAt: null }, data: { sentAt: po.sentAt ?? now, acceptedAt: now, supplierAck: promise.ack?.trim() || null, supplierNote: note } });
+    if (claim.count === 0) throw new DomainError(`${po.poNumber} is already accepted.`);
+    for (const l of toCome) await tx.purchaseOrderLine.update({ where: { id: l.id }, data: { askedDate: l.expectedDate, expectedDate: l.promised } });
+    return tx.purchaseOrder.findUniqueOrThrow({ where: { id: poId } });
+  });
+  return { ...accepted, later };
 }
 
 export interface LineSnap { qty: number; price: number; date: string | null }
@@ -141,7 +170,7 @@ export async function amendPurchaseOrder(
   const why = reason.trim();
   if (why.length < 5) throw new DomainError("Say why the PO is being amended (at least a few words).", ["reason"]);
   return db.$transaction(async (tx: Tx) => {
-    const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { lines: { include: { item: true } } } });
+    const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { supplier: true, lines: { include: { item: true } } } });
     if (!po) throw new DomainError("Unknown purchase order.");
     if (!OPEN.includes(po.status)) throw new DomainError(`${po.poNumber} is ${po.status.toLowerCase()} and can't be amended.`);
     // Goods that arrived say the supplier took the order, whether or not anyone recorded it.
@@ -149,6 +178,7 @@ export async function amendPurchaseOrder(
     const items = await tx.item.findMany({ where: { id: { in: lines.map((l) => l.itemId) } } });
     const code = new Map(items.map((i) => [i.id, i.code]));
     if (lines.some((l) => !code.has(l.itemId))) throw new DomainError("A line uses an item that doesn't exist.");
+    await mustSupply(tx, po.supplier, lines.map((l) => l.itemId).filter((id) => !po.lines.some((o) => o.itemId === id)));
     const want = new Map(lines.map((l) => [l.itemId, l]));
     const changes: AmendChange[] = [];
 

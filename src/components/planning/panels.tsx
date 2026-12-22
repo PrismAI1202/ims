@@ -11,7 +11,7 @@ import { ordersOf, type Cover } from "@/lib/plan-orders";
 import type { JobOutcome } from "@/server/services/job-run";
 import type { NewJob, PlanBoardData, PlanPoWeek } from "@/server/services/planning";
 import { blockAction, changeTimeAction, moveAction, removeAction, savePlanAction, updateAction, type PlanResult } from "@/app/(app)/planning/actions";
-import { deliveryName, OrdersFor, poName } from "./orders-for";
+import { ALL, deliveryOption, OrdersFor, pickedFor, STOCK } from "./orders-for";
 
 export type Send = (action: () => Promise<PlanResult>, done?: () => void) => void;
 interface Base { ctx: PlanContext; send: Send; busy: boolean; error: string | null; onClose: () => void }
@@ -22,7 +22,7 @@ const label = "block text-[13px] font-semibold";
 export function RunPanel({ run, outcome, poWeeks, cover, late, clash, manage, demandLink, ctx, send, busy, error, onClose }: Base & { run: PlanRun; outcome?: JobOutcome; poWeeks: PlanPoWeek[]; cover?: Cover<PlanPoWeek>; late: string | null; clash?: string; manage: boolean; demandLink: boolean }) {
   const part = run.fgItemId ? ctx.parts[run.fgItemId] : undefined;
   const machine = ctx.machines.find((m) => m.id === run.machineId);
-  const [qty, setQty] = useState(String(run.qty ?? "")), [po, setPo] = useState(run.demandLineId ?? "");
+  const [qty, setQty] = useState(String(run.qty ?? "")), [what, setWhat] = useState(run.forStock ? STOCK : run.demandLineId ?? ALL);
   const [machineId, setMachine] = useState(run.machineId), [start, setStart] = useState(toInput(run.start));
   const done = run.end <= ctx.now, running = !done && run.start < ctx.now;
   const title = run.kind === "JOB" ? part?.code ?? "Job" : run.kind === "PM" ? "Maintenance" : "Trial";
@@ -32,10 +32,11 @@ export function RunPanel({ run, outcome, poWeeks, cover, late, clash, manage, de
     <SidePanel narrow title={title} subtitle={`${machine?.code ?? "Retired machine"}${part ? `, ${part.name}` : ""}`} onClose={onClose}>
       <div className="space-y-4">
         <Flash error={error ?? undefined} />
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge tone={outcome?.result === "NOT_DONE" ? "danger" : outcome?.result === "DONE" ? "ok" : running ? "info" : "neutral"}>{outcome?.result === "NOT_DONE" ? "Not done" : outcome?.result === "DONE" ? "Done" : done ? "Time over" : running ? "Running now" : "Waiting"}</Badge>
           {late && <Badge tone="danger">Due {fmtDate(late)}, finishes late</Badge>}
           {clash && <Badge tone="danger">Mould {part?.mould} is also on {clash} then</Badge>}
+          {manage && !done && <Button size="sm" variant="danger-outline" className="ml-auto" loading={busy} onClick={() => send(() => removeAction(run.id), onClose)}>Take off the plan</Button>}
         </div>
         {run.kind === "JOB" && (
           <Card className="space-y-3">
@@ -43,12 +44,12 @@ export function RunPanel({ run, outcome, poWeeks, cover, late, clash, manage, de
               <h3 className="font-semibold">What it’s for</h3>
               {!done && cover && <p className="text-[13px] text-ink-3">
                 {running ? `Making ${n(run.qty ?? 0)} pcs, about ${n(left)} still to make. ` : `Making ${n(run.qty ?? 0)} pcs. `}
-                {!run.demandLineId ? "No PO is picked, so they go to the orders due first."
+                {run.forStock ? "" : !run.demandLineId ? "No PO is picked, so they go to the orders due first."
                   : !orders.some((o) => o.shares.some((s) => s.delivery.id === run.demandLineId)) && "The delivery picked for it is already covered, so they go to the orders due first."}
               </p>}
             </div>
             {done ? <p className="text-sm text-ink-2">The time planned for this job is over. Its parts count as stock once production is booked and QC has passed them.</p>
-              : cover && <OrdersFor orders={orders} spare={cover.spare.get(run.id) ?? 0} today={plantDay(ctx.now)} demandLink={demandLink} mine={running ? "Still to come" : "This job"} late={(due) => run.end > dueEnd(due)} />}
+              : cover && <OrdersFor forStock={run.forStock} orders={orders} spare={cover.spare.get(run.id) ?? 0} today={plantDay(ctx.now)} demandLink={demandLink} mine={running ? "Still to come" : "This job"} late={(due) => run.end > dueEnd(due)} />}
           </Card>
         )}
         <Card className="text-sm">
@@ -65,14 +66,15 @@ export function RunPanel({ run, outcome, poWeeks, cover, late, clash, manage, de
         </Card>
         {manage && !done && run.kind === "JOB" && (
           <Card>
-            <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); send(() => updateAction(run.id, count, po || null), onClose); }}>
-              <h3 className="font-semibold">Quantity and order</h3>
+            <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); send(() => { const g = pickedFor(what); return updateAction(run.id, count, g.demandLineId, g.forStock); }, onClose); }}>
+              <h3 className="font-semibold">Change the quantity or what it is for</h3>
               <label className={label}>Quantity<input value={qty} onChange={(e) => setQty(e.target.value)} inputMode="numeric" className={inputCls} /></label>
-              <label className={label}>For customer PO
-                <select value={po} onChange={(e) => setPo(e.target.value)} className={inputCls}>
-                  <option value="">No PO picked (goes to the orders due first)</option>
+              <label className={label}>What is it for?
+                <select value={what} onChange={(e) => setWhat(e.target.value)} className={inputCls}>
+                  <option value={ALL}>The orders due first</option>
                   {run.demandLineId && !poWeeks.some((w) => w.id === run.demandLineId) && <option value={run.demandLineId}>Current PO (delivered)</option>}
-                  {poWeeks.map((w) => <option key={w.id} value={w.id}>{poName(w)}, {w.customer}, {deliveryName(w).toLowerCase()}, due {fmtDate(w.due)}, {n(w.open)} open</option>)}
+                  {poWeeks.map((w) => <option key={w.id} value={w.id}>{deliveryOption(w, w.open, "to send")}</option>)}
+                  <option value={STOCK}>For stock, no PO</option>
                 </select>
               </label>
               <Button type="submit" loading={busy} disabled={!(Number.isInteger(count) && count > 0)}>Save changes</Button>
@@ -92,7 +94,6 @@ export function RunPanel({ run, outcome, poWeeks, cover, late, clash, manage, de
             </form>
           </Card>
         )}
-        {manage && !done && <Button variant="danger-outline" loading={busy} onClick={() => send(() => removeAction(run.id), onClose)}>Take off the plan</Button>}
       </div>
     </SidePanel>
   );
@@ -158,9 +159,15 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: Base & {
   const placed = suggestions.filter((s) => s.spot), not = suggestions.filter((s) => !s.spot);
   const code = new Map(ctx.machines.map((m) => [m.id, m.code]));
   const change = placed.reduce((a, s) => a + s.spot!.setupMin, 0), late = placed.filter((s) => s.spot!.late).length;
+  // A part whose mould is busy elsewhere has to wait for it: there is one of each mould, so another machine doesn't help.
+  const waitsFor = (s: (typeof placed)[number]) => {
+    const mould = ctx.parts[s.fgItemId].mouldId;
+    return [...base.runs, ...placed.filter((x) => x !== s).map((x) => ({ mouldId: ctx.parts[x.fgItemId].mouldId, fgItemId: x.fgItemId, end: x.spot!.end }))]
+      .some((r) => r.mouldId === mould && r.end > ctx.now && r.end <= s.spot!.start && s.spot!.start - r.end < MIN) ? ctx.parts[s.fgItemId].mould : null;
+  };
   const save = () => send(() => savePlanAction(placed.map((s): NewJob => ({ machineId: s.spot!.machineId, fgItemId: s.fgItemId, qty: s.qty, start: s.spot!.start, demandLineId: s.demandLineId })), over), onClose);
   return (
-    <SidePanel title="Suggested plan" subtitle="Earliest due first, with as few mould changes as the due dates allow" onClose={onClose}>
+    <SidePanel title="Suggested plan" subtitle="Earliest due first, each on the machine that finishes it soonest" onClose={onClose}>
       <div className="space-y-4">
         <Flash error={error ?? undefined} />
         <Card className="grid gap-3 sm:grid-cols-2">
@@ -176,7 +183,7 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: Base & {
                 <tbody>
                   {placed.map((s) => (
                     <tr key={s.fgItemId} className="border-b border-line last:border-0">
-                      <td className="px-3 py-2 font-semibold">{ctx.parts[s.fgItemId].code}</td><td className="px-3 py-2 text-right tabular-nums">{n(s.qty)}</td><td className="px-3 py-2">{code.get(s.spot!.machineId)}</td>
+                      <td className="px-3 py-2 font-semibold">{ctx.parts[s.fgItemId].code}</td><td className="px-3 py-2 text-right tabular-nums">{n(s.qty)}</td><td className="px-3 py-2">{code.get(s.spot!.machineId)}{waitsFor(s) && <span className="block text-xs text-ink-3">after mould {waitsFor(s)} is free</span>}</td>
                       <td className="px-3 py-2">{s.spot!.setupMin ? fmtDuration(s.spot!.setupMin) : "None"}</td><td className="whitespace-nowrap px-3 py-2">{fmtMoment(s.spot!.start)}</td><td className="whitespace-nowrap px-3 py-2">{fmtMoment(s.spot!.end)}</td>
                       <td className="whitespace-nowrap px-3 py-2">{s.due && fmtDate(s.due)} {s.spot!.late && <Badge tone="danger">Late</Badge>}</td>
                       <td className="px-3 py-2"><button type="button" aria-label={`Leave out ${ctx.parts[s.fgItemId].code}`} onClick={() => setSkip(new Set([...skip, s.fgItemId]))} className="cursor-pointer font-semibold text-accent">Leave out</button></td>

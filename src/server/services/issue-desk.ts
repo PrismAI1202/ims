@@ -6,6 +6,7 @@ import { pickableLots, regrindRule } from "./inventory";
 import { jobLabels, loadPlan } from "./job-materials";
 import { openIssueSlips } from "./stores";
 import { fmtMoment } from "@/lib/plant-time";
+import { slipTurn } from "@/lib/slip-turn";
 
 type Db = PrismaClient;
 const MIN = 60_000;
@@ -17,39 +18,77 @@ export interface MrSlipRow {
   id: string; number: string; status: "OPEN" | "PARTIAL" | "ISSUED"; raisedAt: string; waitedMin: number; late: boolean;
   startsAt: string | null; // when the planned job it is for starts; null when it was asked for without one
   machine: string | null; job: string | null; // the part (and customer PO) the machine runs that day, from the machine plan
-  lines: { code: string; name: string; category: string; store: StoreKind; qty: number; issued: number; uom: string }[];
+  lines: { code: string; name: string; category: string; store: StoreKind; qty: number; issued: number; uom: string; have: number; short: number }[]; // have: stock that can go out now; short: how much of what is left it doesn't cover
+  supply: "all" | "some" | "none"; // how much of what is left to issue the store can give now
   slips: string[]; // issue slips it went out on
 }
 
 const LATE_MIN = 30; // an MR slip waiting longer than this is shown red, unless its job has yet to start
 
-/** Open MR slips: those for planned jobs in the order the jobs start, then the rest, oldest first. Then those issued in the last day. */
+/**
+ * Open MR slips: those for planned jobs in the order the jobs start, then those nothing went out on yet, then part-issued ones, each
+ * oldest first. Other slips the store has nothing in stock for come after these, and those issued in the last day come last.
+ */
 export async function mrSlips(db: Db = defaultDb, now = new Date()): Promise<MrSlipRow[]> {
   const since = new Date(now.getTime() - 24 * 60 * MIN);
   const include = { lines: { include: { item: true, issues: { select: { slipNumber: true } } } } } as const, open = { in: ["OPEN", "PARTIAL"] } satisfies Prisma.EnumRequestStatusFilter;
-  const [forJobs, others, machines] = await Promise.all([
+  const [forJobs, others, done, machines] = await Promise.all([
     db.materialRequest.findMany({ where: { planSlotId: { not: null }, status: open }, orderBy: { createdAt: "asc" }, include }), // never cut off by old slips
-    db.materialRequest.findMany({
-      where: { NOT: { planSlotId: { not: null }, status: open }, status: { not: "CANCELLED" }, OR: [{ status: open }, { createdAt: { gte: since } }] }, orderBy: { createdAt: "asc" }, take: 300, include,
-    }),
+    db.materialRequest.findMany({ where: { planSlotId: null, status: open }, orderBy: { createdAt: "asc" }, include }), // nor is a new request
+    db.materialRequest.findMany({ where: { status: "ISSUED", createdAt: { gte: since } }, orderBy: { createdAt: "asc" }, include }),
     db.machine.findMany({ select: { id: true, code: true } }),
   ]);
-  const reqs = [...forJobs, ...others], code = new Map(machines.map((m) => [m.id, m.code]));
+  const reqs = [...forJobs, ...others, ...done], code = new Map(machines.map((m) => [m.id, m.code]));
   const jobs = await jobsOn(db, reqs.flatMap((r) => (r.machineId ? [{ machineId: r.machineId, at: r.createdAt }] : [])));
-  const planned = await plannedJobs(db, reqs, now);
+  const [planned, stock] = await Promise.all([plannedJobs(db, reqs, now), issuable(db, reqs.flatMap((r) => (r.status === "ISSUED" ? [] : r.lines.filter((l) => Number(l.issuedQty) < Number(l.qty)).map((l) => l.itemId))))]);
   const rows = reqs.map((r): MrSlipRow => {
     const waited = Math.max(0, Math.round((now.getTime() - r.createdAt.getTime()) / MIN));
     const open = r.status !== "ISSUED", job = planned.get(r.id), start = job?.start ?? null;
+    const lines = r.lines.map((l) => {
+      const left = open ? Math.max(Number(l.qty) - Number(l.issuedQty), 0) : 0, have = stock.get(l.itemId) ?? 0;
+      return { code: l.item.code, name: l.item.name, category: l.item.category, store: storeOfCategory(l.item.category), qty: Number(l.qty), issued: Number(l.issuedQty), uom: l.item.uom, have, short: Math.max(Math.round((left - have) * 1000) / 1000, 0) };
+    });
+    const left = lines.filter((l) => l.issued < l.qty);
     return {
       id: r.id, number: r.requestNumber, status: r.status as MrSlipRow["status"], raisedAt: r.createdAt.toISOString(), waitedMin: waited,
       late: open && waited > LATE_MIN && (start === null || start <= now.getTime()), startsAt: start === null ? null : new Date(start).toISOString(), machine: r.machineId ? code.get(r.machineId) ?? null : null,
       job: job?.text ?? (r.machineId ? jobs.get(askKey(r.machineId, r.createdAt)) ?? null : null),
-      lines: r.lines.map((l) => ({ code: l.item.code, name: l.item.name, category: l.item.category, store: storeOfCategory(l.item.category), qty: Number(l.qty), issued: Number(l.issuedQty), uom: l.item.uom })),
+      lines, supply: left.every((l) => l.short === 0) ? "all" : left.some((l) => l.have > 0) ? "some" : "none",
       slips: [...new Set(r.lines.flatMap((l) => l.issues.map((i) => i.slipNumber).filter((s): s is string => !!s)))],
     };
   });
-  const turn = (r: MrSlipRow) => r.startsAt ?? `9${r.raisedAt}`;
+  const turn = (r: MrSlipRow) => slipTurn(r) + (r.startsAt ?? r.raisedAt);
   return [...rows.filter((r) => r.status !== "ISSUED").sort((a, b) => turn(a).localeCompare(turn(b))), ...rows.filter((r) => r.status === "ISSUED").reverse()];
+}
+
+/** When each request the store can act on now was raised, oldest first: open, with something of it in stock. What the menu and Home count. */
+export async function requestsToIssue(db: Db = defaultDb): Promise<Date[]> {
+  const open = await db.materialRequest.findMany({
+    where: { status: { in: ["OPEN", "PARTIAL"] } }, orderBy: { createdAt: "asc" },
+    select: { createdAt: true, lines: { select: { itemId: true, qty: true, issuedQty: true } } },
+  });
+  const left = open.map((r) => ({ at: r.createdAt, items: r.lines.filter((l) => Number(l.issuedQty) < Number(l.qty)).map((l) => l.itemId) }));
+  const stock = await issuable(db, left.flatMap((r) => r.items));
+  return left.filter((r) => r.items.some((id) => (stock.get(id) ?? 0) > 0)).map((r) => r.at);
+}
+
+/** Stock of each item that may go out now: released, in a bin, and not of a grade QA hasn't approved. The same lots slipToIssue offers. */
+async function issuable(db: Db, itemIds: string[]): Promise<Map<string, number>> {
+  const ids = [...new Set(itemIds)];
+  if (ids.length === 0) return new Map();
+  const [balances, grades] = await Promise.all([
+    db.stockBalance.findMany({
+      where: { qty: { gt: 0 }, location: { type: "STORAGE" }, lot: { itemId: { in: ids }, qcStatus: { in: ["APPROVED", "DEVIATED"] } } },
+      select: { qty: true, lot: { select: { itemId: true, grnLine: { select: { grn: { select: { po: { select: { supplierId: true } } } } } } } } },
+    }),
+    db.equivalentGrade.findMany({ where: { group: { itemId: { in: ids } } }, select: { supplierId: true, status: true, group: { select: { itemId: true } } } }),
+  ]);
+  const out = new Map<string, number>();
+  for (const { qty, lot } of balances) {
+    const mine = grades.filter((g) => g.group.itemId === lot.itemId && g.supplierId === lot.grnLine?.grn.po.supplierId);
+    if (mine.length === 0 || mine.some((g) => g.status === "APPROVED")) out.set(lot.itemId, (out.get(lot.itemId) ?? 0) + Number(qty));
+  }
+  return out;
 }
 
 /** The job each slip was asked for, when production asked from the machine plan: "CAP-38 · CPO-77, starts 22 Dec, 14:00". */

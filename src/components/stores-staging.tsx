@@ -89,7 +89,7 @@ export function StagingTable({ rows, base, canStore }: { rows: StagingItem[]; ba
   );
 }
 
-export const COUNT_REASONS = ["Short supplied by supplier", "Damaged in transit", "Excess supplied", "Recount later", "Other…"];
+export const COUNT_REASONS = ["Short supplied by supplier", "Damaged in transit", "Excess supplied", "Other…"];
 
 export interface LabelLot {
   lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; qty: number; pack: number;
@@ -98,7 +98,7 @@ export interface LabelLot {
 
 const packsOf = (qty: number, size: number) => (!(qty > 0) ? 0 : !(size > 0) || size >= qty - 1e-9 ? 1 : Math.ceil(qty / size - 1e-9));
 
-/** Count & label: per lot, the count against the GRN, one label per pack and the bin; a lot whose count differs goes for approval. */
+/** Count & label: per lot, the count against the GRN, one label per pack and the bin; a count that differs changes the stock once the person counting ticks that it is right. */
 export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back: string; action: FormAction }) {
   const [counted, setCounted] = useState<Record<string, string>>({});
   const [packs, setPacks] = useState<Record<string, string>>({});
@@ -112,9 +112,9 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
     const split = k <= 1 ? `1 label of ${n(c)} ${l.uom}` : `${full} × ${n(size)}${rest > 1e-9 ? ` + 1 × ${n(rest)}` : ""} ${l.uom}`;
     return { l, c, size, diff, k, split };
   });
-  const labels = views.filter((v) => v.diff === 0).reduce((a, v) => a + v.k, 0);
-  const held = views.filter((v) => v.diff !== 0).length;
-  const first = views.find((v) => v.diff === 0);
+  const labels = views.reduce((a, v) => a + v.k, 0);
+  const changes = views.filter((v) => v.diff !== 0).length;
+  const first = views.find((v) => v.k > 0);
 
   return (
     <Form action={action} className="space-y-4">
@@ -146,11 +146,12 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
               </select>
             </label>
           </div>
-          {diff === 0 ? (
+          {k > 0 && (
             <p className="text-xs text-ink-3">{k} label{k === 1 ? "" : "s"}: {split}.{k > 1 ? " The lot is split into packs, each with its own lot number, traced back to this one." : ""}</p>
-          ) : (
+          )}
+          {diff !== 0 && (
             <div className="space-y-2 rounded-[10px] bg-warn-bg px-3 py-2 text-warn-ink">
-              <p className="text-[13px] font-semibold">Counted {n(c)} against {n(l.qty)}. The difference goes to the approver; the lot stays in staging until it is decided.</p>
+              <p className="text-[13px] font-semibold">The system has {n(l.qty)} {l.uom} and you counted {n(c)}. {c > 0 ? `The stock will change to ${n(c)} ${l.uom}, and that is put away.` : "The lot will be taken out of stock."}</p>
               <label className="block text-[13px] font-semibold">Reason for difference
                 <select name={`reason_${l.lotNumber}`} required value={reasons[l.lotNumber] ?? ""} onChange={(e) => setReasons((s) => ({ ...s, [l.lotNumber]: e.target.value }))} className={`${inputCls} bg-surface font-normal`}>
                   <option value="" disabled>Pick one</option>
@@ -158,6 +159,10 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
                 </select>
               </label>
               {reasons[l.lotNumber] === "Other…" && <label className="block text-[13px] font-semibold">Say why<input name={`reasonNote_${l.lotNumber}`} required minLength={3} maxLength={200} className={`${inputCls} bg-surface font-normal`} /></label>}
+              <label key={c} className="flex min-h-11 items-center gap-2.5 text-[13px] font-semibold">
+                <input type="checkbox" name={`confirm_${l.lotNumber}`} required className="size-5 flex-none" />
+                Yes, {n(c)} {l.uom} is right. Change the stock.
+              </label>
             </div>
           )}
           {l.bins.length === 0 && <p className="text-sm text-danger-ink">This store has no bins yet. Add a rack under Bins · Edit layout.</p>}
@@ -178,8 +183,8 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
       )}
 
       <div className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-surface p-4 md:-bottom-6 md:-mx-6 md:-mb-6 md:px-6">
-        <span className="mr-auto text-sm">{held ? `${held} lot${held === 1 ? "" : "s"} go${held === 1 ? "es" : ""} for approval` : `${lots.length} lot${lots.length === 1 ? "" : "s"}`}</span>
-        <button className={btnCls}>{labels > 0 ? `Generate ${labels} label${labels === 1 ? "" : "s"} & put away` : "Send for approval"}</button>
+        <span className="mr-auto text-sm">{lots.length} lot{lots.length === 1 ? "" : "s"}{changes > 0 && `, stock changes for ${changes}`}</span>
+        <button className={btnCls}>{labels > 0 ? `Generate ${labels} label${labels === 1 ? "" : "s"} & put away` : "Take out of stock"}</button>
       </div>
     </Form>
   );

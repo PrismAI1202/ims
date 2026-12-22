@@ -121,11 +121,12 @@ describe("checkGrid", () => {
   it("flags a total with no weeks yet, so it can be spread", () => {
     expect(checkGrid(grid([row("A", [], 2000)]), known).rows[0]).toMatchObject({ status: "error", message: "Spread the total of 2000 over the weeks" });
   });
-  it("marks a code we don't have as a new part, which does not block", () => {
+  it("marks a code we don't have as a new product, which needs a BOM before the PO can be confirmed", () => {
     const c = checkGrid(grid([row("NEW-1", [10])]), known);
-    expect(c.rows[0]).toMatchObject({ status: "new", message: "New part: it will be created as a finished part" });
-    expect(c.blocking).toBe(0);
-    expect(c.newParts).toEqual(["NEW-1"]);
+    expect(c.rows[0]).toMatchObject({ status: "new", message: "New product: it needs a BOM first" });
+    expect(c.blocking).toBe(1);
+    expect(checkGrid(grid([row("A", [10])]), known, new Set(["A"])).rows[0].status).toBe("nobom");
+    expect(c.needBom).toEqual(["NEW-1"]);
   });
   it("blocks bad numbers, missing codes, repeated parts and an empty grid", () => {
     const c = checkGrid(grid([row("A", [NaN]), row("", [1]), row("B", [1]), row("B", [2])]), known);

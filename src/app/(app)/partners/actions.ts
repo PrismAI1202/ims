@@ -63,7 +63,7 @@ export async function reactivatePartner(f: FormData) {
 export async function askPrice(f: FormData) {
   const side = f.get("side") === "SELL" ? "SELL" as const : "BUY" as const;
   const user = await requirePermission(side === "BUY" ? "price.buy" : "price.sell");
-  return runAction(back(f, "/partners"), "Sent to the admin. The current price stays until it is approved.", async () => {
+  return runAction(back(f, "/partners"), "Sent to the admin. Nothing changes until it is approved.", async () => {
     const start = dateField(f.get("effectiveFrom"));
     if (!start) throw new DomainError("Pick the date the new price starts.", ["effectiveFrom"]);
     const itemId = String(f.get("itemId"));

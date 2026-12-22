@@ -82,6 +82,7 @@ describe("issue slips", () => {
   });
 
   it("won't issue an alternate grade QA hasn't approved", async () => {
+    await db.priceMaster.create({ data: { itemId: ids.resin, supplierId: ids.sup, price: 90 } });
     const po = await createPurchaseOrder({ supplierId: ids.sup, segment: "NON_AUTOMOTIVE", lines: [{ itemId: ids.resin, qty: 100 }] }, db);
     await createGrn({ poId: po.id, vehicleNumber: "V", invoiceNumber: "I", lines: [{ poLineId: po.lines[0].id, qty: 100, supplierLotNo: "H", make: "Haldia" }] }, db);
     const lot = await db.lot.findFirstOrThrow({ where: { itemId: ids.resin } });
@@ -108,14 +109,25 @@ describe("count and store", () => {
     expect(await stagingFor("RM", db)).toHaveLength(0);
   });
 
-  it("sends a difference for approval and keeps the lot in staging until it is decided", async () => {
+  it("changes the stock to what was counted, with a reason, and stores that", async () => {
     await lotIn("LOT-S", ids.resin, ids.stg, 100);
-    expect(await countAndStore({ lotNumber: "LOT-S", countedQty: 98, toCode: "R1-01-01" }, db)).toEqual({ lotNumber: "LOT-S", stored: false, difference: -2, packs: [] });
-    const count = await db.stockCount.findFirstOrThrow({ include: { lines: true } });
-    expect(count.status).toBe("SUBMITTED");
-    expect(Number(count.lines[0].countedQty)).toBe(98);
-    await expect(countAndStore({ lotNumber: "LOT-S", countedQty: 98, toCode: "R1-01-01" }, db)).rejects.toThrow(/waiting for a decision/);
-    expect((await stagingFor("RM", db))[0]).toMatchObject({ lotNumber: "LOT-S", count: "SUBMITTED" });
+    const count = (countedQty: number, reason?: string, packSize?: number) => countAndStore({ lotNumber: "LOT-S", countedQty, toCode: "R1-01-01", reason, packSize, userId: "store" }, db);
+    await expect(count(98)).rejects.toThrow(/Say why/);
+    expect(await count(98, "Short supplied by supplier", 50)).toEqual({ lotNumber: "LOT-S", stored: true, difference: -2, packs: ["LOT-S-P01", "LOT-S-P02"] });
+    const bal = await db.stockBalance.findMany({ where: { qty: { gt: 0 } }, include: { location: true, lot: true }, orderBy: { lot: { lotNumber: "asc" } } });
+    expect(bal.map((b) => [b.lot.lotNumber, b.location.code, Number(b.qty)])).toEqual([["LOT-S-P01", "R1-01-01", 50], ["LOT-S-P02", "R1-01-01", 48]]);
+    expect(await db.stockCount.findFirstOrThrow()).toMatchObject({ status: "APPROVED", decidedById: "store", note: "Store: Short supplied by supplier" });
+    const ledger = await db.stockTransaction.aggregate({ _sum: { qty: true }, where: { lot: { OR: [{ lotNumber: "LOT-S" }, { parentLot: { lotNumber: "LOT-S" } }] }, type: "ADJUST" } });
+    expect(Number(ledger._sum.qty)).toBe(-2);
+  });
+
+  it("stores an excess too, and a lot counted as 0 leaves the stock", async () => {
+    await lotIn("LOT-S", ids.resin, ids.stg, 100);
+    await lotIn("LOT-T", ids.resin, ids.stg, 40);
+    expect(await countAndStore({ lotNumber: "LOT-S", countedQty: 103, toCode: "R1-01-01", reason: "Excess supplied" }, db)).toMatchObject({ stored: true, difference: 3 });
+    expect(await countAndStore({ lotNumber: "LOT-T", countedQty: 0, toCode: "R1-01-01", reason: "Not there" }, db)).toMatchObject({ stored: false, difference: -40 });
+    const bal = await db.stockBalance.findMany({ where: { qty: { gt: 0 } }, include: { lot: true } });
+    expect(bal.map((b) => [b.lot.lotNumber, Number(b.qty)])).toEqual([["LOT-S", 103]]);
   });
 
   it("won't store what QA hasn't released", async () => {

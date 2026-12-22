@@ -219,6 +219,13 @@ describe("planMrp: what is behind each row", () => {
     expect(after.inProduction).toBe(6000); // what the job is planned to make
     expect(after.suggested).toBeLessThan(before.suggested);
     expect(after.incoming).toBe(after.inProduction);
+
+    // the same job made for stock: the order is still made in full, and the job only counts towards refilling the stock
+    await db.planSlot.updateMany({ data: { forStock: true } });
+    const stock = (await planMrp(opts, db)).rows.find((r) => r.code === "FG-CLIP")!;
+    expect(stock).toMatchObject({ inProduction: 0, forStock: 6000, incoming: 0, projected: before.projected });
+    expect(stock.suggested).toBeGreaterThanOrEqual(-before.projected);
+    expect(stock.suggested).toBeLessThan(before.suggested);
   });
 
   it("lists the open POs for a material and the stock waiting for QC", async () => {

@@ -271,7 +271,7 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
                       <span className="flex flex-wrap gap-1">
                         {qc && <span className={cn(chip, "bg-warn-bg text-warn-ink")}>QC</span>}
                         {count === "OPEN" && <span className={cn(chip, "bg-info-bg text-info-ink")}>Counting</span>}
-                        {count === "SUBMITTED" && <span className={cn(chip, "bg-danger-bg text-danger-ink")}>Approve</span>}
+                        {count === "SUBMITTED" && <span className={cn(chip, "bg-danger-bg text-danger-ink")}>Confirm</span>}
                       </span>
                     )}
                     <span className="mt-auto h-1.5 overflow-hidden rounded-full bg-line" aria-hidden>

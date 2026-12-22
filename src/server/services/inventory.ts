@@ -36,6 +36,15 @@ export async function nextPoNumber(tx: Pick<Tx, "purchaseOrder">, now = new Date
   return `${prefix}${String(max + 1).padStart(3, "0")}`;
 }
 
+/** A PO holds only what its supplier supplies: items with a price on file for them. Anything else needs that price first. */
+export async function mustSupply(tx: Tx, supplier: { id: string; name: string }, itemIds: string[]) {
+  const listed = new Set((await tx.priceMaster.findMany({ where: { supplierId: supplier.id, itemId: { in: itemIds } }, select: { itemId: true } })).map((p) => p.itemId));
+  const not = itemIds.filter((id) => !listed.has(id));
+  if (!not.length) return;
+  const codes = (await tx.item.findMany({ where: { id: { in: not } }, select: { code: true }, orderBy: { code: "asc" } })).map((i) => i.code).join(", ");
+  throw new DomainError(`${supplier.name} has no price on file for ${codes}. Ask for one on the supplier's page first.`, ["itemId"]);
+}
+
 export interface CreatePoInput {
   supplierId: string;
   segment: "AUTOMOTIVE" | "NON_AUTOMOTIVE";
@@ -49,7 +58,7 @@ export interface CreatePoInput {
   userName?: string;
   /** Why a typed price differs from the supplier's price on file. Needed when one does; admins see it (`notePoPrices`). */
   priceReason?: string;
-  /** An order raised in another tool: its prices are facts, so they aren't questioned. */
+  /** An order raised in another tool: its items and prices are facts, so they aren't questioned. */
   imported?: boolean;
 }
 
@@ -95,6 +104,7 @@ export async function createPurchaseOrderIn(tx: Tx, input: CreatePoInput) {
   }
 
   await applyDuePrices(tx);
+  if (!input.imported) await mustSupply(tx, supplier, input.lines.map((l) => l.itemId));
   const poNumber = await nextPoNumber(tx);
   const lines = [];
   for (const l of input.lines) {

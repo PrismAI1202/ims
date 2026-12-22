@@ -1,7 +1,7 @@
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { pendingCounts, QUEUES, qcReports } from "@/server/services/quality";
-import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, readTab, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
+import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 import { matches } from "@/lib/url";
 import { Flash } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
@@ -29,27 +29,29 @@ export default async function Quality({ searchParams }: {
   const { tab, show, q, lot, report, check, error, ok } = await searchParams;
   const allowed = qualityTabs(user.permissions);
   const asked = readTab(tab);
-  const active = asked && allowed.includes(asked) ? asked : allowed[0];
-  const [pending, toLoad] = await Promise.all([pendingCounts(), allowed.includes("pdir") ? pdirWaiting() : 0]);
-  if (!can(user, "qc.inspect") && allowed.includes("inward")) pending.IQC = (await QUEUES.IQC()).filter((r) => r.kind === "rejected").length;
+  // Every tab shows, with or without data. Someone who doesn't decide at a check sees what waits and its QC log, and nothing to press.
+  const active = asked ?? allowed[0] ?? "inward";
+  const mayCheck = active === "inward" ? can(user, "qc.inspect") : allowed.includes(active);
+  const [pending, toLoad] = await Promise.all([pendingCounts(), pdirWaiting()]);
   const head = (
     <>
       <PageHeader eyebrow="QUALITY" title="Quality" />
       <Flash error={error} ok={ok} />
-      <ViewTabs label="Checks" tabs={allowed.map((t) => ({ href: qualityHref(t), label: QUALITY_TAB_LABEL[t], active: t === active, n: t === "pdir" ? toLoad : pending[TAB_STAGE[t]] }))} />
+      <ViewTabs label="Checks" tabs={QUALITY_TABS.map((t) => ({ href: qualityHref(t), label: QUALITY_TAB_LABEL[t], active: t === active, n: t === "pdir" ? toLoad : pending[TAB_STAGE[t]] }))} />
     </>
   );
-  if (active === "pdir") return <div className="space-y-4">{head}<PdirTab check={check} /></div>;
+  const look = !mayCheck && (
+    <p className="rounded-lg bg-info-bg px-3 py-2 text-sm text-info-ink">QA decides at this check. You can look, but not change anything.{active === "inward" && can(user, "rtv.manage") && " Rejected lots are yours to send back to the supplier: open one to do it."}</p>
+  );
+  if (active === "pdir") return <div className="space-y-4">{head}{look}<PdirTab check={mayCheck ? check : undefined} mayCheck={mayCheck} /></div>;
   const stage = TAB_STAGE[active], href = qualityHref(active), log = show === "log";
-  // Someone who only sends rejected lots back (the store) sees those, not the lots QA has yet to inspect.
-  const queue = async () => (await QUEUES[stage]()).filter((r) => active !== "inward" || r.kind === "rejected" || can(user, "qc.inspect"));
 
   const list = async () => {
-    if (log && report) return <ReportDetail stage={stage} id={report} back={`${href}&show=log`} canReturn={can(user, "rtv.manage")} canEdit={active === "inward" ? can(user, "qc.inspect") : true} />;
-    if (!log && lot) return <CheckDetail tab={active} id={lot} user={user} back={href} />;
+    if (log && report) return <ReportDetail stage={stage} id={report} back={`${href}&show=log`} canReturn={can(user, "rtv.manage")} canEdit={mayCheck} />;
+    if (!log && lot) return <CheckDetail tab={active} id={lot} user={user} mayCheck={mayCheck} back={href} />;
     const hit = (r: { code: string; name: string; lotNumber: string | null }, more: (string | null)[]) => matches(q, r.lotNumber ?? "", r.code, r.name, ...more.map((m) => m ?? ""));
     const logHref = `${href}&show=log`;
-    const rows = log ? [] : (await queue()).filter((r) => hit(r, [r.from, r.ref]));
+    const rows = log ? [] : (await QUEUES[stage]()).filter((r) => hit(r, [r.from, r.ref]));
     const reports = log ? (await qcReports(stage)).filter((r) => hit(r, [r.reportNumber, r.remarks])) : [];
     return (
       <div className="space-y-3">
@@ -68,6 +70,7 @@ export default async function Quality({ searchParams }: {
       <div className="max-w-xs">
         <SegmentedTabs tabs={[{ href, label: "To check", active: !log }, { href: `${href}&show=log`, label: "QC log", active: log }]} />
       </div>
+      {!lot && !report && look}
       {await list()}
     </div>
   );

@@ -1,4 +1,4 @@
-import { checkHref, qualityTabs, reportHref, tabOfStage } from "@/lib/quality-tabs";
+import { checkHref, qualityTabs, reportHref } from "@/lib/quality-tabs";
 import { latestReports } from "@/server/services/quality";
 import Link from "next/link";
 import { db } from "@/server/db";
@@ -44,9 +44,9 @@ export async function StagingSection({ user, store, sp }: {
     const next: StagingItem["next"] =
       r.qc === "PENDING_QC" ? (mayCheck(r) ? { kind: "qc", label: "Do QC", href: checkHref(checkOf(r), r.lotNumber) } : { kind: "wait", label: "With QA" })
       : r.qc === "REJECTED" ? (canRtv ? { kind: "rtv", label: "Send back", href: checkHref("inward", r.lotNumber) } : { kind: "rtv", label: "Rejected" })
-      : r.count === "SUBMITTED" ? (canApprove ? { kind: "approve", label: "Approve count", href: `/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(r.locationCode)}` } : { kind: "wait", label: "Count to approve" })
+      : r.count === "SUBMITTED" ? (canApprove ? { kind: "approve", label: "Confirm count", href: `/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(r.locationCode)}` } : { kind: "wait", label: "Count to confirm" })
       : { kind: "count", label: store.kind === "REGRIND" ? "Weigh & label" : "Count & label" };
-    // Each step opens its record where the viewer may: the PO, the GRN, the lot in inward QC, then Count & label (or the count to approve).
+    // Each step opens its record where the viewer may: the PO, the GRN, the lot in inward QC, then Count & label (or the older count to confirm).
     const step = (name: string): string | null => {
       const lot = encodeURIComponent(r.lotNumber);
       switch (name) {
@@ -56,7 +56,7 @@ export async function StagingSection({ user, store, sp }: {
           if (r.qc === "PENDING_QC") return mayCheck(r) ? checkHref(checkOf(r), r.lotNumber) : null;
           // Regrind from a check carries that check's report; anything else has its own.
           const report = r.returnSource && r.reportRef?.startsWith("QR-") ? { id: r.reportRef, stage: r.returnSource } : reports.get(r.lotNumber);
-          return report && tabs.includes(tabOfStage(report.stage)) ? reportHref(report.stage, report.id) : null;
+          return report && canView(user, "quality") ? reportHref(report.stage, report.id) : null;
         }
         case "Count": case "Weigh": case "Label":
           return r.count === "SUBMITTED" ? (canApprove ? `/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(r.locationCode)}` : null) : next.kind === "count" && canStore ? `${base}&label=${lot}` : null;

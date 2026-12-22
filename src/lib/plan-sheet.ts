@@ -63,7 +63,7 @@ export function checkPlan(rows: PlanSheetRow[], base: PlanContext, poLines: Reco
     return first?.id ?? null;
   };
   const named = new Set(rows.map((r) => machines.get(r.machine.trim().toUpperCase())?.id));
-  for (const r of ctx0.runs) if (r.kind === "JOB" && r.start >= ctx0.now && r.fgItemId && r.qty && !(replace && named.has(r.machineId))) {
+  for (const r of ctx0.runs) if (r.kind === "JOB" && r.start >= ctx0.now && r.fgItemId && r.qty && !r.forStock && !(replace && named.has(r.machineId))) {
     const lines = poLines[r.fgItemId] ?? [];
     take([...lines.filter((l) => l.id === r.demandLineId), ...lines.filter((l) => l.id !== r.demandLineId)], r.qty);
   }
@@ -101,14 +101,15 @@ export function checkPlan(rows: PlanSheetRow[], base: PlanContext, poLines: Reco
       }
     }
     let demandLineId: string | null = null;
-    if (kind === "JOB" && part && r.po.trim()) {
+    const forStock = kind === "JOB" && /^(for )?stock$/i.test(r.po.trim());
+    if (forStock) { /* no order gets its parts */ } else if (kind === "JOB" && part && r.po.trim()) {
       const open = (poLines[part.fgItemId] ?? []).filter((l) => l.po.toUpperCase() === r.po.trim().toUpperCase());
       if (open.length === 0) say(i, "warn", `${r.po.trim()} has no open order for ${part.code}. It is planned without a PO.`);
       else demandLineId = take(open, qty || 0);
     } else if (kind === "JOB" && part) demandLineId = take(poLines[part.fgItemId] ?? [], qty || 0);
     if (out[i].status === "error" || !machine) return;
     out[i].runId = `new:${i}`;
-    runs.push({ id: `new:${i}`, row: i, given, machineId: machine.id, kind, start, end: start + hours * HOUR, setupMin: 0, qty: kind === "JOB" ? qty : null, fgItemId: kind === "JOB" ? part!.fgItemId : null, mouldId: kind === "JOB" ? part!.mouldId : null, demandLineId, note: r.note.trim().slice(0, 200) });
+    runs.push({ id: `new:${i}`, row: i, given, machineId: machine.id, kind, start, end: start + hours * HOUR, setupMin: 0, qty: kind === "JOB" ? qty : null, fgItemId: kind === "JOB" ? part!.fgItemId : null, mouldId: kind === "JOB" ? part!.mouldId : null, demandLineId, forStock, note: r.note.trim().slice(0, 200) });
   });
 
   // 2. Machine by machine: what the rows replace, then the rows themselves.
@@ -152,7 +153,7 @@ function chain(rows: (PlanRun & { given: boolean })[], ctx: PlanContext, from: n
   for (const { given, ...r } of rows) {
     const start = given ? r.start : after;
     const len = r.kind === "JOB" ? 0 : r.end - r.start;
-    const run: PlanRun = { id: r.id, machineId: r.machineId, kind: r.kind, start, end: start + len, setupMin: 0, qty: r.qty, fgItemId: r.fgItemId, mouldId: r.mouldId, demandLineId: r.demandLineId, note: r.note };
+    const run: PlanRun = { id: r.id, machineId: r.machineId, kind: r.kind, start, end: start + len, setupMin: 0, qty: r.qty, fgItemId: r.fgItemId, mouldId: r.mouldId, demandLineId: r.demandLineId, forStock: r.forStock, note: r.note };
     cur = insertRun(cur, run);
     after = cur.runs.find((x) => x.id === r.id)!.end;
   }

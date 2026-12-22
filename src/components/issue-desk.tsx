@@ -5,13 +5,14 @@ import { useRouter } from "next/navigation";
 import type { FormAction } from "@/lib/action-result";
 import type { MrSlipRow, ReturnRow } from "@/server/services/issue-desk";
 import { storeByKind, type StoreKind } from "@/lib/stores";
-import { btnCls, inputCls } from "@/components/flash";
+import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { Badge, Mono } from "@/components/ui";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { cn } from "@/components/ui/cn";
 import { useSort } from "@/components/use-sort";
 import type { SortBy } from "@/lib/sort";
+import { slipTurn } from "@/lib/slip-turn";
 import { waited } from "@/lib/waited";
 
 // The Issue desk's lists, in the planner's table: MR slips from the shop floor (all stores) and what is still out on issue slips.
@@ -32,15 +33,13 @@ const STATUS: Record<MrSlipRow["status"], { label: string; tone: "warn" | "info"
 };
 
 const time = (iso: string) => new Date(iso).getTime();
-// What each column sorts by. Status (the default) keeps slips still to issue first: planned jobs in the order they start, then the rest
-// oldest first. Issued ones come after them.
+// What each column sorts by. Status (the default) keeps slips still to issue first: see slipTurn.
 const MR_SORT: SortBy<MrSlipRow> = {
   slip: { of: (r) => r.number, first: "asc" },
   for: { of: (r) => r.job, first: "asc" },
   items: { of: (r) => r.lines.length, first: "desc" },
-  stores: { of: (r) => [...new Set(r.lines.map((l) => storeByKind(l.store).label))].join(", "), first: "asc" },
   raised: { of: (r) => time(r.raisedAt), first: "asc" },
-  status: { of: (r) => (r.status === "ISSUED" ? 2e13 : r.startsAt ? 0 : 1e13) + time(r.startsAt ?? r.raisedAt), first: "asc" },
+  status: { of: (r) => slipTurn(r) * 1e13 + time(r.startsAt ?? r.raisedAt), first: "asc" },
 };
 const RETURN_SORT: SortBy<ReturnRow> = {
   slip: { of: (r) => r.slipNumber, first: "asc" },
@@ -59,7 +58,7 @@ export function MrSlipTable({ rows, canIssue }: { rows: MrSlipRow[]; canIssue: b
     {
       key: "for", header: "For", card: "title",
       cell: (r) => (
-        <span className="flex flex-col py-1.5">
+        <span className="flex max-w-72 flex-col py-1.5 whitespace-normal">
           <span className="font-semibold">{r.job ?? "No job planned"}</span>
           <span className="text-xs text-ink-3">{r.machine ? `Machine ${r.machine}` : "Shop floor"}{r.slips.length > 0 ? ` · ${r.slips.join(", ")}` : ""}</span>
         </span>
@@ -68,20 +67,29 @@ export function MrSlipTable({ rows, canIssue }: { rows: MrSlipRow[]; canIssue: b
     {
       key: "items", header: "Items", card: "meta",
       cell: (r) => (
-        <span className="block max-w-72 truncate" title={r.lines.map((l) => `${l.code} ${n(l.qty)} ${l.uom}`).join(", ")}>
-          {r.lines.length} · {r.lines.slice(0, 2).map((l) => l.code).join(", ")}{r.lines.length > 2 ? ` +${r.lines.length - 2}` : ""}
+        <span className="flex max-w-80 flex-col gap-0.5 py-1.5">
+          <span className="truncate" title={r.lines.map((l) => `${l.code} ${n(l.qty)} ${l.uom}`).join(", ")}>
+            {r.lines.length} item{r.lines.length === 1 ? "" : "s"}: {r.lines.slice(0, 2).map((l) => l.code).join(", ")}{r.lines.length > 2 ? ` +${r.lines.length - 2}` : ""}
+          </span>
+          {r.lines.filter((l) => l.short > 0).map((l) => (
+            <span key={l.code} className="text-xs font-semibold text-danger-ink">{l.code}: needs {n(l.qty - l.issued)} {l.uom}, {l.have > 0 ? `only ${n(l.have)} in store` : "none in store"}</span>
+          ))}
+          <span className="flex gap-1">{[...new Set(r.lines.map((l) => l.store))].map((st) => <StoreChip key={st} store={st} />)}</span>
         </span>
       ),
     },
-    { key: "stores", header: "From stores", card: "meta", cell: (r) => <span className="inline-flex gap-1">{[...new Set(r.lines.map((l) => l.store))].map((s) => <StoreChip key={s} store={s} />)}</span> },
     {
       key: "raised", header: "Raised", card: "meta",
-      cell: (r) => <span className={cn(r.late && r.status !== "ISSUED" && "font-semibold text-danger-ink")}>{hhmm(r.raisedAt)}{r.status !== "ISSUED" ? ` · ${waited(r.waitedMin)} ago` : ""}</span>,
+      cell: (r) => <span className={cn(r.late && r.status !== "ISSUED" && "font-semibold text-danger-ink")}>{r.status === "ISSUED" ? hhmm(r.raisedAt) : `${waited(r.waitedMin)} ago`}</span>,
     },
     { key: "status", header: "Status", card: "badge", cell: (r) => <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge> },
     {
       key: "act", header: "", align: "right",
-      cell: (r) => (r.status !== "ISSUED" && canIssue ? <span className={cn(btnCls, "min-h-9! px-3! text-[13px]")}>Approve &amp; issue</span> : <span className="text-sm text-ink-3">View</span>),
+      cell: (r) => {
+        if (r.status === "ISSUED" || !canIssue) return <span className="text-sm text-ink-3">View</span>;
+        if (r.supply === "none") return <span className="text-sm font-semibold text-danger-ink">Waiting for stock</span>;
+        return <span className={cn(r.status === "PARTIAL" ? btnSecondaryCls : btnCls, "min-h-9! px-3! text-[13px]")}>{r.status === "PARTIAL" ? "Issue the rest" : "Approve & issue"}</span>;
+      },
     },
   ];
   const t = useSort(rows, columns, MR_SORT, "status");

@@ -70,7 +70,17 @@ describe("a supplier price change", () => {
     await expect(buy({ price: NaN })).rejects.toThrow(/above zero/);
     await expect(buy({ reason: "  up " })).rejects.toThrow(/reason/);
     await expect(buy({ price: 100 })).rejects.toThrow(/already the price/);
-    await expect(buy({ supplierId: "nope" })).rejects.toThrow(/doesn't list/);
+    await expect(buy({ supplierId: "nope" })).rejects.toThrow(/active supplier/);
+  });
+
+  it("asks for the first price of an item a supplier doesn't list, and approving it lists the item", async () => {
+    const other = await db.supplier.create({ data: { code: "S-NEW", name: "New Co", leadTimeDays: 3 } });
+    const c = await buy({ supplierId: other.id, price: 95 });
+    expect(c.oldPrice).toBeNull();
+    const row = () => db.priceMaster.findFirst({ where: { supplierId: other.id } });
+    expect(await row()).toBeNull();
+    await decidePrice({ id: c.id, approve: true, by: admin }, db);
+    expect(Number((await row())!.price)).toBe(95);
   });
 
   it("waits for a start date in the future", async () => {

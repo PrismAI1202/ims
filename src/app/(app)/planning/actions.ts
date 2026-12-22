@@ -24,7 +24,7 @@ async function run(ok: string, fn: (userId: string) => Promise<string | void>): 
   }
 }
 const str = (v: unknown) => (typeof v === "string" ? v : "");
-const jobOf = (j: NewJob): NewJob => ({ machineId: str(j.machineId), fgItemId: str(j.fgItemId), qty: Number(j.qty), start: Number(j.start), demandLineId: str(j.demandLineId) || null });
+const jobOf = (j: NewJob): NewJob => ({ machineId: str(j.machineId), fgItemId: str(j.fgItemId), qty: Number(j.qty), start: Number(j.start), demandLineId: str(j.demandLineId) || null, forStock: j.forStock === true });
 
 export async function placeAction(job: NewJob) {
   return run("Job planned.", async (userId) => { await placeJobs([jobOf(job)], { userId }); });
@@ -35,8 +35,8 @@ export async function savePlanAction(jobs: NewJob[], clear: boolean) {
 export async function moveAction(id: string, machineId: string, start: number) {
   return run("Job moved.", async () => { await moveJob({ id: str(id), machineId: str(machineId), start: Number(start) }); });
 }
-export async function updateAction(id: string, qty: number, demandLineId: string | null) {
-  return run("Job updated.", async () => { await updateJob({ id: str(id), qty: Number(qty), demandLineId: str(demandLineId) || null }); });
+export async function updateAction(id: string, qty: number, demandLineId: string | null, forStock = false) {
+  return run("Job updated.", async () => { await updateJob({ id: str(id), qty: Number(qty), demandLineId: str(demandLineId) || null, forStock: forStock === true }); });
 }
 export async function removeAction(id: string) {
   return run("Taken off the plan.", async () => { await removeJob(str(id)); });

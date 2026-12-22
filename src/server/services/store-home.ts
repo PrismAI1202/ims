@@ -1,3 +1,4 @@
+import { requestsToIssue } from "./issue-desk";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { STORES, storeByKind, storeOfCategory, storeOfLocation, type StoreKind } from "@/lib/stores";
@@ -46,7 +47,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
       where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { lt: end } },
       include: { customer: { select: { name: true } }, customerPo: { select: { poNumber: true } }, fgItem: { select: { code: true } } },
     }),
-    db.materialRequest.findMany({ where: { status: { in: ["OPEN", "PARTIAL"] } }, select: { createdAt: true }, orderBy: { createdAt: "asc" } }),
+    requestsToIssue(db),
     openIssueSlips(db, now),
     stagingTasks(db),
     db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
@@ -84,7 +85,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
   const kpis = buildStoreKpis({
     rm: materials.filter((r) => RM_CATEGORIES.has(r.category)).map((r) => ({ itemId: r.itemId, uom: r.uom, onHand: r.onHand, minStock: r.minStock, reorderPoint: r.reorderPoint })),
     todayNeed, wipPos: bars.posToRelease, mrToIssue, slipsOut: slips.length, staging,
-    mrOldestMin: oldestMr[0] ? Math.max(0, Math.round((now.getTime() - oldestMr[0].createdAt.getTime()) / 60_000)) : undefined,
+    mrOldestMin: oldestMr[0] ? Math.max(0, Math.round((now.getTime() - oldestMr[0].getTime()) / 60_000)) : undefined,
     slipsOutBy: [...out.entries()].map(([k, n]) => ({ label: storeByKind(k).label, n })),
     stagingBy: STORES.map((st) => ({ key: st.key, label: st.label, n: byStore[st.kind] })), stagingLate: lateStaged,
   });

@@ -79,14 +79,19 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
     const deviating = mine.some((k, i) => fifoOrder[i] !== k) || chosen.some((k) => line.lots.find((c) => keyOf(line, c) === k)?.kind === "alt");
     const over = got > target + 1e-9;
     const regOver = line.regrind ? reg > line.regrind.share * got + 1e-9 : false;
-    const status = got <= 0 ? { t: "Pick a lot", tone: "warn" as const } : got < line.remaining - 1e-9 ? { t: `Short ${n(line.remaining - got)} ${line.uom}`, tone: "danger" as const }
+    // What the store can give at most: every lot that may go out, regrind only up to its share of the blend.
+    const own = line.lots.filter((c) => c.kind === "fifo" || c.kind === "alt").reduce((a, c) => a + c.available, 0);
+    const regrind = line.regrind ? Math.min(line.lots.filter((c) => c.kind === "regrind").reduce((a, c) => a + c.available, 0), line.regrind.share * line.remaining) : 0;
+    const lack = Math.max(Math.round((line.remaining - own - regrind) * 1000) / 1000, 0), have = Math.round((line.remaining - lack) * 1000) / 1000;
+    const status = lack > 0 ? { t: have > 0 ? `Not enough: short ${n(lack)} ${line.uom}` : "None in store", tone: "danger" as const } : got <= 0 ? { t: "Pick a lot", tone: "warn" as const } : got < line.remaining - 1e-9 ? { t: `Short ${n(line.remaining - got)} ${line.uom}`, tone: "danger" as const }
       : over ? { t: "Off BOM", tone: "warn" as const } : { t: "Ready", tone: "ok" as const };
-    return { line, sack, target, chosen, alloc, got, reg, deviating, over, regOver, status };
+    return { line, sack, target, chosen, alloc, got, reg, deviating, over, regOver, status, lack, have };
   });
   const ready = views.filter((v) => v.got >= v.line.remaining - 1e-9).length;
   const anything = views.some((v) => v.got > 0);
   const offBom = views.filter((v) => v.over).length;
   const blocked = views.some((v) => v.regOver);
+  const lacking = views.filter((v) => v.lack > 0), nothing = views.every((v) => v.have <= 0);
 
   const toggle = (v: (typeof views)[number], k: string) => setPicks((p) => ({ ...p, [v.line.id]: v.chosen.includes(k) ? v.chosen.filter((x) => x !== k) : [...v.chosen, k] }));
   const reason = (id: string, kind: "fifo" | "variance", label: string, options: string[]) => {
@@ -110,8 +115,17 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
         The oldest lots are ticked. Each lot shows its supplier and make, which print on the slip. Alternate grades and regrind are never picked for you.
         <span className="ml-1 font-semibold text-ink">{ready} of {slip.lines.length} items ready.</span>
       </p>
+      {lacking.length > 0 && (
+        <div role="status" className="space-y-1.5 rounded-xl border border-danger-ink bg-danger-bg px-4 py-3 text-sm text-danger-ink">
+          <p className="font-semibold">{nothing ? "Nothing on this slip is in store." : `Not enough stock for ${lacking.length} of ${slip.lines.length} item${slip.lines.length === 1 ? "" : "s"}.`}</p>
+          <ul className="space-y-0.5">
+            {lacking.map((v) => <li key={v.line.id}><b>{v.line.code}</b>: needs {n(v.line.remaining)} {v.line.uom}, {v.have > 0 ? `only ${n(v.have)} can go out. Short by ${n(v.lack)}.` : "none in store."}</li>)}
+          </ul>
+          <p>{nothing ? "It can be issued once stock is put away." : `Issue what is there now. The rest stays open on ${slip.number}.`}</p>
+        </div>
+      )}
       {views.map((v, i) => (
-        <Card key={v.line.id} className="space-y-3">
+        <Card key={v.line.id} className={cn("space-y-3", v.lack > 0 && "border-danger-ink!")}>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <span className="flex min-w-0 items-center gap-2.5">
               <span className="font-mono text-xs text-ink-3">{String(i + 1).padStart(2, "0")}</span>
@@ -134,7 +148,7 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
               <Badge tone={v.status.tone}>{v.status.t}</Badge>
             </span>
           </div>
-          {v.line.lots.length === 0 && <p className="text-sm text-danger-ink">No released stock of {v.line.code} in any bin.</p>}
+          {v.line.lots.length === 0 && <p className="text-sm text-danger-ink">No {v.line.code} in any bin that can go out.</p>}
           <ul className="space-y-1.5">
             {v.line.lots.map((c, j) => {
               const k = keyOf(v.line, c), on = v.chosen.includes(k), disabled = c.kind === "blocked";
@@ -201,7 +215,7 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
       <div className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-surface p-4 md:-bottom-6 md:-mx-6 md:-mb-6 md:px-6">
         <span className="mr-auto text-sm">{ready} of {slip.lines.length} items ready</span>
         <button className={btnCls} disabled={!anything || blocked}>
-          {offBom ? "Generate with BOM variance" : ready === slip.lines.length ? "Generate issue slip" : "Generate partial issue slip"}
+          {offBom ? "Generate with BOM variance" : ready === slip.lines.length ? "Generate issue slip" : nothing ? "Nothing in store to issue" : "Issue part of it"}
         </button>
       </div>
     </Form>
