@@ -130,7 +130,7 @@ export const SYSTEM_ROLES: SystemRole[] = [
     description: "Plant head and system owner: set-up, users and roles, exceptions and KPIs.",
     views: ["process", "orders", "metrics", "masters", "settings", "partners", "bom", "maintenance", "trace", "stock", "demand", "mrp"],
     permissions: ["reorder.view", "bom.manage", "equivalents.manage", "reports.view", "stock.transfer", "stock.adjust", "bins.manage", "partners.manage", "equipment.manage", "customers.view", "price.approve"],
-    home: ["plant-overview", "approvals", "needs-you", "stock-health"],
+    home: ["admin-kpis", "admin-actions"],
   },
   {
     key: "STORE_INCHARGE", name: "Store Incharge", allAccess: false,

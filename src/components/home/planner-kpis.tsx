@@ -26,7 +26,7 @@ export function PlannerKpisView({ kpis, load }: { kpis: Kpi[]; load: MachineLoad
       <div className="flex items-baseline justify-between gap-2">
         <Eyebrow>Today</Eyebrow>
         <span className={cn("text-xs font-semibold", waiting ? "text-danger-ink" : "text-ok-ink")}>
-          {waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : "Nothing needs you"}
+          {waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : "Business as usual"}
         </span>
       </div>
       <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">

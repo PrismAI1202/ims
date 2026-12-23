@@ -18,7 +18,7 @@ export default async function Dashboard({
   const { error, ok, status, dive, row } = await searchParams;
 
   // A role whose Home has its own action buttons (Quick actions) does not also get the generic screen buttons.
-  const screens = (["planner-actions", "store-actions", "lead-actions", "quality-actions"] as const).some((k) => user.home.includes(k)) ? null : <ScreenButtons groups={navFor(user.views, {}, ownScreens(user))} />;
+  const screens = (["planner-actions", "store-actions", "lead-actions", "quality-actions", "admin-actions"] as const).some((k) => user.home.includes(k)) ? null : <ScreenButtons groups={navFor(user.views, {}, ownScreens(user))} />;
 
   return (
     <div className="space-y-4">

@@ -7,6 +7,7 @@ import { Badge, Card, LegendDot, Mono, PageHeader } from "@/components/ui";
 import { METRIC_DEFS } from "@/lib/metric-defs";
 import type { KpiTile, MetricsData } from "@/server/services/metrics";
 import { VIEWS } from "@/lib/views";
+import { TrendChart } from "@/components/ui/trend-chart";
 
 const pct = (x: number | null) => (x === null ? "—" : `${(x * 100).toFixed(1)}%`);
 const pct0 = (x: number | null) => (x === null ? "—" : `${(x * 100).toFixed(0)}%`);
@@ -46,7 +47,7 @@ export function MetricsView({ data, footer, views }: { data: MetricsData; footer
   const D = data.periods[mode];
   const n = D.labels.length;
   const oeeAt = (i: number): number | null => (D.A[i] === null || D.P[i] === null || D.Q[i] === null ? null : D.A[i]! * D.P[i]! * D.Q[i]!);
-  // Start on the latest period that has data (today may be a day off), unless the viewer tapped a bar.
+  // Start on the latest period that has data (today may be a day off), unless the viewer tapped a point on the trend.
   const latest = Math.max(0, D.labels.map((_, i) => i).filter((i) => oeeAt(i) !== null).pop() ?? n - 1);
   const sel = selIdx === null || selIdx >= n ? latest : selIdx;
   const o = oeeAt(sel);
@@ -104,38 +105,9 @@ export function MetricsView({ data, footer, views }: { data: MetricsData; footer
         </Card>
 
         <Card className="space-y-2.5">
-          <div className="flex items-baseline justify-between"><h2 className="font-display text-base font-bold">OEE trend · {D.trend}</h2><span className="text-[11px] text-ink-3">Tap a bar</span></div>
-          <span className="flex items-center gap-1.5 text-[11px] text-ink-3"><span className="h-2.5 w-3.5 rounded-sm bg-[#ECEAE4]" />Shaded band = typical 50–65%</span>
-          <div className="flex gap-1.5">
-            <div aria-hidden className="relative h-[150px] w-6 font-mono text-[10px] text-ink-3">
-              <span className="absolute right-0" style={{ bottom: "calc(100% - 6px)" }}>100</span>
-              <span className="absolute right-0" style={{ bottom: "calc(50% - 6px)" }}>50</span>
-              <span className="absolute right-0 -bottom-1.5">0</span>
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <div className="relative h-[150px] border-b border-[#9AA0A8]">
-                <span aria-hidden className="absolute inset-x-0 bottom-1/2 border-t border-[#ECEAE4]" />
-                <span aria-hidden className="absolute inset-x-0 bottom-full border-t border-[#ECEAE4]" />
-                <span aria-hidden className="absolute inset-x-0 bottom-1/2 h-[15%] bg-[#ECEAE4]" />
-                <span aria-hidden className="absolute inset-x-0 bottom-[85%] border-t-2 border-dashed border-ok" />
-                <span aria-hidden className="absolute right-0 text-[10px] font-bold text-ok" style={{ bottom: "calc(85% + 3px)" }}>World-class 85%</span>
-                <div className="absolute inset-0 flex items-end gap-1.5">
-                  {D.labels.map((l, i) => {
-                    const v = oeeAt(i);
-                    const h = v === null ? 0 : v;
-                    const on = i === sel;
-                    return (
-                      <button key={l} onClick={() => setSel(i)} aria-label={`${l}: OEE ${pct(v)}`} aria-pressed={on} className="relative h-full min-w-0 flex-1 cursor-pointer">
-                        <span className={`absolute left-1/2 -translate-x-1/2 font-mono text-[10px] ${on ? "visible font-bold text-ink" : "invisible"}`} style={{ bottom: `calc(${(h * 100).toFixed(1)}% + 3px)` }}>{pct0(v)}</span>
-                        <span className="absolute inset-x-0 bottom-0 rounded-t" style={{ height: `${Math.max(h * 100, v === null ? 1 : 0).toFixed(1)}%`, background: v === null ? "#E7E4DD" : on ? "#1D4ED8" : "#A9C0F2" }} />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="flex gap-1.5">{D.labels.map((l, i) => <span key={l} className={`min-w-0 flex-1 truncate text-center text-[10px] ${i === sel ? "font-bold text-ink" : "text-ink-3"}`}>{l}</span>)}</div>
-            </div>
-          </div>
+          <h2 className="font-display text-base font-bold">OEE trend · {D.trend}</h2>
+          <TrendChart label={`OEE trend, ${D.trend}`} unit={D.unit} labels={D.labels} values={D.labels.map((_, i) => oeeAt(i))} selected={sel} onSelect={setSel} format={pct0}
+            ticks={[0, 0.25, 0.5, 0.75, 1]} band={{ from: 0.5, to: 0.65, label: "typical 50–65%" }} line={{ at: 0.85, label: "World-class 85%", color: "var(--ok)" }} />
         </Card>
 
         <Card className="space-y-2.5">

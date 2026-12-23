@@ -1,5 +1,6 @@
 import { requestsToIssue } from "./issue-desk";
 import { qualityHref } from "@/lib/quality-tabs";
+import { storeByKind, storeOfCategory, type StoreKind } from "@/lib/stores";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { can, canView, type Permission } from "@/server/auth/permissions";
@@ -31,6 +32,8 @@ interface TaskDef extends Omit<InboxTask, "count"> {
   view: ViewKey;
   perm?: Permission;
   count: (db: Db, ctx: Ctx) => Promise<number>;
+  /** Where the work is now, when that depends on the data (the store holding the lots); `href` otherwise. */
+  link?: (db: Db) => Promise<string>;
 }
 
 const WEEK = 7 * 86_400_000;
@@ -100,6 +103,14 @@ const TASKS: TaskDef[] = [
   {
     key: "putaway", view: "stock", perm: "stock.transfer", kind: "act", href: "/stock?store=rm&view=staging", title: "Lots to count and store", sub: "QC-approved, still in staging",
     count: (db) => db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { qcStatus: { in: ["APPROVED", "DEVIATED"] } } } }),
+    // The staging section of the store that holds the most of them (QA passed them; counting and binning is that store's).
+    link: async (db) => {
+      const rows = await db.stockBalance.findMany({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { qcStatus: { in: ["APPROVED", "DEVIATED"] } } }, select: { lot: { select: { item: { select: { category: true } } } } } });
+      const by = new Map<StoreKind, number>();
+      for (const r of rows) { const k = storeOfCategory(r.lot.item.category); by.set(k, (by.get(k) ?? 0) + 1); }
+      const top = [...by].sort((a, b) => b[1] - a[1])[0];
+      return top ? `/stock?store=${storeByKind(top[0]).key}&view=staging` : "/stock?store=rm&view=staging";
+    },
   },
   {
     key: "consumables-count", view: "stock", perm: "stock.count", kind: "act", href: "/stock?store=consumables&view=count", title: "Consumables to count today", sub: "The day-end count; what is missing was used",
@@ -183,8 +194,9 @@ export async function inbox(user: Who & { id: string }, db: Db = defaultDb, now 
   const keys = new Set(tasksFor(user));
   const defs = TASKS.filter((t) => keys.has(t.key));
   const counts = await Promise.all(defs.map((t) => t.count(db, { userId: user.id, now })));
+  const links = await Promise.all(defs.map((t, i) => (t.link && counts[i] > 0 ? t.link(db) : t.href)));
   return defs
-    .map(({ key, title, sub, href, kind }, i) => ({ key, title, sub, href, kind, count: counts[i] }))
+    .map(({ key, title, sub, kind }, i) => ({ key, title, sub, href: links[i], kind, count: counts[i] }))
     .filter((t) => t.count > 0)
     .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "act" ? -1 : 1));
 }

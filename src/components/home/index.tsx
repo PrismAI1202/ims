@@ -1,4 +1,6 @@
 import type { HomeWidgetKey } from "@/lib/home-widgets";
+import { AdminActions } from "./admin-actions";
+import { AdminKpis } from "./admin-kpis";
 import { Approvals } from "./approvals";
 import { LeadActions } from "./lead-actions";
 import { LeadKpis } from "./lead-kpis";
@@ -40,4 +42,6 @@ export const WIDGET_COMPONENTS: Record<HomeWidgetKey, (p: HomeProps) => React.Re
   "quality-kpis": QualityKpis,
   "quality-actions": QualityActions,
   "quality-deepdive": QualityDeepDive,
+  "admin-kpis": AdminKpis,
+  "admin-actions": AdminActions,
 };

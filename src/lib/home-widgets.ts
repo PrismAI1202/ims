@@ -9,7 +9,8 @@ export type HomeWidgetKey =
   | "my-machines" | "todays-shipments" | "qc-queue" | "plant-overview" | "approvals"
   | "store-kpis" | "store-stock" | "store-actions"
   | "lead-kpis" | "lead-machines" | "lead-actions"
-  | "quality-kpis" | "quality-actions" | "quality-deepdive";
+  | "quality-kpis" | "quality-actions" | "quality-deepdive"
+  | "admin-kpis" | "admin-actions";
 
 export interface HomeWidgetDef {
   key: HomeWidgetKey;
@@ -31,6 +32,8 @@ export const HOME_WIDGETS: HomeWidgetDef[] = [
   { key: "quality-kpis", name: "Today (Quality KPIs)", what: "What waits at IQC, First QC, Final QC and PDI, with the share that failed each in 30 days. Use it in place of Needs you", view: "quality" },
   { key: "quality-actions", name: "Quick actions (Quality)", what: "Perform QC, and check supplier defects, moulding failures and assembly failures. Replaces the screen buttons", view: "quality" },
   { key: "quality-deepdive", name: "Deep dive (Quality)", what: "Defects by supplier, by product and by customer over 90 days; a row opens what is behind it", view: "quality", perm: "qc.inspect" },
+  { key: "admin-kpis", name: "Today (Admin KPIs)", what: "Red tiles for what the admin decides (prices, PO price notes, BOMs asked for, counts to approve), OEE and the top stop, then required from store, pending for moulding, blocked by QA and ready for dispatch, each opening the screen that unblocks it, then OEE and the top stop, then what is worth a look. Use it in place of Plant overview and Needs you", view: "metrics" },
+  { key: "admin-actions", name: "Quick actions (Admin)", what: "Every screen of the role as an action card, with what it is for. Replaces the screen buttons" },
   { key: "needs-you", name: "Needs you", what: "The role's task inbox: work waiting at each hand-over" },
   { key: "plant-overview", name: "Plant overview", what: "OEE today, top downtime reason and open exceptions", view: "metrics" },
   { key: "approvals", name: "Approvals", what: "Price changes and stock counts waiting for a decision" },
