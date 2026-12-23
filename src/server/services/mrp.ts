@@ -219,12 +219,12 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
 }
 
 // Turns chosen suggestions into POs (approved, or waiting for the Store Incharge with `needsApproval`). Quantities and prices are recomputed on the server; the client says which items, and
-// optionally a different quantity, supplier or expected date. A supplier other than the cheapest must have a price on file for the
-// item. Lines for the same supplier go on one PO unless `club` is false (see lib/po-groups).
+// optionally a different quantity, supplier, price or expected date. A supplier other than the cheapest must have a price on file for the
+// item. A price other than the one on file (agreed with the supplier) needs `priceReason`, checked before any PO is made. Lines for the same supplier go on one PO unless `club` is false (see lib/po-groups).
 export async function createPosFromPlan(
   input: {
-    selections: { itemId: string; qty?: number; supplierId?: string; expectedDate?: Date }[];
-    opts: PlanOptions; club?: boolean; expedite?: boolean; expediteNote?: string; userId?: string;
+    selections: { itemId: string; qty?: number; supplierId?: string; expectedDate?: Date; price?: number }[];
+    opts: PlanOptions; club?: boolean; expedite?: boolean; expediteNote?: string; userId?: string; priceReason?: string;
     needsApproval?: boolean; userName?: string; // see CreatePoInput
   },
   db: Db = defaultDb,
@@ -234,6 +234,7 @@ export async function createPosFromPlan(
   const byItem = new Map(rows.map((r) => [r.itemId, r]));
 
   const lines: { itemId: string; supplierId: string; policy: "KANBAN" | "ROP"; qty: number; price: number; expectedDate?: Date }[] = [];
+  const offFile: string[] = [];
   for (const sel of input.selections) {
     const r = byItem.get(sel.itemId);
     if (!r || !r.buyable) throw new DomainError("One of the selected items no longer needs ordering. Refresh the plan.");
@@ -242,13 +243,19 @@ export async function createPosFromPlan(
     if (!chosen) throw new DomainError(`That supplier has no price on file for ${r.code}. Choose one of its suppliers, or add the price on the item.`);
     const qty = sel.qty ?? r.suggested;
     if (!(qty > 0)) throw new DomainError(`Quantity for ${r.code} must be above 0.`);
-    lines.push({ itemId: r.itemId, supplierId: chosen.id, policy: r.policy, qty, price: chosen.price, expectedDate: sel.expectedDate ?? r.earliestDue ?? undefined });
+    const price = sel.price ?? chosen.price;
+    if (!(price > 0)) throw new DomainError(`Price for ${r.code} must be above 0.`, [`price_${r.itemId}`]);
+    lines.push({ itemId: r.itemId, supplierId: chosen.id, policy: r.policy, qty, price, expectedDate: sel.expectedDate ?? r.earliestDue ?? undefined });
+    if (Math.round(price * 1e4) !== Math.round(chosen.price * 1e4)) offFile.push(r.code);
+  }
+  if (offFile.length && (input.priceReason?.trim().length ?? 0) < 5) {
+    throw new DomainError(`The price of ${offFile.join(", ")} isn't the supplier's price on file. Say why, so the admin knows.`, ["priceReason"]);
   }
 
   const created = [];
   for (const g of groupForPos(lines, input.club ?? true)) {
     created.push(await createPurchaseOrder({
-      supplierId: g.supplierId, segment: g.segment, userId: input.userId, userName: input.userName, needsApproval: input.needsApproval, expedite: input.expedite, expediteNote: input.expediteNote,
+      supplierId: g.supplierId, segment: g.segment, userId: input.userId, userName: input.userName, needsApproval: input.needsApproval, expedite: input.expedite, expediteNote: input.expediteNote, priceReason: input.priceReason,
       lines: g.lines.map((l) => ({ itemId: l.itemId, qty: l.qty, price: l.price, expectedDate: l.expectedDate })),
     }, db));
   }

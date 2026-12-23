@@ -45,7 +45,8 @@ function allocate(line: IssueLineView, chosen: string[], typed: Record<string, s
   const alloc: Record<string, number> = {};
   let left = target;
   const on = line.lots.filter((c) => chosen.includes(keyOf(line, c)));
-  for (const c of on) { const k = keyOf(line, c); if (typed[k] !== undefined && typed[k] !== "") { alloc[k] = Math.max(0, Number(typed[k]) || 0); left -= alloc[k]; } }
+  // A typed quantity can't be more than the lot holds in that bin.
+  for (const c of on) { const k = keyOf(line, c); if (typed[k] !== undefined && typed[k] !== "") { alloc[k] = Math.min(c.available, Math.max(0, Number(typed[k]) || 0)); left -= alloc[k]; } }
   const regCap = line.regrind ? line.regrind.share * target : 0;
   let reg = on.filter((c) => c.kind === "regrind").reduce((a, c) => a + (alloc[keyOf(line, c)] ?? 0), 0);
   for (const c of on.filter((x) => x.kind === "regrind")) {
@@ -132,13 +133,15 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
               <TypeTag category={v.line.category} />
               <span className="min-w-0">
                 <span className="block font-semibold">{v.line.code} <span className="font-normal text-ink-3">{v.line.name}</span></span>
-                <span className="block text-xs text-ink-3">
-                  {storeByKind(v.line.store).name} · need {n(v.line.remaining)} {v.line.uom}{v.line.issued > 0 ? ` (${n(v.line.issued)} already issued)` : ""}
-                  {v.sack && v.target > v.line.remaining ? ` → issue ${n(v.target)} (${Math.round(v.target / v.sack)} × ${n(v.sack)} ${v.line.uom})` : ""}
-                </span>
+                <span className="block text-xs text-ink-3">{storeByKind(v.line.store).name}{v.line.issued > 0 ? ` · ${n(v.line.issued)} ${v.line.uom} already issued` : ""}</span>
               </span>
             </span>
-            <span className="flex items-center gap-2">
+            <span className="flex flex-wrap items-center gap-3">
+              <span className="text-right">
+                <span className="block text-xs font-semibold text-ink-2">Need</span>
+                <span className="font-mono text-xl font-bold text-ink">{n(v.line.remaining)} <span className="text-sm font-semibold text-ink-3">{v.line.uom}</span></span>
+                {v.sack && v.target > v.line.remaining && <span className="block text-xs font-semibold text-ink-2">issue {n(v.target)} ({Math.round(v.target / v.sack)} × {n(v.sack)} {v.line.uom})</span>}
+              </span>
               {v.sack && (
                 <label className="flex items-center gap-1.5 text-xs font-semibold text-ink-2">Pack
                   <input type="number" min="0.001" step="any" value={sacks[v.line.id] ?? String(v.line.packSize)} onChange={(e) => setSacks((s) => ({ ...s, [v.line.id]: e.target.value }))}
@@ -168,8 +171,8 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
                     <>
                       <input type="hidden" name="pick" value={k} />
                       <label className="flex items-center gap-1.5 text-xs text-ink-3">Issue
-                        <input name={`q_${k}`} type="number" min="0" step="any" value={typed[k] ?? String(Math.round((v.alloc[k] ?? 0) * 1000) / 1000)} onChange={(e) => setTyped((t) => ({ ...t, [k]: e.target.value }))}
-                          aria-label={`Quantity from ${c.lotNumber}`} aria-invalid={(v.alloc[k] ?? 0) > c.available + 1e-9 || undefined} className={`${inputCls} mt-0! w-28! text-right font-mono`} />{v.line.uom}
+                        <input name={`q_${k}`} type="number" min="0" step="any" value={typed[k] !== undefined && Number(typed[k]) > c.available ? String(c.available) : typed[k] ?? String(Math.round((v.alloc[k] ?? 0) * 1000) / 1000)} onChange={(e) => setTyped((t) => ({ ...t, [k]: e.target.value }))}
+                          max={c.available} aria-label={`Quantity from ${c.lotNumber}`} aria-invalid={(v.alloc[k] ?? 0) > c.available + 1e-9 || undefined} className={`${inputCls} mt-0! w-28! text-right font-mono`} />{v.line.uom}
                       </label>
                     </>
                   ) : <span className="w-40 text-right text-xs text-ink-3">—</span>}
@@ -177,11 +180,18 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
               );
             })}
           </ul>
-          {v.line.regrind && (
-            <p className={cn("text-xs", v.regOver ? "font-semibold text-danger-ink" : "text-ink-3")}>
-              Regrind may make up {Math.round(v.line.regrind.share * 100)}% of the blend (BOM of {v.line.regrind.bomFor}){v.reg > 0 ? `: ${n(v.reg)} ${v.line.uom} ticked, ${v.got > 0 ? Math.round((v.reg / v.got) * 100) : 0}%` : ""}.
-            </p>
+          {v.line.regrindInBom && !v.line.regrindInBom.ok && (
+            <p className="rounded-[10px] bg-danger-bg px-3 py-2 text-sm font-semibold text-danger-ink">The {v.line.regrindInBom.bomFor} BOM doesn&apos;t take {v.line.code}, so none can be issued for this job.</p>
           )}
+          {v.line.regrind && (() => {
+            const max = Math.floor(v.line.regrind.share * Math.max(v.got, v.target) * 1000) / 1000;
+            return (
+              <div className={cn("rounded-[10px] px-3 py-2 text-sm", v.regOver ? "bg-danger-bg text-danger-ink" : "bg-warn-bg text-warn-ink")}>
+                <p><b>Regrind: at most {n(max)} {v.line.uom}</b> of the {n(Math.max(v.got, v.target))} {v.line.uom}. The {v.line.regrind.bomFor} BOM allows {Math.round(v.line.regrind.share * 100)}% of the blend.</p>
+                {v.reg > 0 && <p className="text-xs">{n(v.reg)} {v.line.uom} ticked ({v.got > 0 ? Math.round((v.reg / v.got) * 100) : 0}%){v.regOver ? `. Lower it by ${n(v.reg - v.line.regrind.share * v.got)} ${v.line.uom} to follow the BOM.` : "."}</p>}
+              </div>
+            );
+          })()}
           {v.deviating && reason(v.line.id, "fifo", "Reason for skipping FIFO (logged)", FIFO_REASONS)}
           {v.over && <><p className="text-xs font-semibold text-warn-ink">Over the request by {n(v.got - v.target)} {v.line.uom}.</p>{reason(v.line.id, "variance", "Reason for issuing off the BOM (logged)", VARIANCE_REASONS)}</>}
         </Card>

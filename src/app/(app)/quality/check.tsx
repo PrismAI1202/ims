@@ -109,7 +109,7 @@ async function Inward({ row, back, mayCheck }: { row: QcRow; back: string; mayCh
           </label>
           <label className="text-[13px]">or certificate reference<input name="coaUrl" placeholder="e.g. COA-PP-H2231" className={inputCls} /></label>
         </div>
-        <label className="block text-[13px]">Remarks <span className="text-ink-3">(required to reject or accept on deviation)</span><input name="remarks" defaultValue={was?.remarks ?? undefined} className={inputCls} /></label>
+        <label className="block text-[13px]">Remarks <span className="text-ink-3">(required to reject, to accept on deviation, or when any test above is left empty)</span><input name="remarks" defaultValue={was?.remarks ?? undefined} className={inputCls} /></label>
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
           <button name="decision" value="APPROVED" className={btnOkCls}>Approve</button>
           <button name="decision" value="DEVIATED" className={btnWarnCls}>Accept on deviation</button>

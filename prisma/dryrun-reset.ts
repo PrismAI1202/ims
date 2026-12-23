@@ -5,7 +5,7 @@
 //
 // 3 suppliers, 3 customers, 2 machines, 15 bought items, 5 products with a BOM each (Product 4 and 5 are spares with no orders).
 // Two supplier POs and two customer POs are closed: they went through the same services as the screens, so stock, the ledger and
-// Traceability agree. Two of each are open, for the dry run to carry on with.
+// Traceability agree. Two of each are open, for the dry run to carry on with. Three more sent orders come from dryrun-finished.ts.
 import { PrismaClient } from "@prisma/client";
 import { createPurchaseOrder, createGrn, recordQc, issueOnSlip, pickableLots } from "../src/server/services/inventory";
 import { addBin, createCustomer, createItemWithSupplier, createMachine, createMould, createSupplier } from "../src/server/services/masters";
@@ -24,6 +24,7 @@ import { getRule } from "../src/server/services/settings";
 import { PDIR_CHECKS } from "../src/lib/pdir";
 import { fillDummyContacts } from "./dummy-contacts";
 import { wipePlant } from "./wipe";
+import { addFinishedOrders } from "./dryrun-finished";
 
 const prisma = new PrismaClient();
 const DAY = 86_400_000, HOUR = 3_600_000;
@@ -114,7 +115,8 @@ async function load() {
       lines: po.lines.map((l) => ({ poLineId: l.id, qty: Number(l.qty), supplierLotNo: `HEAT-${codeOf.get(l.itemId)![0]}`, bags: Number(l.qty) / codeOf.get(l.itemId)![4] })),
     });
     for (const lot of await prisma.lot.findMany({ where: { itemId: { in: items.map((b) => I[b[0]]) } }, orderBy: { lotNumber: "asc" } })) {
-      await recordQc({ lotId: lot.id, userId: qa, decision: "APPROVED" });
+      const melted = codeOf.get(lot.itemId)![2].startsWith("RM_");
+      await recordQc({ lotId: lot.id, userId: qa, decision: "APPROVED", ...(melted ? { mfi: 12, moisturePct: 0.03, density: 0.905, tensile: 30 } : { remarks: "Bought part, no lab tests. Count and look checked" }) });
       await countAndStore({ lotNumber: lot.lotNumber, countedQty: Number(lot.receivedQty), toCode: codeOf.get(lot.itemId)![9], userId: store });
     }
   }
@@ -174,6 +176,8 @@ async function load() {
   await createCustomerOrder({ customerId: C.C3, type: "FIRM", ref: "CPO-3", userId: planner, lines: [{ fgItemId: I["FG-3"], qty: 3000, dueDate: day(14) }] });
   await createCustomerOrder({ customerId: C.C1, type: "FIRM", ref: "CPO-4", userId: planner, lines: [{ fgItemId: I["FG-1"], qty: 2000, dueDate: day(21) }] });
 
+  await addFinishedOrders(prisma); // CPO-5 to CPO-7, sent; and one supplier delivery through IQC
+
   await fillDummyContacts(prisma);
 }
 
@@ -182,7 +186,7 @@ async function main() {
   console.log("Loading the dry-run plant…");
   await load();
   const pos = await prisma.purchaseOrder.findMany({ orderBy: { poNumber: "asc" }, include: { supplier: true } });
-  console.log(`Done. Supplier POs: ${pos.map((p) => `${p.poNumber} ${p.supplier.name} ${p.status}`).join("; ")}. Customer POs: CPO-1 and CPO-2 sent, CPO-3 and CPO-4 open.`);
+  console.log(`Done. Supplier POs: ${pos.map((p) => `${p.poNumber} ${p.supplier.name} ${p.status}`).join("; ")}. Customer POs: CPO-1, CPO-2 and CPO-5 to CPO-7 sent, CPO-3 and CPO-4 open.`);
 }
 
 main()

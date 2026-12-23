@@ -19,6 +19,7 @@ npm run db:seed          # tsx prisma/seed.ts: items, bins, one user per role
 npm run db:seed:demo     # tsx prisma/seed-demo.ts: the full demo, dated from today (adds it only to a database with no stock)
 npm run demo:reset -- --yes   # wipes plant data (keeps users, roles, tokens, settings) and reloads the demo; local DBs only unless DEMO_RESET_HOSTED=1
 npm run dryrun:reset -- --yes   # same wipe, then the smallest complete plant (prisma/dryrun-reset.ts) for walking the flow by hand
+npm run dryrun:finished  # adds CPO-5..7, made and sent, plus an IQC delivery, to a dry-run plant without wiping (prisma/dryrun-finished.ts; safe to rerun)
 npm run dev
 npm run lint
 npm run typecheck        # tsc --noEmit

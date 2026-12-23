@@ -158,13 +158,15 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
   const figure = (key: string, header: string, value: (r: MatRow) => React.ReactNode): Column<MatRow> => ({
     key, header, align: "right", card: "meta", cell: (r) => <><span className="text-ink-3 md:hidden">{header} </span>{value(r)}</>,
   });
-  const have = figure("have", "Have", (r) => num(r.have));
-  const need = figure("need", "Need", (r) => num(r.need));
+  const unit = (r: MatRow) => <span className="text-xs font-normal text-ink-3"> {r.uom}</span>;
+  const qtyU = (r: MatRow, v: number) => <>{num(v)}{unit(r)}</>;
+  const have = figure("have", "Have", (r) => qtyU(r, r.have));
+  const need = figure("need", "Need", (r) => qtyU(r, r.need));
   const small = (t: string) => <span className="text-xs text-ink-3 md:block"> {t}</span>;
   const avg = figure("avg", "Average price", (r) => (r.avg === null ? <span className="text-ink-3">—</span> : avgRupees(r.avg)));
   const worth = figure("worth", "Stock value", (r) => (r.worth > 0 ? shortRupees(r.worth) : <span className="text-ink-3">—</span>));
   const lastPaid = figure("last", "Last price", (r) => (!r.lastPaid ? <span className="text-ink-3">—</span> : <>{avgRupees(r.lastPaid.price)}{small(shortDay(r.lastPaid.on))}</>));
-  const amount = (header: string) => figure("amount", header, (r) => <><b>{num(Number(qtyOf(r)) || 0)}</b> <span className="text-xs text-ink-3">{r.uom}</span></>);
+  const amount = (header: string) => figure("amount", header, (r) => <><b>{num(Number(qtyOf(r)) || 0)}</b>{unit(r)}</>);
   const neededBy: Column<MatRow> = {
     key: "by", header: "Needed by", card: "badge",
     cell: (r) => (!r.needBy ? "—" : r.needBy < today ? <span className="inline-flex items-center gap-2">{shortDay(r.needBy)}<Badge tone="danger">Late</Badge></span> : shortDay(r.needBy)),
@@ -173,7 +175,7 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
     key: "next", header: "Next deliveries", card: "meta",
     cell: (r) => (
       <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-[13px]">
-        {r.next.slice(0, 3).map((d, i) => <span key={i} className="whitespace-nowrap"><span className={d.due < today ? "font-semibold text-danger-ink" : "text-ink-3"}>{shortDay(d.due)}</span> {num(d.qty)}</span>)}
+        {r.next.slice(0, 3).map((d, i) => <span key={i} className="whitespace-nowrap"><span className={d.due < today ? "font-semibold text-danger-ink" : "text-ink-3"}>{shortDay(d.due)}</span> {qtyU(r, d.qty)}</span>)}
         {r.next.length > 3 && <span className="text-ink-3">{r.next.length - 3} more</span>}
       </span>
     ),
@@ -188,8 +190,8 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
       },
     }],
     make: [item, have, need, amount("Make"), deliveries, neededBy],
-    covered: [item, have, figure("made", "On the plan", (r) => <>{num(r.inProduction)}{r.forStock > 0 && <span className="block text-xs font-normal text-ink-3">+ {num(r.forStock)} for stock</span>}</>), need, figure("left", "Left", (r) => num(r.left)), deliveries],
-    stock: [item, have, figure("coming", "Coming", (r) => (r.onOrder + r.waiting > 0 ? num(r.onOrder + r.waiting) : <span className="text-ink-3">—</span>)), need, figure("left", "Left", (r) => <span className={r.left < 0 ? "font-semibold text-danger-ink" : ""}>{num(r.left)}</span>), lastPaid, avg, worth, {
+    covered: [item, have, figure("made", "On the plan", (r) => <>{qtyU(r, r.inProduction)}{r.forStock > 0 && <span className="block text-xs font-normal text-ink-3">+ {num(r.forStock)} {r.uom} for stock</span>}</>), need, figure("left", "Left", (r) => qtyU(r, r.left)), deliveries],
+    stock: [item, have, figure("coming", "Coming", (r) => (r.onOrder + r.waiting > 0 ? qtyU(r, r.onOrder + r.waiting) : <span className="text-ink-3">—</span>)), need, figure("left", "Left", (r) => <span className={r.left < 0 ? "font-semibold text-danger-ink" : ""}>{num(r.left)}{unit(r)}</span>), lastPaid, avg, worth, {
       key: "note", header: "Status", card: "badge", cell: (r) => (r.list === "buy" ? <Badge tone="danger">Buy {num(r.amount)} {r.uom}</Badge> : r.waiting > 0 ? <Badge tone="warn">Waiting for approval</Badge> : r.left < 0 ? <Badge tone="warn">Short</Badge> : r.onOrder > 0 ? <Badge tone="info">On the way</Badge> : <Badge tone="ok">Enough</Badge>),
     }],
   };

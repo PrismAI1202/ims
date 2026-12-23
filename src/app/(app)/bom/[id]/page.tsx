@@ -5,14 +5,16 @@ import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { listGroups } from "@/server/services/equivalents";
-import { bomVariance } from "@/server/services/production";
+import { bomRun } from "@/server/services/bom-variance";
+import { TOLERANCE_PCT, type BomKind } from "@/lib/bom-variance";
 import { DownloadLink } from "@/components/download-link";
 import { btnCls, Flash, inputCls } from "@/components/flash";
-import { BLEND_COLORS, Badge, Chip, Mono, PageHeader, StackedBar } from "@/components/ui";
+import { BLEND_COLORS, Badge, Chip, DataTable, Mono, PageHeader, StackedBar } from "@/components/ui";
 
 export const instant = false;
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
+const KIND: Record<BomKind, string> = { RESIN: "RM", MASTERBATCH: "MB", REGRIND: "RG", BOP: "BOP", PACKAGING: "PKG", OFF_BOM: "Other" };
 const parse = (s: string | undefined, fallback: Date) => {
   const d = s ? new Date(`${s}T00:00:00.000Z`) : fallback;
   return Number.isNaN(d.getTime()) ? fallback : d;
@@ -51,8 +53,8 @@ export default async function BomDetail({
   const from = parse(sp.from, new Date(today.getTime() - 30 * 86_400_000));
   const toDay = parse(sp.to, today);
   const bad = from >= new Date(toDay.getTime() + 86_400_000);
-  const [variance, groups] = await Promise.all([
-    canVariance && !bad ? bomVariance(id, from, new Date(toDay.getTime() + 86_400_000)) : null,
+  const [run, groups] = await Promise.all([
+    canVariance && !bad ? bomRun(id, from, new Date(toDay.getTime() + 86_400_000)) : null,
     listGroups(),
   ]);
 
@@ -61,10 +63,7 @@ export default async function BomDetail({
   const lacking = bom.lines.filter((l) => !mine.some((g) => g.itemId === l.itemId) && ["RESIN", "MASTERBATCH", "BOP", "PACKAGING"].includes(l.kind));
   const pctOf = (kind: string) => bom.lines.filter((l) => l.kind === kind).reduce((a, l) => a + Number(l.pct ?? 0), 0);
   const virgin = pctOf("RESIN"), regrind = pctOf("REGRIND"), mb = pctOf("MASTERBATCH");
-  const maxOf = variance ? Math.max(1, ...variance.rows.map((r) => Math.max(r.forPart, r.plantExpected, r.issued))) : 1;
-
-  const rejectPct = variance && variance.totals.goodParts + variance.totals.rejectParts > 0
-    ? (variance.totals.rejectParts / (variance.totals.goodParts + variance.totals.rejectParts)) * 100 : null;
+  const rejectPct = run && run.totals.good + run.totals.rejects > 0 ? (run.totals.rejects / (run.totals.good + run.totals.rejects)) * 100 : null;
   const limit = Math.min(...bom.lines.filter((l) => l.kind === "RESIN" && l.item.maxRegrindPct !== null).map((l) => Number(l.item.maxRegrindPct)), 100);
 
   return (
@@ -95,24 +94,12 @@ export default async function BomDetail({
             {limit < 100 && <div className="flex items-center justify-between border-t border-line pt-2 text-xs text-ink-3"><span>Max regrind</span><Badge tone={regrind > limit ? "danger" : "neutral"}>{limit}%</Badge></div>}
           </div>
 
-          {variance && (
-            <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-line bg-line">
-              {([
-                ["Bookings", variance.totals.bookings.toLocaleString()], ["Shots", variance.totals.shots.toLocaleString()],
-                ["Good parts", variance.totals.goodParts.toLocaleString()], ["Rejects", variance.totals.rejectParts.toLocaleString()],
-                ["Reject rate", rejectPct === null ? "—" : `${rejectPct.toFixed(1)}%`], ["Materials", String(bom.lines.length)],
-              ] as const).map(([label, value]) => (
-                <div key={label} className="bg-white px-3.5 py-2.5"><dd className="font-display text-lg font-extrabold">{value}</dd><dt className="text-[11px] text-ink-3">{label}</dt></div>
-              ))}
-            </dl>
-          )}
-          {variance && <p className="px-1 text-[11px] text-ink-3">Booking figures cover {iso(from)} to {iso(toDay)}.</p>}
         </aside>
 
         <div className="min-w-0 space-y-5">
           {canVariance && (
-            <Block color="#1D4ED8" title="Planned versus actual"
-              note="For this part is what the BOM says its bookings should have used. Issued is what stores handed to the floor in the same dates, less returns. Issues are counted per material, so where other parts share a material the variance covers all of them.">
+            <Block color="#1D4ED8" title="BOM followed versus used"
+              note="Ideal is what the BOM says the parts booked in these dates should have taken. Used is what the stores issued on MR slips for this part's jobs, less what came back from the machine. Regrind counts as regrind even when it went out on a resin line.">
               <form method="get" className="flex flex-wrap items-end gap-3 rounded-xl bg-white p-3">
                 <label className="text-[13px]">From<input name="from" type="date" defaultValue={iso(from)} className={inputCls} /></label>
                 <label className="text-[13px]">To<input name="to" type="date" defaultValue={iso(toDay)} className={inputCls} /></label>
@@ -125,29 +112,58 @@ export default async function BomDetail({
                 )}
               </form>
               {bad && <Flash error="The start date must be before the end date." />}
-              {variance && (
-                <div className="grid gap-2.5 md:grid-cols-2">
-                  {variance.rows.map((r) => {
-                    const tone = r.variance > 0 ? "text-danger" : r.variance < 0 ? "text-warn-ink" : "";
-                    const bar = (v: number, color: string) => <span aria-hidden className="h-2 rounded bg-canvas"><span className="block h-2 rounded" style={{ width: `${(v / maxOf) * 100}%`, background: color }} /></span>;
-                    return (
-                      <article key={r.itemId} className="flex flex-col gap-2 rounded-xl bg-white p-3.5">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <span className="flex flex-col"><strong>{r.code}</strong><span className="text-xs text-ink-3">{r.name}</span></span>
-                          <span className={`text-right font-mono text-sm ${tone}`}>{r.variance > 0 ? "+" : ""}{r.variance.toLocaleString()} {r.uom}<br /><span className="text-[11px]">{r.variancePct === null ? "—" : `${r.variancePct > 0 ? "+" : ""}${r.variancePct}%`}</span></span>
-                        </div>
-                        <div className="space-y-1.5 text-[11px] text-ink-3">
-                          <div className="grid grid-cols-[4.5rem_1fr_6rem] items-center gap-2"><span>For this part</span>{bar(r.forPart, "#1D4ED8")}<Mono className="text-right text-ink-2">{r.forPart.toLocaleString()} {r.uom}</Mono></div>
-                          {r.shared && <div className="grid grid-cols-[4.5rem_1fr_6rem] items-center gap-2"><span>All parts</span>{bar(r.plantExpected, "#8FAEF0")}<Mono className="text-right text-ink-2">{r.plantExpected.toLocaleString()} {r.uom}</Mono></div>}
-                          <div className="grid grid-cols-[4.5rem_1fr_6rem] items-center gap-2"><span>Issued</span>{bar(r.issued, "#E98A3E")}<Mono className="text-right text-ink-2">{r.issued.toLocaleString()} {r.uom}</Mono></div>
-                        </div>
-                        {r.shared && <p className="text-[11px] text-ink-3">Shared with other parts: the variance above covers all of them.</p>}
-                      </article>
-                    );
-                  })}
-                </div>
+              {run && (
+                <>
+                  <dl className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-line bg-line sm:grid-cols-5">
+                    {([
+                      ["Runs booked", run.totals.runs.toLocaleString()], ["Good parts", `${run.totals.good.toLocaleString()} ${bom.fgItem.uom}`], ["Rejects", run.totals.rejects.toLocaleString()],
+                      ["Reject rate", rejectPct === null ? "—" : `${rejectPct.toFixed(1)}%`], ["Shots", run.totals.shots.toLocaleString()],
+                    ] as const).map(([label, value]) => (
+                      <div key={label} className="bg-white px-3.5 py-2.5"><dd className="font-display text-lg font-extrabold">{value}</dd><dt className="text-[11px] text-ink-3">{label}</dt></div>
+                    ))}
+                  </dl>
+                  {run.regrind && (
+                    <p className={`rounded-xl px-3 py-2 text-sm ${run.regrind.over ? "bg-danger-bg font-semibold text-danger-ink" : "bg-white text-ink-2"}`}>
+                      Regrind was {run.regrind.usedPct === null ? "not issued" : `${run.regrind.usedPct}% of resin and regrind issued`}; the BOM allows {run.regrind.allowedPct}%.{run.regrind.over && " More regrind went into production than the BOM allows."}
+                    </p>
+                  )}
+                  <DataTable>
+                    <thead><tr><th>Material</th><th>BOM</th><th className="text-right">Ideal (BOM followed)</th><th className="text-right">Used</th><th className="text-right" data-sort-default="desc">Difference</th><th>Status</th></tr></thead>
+                    <tbody>
+                      {run.rows.map((r) => {
+                        const tone = r.flag === "regrind-over" || r.flag === "over" || r.flag === "off-bom" ? "text-danger-ink" : r.flag === "under" ? "text-warn-ink" : "";
+                        return (
+                          <tr key={r.itemId} className={r.flag === "regrind-over" ? "bg-danger-bg" : ""}>
+                            <td data-sort={r.code}><span className="flex items-center gap-2"><Chip>{KIND[r.kind]}</Chip><span className="flex flex-col"><strong>{r.code}</strong><span className="text-xs text-ink-3">{r.name}</span></span></span></td>
+                            <td><Mono className="text-xs">{r.bom}</Mono></td>
+                            <td className="text-right font-mono" data-sort={r.ideal}>{r.ideal.toLocaleString()} {r.uom}</td>
+                            <td className="text-right font-mono" data-sort={r.used}>{r.used.toLocaleString()} {r.uom}{r.unlinked > 0 && <span className="block text-[11px] text-ink-3">+ {r.unlinked.toLocaleString()} issued with no job</span>}{r.waiting > 0 && <span className="block text-[11px] text-ink-3">+ {r.waiting.toLocaleString()} at the machine, job not booked yet</span>}</td>
+                            <td className={`text-right font-mono ${tone}`} data-sort={r.diff}>{r.diff > 0 ? "+" : ""}{r.diff.toLocaleString()} {r.uom}<span className="block text-[11px]">{r.diffPct === null ? "—" : `${r.diffPct > 0 ? "+" : ""}${r.diffPct}%`}</span></td>
+                            <td data-sort={r.flag ?? "z"}>{r.flag === "regrind-over" ? <Badge tone="danger">Over BOM regrind</Badge> : r.flag === "over" ? <Badge tone="danger">Used more</Badge> : r.flag === "under" ? <Badge tone="warn">Used less</Badge> : r.flag === "off-bom" ? <Badge tone="danger">Not in BOM</Badge> : r.ideal > 0 && r.used === 0 ? <Badge tone="neutral">No issue for a job</Badge> : r.ideal > 0 ? <Badge tone="ok">On BOM</Badge> : <span className="text-ink-3">—</span>}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </DataTable>
+                  <p className="text-[11px] text-ink-3">Within {TOLERANCE_PCT}% of the ideal counts as on the BOM. &quot;Issued with no job&quot; is material given on slips that name no job, so it can&apos;t be put on one part. &quot;At the machine&quot; was given for a job of this part that has no run booked in these dates yet.</p>
+                  <h3 className="pt-1 text-sm font-semibold">Runs booked</h3>
+                  {run.runs.length === 0 ? <p className="rounded-xl bg-white p-3 text-sm text-ink-3">This part was not booked in these dates.</p> : (
+                    <DataTable scroll>
+                      <thead><tr><th data-sort-default="desc">When</th><th>Booking</th><th>Machine</th><th>Shift</th><th className="text-right">Shots</th><th className="text-right">Good</th><th className="text-right">Rejects</th></tr></thead>
+                      <tbody>
+                        {run.runs.map((b) => (
+                          <tr key={b.id}>
+                            <td className="whitespace-nowrap" data-sort={b.at.toISOString()}>{b.at.toISOString().slice(0, 16).replace("T", " ")}</td>
+                            <td><Mono className="text-xs">{b.number}</Mono></td><td><Mono>{b.machine}</Mono></td><td>{b.shift}</td>
+                            <td className="text-right font-mono">{b.shots.toLocaleString()}</td><td className="text-right font-mono">{b.good.toLocaleString()}</td>
+                            <td className={`text-right font-mono ${b.rejects > 0 ? "text-warn-ink" : ""}`}>{b.rejects.toLocaleString()}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </DataTable>
+                  )}
+                </>
               )}
-              {variance && variance.totals.bookings === 0 && <p className="rounded-xl bg-white p-3 text-sm text-ink-3">This part was not booked in these dates.</p>}
             </Block>
           )}
 

@@ -144,6 +144,8 @@ export interface IssueLineView {
   id: string; code: string; name: string; category: string; store: StoreKind; uom: string; qty: number; issued: number; remaining: number;
   packSize: number | null; lots: LotChoice[];
   regrind: { share: number; bomFor: string } | null; // regrind this resin may take, from the BOM the machine runs
+  /** A regrind asked for on its own line: whether the job's BOM takes it (null when the slip names no job, so nothing can be checked). */
+  regrindInBom: { ok: boolean; bomFor: string } | null;
 }
 export interface IssueSlipView { id: string; number: string; machine: string | null; job: string | null; raisedAt: string; lines: IssueLineView[] }
 
@@ -154,11 +156,18 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
   const machine = r.machineId ? (await db.machine.findUnique({ where: { id: r.machineId }, select: { code: true } }))?.code ?? null : null;
   const job = (await plannedJobs(db, [r], new Date())).get(r.id)?.text ?? (r.machineId ? (await jobsOn(db, [{ machineId: r.machineId, at: r.createdAt }])).get(askKey(r.machineId, r.createdAt)) ?? null : null);
   const open = r.lines.filter((l) => Number(l.issuedQty) < Number(l.qty) - 1e-9);
+  // The part the slip's job makes, and the regrind its BOM blends in: a regrind line is only offered lots the BOM takes.
+  const fgItemId = r.fgItemId ?? (r.planSlotId ? (await db.planSlot.findUnique({ where: { id: r.planSlotId }, select: { fgItemId: true } }))?.fgItemId ?? null : null);
+  const jobBom = fgItemId ? await db.bom.findUnique({ where: { fgItemId }, select: { fgItem: { select: { code: true } }, lines: { where: { kind: "REGRIND" }, select: { itemId: true } } } }) : null;
+  // Regrind the slip asks for on a line of its own is issued there, so a resin line doesn't offer the same lots a second time.
+  const ownLines = new Set(r.lines.filter((l) => l.item.category === "REGRIND").map((l) => l.itemId));
 
   const lines = await Promise.all(open.map(async (l): Promise<IssueLineView> => {
     const rule = await regrindRule(db, l.id);
-    const own = sortForPicking(await pickableLots(l.itemId, db));
-    const reg = rule ? (await Promise.all(rule.regrindItemIds.map((id) => pickableLots(id, db)))).flat() : [];
+    const isRegrind = l.item.category === "REGRIND";
+    const regrindInBom = isRegrind && fgItemId ? { ok: !!jobBom?.lines.some((b) => b.itemId === l.itemId), bomFor: jobBom?.fgItem.code ?? "this part" } : null;
+    const own = regrindInBom && !regrindInBom.ok ? [] : sortForPicking(await pickableLots(l.itemId, db));
+    const reg = rule ? (await Promise.all(rule.regrindItemIds.filter((id) => !ownLines.has(id)).map((id) => pickableLots(id, db)))).flat() : [];
     const lotIds = [...own, ...reg].map((x) => x.lotId);
     const [info, grades] = await Promise.all([
       db.lot.findMany({ where: { id: { in: lotIds } }, select: { id: true, make: true, returnSource: true, grnLine: { select: { grn: { select: { po: { select: { supplierId: true, supplier: { select: { name: true } } } } } } } } } }),
@@ -172,17 +181,17 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
       const mine = regrind ? [] : grades.filter((g) => g.supplierId === supplierId);
       const approved = mine.find((g) => g.status === "APPROVED");
       const kind: LotKind = regrind ? "regrind" : mine.length === 0 ? "fifo" : approved ? "alt" : "blocked";
-      const note = regrind ? `Regrind${m?.returnSource ? ` · from ${m.returnSource.replace("_", " ").toLowerCase()}` : ""}`
+      const note = regrind || isRegrind ? `Regrind${m?.returnSource ? ` · from ${m.returnSource.replace("_", " ").toLowerCase()}` : ""}`
         : approved ? `Approved grade ${approved.gradeName}` : mine.length ? `Grade ${mine[0].gradeName} not approved by QA` : `Received ${lot.receivedAt.toISOString().slice(0, 10)}`;
       return lot.locations.map((loc) => ({
         lotNumber: lot.lotNumber, bin: loc.code, available: loc.qty, receivedAt: lot.receivedAt.toISOString(),
-        supplier: m?.grnLine?.grn.po.supplier.name ?? (regrind ? "Regrind" : "In-house"), make: m?.make ?? null, kind, note,
+        supplier: m?.grnLine?.grn.po.supplier.name ?? (regrind || isRegrind ? "Regrind" : "In-house"), make: m?.make ?? null, kind, note,
       }));
     });
     return {
       id: l.id, code: l.item.code, name: l.item.name, category: l.item.category, store, uom: l.item.uom,
       qty: Number(l.qty), issued: Number(l.issuedQty), remaining: Number(l.qty) - Number(l.issuedQty), packSize: l.item.packSize === null ? null : Number(l.item.packSize),
-      lots: [...choices(own, false), ...choices(sortForPicking(reg), true)], regrind: rule ? { share: rule.share, bomFor: rule.bomFor } : null,
+      lots: [...choices(own, false), ...choices(sortForPicking(reg), true)], regrind: rule && rule.regrindItemIds.some((id) => !ownLines.has(id)) ? { share: rule.share, bomFor: rule.bomFor } : null, regrindInBom,
     };
   }));
   return { id: r.id, number: r.requestNumber, machine, job, raisedAt: r.createdAt.toISOString(), lines };

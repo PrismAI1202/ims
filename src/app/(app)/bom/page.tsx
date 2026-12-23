@@ -204,11 +204,12 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
 
       {open && !panel && (
         <SidePanel narrow title={open.name} subtitle={`${open.code}, mould ${open.mould}, ${open.cavities} ${open.cavities === 1 ? "cavity" : "cavities"}, ${open.partWeightG} g a part`} closeHref={closeHref}>
-          <WhatToBring key={open.id} bom={open} />
           <div className="flex flex-wrap gap-2">
-            <Link href={`/bom/${open.id}`} className={btnSecondaryCls}>{can(user, "reports.view") ? "Planned versus actual use, and alternate grades" : "Alternate grades for these materials"}</Link>
+            {can(user, "reports.view") && <Link href={`/bom/${open.id}`} className={btnSecondaryCls}>BOM variance</Link>}
+            <Link href={`/bom/${open.id}`} className={btnSecondaryCls}>Alternate grades</Link>
             {canEdit && <Link href={`/bom?edit=${open.id}`} className={btnSecondaryCls}>Edit BOM</Link>}
           </div>
+          <WhatToBring key={open.id} bom={open} />
         </SidePanel>
       )}
 

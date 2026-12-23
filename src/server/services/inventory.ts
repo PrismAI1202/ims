@@ -495,7 +495,7 @@ export async function issueOnSlip(lines: Omit<IssueInput, "slipNumber" | "client
 
     for (const [lineId, picks] of byLine) {
       const line = await tx.materialRequestLine.findUniqueOrThrow({
-        where: { id: lineId }, include: { item: { select: { code: true, packSize: true, uom: true } }, issues: { include: { lot: { include: { item: { select: { category: true } } } } } } },
+        where: { id: lineId }, include: { item: { select: { code: true, packSize: true, uom: true, category: true } }, request: { select: { fgItemId: true, planSlotId: true } }, issues: { include: { lot: { include: { item: { select: { category: true } } } } } } },
       });
       const total = picks.reduce((a, p) => a + p.qty, 0);
       const remaining = Number(line.qty) - Number(line.issuedQty);
@@ -504,6 +504,14 @@ export async function issueOnSlip(lines: Omit<IssueInput, "slipNumber" | "client
       const reason = picks.map((p) => p.varianceReason?.trim()).find(Boolean);
       if (total > cap + 1e-9 && !reason) {
         throw new DomainError(`${line.item.code}: ${fmt(total)} ${line.item.uom} is more than the request (${fmt(remaining)} left${cap > remaining ? `, ${fmt(cap)} in whole packs` : ""}). Give a reason to issue off the BOM.`, [`variance_${lineId}`]);
+      }
+      // Regrind asked for on its own line goes only into a job whose BOM blends it in.
+      if (line.item.category === "REGRIND") {
+        const fgItemId = line.request.fgItemId ?? (line.request.planSlotId ? (await tx.planSlot.findUnique({ where: { id: line.request.planSlotId }, select: { fgItemId: true } }))?.fgItemId ?? null : null);
+        if (fgItemId) {
+          const bom = await tx.bom.findUnique({ where: { fgItemId }, select: { fgItem: { select: { code: true } }, lines: { where: { kind: "REGRIND", itemId: line.itemId }, select: { id: true } } } });
+          if (!bom || bom.lines.length === 0) throw new DomainError(`${line.item.code}: the ${bom?.fgItem.code ?? "job's"} BOM doesn't take this regrind, so it can't be issued for this job.`, [`line_${lineId}`]);
+        }
       }
       const isRegrind = (p: (typeof picks)[number]) => lotOf.get(p.lotNumber)?.item.category === "REGRIND" && lotOf.get(p.lotNumber)?.itemId !== line.itemId;
       const slipReg = picks.filter(isRegrind).reduce((a, p) => a + p.qty, 0);

@@ -55,6 +55,11 @@ export async function decideInward(formData: FormData) {
   return runAction(qualityHref("inward"), () => message, async () => {
     if (!["APPROVED", "REJECTED", "DEVIATED"].includes(decision)) throw new DomainError("Choose a decision.");
     if (decision === "REJECTED" && reject !== "RETURN" && reject !== "SCRAP") throw new DomainError("Choose whether the rejected lot goes back to the supplier or to scrap.");
+    // A test left blank needs a note saying why (not applicable to this material, no instrument today, from the COA), so a lot is never passed on nothing.
+    const blank = (["mfi", "moisture", "density", "tensile"] as const).filter((k) => text(formData, k) === "");
+    if (blank.length > 0 && text(formData, "remarks").length < 3) {
+      throw new DomainError(blank.length === 4 ? "No test results were entered. Enter them, or write a note saying why." : "Some tests are empty. Fill them in, or write a note saying why.", ["remarks", ...blank]);
+    }
     // QA may attach or replace the supplier's certificate while inspecting; an uploaded file wins over a typed reference.
     let coaUrl = text(formData, "coaUrl") || undefined;
     const file = formData.get("coaFile");

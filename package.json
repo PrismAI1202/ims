@@ -19,6 +19,7 @@
     "admin:create": "tsx scripts/create-admin.ts",
     "demo:reset": "tsx prisma/demo-reset.ts",
     "dryrun:reset": "tsx prisma/dryrun-reset.ts",
+    "dryrun:finished": "tsx prisma/dryrun-finished.ts",
     "record:flows": "tsx --env-file=.env scripts/record-flows.ts",
     "demo:video": "tsx scripts/demo-video.ts",
     "ui:check": "tsx scripts/ui-check.ts"

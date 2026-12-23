@@ -34,7 +34,7 @@ function Sum({ r }: { r: MatRow }) {
       {parts.map(([label, v, sign]) => (
         <div key={label} className="flex items-end gap-3">
           {sign && <span aria-hidden className="pb-0.5 text-lg text-ink-3">{sign}</span>}
-          <div><dt className="text-[13px] text-ink-3">{label}</dt><dd className="font-mono text-lg font-semibold">{num(v)}</dd></div>
+          <div><dt className="text-[13px] text-ink-3">{label}</dt><dd className="font-mono text-lg font-semibold">{num(v)} <span className="text-sm font-medium text-ink-3">{r.uom}</span></dd></div>
         </div>
       ))}
       <div className="flex items-end gap-3">
@@ -92,7 +92,7 @@ function PaidCard({ r, paid, today, orders }: { r: MatRow; paid: Plan["paid"]; t
 const cellCls = "px-3 py-2 align-top", numCls = `${cellCls} text-right tabular-nums`;
 
 /** A product to make: every delivery by date with what covers it, then the raw materials the quantity takes and when any on order arrive. */
-function MakeCards({ r, make, components, today, planning }: { r: MatRow; make: NonNullable<Plan["make"]>; components: Map<string, MatRow>; today: string; planning: boolean }) {
+function MakeCards({ r, make, components, today, planning, qty, onQty, loading }: { r: MatRow; make: NonNullable<Plan["make"]>; components: Map<string, MatRow>; today: string; planning: boolean; qty: number; onQty: (v: string) => void; loading: boolean }) {
   const toMake = r.list === "make", first = make.deliveries.find((d) => d.left > 0 && !d.estimate);
   const startBy = first && make.minutes ? new Date(dueEnd(first.due.slice(0, 10)) - make.minutes * MIN).getTime() : null;
   return (
@@ -110,9 +110,9 @@ function MakeCards({ r, make, components, today, planning }: { r: MatRow; make: 
                     <tr key={i}>
                       <th scope="row" className={`${cellCls} whitespace-nowrap text-left font-semibold`}>{shortDay(due)}{late && <span className="block font-normal text-danger-ink">Overdue</span>}</th>
                       <td className={cellCls}>{d.customer}<span className="block text-ink-3">{d.customerPo ?? "No PO number"}{d.estimate ? ", next month estimate" : ""}</span></td>
-                      <td className={numCls}>{num(d.open)}</td><td className={numCls}>{d.estimate ? "—" : num(d.stock)}</td>
-                      <td className={numCls}>{d.planned > 0 ? <>{num(d.planned)}<span className={`block ${readyLate ? "text-danger-ink" : "text-ink-3"}`}>done {fmtDate(plantDay(Date.parse(d.ready!)))}</span></> : d.estimate ? "—" : "0"}</td>
-                      <td className={`${numCls} font-semibold`}>{num(d.left)}</td>
+                      <td className={numCls}>{num(d.open)} {r.uom}</td><td className={numCls}>{d.estimate ? "—" : `${num(d.stock)} ${r.uom}`}</td>
+                      <td className={numCls}>{d.planned > 0 ? <>{num(d.planned)} {r.uom}<span className={`block ${readyLate ? "text-danger-ink" : "text-ink-3"}`}>done {fmtDate(plantDay(Date.parse(d.ready!)))}</span></> : d.estimate ? "—" : "0"}</td>
+                      <td className={`${numCls} font-semibold`}>{num(d.left)} {r.uom}</td>
                     </tr>
                   );
                 })}
@@ -121,13 +121,22 @@ function MakeCards({ r, make, components, today, planning }: { r: MatRow; make: 
           </div>
         )}
         {toMake && make.minutes !== null && (
-          <p className="text-sm text-ink-2">Making {num(r.amount)} takes about <b className="font-semibold">{fmtDuration(make.minutes)}</b> on mould {make.mould}{make.minTonnage ? `, on a machine of ${make.minTonnage} T or bigger` : ""}.
+          <p className="text-sm text-ink-2">Making {num(qty)} {r.uom} takes about <b className="font-semibold">{fmtDuration(make.minutes)}</b> on mould {make.mould}{make.minTonnage ? `, on a machine of ${make.minTonnage} T or bigger` : ""}.
             {startBy !== null && <> To send the first uncovered delivery on time with the whole lot, {startBy < Date.parse(`${today}T00:00:00Z`) ? <b className="font-semibold text-danger-ink">it should have started already</b> : <b className="font-semibold">start by {fmtMoment(startBy)}</b>}.</>}</p>
         )}
       </Card>
       {toMake && (
         <Card className="space-y-3">
-          <SectionTitle>Raw materials for {num(r.amount)} {r.uom}</SectionTitle>
+          <div className="flex flex-wrap items-center gap-2">
+            <SectionTitle>Raw materials for</SectionTitle>
+            <label className="inline-flex items-center gap-2 text-sm font-semibold">
+              <span className="sr-only">Quantity to make</span>
+              <input type="number" min="0" step="1" value={qty || ""} onChange={(e) => onQty(e.target.value)} className={`${inputCls} mt-0 w-28 text-right font-mono`} />
+              {r.uom}
+            </label>
+            {qty !== r.amount && <button type="button" onClick={() => onQty(String(r.amount))} className="min-h-9 cursor-pointer text-[13px] font-semibold text-accent">Back to {num(r.amount)}</button>}
+            <span role="status" className="text-xs text-ink-3">{loading ? "Working it out…" : ""}</span>
+          </div>
           {make.materials.length === 0 ? <p className="text-sm text-ink-3">This product has no BOM yet, so its materials can&apos;t be worked out.</p> : (
             <div className="-mx-4 overflow-x-auto border-y border-line">
               <table className="w-full min-w-[34rem] text-[13px]">
@@ -139,8 +148,8 @@ function MakeCards({ r, make, components, today, planning }: { r: MatRow; make: 
                       <tr key={m.itemId}>
                         <th scope="row" className={`${cellCls} text-left font-semibold`}>{m.code}<span className="block max-w-56 truncate font-normal text-ink-3">{m.name}</span></th>
                         <td className={numCls}>{num(roundUp(m.needs, m.uom))} {m.uom}</td>
-                        <td className={`${numCls} ${m.have < m.needs ? "font-semibold text-danger-ink" : ""}`}>{num(m.have)}</td>
-                        <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {c.waiting ? "waiting for approval" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "late since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
+                        <td className={`${numCls} ${m.have < m.needs ? "font-semibold text-danger-ink" : ""}`}>{num(m.have)} {m.uom}</td>
+                        <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {m.uom} {c.waiting ? "waiting for approval" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "late since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
                         <td className={cellCls}>{all?.list === "buy" ? <Badge tone="danger">Buy {num(all.amount)} {m.uom}</Badge> : (all?.left ?? 0) < 0 ? <Badge tone="warn">Short</Badge> : <Badge tone="ok">Enough</Badge>}</td>
                       </tr>
                     );
@@ -149,7 +158,7 @@ function MakeCards({ r, make, components, today, planning }: { r: MatRow; make: 
               </table>
             </div>
           )}
-          <p className="text-xs text-ink-3">Other products can use the same stock. The last column looks at all of them together, with what is on order.</p>
+          <p className="text-xs text-ink-3">Starts at the quantity to make; change it to see what another quantity takes. Other products can use the same stock. The last column looks at all of them together, with what is on order.</p>
         </Card>
       )}
     </>
@@ -165,21 +174,30 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
   const [attempt, setAttempt] = useState(0);
   const [allUsage, setAllUsage] = useState(false);
   const [allOrders, setAllOrders] = useState(false);
+  // A product to make: the materials follow the quantity typed, asked for once typing stops.
+  const makeQty = r.list === "make" ? Math.max(0, Math.round(Number(qty) || 0)) : 0;
+  const [askQty, setAskQty] = useState(makeQty);
+  useEffect(() => {
+    if (makeQty === askQty) return;
+    const t = setTimeout(() => setAskQty(makeQty), 400);
+    return () => clearTimeout(t);
+  }, [makeQty, askQty]);
+  const [loadedQty, setLoadedQty] = useState<number | null>(null);
 
   useEffect(() => {
     const stop = new AbortController();
     (async () => {
       try {
-        const res = await fetch(`/api/v1/item-plan?item=${encodeURIComponent(r.itemId)}&horizon=${horizonDays}&scrap=${scrapPct}${r.list === "make" ? `&qty=${r.amount}` : ""}`, { signal: stop.signal });
+        const res = await fetch(`/api/v1/item-plan?item=${encodeURIComponent(r.itemId)}&horizon=${horizonDays}&scrap=${scrapPct}${r.list === "make" ? `&qty=${askQty}` : ""}`, { signal: stop.signal });
         const body = await res.json();
         if (!res.ok) throw new Error(body.error);
-        setPlan(body); setError(null);
+        setPlan(body); setLoadedQty(askQty); setError(null);
       } catch (e) {
         if (!stop.signal.aborted) setError(e instanceof Error && e.message ? e.message : "Check your connection.");
       }
     })();
     return () => stop.abort();
-  }, [r.itemId, r.list, r.amount, horizonDays, scrapPct, attempt]);
+  }, [r.itemId, r.list, askQty, horizonDays, scrapPct, attempt]);
 
   const made = r.category === "FG" || r.category === "REGRIND";
   const buying = r.list === "buy";
@@ -222,7 +240,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
       ) : (
         <>
           {!made && <PaidCard r={r} paid={plan.paid} today={today} orders={can.orders} />}
-          {plan.make && <MakeCards r={r} make={plan.make} components={components} today={today} planning={can.planning} />}
+          {plan.make && <MakeCards r={r} make={plan.make} components={components} today={today} planning={can.planning} qty={makeQty} onQty={onQty} loading={loadedQty !== makeQty} />}
           {!plan.make && <Card className="space-y-3">
             <SectionTitle>Where it is used</SectionTitle>
             {plan.usage.length === 0 ? <p className="text-sm text-ink-3">No customer order needs this in the next {days(horizonDays)}.</p> : (

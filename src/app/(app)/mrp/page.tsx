@@ -37,13 +37,15 @@ async function order(formData: FormData) {
     return waits ? `Sent to the store incharge for approval: ${list}.` : `Created ${list}. Find ${made.length === 1 ? "it" : "them"} under Orders.`;
   }, async () => {
     const selections = formData.getAll("item").map(String).map((itemId) => {
-      const q = String(formData.get(`qty_${itemId}`) || "");
-      return { itemId, qty: q === "" ? undefined : Number(q), supplierId: String(formData.get(`supplier_${itemId}`) || "") || undefined, expectedDate: dateField(formData.get(`expected_${itemId}`)) };
+      const q = String(formData.get(`qty_${itemId}`) || ""), pr = String(formData.get(`price_${itemId}`) || "");
+      return { itemId, qty: q === "" ? undefined : Number(q), price: pr === "" ? undefined : Number(pr), supplierId: String(formData.get(`supplier_${itemId}`) || "") || undefined, expectedDate: dateField(formData.get(`expected_${itemId}`)) };
     });
     if (selections.some((s) => s.qty !== undefined && !Number.isFinite(s.qty))) throw new DomainError("A quantity isn't a number.");
+    if (selections.some((s) => s.price !== undefined && !Number.isFinite(s.price))) throw new DomainError("A price isn't a number.");
     made = await createPosFromPlan({
       selections, opts: { horizonDays, scrapPct }, userId: user.id, userName: user.name, needsApproval: waits,
       club: formData.get("club") === "1", expedite: formData.get("expedite") === "1", expediteNote: String(formData.get("expediteNote") || ""),
+      priceReason: String(formData.get("priceReason") || "") || undefined,
     });
     if (waits) tellApprovers(made, user);
   }, back);
