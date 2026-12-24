@@ -28,6 +28,8 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     agentUpgrade: "security",
+    // Forms may carry a certificate up to 5 MB (lib/uploads.ts); the default 1 MB stopped bigger ones before our own check could answer.
+    serverActions: { bodySizeLimit: "6mb" },
   },
   ...(process.env.VERCEL ? {} : { output: "standalone" as const }), // slim self-contained build for the Docker image; Vercel builds its own output
   partialPrefetching: true,

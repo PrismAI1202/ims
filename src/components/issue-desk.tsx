@@ -107,7 +107,7 @@ export function ReturnsTable({ rows, canTake }: { rows: ReturnRow[]; canTake: bo
   const router = useRouter();
   const columns: Column<ReturnRow>[] = [
     { key: "slip", header: "Issue slip", card: "code", cell: (r) => <span className="flex flex-col py-1.5"><span className="font-mono font-semibold">{r.slipNumber}</span><span className="text-xs text-ink-3">{r.requestNumber}{r.machine ? ` · ${r.machine}` : ""}</span></span> },
-    { key: "item", header: "Item", card: "title", cell: (r) => <span className="flex flex-col"><span className="font-semibold">{r.itemCode}</span><span className="text-xs text-ink-3"><Mono>{r.lotNumber}</Mono></span></span> },
+    { key: "item", header: "Item", card: "title", cell: (r) => <span className="flex flex-col"><span className="font-semibold">{r.itemCode}</span><span className="text-xs text-ink-3"><Mono>{r.lotNumber}</Mono>{r.bags.length > 0 && <> · bag {r.bags.join(", ")}</>}</span></span> },
     { key: "to", header: "Return to", card: "meta", cell: (r) => <span className="inline-flex items-center gap-1.5"><StoreChip store={r.store} />{r.from && <span className="text-xs text-ink-3">{r.from}</span>}</span> },
     { key: "issued", header: "Issued", align: "right", card: "meta", cell: (r) => <><span className="text-ink-3 md:hidden">Issued </span>{n(r.issued)} {r.uom}<span className="block text-xs text-ink-3">{day(r.issuedAt)}</span></> },
     { key: "used", header: "Used", align: "right", card: "meta", cell: (r) => <><span className="text-ink-3 md:hidden">Used </span>{n(r.issued - r.out)}</> },
@@ -140,6 +140,7 @@ export function ReturnForm({ row, action }: { row: ReturnRow; action: FormAction
         <div><dt className="text-xs text-ink-3">Used</dt><dd className="font-mono">{n(row.issued - row.out)} {row.uom}</dd></div>
         <div><dt className="text-xs text-ink-3">Expected back</dt><dd className="font-mono font-semibold">{n(row.out)} {row.uom}</dd></div>
       </dl>
+      {row.bags.length > 0 && <p className="text-sm">Went out as bag <Mono>{row.bags.join(", ")}</Mono> on {row.slipNumber}. Check the tag on what comes back.</p>}
       <div className="grid gap-3 md:grid-cols-2">
         <label className="text-[13px] font-semibold">Weighed / counted ({row.uom})
           <input name="qty" type="number" min="0.001" max={row.out} step="any" required value={qty} onChange={(e) => setQty(e.target.value)} className={`${inputCls} font-mono`} />

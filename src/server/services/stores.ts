@@ -322,7 +322,7 @@ export interface OpenSlip {
   slipNumber: string; issuedAt: Date; requestNumber: string; machine: string | null;
   /** The planned job it was for (lib/job-materials.ts); null for an extra request and for slips from before requests had a job. */
   planSlotId: string | null; poNumbers: string[];
-  lines: { lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; issued: number; out: number }[];
+  lines: { lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; issued: number; out: number; bags: string[] }[];
 }
 
 /**
@@ -366,8 +366,9 @@ export async function openIssueSlips(db: Db = defaultDb, now = new Date()): Prom
       machine: request.machineId ? machineCode.get(request.machineId) ?? null : null, lines: [],
     }).get(key)!;
     const same = slip.lines.find((x) => x.lotNumber === l.lot.lotNumber), out = left.get(l.id) ?? 0;
-    if (same) { same.issued = r3(same.issued + Number(l.qty)); same.out = r3(same.out + out); }
-    else slip.lines.push({ lotNumber: l.lot.lotNumber, itemCode: l.lot.item.code, itemName: l.lot.item.name, category: l.lot.item.category, uom: l.lot.item.uom, issued: Number(l.qty), out });
+    const bags = l.bagTag ? l.bagTag.split(", ") : [];
+    if (same) { same.issued = r3(same.issued + Number(l.qty)); same.out = r3(same.out + out); same.bags.push(...bags.filter((b) => !same.bags.includes(b))); }
+    else slip.lines.push({ lotNumber: l.lot.lotNumber, itemCode: l.lot.item.code, itemName: l.lot.item.name, category: l.lot.item.category, uom: l.lot.item.uom, issued: Number(l.qty), out, bags });
   }
   return [...slips.values()].filter((s) => s.lines.some((x) => x.out > 1e-9));
 }

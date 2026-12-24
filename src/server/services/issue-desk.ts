@@ -2,7 +2,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { storeOfCategory, storeOfLocation, type StoreKind } from "@/lib/stores";
 import { sortForPicking } from "./fifo";
-import { pickableLots, regrindRule } from "./inventory";
+import { DomainError, issueOnSlip, pickableLots, regrindRule } from "./inventory";
+import { spreadOverBags, type Bag } from "@/lib/bag-picks";
 import { jobLabels, loadPlan } from "./job-materials";
 import { openIssueSlips } from "./stores";
 import { fmtMoment } from "@/lib/plant-time";
@@ -136,8 +137,10 @@ async function jobsOn(db: Db, asks: { machineId: string; at: Date }[]): Promise<
 // ───────── Issuing one MR slip ─────────
 
 export type LotKind = "fifo" | "alt" | "regrind" | "blocked";
+/** One lot in one bin. A lot Count & label split into bags lists them here (oldest bag first); the desk picks the lot, the bags follow. */
 export interface LotChoice {
   lotNumber: string; bin: string; available: number; receivedAt: string; supplier: string; make: string | null; kind: LotKind;
+  bags: { lotNumber: string; qty: number }[]; // empty for a lot never split
   note: string; // "Received 02 Nov", "grade H110 approved", "grade X not approved"
 }
 export interface IssueLineView {
@@ -170,7 +173,7 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
     const reg = rule ? (await Promise.all(rule.regrindItemIds.filter((id) => !ownLines.has(id)).map((id) => pickableLots(id, db)))).flat() : [];
     const lotIds = [...own, ...reg].map((x) => x.lotId);
     const [info, grades] = await Promise.all([
-      db.lot.findMany({ where: { id: { in: lotIds } }, select: { id: true, make: true, returnSource: true, grnLine: { select: { grn: { select: { po: { select: { supplierId: true, supplier: { select: { name: true } } } } } } } } } }),
+      db.lot.findMany({ where: { id: { in: lotIds } }, select: { id: true, make: true, returnSource: true, packNo: true, parentLot: { select: { lotNumber: true } }, grnLine: { select: { grn: { select: { po: { select: { supplierId: true, supplier: { select: { name: true } } } } } } } } } }),
       db.equivalentGrade.findMany({ where: { group: { itemId: l.itemId } }, select: { supplierId: true, gradeName: true, status: true } }),
     ]);
     const meta = new Map(info.map((x) => [x.id, x]));
@@ -184,10 +187,17 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
       const note = regrind || isRegrind ? `Regrind${m?.returnSource ? ` · from ${m.returnSource.replace("_", " ").toLowerCase()}` : ""}`
         : approved ? `Approved grade ${approved.gradeName}` : mine.length ? `Grade ${mine[0].gradeName} not approved by QA` : `Received ${lot.receivedAt.toISOString().slice(0, 10)}`;
       return lot.locations.map((loc) => ({
-        lotNumber: lot.lotNumber, bin: loc.code, available: loc.qty, receivedAt: lot.receivedAt.toISOString(),
+        lotNumber: m?.parentLot?.lotNumber ?? lot.lotNumber, bin: loc.code, available: loc.qty, receivedAt: lot.receivedAt.toISOString(),
         supplier: m?.grnLine?.grn.po.supplier.name ?? (regrind || isRegrind ? "Regrind" : "In-house"), make: m?.make ?? null, kind, note,
+        bags: m?.packNo != null ? [{ lotNumber: lot.lotNumber, qty: loc.qty }] : [],
       }));
-    });
+    }).reduce<LotChoice[]>((out, c) => {
+      // Bags of one lot in one bin become one row, in the order the oldest bag came.
+      const row = out.find((x) => x.lotNumber === c.lotNumber && x.bin === c.bin);
+      if (!row) out.push(c);
+      else { row.available = Math.round((row.available + c.available) * 1000) / 1000; row.bags.push(...c.bags); }
+      return out;
+    }, []).map((c) => ({ ...c, bags: c.bags.sort((a, b) => a.lotNumber.localeCompare(b.lotNumber, "en", { numeric: true })) }));
     return {
       id: l.id, code: l.item.code, name: l.item.name, category: l.item.category, store, uom: l.item.uom,
       qty: Number(l.qty), issued: Number(l.issuedQty), remaining: Number(l.qty) - Number(l.issuedQty), packSize: l.item.packSize === null ? null : Number(l.item.packSize),
@@ -197,6 +207,31 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
   return { id: r.id, number: r.requestNumber, machine, job, raisedAt: r.createdAt.toISOString(), lines };
 }
 
+export interface LotPick { requestLineId: string; lotNumber: string; locationCode: string; qty: number; bags: string[]; fifoOverrideReason?: string; varianceReason?: string; userId?: string }
+
+/**
+ * Issues an MR slip picked lot by lot (one lot in one bin a row). Each pick is spread over the lot's bags in that bin, the bags the store
+ * scanned first (`spreadOverBags`), so the ledger and the slip say which bag left; then `issueOnSlip` checks and issues it all at once.
+ */
+export async function issueLotsOnSlip(picks: LotPick[], db: Db = defaultDb) {
+  const lines: Parameters<typeof issueOnSlip>[0] = [];
+  for (const p of picks) {
+    const lots = await db.lot.findMany({
+      where: { OR: [{ lotNumber: p.lotNumber }, { parentLot: { lotNumber: p.lotNumber } }] },
+      select: { lotNumber: true, packNo: true, item: { select: { uom: true } }, balances: { where: { qty: { gt: 0 }, location: { code: p.locationCode } }, select: { qty: true } } },
+    });
+    if (lots.length === 0) throw new DomainError(`Unknown lot ${p.lotNumber}.`);
+    const bags: Bag[] = lots.flatMap((l) => l.balances.map((b) => ({ lotNumber: l.lotNumber, bin: p.locationCode, qty: Number(b.qty), packNo: l.packNo })))
+      .sort((a, b) => (a.packNo ?? 0) - (b.packNo ?? 0));
+    try {
+      for (const b of spreadOverBags(p.lotNumber, bags, p.qty, p.bags, lots[0].item.uom)) {
+        lines.push({ requestLineId: p.requestLineId, lotNumber: b.lotNumber, locationCode: b.bin, qty: b.qty, bagTag: b.bagTag, fifoOverrideReason: p.fifoOverrideReason, varianceReason: p.varianceReason, userId: p.userId });
+      }
+    } catch (e) { throw new DomainError(e instanceof Error ? e.message : String(e), [`bags_${p.requestLineId}|${p.lotNumber}|${p.locationCode}`]); }
+  }
+  return issueOnSlip(lines, db);
+}
+
 // ───────── Returns to the store ─────────
 
 export interface ReturnRow {
@@ -204,6 +239,7 @@ export interface ReturnRow {
   lotNumber: string; itemCode: string; category: string; store: StoreKind; uom: string; issued: number; out: number;
   bins: { code: string; label: string }[]; // bins of the store it goes back to, the one it came from first
   from: string | null; // the bin it was issued from
+  bags: string[]; // bags scanned or typed when it went out
 }
 
 /** Material still out on issue slips (the rest of a sack, unused inserts), with the bins of the store it goes back to. */
@@ -224,7 +260,7 @@ export async function returnsToCheck(db: Db = defaultDb, now = new Date()): Prom
     const ordered = [...mine.filter((b) => b.code === came), ...mine.filter((b) => b.code !== came)];
     return {
       key: `${s.slipNumber}|${l.lotNumber}`, slipNumber: s.slipNumber, requestNumber: s.requestNumber, machine: s.machine, issuedAt: s.issuedAt.toISOString(),
-      lotNumber: l.lotNumber, itemCode: l.itemCode, category: l.category, store, uom: l.uom, issued: l.issued, out: l.out, from: came,
+      lotNumber: l.lotNumber, itemCode: l.itemCode, category: l.category, store, uom: l.uom, issued: l.issued, out: l.out, from: came, bags: l.bags,
       bins: ordered.map((b) => ({ code: b.code, label: `${b.code} · ${b.balances[0]?.lot.item.code ?? "empty"}${b.code === came ? " (issued from)" : ""}` })),
     };
   });

@@ -1,5 +1,6 @@
 import { ScanField } from "@/components/scan-button";
 import { Form } from "@/components/form";
+import { FileField } from "@/components/file-field";
 import { db } from "@/server/db";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
 import { createGrn, DomainError } from "@/server/services/inventory";
@@ -41,7 +42,7 @@ async function receive(formData: FormData) {
       try {
         coaUrl = await saveUpload({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
       } catch (e) {
-        throw e instanceof DomainError ? e : new DomainError("The certificate could not be saved.");
+        throw e instanceof DomainError ? new DomainError(e.message, ["coaFile"]) : new DomainError("The certificate could not be saved.", ["coaFile"]);
       }
     }
     // Say which boxes are the problem, so the form comes back with those highlighted and everything else kept.
@@ -121,7 +122,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
                 <label className="text-[13px]">Supplier invoice no.<input name="invoiceNumber" required className={inputCls} /></label>
                 <div className="space-y-1 text-[13px]">
                   <div>COA {selected.segment === "AUTOMOTIVE" && <b className="text-danger">(mandatory)</b>}</div>
-                  <input name="coaFile" type="file" accept=".pdf,.png,.jpg,.jpeg" aria-label="COA file" className={`${inputCls} py-2.5 text-xs`} />
+                  <FileField name="coaFile" label="COA file" />
                   <input name="coaUrl" placeholder="or type a certificate reference" aria-label="COA reference" className={inputCls} />
                 </div>
               </div>

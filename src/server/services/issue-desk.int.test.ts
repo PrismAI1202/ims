@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { issueOnSlip, issueStock } from "./inventory";
 import { countAndStore, countAndStoreMany, stagingFor } from "./stores";
-import { mrSlips, returnsToCheck, slipToIssue } from "./issue-desk";
+import { issueLotsOnSlip, mrSlips, returnsToCheck, slipToIssue } from "./issue-desk";
 
 // The Issue desk and Count & label: packs split from a lot, several lots on one issue slip, regrind in a resin's blend capped by the
 // BOM the machine runs, and the reasons logged when an issue leaves FIFO or the request.
@@ -130,6 +130,31 @@ describe("regrind in the blend", () => {
     await planToday();
     const req = await request(100);
     await expect(issueStock({ requestLineId: req.lines[0].id, lotNumber: "LOT-G", locationCode: "G1-01-01", qty: 20 }, db)).rejects.toThrow(/together with the resin/);
+  });
+});
+
+describe("issuing by lot, bags optional", () => {
+  it("offers a lot once per bin with its bags, issues scanned bags first, and shows the bag on Returns", async () => {
+    await lotIn("LOT-B", ids.resin, ids.stg, 90, { receivedAt: new Date("2026-12-01") });
+    await countAndStore({ lotNumber: "LOT-B", countedQty: 90, toCode: "R1-01-01", packSize: 25 }, db);
+    const req = await request(25, false);
+    const view = await slipToIssue(req.id, db);
+    expect(view!.lines[0].lots.map((c) => [c.lotNumber, c.bin, c.available, c.bags.map((b) => b.lotNumber)]))
+      .toEqual([["LOT-B", "R1-01-01", 90, ["LOT-B-P01", "LOT-B-P02", "LOT-B-P03", "LOT-B-P04"]]]);
+    await expect(issueLotsOnSlip([{ requestLineId: req.lines[0].id, lotNumber: "LOT-B", locationCode: "R1-01-01", qty: 25, bags: ["LOT-X-P01"] }], db)).rejects.toThrow(/isn't a bag of lot LOT-B/);
+    const { slipNumber } = await issueLotsOnSlip([{ requestLineId: req.lines[0].id, lotNumber: "LOT-B", locationCode: "R1-01-01", qty: 25, bags: ["LOT-B-P03"] }], db);
+    const issued = await db.issueLine.findMany({ where: { slipNumber }, include: { lot: true } });
+    expect(issued.map((l) => [l.lot.lotNumber, Number(l.qty), l.bagTag])).toEqual([["LOT-B-P03", 25, "LOT-B-P03"]]);
+    expect((await returnsToCheck(db)).find((r) => r.slipNumber === slipNumber)?.bags).toEqual(["LOT-B-P03"]); // nothing booked as used yet, so the bag is out and named
+  });
+
+  it("spreads an unscanned quantity over the bags in order", async () => {
+    await lotIn("LOT-C", ids.resin, ids.stg, 50);
+    await countAndStore({ lotNumber: "LOT-C", countedQty: 50, toCode: "R1-01-01", packSize: 25 }, db);
+    const req = await request(40, false);
+    const { slipNumber } = await issueLotsOnSlip([{ requestLineId: req.lines[0].id, lotNumber: "LOT-C", locationCode: "R1-01-01", qty: 50, bags: [] }], db);
+    const issued = await db.issueLine.findMany({ where: { slipNumber }, include: { lot: true }, orderBy: { lot: { packNo: "asc" } } });
+    expect(issued.map((l) => [l.lot.lotNumber, Number(l.qty), l.bagTag])).toEqual([["LOT-C-P01", 25, null], ["LOT-C-P02", 25, null]]);
   });
 });
 

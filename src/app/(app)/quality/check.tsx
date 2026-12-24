@@ -12,6 +12,7 @@ import { btnCls, btnDangerCls, btnOkCls, btnWarnCls, inputCls } from "@/componen
 import { CoaRef } from "@/components/coa-ref";
 import { DetailView } from "@/components/detail-view";
 import { Form } from "@/components/form";
+import { FileField } from "@/components/file-field";
 import { PartsCheck, PressSplit } from "@/components/parts-check";
 import { Badge, Mono } from "@/components/ui";
 import { checkAssembled, checkBeforeDispatch, checkMoulded, decideInward, decidePressRejects, markForReturn, scrapRejected, sendBack } from "./actions";
@@ -105,7 +106,7 @@ async function Inward({ row, back, mayCheck }: { row: QcRow; back: string; mayCh
         </div>
         <div className="grid gap-3 md:grid-cols-2">
           <label className="text-[13px]">{grn?.coaUrl || was?.coaUrl ? "Replace the COA (optional)" : "Attach the supplier's COA"}{needsCoa && <b className="text-danger-ink"> (required to release)</b>}
-            <input name="coaFile" type="file" accept=".pdf,.png,.jpg,.jpeg" className={`${inputCls} py-2.5 text-xs`} />
+            <FileField name="coaFile" label="COA file" />
           </label>
           <label className="text-[13px]">or certificate reference<input name="coaUrl" placeholder="e.g. COA-PP-H2231" className={inputCls} /></label>
         </div>

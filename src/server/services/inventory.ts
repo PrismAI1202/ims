@@ -425,6 +425,8 @@ export interface IssueInput {
   fifoOverrideReason?: string;
   /** Why this goes off the BOM: more than the request (beyond whole packs). Logged on the slip. */
   varianceReason?: string;
+  /** The bag the store scanned or typed before it left: printed on the slip, and how a bag coming back is known. */
+  bagTag?: string;
   clientUuid?: string;
   userId?: string;
   slipNumber?: string; // lines issued together share one slip; left out, the issue gets a slip of its own
@@ -601,7 +603,7 @@ async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boo
     data: {
       requestLineId: line.id, lotId: lot.id, qty: input.qty,
       fifoOverrideReason: fifo.ok ? undefined : input.fifoOverrideReason,
-      varianceReason: input.varianceReason?.trim() || undefined,
+      varianceReason: input.varianceReason?.trim() || undefined, bagTag: input.bagTag?.trim().slice(0, 200) || undefined,
       clientUuid: input.clientUuid, issuedById: input.userId,
       slipNumber: input.slipNumber ?? await nextSlipNumber(tx),
     },

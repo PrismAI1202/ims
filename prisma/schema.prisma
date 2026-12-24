@@ -685,6 +685,7 @@ model IssueLine {
   fifoOverrideReason String?
   varianceReason     String? // issued off the BOM (more or less than asked, or regrind in the blend), and why
   slipNumber         String? // the issue slip it went out on: IS-YYMMDD-NNN, shared by the lines issued together
+  bagTag             String? // the bag the store scanned or typed before it left (a bag lot's number, or a supplier's bag numbers for a lot never split)
   clientUuid         String?             @unique
   issuedById         String?
   issuedAt           DateTime            @default(now())

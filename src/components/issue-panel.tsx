@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 import type { FormAction } from "@/lib/action-result";
 import type { IssueLineView, IssueSlipView, LotChoice } from "@/server/services/issue-desk";
 import { storeByKind } from "@/lib/stores";
@@ -10,8 +10,11 @@ import { Form } from "@/components/form";
 import { Badge, Card, Mono } from "@/components/ui";
 import { TypeTag } from "@/components/mrp-table";
 import { cn } from "@/components/ui/cn";
+import { ScanButton } from "@/components/scan-button";
+import { codeOf } from "@/lib/scan-parse";
+import { bagsFor } from "@/lib/bag-picks";
 
-// Issuing one MR slip: per item, the lots to pick from, each with its supplier and make. The oldest lots are ticked (FIFO); alternate
+// Issuing one MR slip: per item, the lots to pick from (one lot in one bin a row; its bags are counted, not listed), each with its supplier and make. The oldest lots are ticked (FIFO); alternate
 // grades and regrind never are. Leaving FIFO, or going over the request, asks for a reason that is logged on the issue slip.
 
 const n = (x: number) => (Math.round(x * 1000) / 1000).toLocaleString("en-IN");
@@ -60,11 +63,19 @@ function allocate(line: IssueLineView, chosen: string[], typed: Record<string, s
   return alloc;
 }
 
+/** " · 3 bags": the bags Count & label made, else the stock in the item's pack size (about). */
+function bagCount(c: LotChoice, sack: number | null) {
+  if (c.bags.length) return ` · ${c.bags.length} bag${c.bags.length === 1 ? "" : "s"}`;
+  const est = bagsFor([], c.available, sack);
+  return est && est.count > 0 ? ` · about ${est.count} bag${est.count === 1 ? "" : "s"}` : "";
+}
+
 export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: FormAction }) {
   const [picks, setPicks] = useState<Record<string, string[]>>({});
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [sacks, setSacks] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [bagTags, setBagTags] = useState<Record<string, string[]>>({});
 
   const views = slip.lines.map((line) => {
     const sack = line.packSize ? Math.max(Number(sacks[line.id] ?? line.packSize) || line.packSize, 0.001) : null;
@@ -113,7 +124,7 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
     <Form action={action} className="space-y-4">
       <input type="hidden" name="requestId" value={slip.id} />
       <p className="text-sm text-ink-2">
-        The oldest lots are ticked. Each lot shows its supplier and make, which print on the slip. Alternate grades and regrind are never picked for you.
+        The oldest lots are ticked. Each lot shows its supplier and make, which print on the slip. Scanning bags is optional: scanned bags go out first and their numbers print on the slip. Alternate grades and regrind are never picked for you.
         <span className="ml-1 font-semibold text-ink">{ready} of {slip.lines.length} items ready.</span>
       </p>
       {lacking.length > 0 && (
@@ -164,7 +175,8 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
                   </button>
                   <span className="min-w-0 flex-1 basis-56 text-sm">
                     <span className="font-semibold">{c.supplier}</span>{c.make && <span className="text-ink-3"> · make {c.make}</span>}
-                    <span className="block text-xs text-ink-3"><Mono>{c.lotNumber}</Mono> · {c.bin} · {c.note} · available {n(c.available)} {v.line.uom}</span>
+                    <span className="block text-xs text-ink-3"><Mono>{c.lotNumber}</Mono> · {c.bin} · {c.note}</span>
+                    <span className="block text-xs font-semibold text-ink-2">Available {n(c.available)} {v.line.uom}{bagCount(c, v.sack)}</span>
                   </span>
                   <Badge tone={oldest ? "info" : TAG[c.kind].tone}>{oldest ? "Oldest" : TAG[c.kind].label}</Badge>
                   {on ? (
@@ -176,6 +188,32 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
                       </label>
                     </>
                   ) : <span className="w-40 text-right text-xs text-ink-3">—</span>}
+                  {on && (() => {
+                    const give = bagsFor(c.bags, v.alloc[k] ?? 0, v.sack);
+                    const tags = bagTags[k] ?? [];
+                    const add = (raw: string) => {
+                      const code = codeOf(raw).trim();
+                      if (!code) return;
+                      if (c.bags.length && !c.bags.some((b) => b.lotNumber.toUpperCase() === code.toUpperCase())) return `✗ ${code} isn't a bag of ${c.lotNumber} in ${c.bin}`;
+                      if (tags.some((t) => t.toUpperCase() === code.toUpperCase())) return `${code} is already scanned`;
+                      setBagTags((b) => ({ ...b, [k]: [...(b[k] ?? []), code] }));
+                      return `✓ ${code}`;
+                    };
+                    return (
+                      <div className="flex w-full flex-wrap items-center gap-2 pl-[52px] text-xs">
+                        {give && give.count > 0 && <span className="font-semibold text-ink-2">= {give.count} bag{give.count === 1 ? "" : "s"}{give.opened ? " (last one opened)" : ""}</span>}
+                        <input type="hidden" name={`bags_${k}`} value={tags.join("\n")} />
+                        {tags.map((t) => (
+                          <span key={t} className="inline-flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 font-mono ring-1 ring-line">{t}
+                            <button type="button" aria-label={`Remove bag ${t}`} onClick={() => setBagTags((b) => ({ ...b, [k]: tags.filter((x) => x !== t) }))}><X size={12} aria-hidden /></button>
+                          </span>
+                        ))}
+                        <ScanButton size="sm" continuous onScan={add} label={tags.length ? "Scan more bags" : "Scan bags (optional)"} title={`Bags of ${c.lotNumber}`}
+                          hint={c.bags.length ? "Scan the label on each bag that goes out, or type its number. Scanned bags go out first and print on the slip." : "Type the bag numbers if the bags carry any. They print on the slip."} />
+                        {tags.length > 0 && give && tags.length !== give.count && <span className="text-warn-ink">{tags.length} scanned of {give.count}</span>}
+                      </div>
+                    );
+                  })()}
                 </li>
               );
             })}
@@ -207,7 +245,7 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
                 <tr key={keyOf(v.line, c)} className="border-t border-line">
                   <td className="py-1.5 pr-3 font-semibold">{v.line.code}</td>
                   <td className="pr-3">{c.supplier}{c.make ? ` · ${c.make}` : ""}</td>
-                  <td className="pr-3"><Mono>{c.lotNumber}</Mono> · {c.bin}</td>
+                  <td className="pr-3"><Mono>{c.lotNumber}</Mono> · {c.bin}{(bagTags[keyOf(v.line, c)] ?? []).length > 0 && <span className="block text-xs text-ink-3">Bags {(bagTags[keyOf(v.line, c)] ?? []).join(", ")}</span>}</td>
                   <td className={cn("text-right font-mono", v.over && "font-semibold text-warn-ink")}>{n(v.alloc[keyOf(v.line, c)])} {v.line.uom}</td>
                 </tr>
               )))}

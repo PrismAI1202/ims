@@ -3,7 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/server/db";
 import { requirePermission, runAction } from "@/server/auth/guard";
-import { DomainError, issueOnSlip } from "@/server/services/inventory";
+import { DomainError } from "@/server/services/inventory";
+import { issueLotsOnSlip } from "@/server/services/issue-desk";
+import { readBagTags } from "@/lib/bag-picks";
 import { returnMaterial } from "@/server/services/returns";
 
 // The Issue desk is one flow with three owners: production raises an MR slip on Material requests (request.create, requests/actions.ts), the store issues it FIFO on an issue
@@ -12,7 +14,8 @@ const BACK = "/issue-desk";
 const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 
 /**
- * Issues an MR slip on one issue slip. Each ticked lot posts as `pick` = "lineId|lot|bin" with its quantity in `q_<same>`; a line that
+ * Issues an MR slip on one issue slip. Each ticked lot posts as `pick` = "lineId|lot|bin" with its quantity in `q_<same>` and the bags
+ * scanned or typed for it in `bags_<same>` (optional; they leave first and print on the slip); a line that
  * leaves FIFO says why in `fifo_<lineId>`, and one that goes over the request in `variance_<lineId>` (both logged on the slip).
  */
 export async function issueSlip(formData: FormData) {
@@ -27,10 +30,10 @@ export async function issueSlip(formData: FormData) {
       if (!(qty > 0)) return [];
       const [requestLineId, lotNumber, locationCode] = key.split("|");
       const why = (k: string) => { const v = str(formData, `${k}_${requestLineId}`); return v === "Other…" ? str(formData, `${k}Note_${requestLineId}`) : v; };
-      return [{ requestLineId, lotNumber, locationCode, qty, fifoOverrideReason: why("fifo") || undefined, varianceReason: why("variance") || undefined, userId: user.id }];
+      return [{ requestLineId, lotNumber, locationCode, qty, bags: readBagTags(str(formData, `bags_${key}`)), fifoOverrideReason: why("fifo") || undefined, varianceReason: why("variance") || undefined, userId: user.id }];
     });
     if (picks.length === 0) throw new DomainError("Tick at least one lot and give it a quantity.");
-    slip = (await issueOnSlip(picks)).slipNumber;
+    slip = (await issueLotsOnSlip(picks)).slipNumber;
     revalidatePath("/", "layout"); // the menu shows how many slips can be issued
     const lines = await db.materialRequestLine.findMany({ where: { requestId }, include: { item: { select: { code: true, uom: true } } } });
     left = lines.map((l) => ({ l, qty: Math.round((Number(l.qty) - Number(l.issuedQty)) * 1000) / 1000 })).filter((x) => x.qty > 0).map(({ l, qty }) => `${l.item.code} ${qty.toLocaleString("en-IN")} ${l.item.uom}`);
