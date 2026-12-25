@@ -10,7 +10,7 @@ export interface SupplyRow {
   onHand: number; pendingQc: number; reorderPoint: number; maxStock: number;
   stockTracked?: boolean;
 }
-export interface Supply { openPoQty: number; toPutAway: number; requestedQty?: number } // requestedQty: asked for, waiting for approval
+export interface Supply { openPoQty: number; toPutAway: number; requestedQty?: number } // requestedQty: asked for, not ordered or approved yet
 
 export type StepKind = "putaway" | "qc" | "po-due" | "po-asked" | "raise-po" | "plan";
 export interface SupplyStep {
@@ -40,7 +40,7 @@ export function supplySteps(row: SupplyRow, s: Supply): SupplyStep[] {
   }
   const requested = s.requestedQty ?? 0;
   if (requested > 0) {
-    steps.push({ kind: "po-asked", label: `${n(requested)} waiting for approval`, todo: false, links: [{ view: "orders", href: `/orders?kind=po&q=${item}` }] });
+    steps.push({ kind: "po-asked", label: `${n(requested)} asked for`, todo: false, links: [{ view: "orders", href: `/orders?kind=po&q=${item}` }] });
   }
   if (row.status === "GREEN") return steps;
 

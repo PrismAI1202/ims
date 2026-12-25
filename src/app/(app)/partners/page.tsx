@@ -3,7 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { ChevronLeft, Plus } from "lucide-react";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
-import { can } from "@/server/auth/permissions";
+import { can, seesCosts } from "@/server/auth/permissions";
 import { customerPage, customerRows, supplierPage, supplierRows } from "@/server/services/partners";
 import { poTracker, summaryOf, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
 import { ENOUGH_DELIVERIES, periodDays, type OnTime, type Usual } from "@/lib/partner-stats";
@@ -49,7 +49,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
   const q = sp.q?.trim() || undefined, tab = sup ? "suppliers" : "customers", kind = sup ? "supplier" : "customer";
   const at = (over: Record<string, string | undefined>) => `/partners?${new URLSearchParams(Object.entries({ tab, q, days: String(days), show: sp.show, ...over }).filter((e): e is [string, string] => !!e[1]))}`;
   const waiting = (["price.approve", "price.buy", "price.sell"] as const).some((p) => can(user, p))
-    ? await db.priceChange.count({ where: { status: "PENDING", ...(seesCustomers ? {} : { side: "BUY" as const }) } }) : null;
+    ? await db.priceChange.count({ where: { status: "PENDING", side: { in: [...(seesCosts(user) ? ["BUY" as const] : []), ...(seesCustomers ? ["SELL" as const] : [])] } } }) : null;
 
   const all = sup ? await supplierRows(days) : await customerRows(days);
   const filters: [string, string, (r: (typeof all)[number]) => boolean][] = sup
@@ -74,7 +74,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
         <Chips chips={[{ href: at({ show: undefined }), label: "All", n: all.length, active: !pick }, ...filters.map(([k, label, f]) => ({ href: at({ show: k }), label, n: all.filter(f).length, active: sp.show === k }))]} />
         <PeriodFilter days={days} params={{ tab, q, show: sp.show }} />
       </div>
-      {sup ? <SupplierTable rows={shown as Awaited<ReturnType<typeof supplierRows>>} days={days} query={query} /> : <CustomerTable rows={shown as Awaited<ReturnType<typeof customerRows>>} days={days} query={query} />}
+      {sup ? <SupplierTable rows={seesCosts(user) ? shown as Awaited<ReturnType<typeof supplierRows>> : (shown as Awaited<ReturnType<typeof supplierRows>>).map((r) => ({ ...r, orderedValue: 0 }))} days={days} query={query} costs={seesCosts(user)} /> : <CustomerTable rows={shown as Awaited<ReturnType<typeof customerRows>>} days={days} query={query} />}
       <p className="text-xs text-ink-3">{sup
         ? "Usually takes: the middle value of the last 12 months, from the day the PO was sent or approved until the item had fully arrived. On time: of the lines due in the period, how many had fully arrived by their date."
         : "On time: of the order lines due in the period, how many had fully shipped by their date. Forecasts are not counted as orders."}</p>
@@ -99,6 +99,7 @@ function OrderCard({ href, id, what, meta, status, tone }: { href: string; id: s
 async function Supplier({ user, id, days, sp }: { user: User; id: string; days: number; sp: Search }) {
   const p = await supplierPage(id, days);
   if (!p) notFound();
+  const costs = seesCosts(user);
   const s = p.supplier, here = `/partners?tab=suppliers&id=${id}&days=${days}`, canEdit = can(user, "partners.manage"), canList = can(user, "masters.manage");
   const late = p.coming.filter((c) => c.daysLate > 0).length, slower = p.usual.days !== null && p.usual.deliveries >= ENOUGH_DELIVERIES ? p.usual.days - s.leadTimeDays : null;
   const options = (sp.panel === "items" || (sp.panel === "ask" && !can(user, "price.buy"))) && canList ? await db.item.findMany({ where: { active: true, category: { notIn: ["FG", "REGRIND"] } }, orderBy: { code: "asc" } }) : null;
@@ -122,21 +123,21 @@ async function Supplier({ user, id, days, sp }: { user: User; id: string; days: 
       <section className="space-y-3">
         <PeriodFilter days={days} params={{ tab: "suppliers", id, v: sp.v }} />
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <StatTile label="Ordered" value={shortRupees(p.ordered.value)} note={plural(p.ordered.pos, "PO")} />
-          <StatTile label="Received" value={shortRupees(p.received.value)} note={plural(p.received.deliveries, "delivery", "deliveries")} />
+          <StatTile label="Ordered" value={costs ? shortRupees(p.ordered.value) : plural(p.ordered.pos, "PO")} note={costs ? plural(p.ordered.pos, "PO") : `in ${days} days`} />
+          <StatTile label="Received" value={costs ? shortRupees(p.received.value) : plural(p.received.deliveries, "delivery", "deliveries")} note={costs ? plural(p.received.deliveries, "delivery", "deliveries") : `in ${days} days`} />
           <StatTile {...onTimeTile(p.onTime, days)} />
           <StatTile label="Rejected by QC" value={plural(p.rejected.lots, "lot")} noteTone={p.rejected.lots ? "danger" : "neutral"}
-            note={p.rejected.returns ? `${plural(p.rejected.returns, "return")}, ${shortRupees(p.rejected.returnValue)}` : p.rejected.of ? `of ${num(p.rejected.of)} inspected` : "Nothing inspected"} />
+            note={p.rejected.returns ? `${plural(p.rejected.returns, "return")}${costs ? `, ${shortRupees(p.rejected.returnValue)}` : ""}` : p.rejected.of ? `of ${num(p.rejected.of)} inspected` : "Nothing inspected"} />
         </div>
       </section>
 
       <section className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div><SectionTitle>What they supply</SectionTitle><p className="text-sm text-ink-3">Open an item for its price history{can(user, "price.buy") ? ", or to ask for a new price" : ""}.</p></div>
+          <div><SectionTitle>What they supply</SectionTitle>{costs && <p className="text-sm text-ink-3">Open an item for its price history{can(user, "price.buy") ? ", or to ask for a new price" : ""}.</p>}</div>
           {canList && <Link href={`${here}&panel=items`} scroll={false} className={btnSecondaryCls}>Add or remove items</Link>}
           {!canList && canAsk && <Link href={`${here}&panel=ask`} scroll={false} className={btnSecondaryCls}>Ask to add an item</Link>}
         </div>
-        <SupplierItemsTable rows={p.items} days={days} agreed={s.leadTimeDays} href={here} />
+        <SupplierItemsTable rows={costs ? p.items : p.items.map((i) => ({ ...i, price: 0, waiting: null }))} costs={costs} days={days} agreed={s.leadTimeDays} href={here} />
       </section>
 
       <section className="space-y-2">
@@ -187,7 +188,7 @@ async function Supplier({ user, id, days, sp }: { user: User; id: string; days: 
           </Form>
         </SidePanel>
       )}
-      {sp.item && <PricePanel side="BUY" partner={s} itemId={sp.item} userId={user.id} canAsk={can(user, "price.buy")} canDecide={can(user, "price.approve")} closeHref={here} here={`${here}&item=${sp.item}`} />}
+      {costs && sp.item && <PricePanel side="BUY" partner={s} itemId={sp.item} userId={user.id} canAsk={can(user, "price.buy")} canDecide={can(user, "price.approve")} closeHref={here} here={`${here}&item=${sp.item}`} />}
     </div>
   );
 }

@@ -22,10 +22,10 @@ export interface HomeWidgetDef {
 
 export const HOME_WIDGETS: HomeWidgetDef[] = [
   { key: "planner-kpis", name: "Today (Planner KPIs)", what: "Overdue deliveries, due this week, material shortages, late POs, items to buy and every machine's load; red tiles are what needs you. Use it in place of Needs you", view: "mrp" },
-  { key: "planner-actions", name: "Quick actions (Planner)", what: "The planner's key actions: customer PO, MRP, supplier PO, month planning, plan, close order. Replaces the screen buttons" },
+  { key: "planner-actions", name: "Quick actions (Planner)", what: "The planner's key actions: customer PO, MRP, month planning, plan, close order. Replaces the screen buttons" },
   { key: "store-kpis", name: "Today (Store KPIs)", what: "Raw material against ROP now and after today's plan, POs waiting on WIP, MR slips to issue, issue slips with returns to check, staging tasks. Use it in place of Needs you", view: "stock" },
   { key: "store-stock", name: "Store stock (7 days)", what: "FG, WIP and RM cards: what the store has against the next 7 days of customer POs and machine plan, with what is coming in light grey", view: "stock" },
-  { key: "store-actions", name: "Quick actions (Store)", what: "Approve POs, count & store, send for assembly, send to FG. Replaces the screen buttons", view: "stock" },
+  { key: "store-actions", name: "Quick actions (Store)", what: "Materials to order, approve POs, count & store, send for assembly, send to FG. Replaces the screen buttons", view: "stock" },
   { key: "lead-kpis", name: "Today (Production KPIs)", what: "Material to ask for, machines behind the plan, moulds to service, jobs short of material and good parts today. Use it in place of Needs you", view: "production" },
   { key: "lead-machines", name: "Machines now and next", what: "Each machine's running job against the plan, the next job, and whether its material was asked for", view: "production" },
   { key: "lead-actions", name: "Quick actions (Production)", what: "Ask for material, book production, log a stop, pack, moulds. Replaces the screen buttons", view: "production" },

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { requireView } from "@/server/auth/guard";
-import { can } from "@/server/auth/permissions";
+import { can, seesCosts } from "@/server/auth/permissions";
 import { decidedPrices, waitingPrices } from "@/server/services/prices";
 import { isoDay } from "@/lib/partner-stats";
 import { Flash } from "@/components/flash";
@@ -17,7 +17,7 @@ export default async function PriceChangesPage({ searchParams }: { searchParams:
   const user = await requireView("partners");
   const canDecide = can(user, "price.approve");
   if (!canDecide && !can(user, "price.buy") && !can(user, "price.sell")) redirect("/partners");
-  const sides = can(user, "customers.view") ? ["BUY" as const, "SELL" as const] : ["BUY" as const]; // selling prices are not shown without customers
+  const sides = [...(seesCosts(user) ? ["BUY" as const] : []), ...(can(user, "customers.view") ? ["SELL" as const] : [])]; // what we pay is not shown to the planner, nor what we charge without customers
   const [sp, waiting, decided] = await Promise.all([searchParams, waitingPrices(sides), decidedPrices(sides)]);
 
   return (
@@ -28,7 +28,7 @@ export default async function PriceChangesPage({ searchParams }: { searchParams:
       <Flash error={sp.error} ok={sp.ok} />
       <section className="space-y-3">
         <SectionTitle>Waiting for the admin <span className="text-sm font-normal text-ink-3">{waiting.length}</span></SectionTitle>
-        {waiting.length === 0 && <p className="text-sm text-ink-3">Nothing is waiting. To ask for a new price, open an item on a supplier{sides.length > 1 ? " or a part on a customer" : ""}.</p>}
+        {waiting.length === 0 && <p className="text-sm text-ink-3">Nothing is waiting. To ask for a new price, open {sides.map((s) => (s === "BUY" ? "an item on a supplier" : "a part on a customer")).join(" or ")}.</p>}
         <div className="grid items-start gap-3 xl:grid-cols-2">{waiting.map((r) => <PriceRequestCard key={r.id} r={r} back="/partners/prices" canDecide={canDecide} mine={r.requestedById === user.id} />)}</div>
       </section>
       <section className="space-y-2">

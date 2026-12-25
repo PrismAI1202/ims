@@ -24,7 +24,7 @@ const None = () => <Muted>—</Muted>;
 const On = ({ children }: { children: React.ReactNode }) => <span className="text-ink-3 md:hidden">{children} </span>;
 
 function SortedTable<T extends object>({ rows, columns, sortBy, initial, caption, empty, rowId, hrefOf, more }: {
-  rows: T[]; columns: Column<T>[]; sortBy: SortBy<T>; initial: string; caption: string; empty: string; rowId: (r: T) => string; hrefOf: (r: T) => string; more?: string;
+  rows: T[]; columns: Column<T>[]; sortBy: SortBy<T>; initial: string; caption: string; empty: string; rowId: (r: T) => string; hrefOf?: (r: T) => string; more?: string;
 }) {
   const router = useRouter();
   const { sorted, columns: cols, picker, sort } = useSort(rows, columns, sortBy, initial);
@@ -33,7 +33,7 @@ function SortedTable<T extends object>({ rows, columns, sortBy, initial, caption
   return (
     <>
       {picker}
-      <DataTable rows={cut ? sorted.slice(0, FIRST) : sorted} rowId={rowId} caption={caption} labels={LABELS} onOpen={(r) => router.push(hrefOf(r), { scroll: false })}
+      <DataTable rows={cut ? sorted.slice(0, FIRST) : sorted} rowId={rowId} caption={caption} labels={LABELS} onOpen={hrefOf ? (r: T) => router.push(hrefOf(r), { scroll: false }) : undefined}
         columns={cols} sort={sort}
         empty={<p className="p-4 text-sm text-ink-3">{empty}</p>} />
       {more && rows.length > FIRST && <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="mt-2 min-h-11 w-full cursor-pointer rounded-lg border border-border-strong bg-surface px-3 text-sm font-semibold md:min-h-9 md:w-auto">{all ? `Show the first ${FIRST}` : `Show all ${rows.length} ${more}`}</button>}
@@ -66,7 +66,7 @@ const Name = ({ name, code, active }: { name: string; code: string; active: bool
   <span className="flex min-w-0 flex-col md:max-w-72"><span className="truncate font-semibold" title={name}>{name}</span><span className="font-mono text-xs font-normal text-ink-3">{code}{!active && " · inactive"}</span></span>
 );
 
-export function SupplierTable({ rows, days, query }: { rows: SupplierRow[]; days: number; query: string }) {
+export function SupplierTable({ rows, days, query, costs }: { costs: boolean; rows: SupplierRow[]; days: number; query: string }) {
   const columns: Column<SupplierRow>[] = [
     { key: "name", header: "Supplier", card: "title", cell: (r) => <Name {...r} /> },
     { key: "phone", header: "Phone", card: "meta", cell: (r) => <Call phone={r.phone} name={r.name} /> },
@@ -74,12 +74,12 @@ export function SupplierTable({ rows, days, query }: { rows: SupplierRow[]; days
     { key: "agreed", header: "Agreed", card: "meta", align: "right", cell: (r) => <><On>Agreed</On>{r.agreedDays} d</> },
     { key: "usual", header: "Usually takes", card: "meta", align: "right", cell: (r) => <><On>Usually</On><UsualDays usual={r.usual} agreed={r.agreedDays} /></> },
     { key: "ontime", header: "On time", card: "meta", align: "right", cell: (r) => <><On>On time</On><OnTimeCell v={r.onTime} /></> },
-    { key: "ordered", header: `Ordered, ${days} d`, card: "meta", align: "right", cell: (r) => r.orderedPos ? <><On>Ordered</On>{plural(r.orderedPos, "PO")}, {shortRupees(r.orderedValue)}</> : <><On>Ordered</On><None /></> },
+    { key: "ordered", header: `Ordered, ${days} d`, card: "meta", align: "right", cell: (r) => r.orderedPos ? <><On>Ordered</On>{plural(r.orderedPos, "PO")}{costs && `, ${shortRupees(r.orderedValue)}`}</> : <><On>Ordered</On><None /></> },
     { key: "late", header: "Open POs", card: "badge", align: "right", cell: (r) => r.latePos ? <Badge tone="danger">{r.latePos} late of {r.openPos}</Badge> : r.openPos ? <Badge tone="info">{r.openPos} open</Badge> : <Muted>None</Muted> },
   ];
   const sortBy: SortBy<SupplierRow> = {
     name: { of: (r) => r.code, first: "asc" }, items: { of: (r) => r.items.length, first: "desc" }, agreed: { of: (r) => r.agreedDays, first: "desc" }, usual: { of: (r) => r.usual.days, first: "desc" },
-    ontime: { of: (r) => r.onTime.pct, first: "asc" }, ordered: { of: (r) => r.orderedValue, first: "desc" }, late: { of: (r) => r.latePos * 1000 + r.openPos, first: "desc" },
+    ontime: { of: (r) => r.onTime.pct, first: "asc" }, ordered: { of: (r) => (costs ? r.orderedValue : r.orderedPos), first: "desc" }, late: { of: (r) => r.latePos * 1000 + r.openPos, first: "desc" },
   };
   return <SortedTable rows={rows} columns={columns} sortBy={sortBy} initial="name" caption="Suppliers" empty="No suppliers match." rowId={(r) => r.id} hrefOf={(r) => `/partners?${query}&id=${r.id}`} />;
 }
@@ -105,10 +105,10 @@ export function CustomerTable({ rows, days, query }: { rows: CustomerRow[]; days
 const ItemName = ({ code, name }: { code: string; name: string }) => <span className="flex min-w-0 flex-col md:max-w-64"><span className="font-mono text-[13px] font-semibold">{code}</span><span className="truncate text-xs font-normal text-ink-3" title={name}>{name}</span></span>;
 const Waiting = ({ price }: { price: number }) => <span className="block text-xs font-semibold text-warn-ink">{rupees(price)} waiting for admin</span>;
 
-export function SupplierItemsTable({ rows, days, agreed, href }: { rows: SupplierItem[]; days: number; agreed: number; href: string }) {
+export function SupplierItemsTable({ rows, days, agreed, href, costs }: { costs: boolean; rows: SupplierItem[]; days: number; agreed: number; href: string }) {
   const columns: Column<SupplierItem>[] = [
     { key: "code", header: "Item", card: "title", cell: (r) => <span className="flex items-center gap-2"><TypeTag category={r.category} /><ItemName code={r.code} name={r.name} /></span> },
-    { key: "price", header: "Price", card: "badge", align: "right", cell: (r) => <span><b className="font-mono">{rupees(r.price)}</b> <span className="text-xs text-ink-3">/ {r.uom}</span>{r.waiting !== null ? <Waiting price={r.waiting} /> : r.priceSince && <span className="hidden text-xs text-ink-3 md:block">since {day(r.priceSince)}</span>}</span> },
+    ...(!costs ? [] : [{ key: "price", header: "Price", card: "badge", align: "right", cell: (r) => <span><b className="font-mono">{rupees(r.price)}</b> <span className="text-xs text-ink-3">/ {r.uom}</span>{r.waiting !== null ? <Waiting price={r.waiting} /> : r.priceSince && <span className="hidden text-xs text-ink-3 md:block">since {day(r.priceSince)}</span>}</span> } satisfies Column<SupplierItem>]),
     { key: "usual", header: "Usually takes", card: "meta", align: "right", cell: (r) => <><On>Usually</On><UsualDays usual={r.usual} agreed={agreed} /></> },
     { key: "last", header: "Last delivery", card: "meta", align: "right", cell: (r) => <><On>Last</On>{r.last ? <>{r.last.days} d <span className="text-xs text-ink-3">on {day(r.last.on)}</span></> : <None />}</> },
     { key: "ordered", header: `Ordered, ${days} d`, card: "meta", align: "right", cell: (r) => <><On>Ordered</On>{r.orderedQty ? <>{num(r.orderedQty)} {r.uom} <span className="text-xs text-ink-3">in {plural(r.orderedPos, "PO")}</span></> : <None />}</> },
@@ -118,7 +118,7 @@ export function SupplierItemsTable({ rows, days, agreed, href }: { rows: Supplie
     code: { of: (r) => r.code, first: "asc" }, price: { of: (r) => r.price, first: "desc" }, usual: { of: (r) => r.usual.days, first: "desc" }, last: { of: (r) => r.last?.on ?? null, first: "desc" },
     ordered: { of: (r) => r.orderedQty || null, first: "desc" }, coming: { of: (r) => (r.toCome ? r.nextDue : null), first: "asc" },
   };
-  return <SortedTable rows={rows} columns={columns} sortBy={sortBy} initial="code" more="items" caption="Items they supply" empty="No items listed for this supplier yet." rowId={(r) => r.itemId} hrefOf={(r) => `${href}&item=${r.itemId}`} />;
+  return <SortedTable rows={rows} columns={columns} sortBy={sortBy} initial="code" more="items" caption="Items they supply" empty="No items listed for this supplier yet." rowId={(r) => r.itemId} hrefOf={costs ? (r) => `${href}&item=${r.itemId}` : undefined} />;
 }
 
 export function CustomerPartsTable({ rows, days, href }: { rows: CustomerPart[]; days: number; href: string }) {

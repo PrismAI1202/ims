@@ -11,9 +11,11 @@ import { cn } from "@/components/ui/cn";
 import { bestSpots, mouldingMin, whyNot, type PlanContext, type Spot } from "@/lib/machine-plan";
 import { mostParts, planNeeds, readyAt, shortFor, stopped, type Free, type PlanMaterials } from "@/lib/plan-materials";
 import { coverPart, ordersOf } from "@/lib/plan-orders";
-import { fmtDate, fmtDay, fmtDuration, fmtMoment, plantDay } from "@/lib/plant-time";
+import { fmtDate, fmtDay, fmtDuration, fmtMoment, MIN, DAY, dueEnd, plantDay } from "@/lib/plant-time";
 import { matches } from "@/lib/url";
 import type { PlanJob, PlanPoWeek } from "@/server/services/planning";
+import { whatToAsk } from "@/lib/buy-ask";
+import { AskMaterial } from "./ask-material";
 import { ShortList, WaitList } from "./short-list";
 import { ALL, deliveryOption, OrdersFor, pickedFor, poName, STOCK } from "./orders-for";
 
@@ -208,7 +210,7 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
               <span className="mt-0.5 block text-[13px] text-ink-3">{pickedPart.code} · Mould {pickedPart.mould}{pickedPart.minTonnage ? `, ${pickedPart.minTonnage} T or bigger` : ""} · {pickedPart.colour}</span>
               <span className="block truncate text-[13px] text-ink-2">{n(pickedJob.qty)} pcs to plan, for {who(pickedJob, poWeeks[pickedJob.fgItemId], cust)}</span>
             </div>
-            <Place job={pickedJob} ctx={ctx} weeks={poWeeks[pickedJob.fgItemId]} stock={stock[pickedJob.fgItemId]} demandLink={demandLink} manage={manage} qty={qty} what={what} busy={busy} free={free} materials={materials} weekOk={weekOk} onQty={onQty} onWhat={onWhat} onPlace={onPlace} onPreview={onPreview} />
+            <Place jobs={jobs} job={pickedJob} ctx={ctx} weeks={poWeeks[pickedJob.fgItemId]} stock={stock[pickedJob.fgItemId]} demandLink={demandLink} manage={manage} qty={qty} what={what} busy={busy} free={free} materials={materials} weekOk={weekOk} onQty={onQty} onWhat={onWhat} onPlace={onPlace} onPreview={onPreview} />
           </div>
         </Card>
       </div>
@@ -259,8 +261,8 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
   );
 }
 
-function Place({ job, free, materials, ctx, weeks, stock, demandLink, manage, qty, what, busy, weekOk, onQty, onWhat, onPlace, onPreview }: {
-  free: Free; materials: PlanMaterials; job: PlanJob; weekOk: (w: PlanPoWeek) => boolean; ctx: PlanContext; weeks?: PlanPoWeek[]; stock?: number; demandLink: boolean; manage: boolean; qty: string; what: string; busy: boolean; onQty: (v: string) => void; onWhat: (what: string, qty?: number) => void; onPlace: (job: PlanJob, spot: Spot) => void; onPreview: (spot: Spot | null) => void;
+function Place({ job, jobs, free, materials, ctx, weeks, stock, demandLink, manage, qty, what, busy, weekOk, onQty, onWhat, onPlace, onPreview }: {
+  jobs: PlanJob[]; free: Free; materials: PlanMaterials; job: PlanJob; weekOk: (w: PlanPoWeek) => boolean; ctx: PlanContext; weeks?: PlanPoWeek[]; stock?: number; demandLink: boolean; manage: boolean; qty: string; what: string; busy: boolean; onQty: (v: string) => void; onWhat: (what: string, qty?: number) => void; onPlace: (job: PlanJob, spot: Spot) => void; onPreview: (spot: Spot | null) => void;
 }) {
   const part = ctx.parts[job.fgItemId];
   useEffect(() => () => onPreview(null), [onPreview]); // the preview goes with the part
@@ -274,6 +276,9 @@ function Place({ job, free, materials, ctx, weeks, stock, demandLink, manage, qt
   const waits = useMemo(() => (waiting ? planNeeds([...ctx.runs, { id: NEW, machineId: "", kind: "JOB", start: from, end: from + 1, setupMin: 0, qty: count, fgItemId: job.fgItemId }], materials, ctx.now).get(NEW)?.waits ?? [] : []), [ctx, materials, job, count, from, waiting]);
   const short = valid ? shortFor(job.fgItemId, count, free, materials) : [], stop = stopped(short), most = stop ? mostParts(job.fgItemId, count, free, materials) : count;
   const cover = useMemo(() => (valid ? coverPart(ctx, job.fgItemId, weeks, stock, { id: NEW, qty: count, ...pickedFor(what, job.demandLineId) }) : null), [ctx, job, weeks, stock, count, valid, what]);
+  // For a request to the store: the customer POs it is for, and the day before the job has to start to finish in time (material counts from the day after it comes).
+  const forPos = what === STOCK ? [] : [...new Set(open.filter((l) => what === ALL || l.delivery.id === what).map((l) => poName(l.delivery)))];
+  const wantedBy = plantDay(Math.max(ctx.now, dueEnd(due ?? job.due) - (part.secPerPart ? mouldingMin(count, part.secPerPart) : 0) * MIN - DAY));
   const choose = (v: string) => onWhat(v, v === STOCK ? undefined : v === ALL ? job.qty : Math.ceil(open.find((l) => l.delivery.id === v)?.left ?? job.qty));
   const code = new Map(ctx.machines.map((m) => [m.id, m.code]));
   return (
@@ -294,8 +299,11 @@ function Place({ job, free, materials, ctx, weeks, stock, demandLink, manage, qt
           {manage && <label className="block text-[13px] font-semibold">Quantity to make<input value={qty} onChange={(e) => onQty(e.target.value)} inputMode="numeric" aria-invalid={!valid || undefined} className={inputCls} /></label>}
           {valid ? <p className="text-ink-2">{n(count)} × {part.secPerPart.toFixed(2)} s at 85% efficiency = <b className="font-semibold">{fmtDuration(mouldingMin(count, part.secPerPart))}</b>, plus the mould change.</p>
             : <p className="text-danger-ink">Enter a whole number above 0.</p>}
-          {short.length > 0 && <ShortList short={short}>
+          {short.length > 0 && <ShortList short={short} links={manage}>
+            <div className="flex flex-wrap items-center gap-2">
+            {manage && <AskMaterial key={job.fgItemId} asks={whatToAsk(job.fgItemId, count, jobs, free, materials)} part={{ id: job.fgItemId, code: part.code, name: part.name }} parts={count} poNumbers={forPos} neededBy={wantedBy} today={plantDay(ctx.now)} />}
             {stop && manage && most > 0 && <Button size="sm" variant="secondary" onClick={() => onQty(String(most))}>Make {n(most)} instead</Button>}
+            </div>
           </ShortList>}
           {!stop && <WaitList waits={waits} from={from} />}
           </div>

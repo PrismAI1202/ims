@@ -128,7 +128,7 @@ export async function planJobs(db: Tx = defaultDb, now = new Date()): Promise<{ 
  * then, or once that date has passed without the goods, it is only listed as `waiting`. Goods here but not through QC and put away count from tomorrow.
  */
 export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promise<PlanMaterials> {
-  const [boms, balances, requests, orders] = await Promise.all([
+  const [boms, balances, requests, orders, asks] = await Promise.all([
     db.bom.findMany({ include: { mould: { select: { cavities: true, runnerWeightG: true } }, lines: { include: { item: { select: { code: true, name: true, category: true, uom: true, packSize: true } } } } } }),
     db.stockBalance.findMany({
       where: { qty: { gt: 0 }, location: { type: { in: ["STORAGE", "STAGING"] } }, lot: { qcStatus: { not: "REJECTED" }, item: { bomLines: { some: {} } } } },
@@ -142,6 +142,10 @@ export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promi
       where: { item: { bomLines: { some: {} } }, po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, orderBy: [{ expectedDate: "asc" }, { po: { poNumber: "asc" } }],
       select: { itemId: true, qty: true, receivedQty: true, expectedDate: true, po: { select: { id: true, poNumber: true, status: true, sentAt: true, acceptedAt: true, supplier: { select: { name: true } } } } },
     }),
+    db.buyRequestLine.findMany({
+      where: { status: { in: ["WAITING", "ORDERED"] }, OR: [{ status: "WAITING" }, { request: { fgItemId: { not: null }, createdAt: { gte: new Date(now.getTime() - 60 * DAY) } } }] }, orderBy: { request: { createdAt: "asc" } },
+      select: { itemId: true, qty: true, status: true, neededBy: true, request: { select: { requestNumber: true, fgItemId: true, parts: true } } },
+    }),
   ]);
   const stock: Record<string, number> = {}, asked: Record<string, AskedFor> = {};
   const incoming: Record<string, Incoming[]> = {}, waiting: Record<string, NotCounted[]> = {}, tomorrow = dayStart(plantDay(now.getTime())) + DAY;
@@ -153,7 +157,12 @@ export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promi
     const qty = Number(l.qty) - Number(l.receivedQty), due = l.expectedDate ? iso(l.expectedDate) : null, { po } = l;
     if (qty <= 0) continue;
     if (po.acceptedAt && due && dayStart(due) + DAY > now.getTime()) (incoming[l.itemId] ??= []).push({ qty, at: dayStart(due) + DAY, po: { id: po.id, number: po.poNumber, supplier: po.supplier.name, due } });
-    else (waiting[l.itemId] ??= []).push({ po: po.poNumber, supplier: po.supplier.name, qty, why: po.status === "PENDING_APPROVAL" ? "approval" : po.acceptedAt ? "late" : po.sentAt ? "sent" : "unsent", due });
+    else (waiting[l.itemId] ??= []).push({ id: po.id, po: po.poNumber, supplier: po.supplier.name, qty, why: po.status === "PENDING_APPROVAL" ? "approval" : po.acceptedAt ? "late" : po.sentAt ? "sent" : "unsent", due });
+  }
+  const buying: Record<string, number> = {};
+  for (const l of asks) {
+    if (l.status === "WAITING") (waiting[l.itemId] ??= []).push({ po: l.request.requestNumber, supplier: "", qty: Number(l.qty), why: "asked", due: l.neededBy ? iso(l.neededBy) : null });
+    if (l.request.fgItemId) buying[l.request.fgItemId] = Math.max(buying[l.request.fgItemId] ?? 0, l.request.parts ?? 0);
   }
   for (const r of requests) {
     const a = asked[r.planSlotId!] ??= { parts: 0, jobQty: 0, given: {} };
@@ -161,7 +170,7 @@ export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promi
     for (const l of r.lines) a.given[l.itemId] = (a.given[l.itemId] ?? 0) + Number(l.issuedQty);
   }
   return {
-    stock, incoming, waiting, asked,
+    stock, incoming, waiting, asked, buying,
     boms: Object.fromEntries(boms.map((b) => [b.fgItemId, {
       cavities: b.mould.cavities, partWeightG: Number(b.partWeightG), runnerWeightG: Number(b.mould.runnerWeightG ?? 0),
       lines: b.lines.map((l) => ({

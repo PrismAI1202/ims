@@ -17,6 +17,8 @@ import { Badge, Mono } from "@/components/ui";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { useSort } from "@/components/use-sort";
 import { ItemPlanPanel } from "@/components/item-plan-panel";
+import { AskStorePanel } from "@/components/ask-store-panel";
+import { Form } from "@/components/form";
 import { CreateOrdersPanel } from "@/components/create-orders-panel";
 
 // Materials to buy (the MRP plan). Raw materials and products are two sections, because a product is made from raw materials: what to buy,
@@ -32,7 +34,7 @@ export interface MatRow {
   needBy: string | null; // the first day it is needed (YYYY-MM-DD)
   next: { due: string; qty: number }[]; // a product's deliveries, earliest first
   options: SupplierOption[]; // who can supply it, cheapest first
-  rejected: { poId: string; poNumber: string; reason: string; by: string | null } | null;
+  rejected: { reason: string; by: string | null } | null;
   avg: number | null; worth: number; unpriced: number; // what the stock in hand cost: average price, total, and how much of it has no price
   lastPaid: { price: number; on: string; supplier: string } | null;
 }
@@ -40,7 +42,11 @@ export interface RequestRow {
   id: string; poNumber: string; supplier: string; status: "WAITING" | "REJECTED" | "APPROVED"; askedAt: string; askedBy: string | null;
   decidedAt: string | null; decidedBy: string | null; reason: string | null; value: number; lines: { itemId: string; code: string; qty: number; uom: string }[];
 }
-export interface MatCan { orders: boolean; planning: boolean; quality: boolean; bom: boolean; stock: boolean; masters: boolean; approve: boolean }
+export interface MatCan { orders: boolean; planning: boolean; quality: boolean; bom: boolean; stock: boolean; masters: boolean; approve: boolean; /** May raise supplier orders; without it, items are asked for. */ order: boolean; /** May see what we pay. */ costs: boolean }
+export interface AskedRow {
+  id: string; number: string; at: string; by: string | null; part: string | null; parts: number | null;
+  lines: { id: string; itemId: string; code: string; qty: number; uom: string; neededBy: string | null; status: "WAITING" | "ORDERED" | "REJECTED"; by: string | null; reason: string | null; po: { id: string; number: string; status: string; sent: boolean; accepted: boolean; due: string | null } | null }[];
+}
 export type MatTab = "buy" | "stock" | "consumables" | "make" | "covered" | "requests";
 const SECTIONS: { name: string; tabs: [MatTab, string][] }[] = [
   { name: "Raw materials", tabs: [["buy", "Suggested to buy"], ["stock", "Stock"], ["consumables", "Consumables"]] },
@@ -100,9 +106,9 @@ function MoneyTiles({ rows, money: m, period, priceOf, qtyOf }: { rows: MatRow[]
   );
 }
 
-export function MrpWorkspace({ rows, requests, consumables, money: onOrder, horizonDays, scrapPct, presets, can, today, initialTab, initialType, action }: {
+export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, money: onOrder, horizonDays, scrapPct, presets, can, today, initialTab, initialType, action }: {
   rows: MatRow[]; requests: RequestRow[]; consumables: ConsumableRow[]; money: Money; horizonDays: number; scrapPct: number; presets: readonly { days: number; label: string }[]; can: MatCan; today: string;
-  initialTab: MatTab; initialType: string; action: FormAction;
+  asks: AskedRow[]; takeBack: FormAction; initialTab: MatTab; initialType: string; action: FormAction;
 }) {
   const [tab, setTab] = useState<MatTab>(initialTab);
   const [type, setType] = useState(initialType);
@@ -135,7 +141,7 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
   const qtyOf = (r: MatRow) => qty[r.itemId] ?? String(r.amount);
   const show = (t: MatTab) => { setTab(t); setType("all"); setLimit(PAGE); };
 
-  const count = (t: MatTab) => (t === "consumables" ? consumables.filter((c) => c.order > 0).length : t === "requests" ? requests.filter((r) => r.status !== "APPROVED").length : rows.filter(inList[t]).length);
+  const count = (t: MatTab) => (t === "consumables" ? consumables.filter((c) => c.order > 0).length : t === "requests" ? requests.filter((r) => r.status !== "APPROVED").length + asks.filter((a) => a.lines.some((l) => l.status !== "ORDERED")).length : rows.filter(inList[t]).length);
   const words = q.trim().toLowerCase();
   const inTab = tab === "requests" || tab === "consumables" ? [] : rows.filter(inList[tab]);
   const section = SECTIONS.find((s) => s.tabs.some(([k]) => k === tab));
@@ -166,6 +172,7 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
   const avg = figure("avg", "Average price", (r) => (r.avg === null ? <span className="text-ink-3">—</span> : avgRupees(r.avg)));
   const worth = figure("worth", "Stock value", (r) => (r.worth > 0 ? shortRupees(r.worth) : <span className="text-ink-3">—</span>));
   const lastPaid = figure("last", "Last price", (r) => (!r.lastPaid ? <span className="text-ink-3">—</span> : <>{avgRupees(r.lastPaid.price)}{small(shortDay(r.lastPaid.on))}</>));
+  const costly = can.costs ? [lastPaid, avg, worth] : [];
   const amount = (header: string) => figure("amount", header, (r) => <><b>{num(Number(qtyOf(r)) || 0)}</b>{unit(r)}</>);
   const neededBy: Column<MatRow> = {
     key: "by", header: "Needed by", card: "badge",
@@ -181,18 +188,18 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
     ),
   };
   const columns: Record<ItemTab, Column<MatRow>[]> = {
-    buy: [item, have, lastPaid, avg, worth, need, amount("Buy"), {
+    buy: [item, have, ...costly, need, amount("Buy"), {
       key: "by", header: "Order by", card: "badge",
       cell: (r) => {
         const by = orderByOf(r, supplierOf(r), today);
-        if (!by) return <Badge tone="danger">No supplier price</Badge>;
+        if (!by) return <Badge tone="danger">{can.costs ? "No supplier price" : "No supplier yet"}</Badge>;
         return by.late ? <span className="inline-flex items-center gap-2"><span className="hidden md:inline">{shortDay(by.date)}</span><Badge tone="danger">Late</Badge></span> : by.date === today ? "Today" : shortDay(by.date);
       },
     }],
     make: [item, have, need, amount("Make"), deliveries, neededBy],
     covered: [item, have, figure("made", "On the plan", (r) => <>{qtyU(r, r.inProduction)}{r.forStock > 0 && <span className="block text-xs font-normal text-ink-3">+ {num(r.forStock)} {r.uom} for stock</span>}</>), need, figure("left", "Left", (r) => qtyU(r, r.left)), deliveries],
-    stock: [item, have, figure("coming", "Coming", (r) => (r.onOrder + r.waiting > 0 ? qtyU(r, r.onOrder + r.waiting) : <span className="text-ink-3">—</span>)), need, figure("left", "Left", (r) => <span className={r.left < 0 ? "font-semibold text-danger-ink" : ""}>{num(r.left)}{unit(r)}</span>), lastPaid, avg, worth, {
-      key: "note", header: "Status", card: "badge", cell: (r) => (r.list === "buy" ? <Badge tone="danger">Buy {num(r.amount)} {r.uom}</Badge> : r.waiting > 0 ? <Badge tone="warn">Waiting for approval</Badge> : r.left < 0 ? <Badge tone="warn">Short</Badge> : r.onOrder > 0 ? <Badge tone="info">On the way</Badge> : <Badge tone="ok">Enough</Badge>),
+    stock: [item, have, figure("coming", "Coming", (r) => (r.onOrder + r.waiting > 0 ? qtyU(r, r.onOrder + r.waiting) : <span className="text-ink-3">—</span>)), need, figure("left", "Left", (r) => <span className={r.left < 0 ? "font-semibold text-danger-ink" : ""}>{num(r.left)}{unit(r)}</span>), ...costly, {
+      key: "note", header: "Status", card: "badge", cell: (r) => (r.list === "buy" ? <Badge tone="danger">Buy {num(r.amount)} {r.uom}</Badge> : r.waiting > 0 ? <Badge tone="warn">Asked for</Badge> : r.left < 0 ? <Badge tone="warn">Short</Badge> : r.onOrder > 0 ? <Badge tone="info">On the way</Badge> : <Badge tone="ok">Enough</Badge>),
     }],
   };
 
@@ -207,8 +214,8 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
 
   return (
     <div className="space-y-4">
-      <MoneyTiles rows={rows} money={onOrder} period={presets.find((p) => p.days === horizonDays)?.label.toLowerCase() ?? `next ${horizonDays} days`}
-        priceOf={(r) => supplierOf(r)?.price ?? r.lastPaid?.price ?? null} qtyOf={(r) => Number(qtyOf(r)) || 0} />
+      {can.costs && <MoneyTiles rows={rows} money={onOrder} period={presets.find((p) => p.days === horizonDays)?.label.toLowerCase() ?? `next ${horizonDays} days`}
+        priceOf={(r) => supplierOf(r)?.price ?? r.lastPaid?.price ?? null} qtyOf={(r) => Number(qtyOf(r)) || 0} />}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         {section ? (
@@ -235,7 +242,10 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
       )}
 
       {tab === "requests" ? (
-        <Requests rows={requests} can={can} canAskAgain={(id) => byId.get(id)?.list === "buy"} onAgain={again} />
+        <div className="space-y-4">
+          {(asks.length > 0 || requests.length === 0) && <Asked rows={asks} can={can} canAskAgain={(id) => byId.get(id)?.list === "buy"} onAgain={again} takeBack={takeBack} />}
+          {requests.length > 0 && <section className="space-y-2">{asks.length > 0 && <h3 className="text-[15px] font-semibold">Supplier orders that needed approval</h3>}<Requests rows={requests} can={can} canAskAgain={(id) => byId.get(id)?.list === "buy"} onAgain={again} /></section>}
+        </div>
       ) : tab === "consumables" ? (
         <div className="space-y-3">
           <p className="text-sm text-ink-2">The store incharge buys these, from how much is used each day.</p>
@@ -260,7 +270,7 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
           <DataTable
             key={tab} rows={sorted.slice(0, limit)} rowId={(r) => r.itemId} columns={cols} sort={sort} caption={{ buy: "Materials to buy", stock: "Raw material stock", make: "Products to make", covered: "Products covered by stock and the plan" }[tab]}
             onOpen={(r) => setOpenId(r.itemId)} selectable={tab === "buy" && found.length > 0}
-            bulk={[{ label: "Create orders", primary: true, onRun: (ids) => setOrdering(ids) }]}
+            bulk={[{ label: can.order ? "Create orders" : "Ask the store to order", primary: true, onRun: (ids) => setOrdering(ids) }]}
             labels={{ selected: (n) => `${n} item${n === 1 ? "" : "s"} selected`, clear: "Clear", selectAll: "Select every item shown", selectRow: (id) => `Select ${byId.get(id)?.code ?? "item"}` }}
             empty={<p className="p-6 text-center text-sm text-ink-3">{inTab.length === 0 ? EMPTY[tab] : "No items match your search."}</p>}
             footer={found.length > 0 && (
@@ -280,7 +290,11 @@ export function MrpWorkspace({ rows, requests, consumables, money: onOrder, hori
           onClose={closePanels} onOrder={() => { setOpenId(null); setOrdering([opened.itemId]); }}
         />
       )}
-      {ordering && (
+      {ordering && !can.order && (
+        <AskStorePanel key={ordering.join()} today={today} action={async (data) => { const r = await action(data); if (!r) closePanels(); return r; }} onClose={closePanels} hidden={{ horizon: String(horizonDays), scrap: String(scrapPct), type }}
+          rows={ordering.flatMap((id) => { const r = byId.get(id); return r && r.list === "buy" ? [{ itemId: id, code: r.code, name: r.name, uom: r.uom, qty: qtyOf(r), neededBy: r.needBy, figures: [{ label: "Need", value: num(r.need) }, { label: "Have", value: num(r.have) }, { label: "Ordered or asked for", value: num(r.onOrder + r.waiting) }, { label: "Safe level", value: num(r.safeLevel) }] }] : []; })} />
+      )}
+      {ordering && can.order && (
         <CreateOrdersPanel
           rows={ordering.flatMap((id) => { const r = byId.get(id); return r && r.list === "buy" ? [r] : []; })} today={today} needsApproval={!can.approve} action={action} onClose={closePanels}
           supplierOf={supplierOf} qtyOf={qtyOf} onQty={(id, v) => setQty((s) => ({ ...s, [id]: v }))} onRemove={(id) => setOrdering((o) => o && o.filter((x) => x !== id))} hidden={{ horizon: String(horizonDays), scrap: String(scrapPct), type }}
@@ -330,6 +344,46 @@ function PlanFor({ horizonDays, scrapPct, presets, keep }: { horizonDays: number
 
 const STATUS = { WAITING: { tone: "warn", label: "Waiting for approval" }, REJECTED: { tone: "danger", label: "Rejected" }, APPROVED: { tone: "ok", label: "Approved" } } as const;
 
+/** Where an item that was asked for stands, up to the supplier's delivery date. */
+function askStage(l: AskedRow["lines"][number]): [string, "warn" | "danger" | "info" | "ok" | "neutral"] {
+  if (l.status === "WAITING") return ["Waiting for the store to order", "warn"];
+  if (l.status === "REJECTED") return ["Rejected", "danger"];
+  if (!l.po) return ["Ordered", "info"];
+  if (l.po.status === "PENDING_APPROVAL") return ["Ordered, waiting for approval", "warn"];
+  if (l.po.status === "REJECTED" || l.po.status === "CANCELLED") return ["The order was cancelled", "danger"];
+  if (l.po.status === "CLOSED") return ["Received", "ok"];
+  if (l.po.accepted) return [l.po.due ? `Coming ${shortDay(l.po.due)}` : "Accepted by the supplier", "ok"];
+  return [l.po.sent ? "Sent, not accepted yet" : "Ordered, not sent yet", "info"];
+}
+
+/** What was asked for, item by item, and what became of it. */
+function Asked({ rows, can, canAskAgain, onAgain, takeBack }: { rows: AskedRow[]; can: MatCan; canAskAgain: (itemId: string) => boolean; onAgain: (itemIds: string[]) => void; takeBack: FormAction }) {
+  if (rows.length === 0) return <p className="rounded-[10px] border border-line bg-surface p-6 text-center text-sm text-ink-3">Nothing asked for yet. Select items under Suggested to buy, or ask from a part on the machine plan.</p>;
+  return (
+    <ul className="divide-y divide-line overflow-hidden rounded-[10px] border border-line bg-surface">
+      {rows.map((r) => (
+        <li key={r.id} className="space-y-2 p-4">
+          <p className="text-sm"><Mono className="font-semibold">{r.number}</Mono> <span className="font-semibold">{r.part ? `${r.parts ? `${num(r.parts)} ` : ""}${r.part}` : "From Materials to buy"}</span><span className="block text-xs text-ink-3">Asked {shortDay(r.at)}{r.by ? ` by ${r.by}` : ""}</span></p>
+          <ul className="space-y-1.5">
+            {r.lines.map((l) => {
+              const [text, tone] = askStage(l);
+              return (
+                <li key={l.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+                  <span className="min-w-52"><b className="font-semibold">{l.code}</b> {num(l.qty)} {l.uom}{l.neededBy && <span className="text-ink-3">, needed by {shortDay(l.neededBy)}</span>}</span>
+                  <Badge tone={tone}>{text}</Badge>
+                  {l.po && (can.orders ? <Link href={`/purchase/${l.po.id}`} className="font-mono font-semibold text-accent">{l.po.number}</Link> : <Mono>{l.po.number}</Mono>)}
+                  {l.status === "WAITING" && !can.order && <Form action={takeBack}><input type="hidden" name="line" value={l.id} /><button className="min-h-8 cursor-pointer font-semibold text-accent">Take back</button></Form>}
+                  {l.status === "REJECTED" && <span className="basis-full text-danger-ink [overflow-wrap:anywhere]">{l.by ? `${l.by}: ` : ""}{l.reason}{canAskAgain(l.itemId) && <button type="button" onClick={() => onAgain([l.itemId])} className="ml-2 min-h-8 cursor-pointer font-semibold underline">Change and ask again</button>}</span>}
+                </li>
+              );
+            })}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Orders the planner asked for: still waiting, rejected (with the store incharge's reason) or approved in the last 30 days. */
 function Requests({ rows, can, canAskAgain, onAgain }: { rows: RequestRow[]; can: MatCan; canAskAgain: (itemId: string) => boolean; onAgain: (itemIds: string[]) => void }) {
   if (rows.length === 0) return <p className="rounded-[10px] border border-line bg-surface p-6 text-center text-sm text-ink-3">No order requests yet. Select items under Suggested to buy and create an order.</p>;
@@ -342,7 +396,7 @@ function Requests({ rows, can, canAskAgain, onAgain }: { rows: RequestRow[]; can
             <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
               <span className="text-sm">
                 {can.orders ? <Link href={`/purchase/${r.id}`} className="font-mono font-semibold text-accent">{r.poNumber}</Link> : <Mono className="font-semibold">{r.poNumber}</Mono>} <span className="font-semibold">{r.supplier}</span>
-                <span className="block text-xs text-ink-3">Asked {shortDay(r.askedAt)}{r.askedBy ? ` by ${r.askedBy}` : ""}, {money(r.value)}</span>
+                <span className="block text-xs text-ink-3">Asked {shortDay(r.askedAt)}{r.askedBy ? ` by ${r.askedBy}` : ""}{can.costs && `, ${money(r.value)}`}</span>
               </span>
               <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge>
             </div>

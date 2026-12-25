@@ -214,6 +214,7 @@ model Item {
   poLines          PurchaseOrderLine[]
   lots             Lot[]
   requestLines     MaterialRequestLine[]
+  buyLines         BuyRequestLine[]
   boms             Bom[]
   bomLines         BomLine[]
   bomAltsFor       BomAlternate[]        @relation("BomAltFor")
@@ -560,6 +561,7 @@ model PurchaseOrder {
   gateEntries  GateEntry[]
   grns         Grn[]
   amendments   PoAmendment[]
+  buyLines     BuyRequestLine[]
 
   @@unique([supplierId, externalRef]) // an imported PO can't be loaded twice
 }
@@ -576,6 +578,50 @@ model PurchaseOrderLine {
   expectedDate DateTime? // what was asked for, then what the supplier promised on accepting
   askedDate    DateTime? // the date asked for, kept when the supplier accepts
   grnLines     GrnLine[]
+}
+
+// ───────── What the planner asks the store to buy ─────────
+
+enum BuyLineStatus {
+  WAITING
+  ORDERED
+  REJECTED
+  CANCELLED
+}
+
+// The planner says what is needed, how much and by when. The store incharge sees every waiting line added up per item, chooses the
+// supplier and price, and raises the supplier orders. No supplier or price is kept here.
+model BuyRequest {
+  id            String           @id @default(cuid())
+  requestNumber String           @unique
+  fgItemId      String? // the part it is for, when asked from the machine plan; null = from Materials to buy
+  parts         Int? // how many of that part
+  poNumbers     String[]         @default([]) // the customer POs it is for
+  createdAt     DateTime         @default(now())
+  createdById   String?
+  createdBy     String? // the name at the time
+  lines         BuyRequestLine[]
+
+  @@index([fgItemId])
+}
+
+model BuyRequestLine {
+  id          String         @id @default(cuid())
+  requestId   String
+  request     BuyRequest     @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  itemId      String
+  item        Item           @relation(fields: [itemId], references: [id])
+  qty         Decimal        @db.Decimal(14, 3)
+  neededBy    DateTime?
+  status      BuyLineStatus  @default(WAITING)
+  decidedAt   DateTime?
+  decidedById String?
+  decidedBy   String?
+  reason      String? // why it was rejected
+  poId        String? // the supplier order it went on
+  po          PurchaseOrder? @relation(fields: [poId], references: [id], onDelete: SetNull)
+
+  @@index([status, itemId])
 }
 
 // ───────── Inward: gate entry, GRN, lots, QC ─────────

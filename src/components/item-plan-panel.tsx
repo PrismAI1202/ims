@@ -149,7 +149,7 @@ function MakeCards({ r, make, components, today, planning, qty, onQty, loading }
                         <th scope="row" className={`${cellCls} text-left font-semibold`}>{m.code}<span className="block max-w-56 truncate font-normal text-ink-3">{m.name}</span></th>
                         <td className={numCls}>{num(roundUp(m.needs, m.uom))} {m.uom}</td>
                         <td className={`${numCls} ${m.have < m.needs ? "font-semibold text-danger-ink" : ""}`}>{num(m.have)} {m.uom}</td>
-                        <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {m.uom} {c.waiting ? "waiting for approval" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "late since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
+                        <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {m.uom} {c.waiting ? "asked for" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "late since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
                         <td className={cellCls}>{all?.list === "buy" ? <Badge tone="danger">Buy {num(all.amount)} {m.uom}</Badge> : (all?.left ?? 0) < 0 ? <Badge tone="warn">Short</Badge> : <Badge tone="ok">Enough</Badge>}</td>
                       </tr>
                     );
@@ -239,7 +239,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
         <Card><p role="status" className="text-sm text-ink-3">Loading orders and suppliers…</p></Card>
       ) : (
         <>
-          {!made && <PaidCard r={r} paid={plan.paid} today={today} orders={can.orders} />}
+          {!made && can.costs && <PaidCard r={r} paid={plan.paid} today={today} orders={can.orders} />}
           {plan.make && <MakeCards r={r} make={plan.make} components={components} today={today} planning={can.planning} qty={makeQty} onQty={onQty} loading={loadedQty !== makeQty} />}
           {!plan.make && <Card className="space-y-3">
             <SectionTitle>Where it is used</SectionTitle>
@@ -305,7 +305,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
             </Card>
           )}
 
-          {!made && (
+          {!made && can.costs && (
             <Card className="space-y-3">
               <SectionTitle>Who we buy from</SectionTitle>
               {plan.suppliers.length === 0 ? (
@@ -343,13 +343,13 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
         </>
       )}
 
-      {buying && chosen && (
+      {buying && (chosen || !can.order) && (
         <div className="sticky -bottom-4 -mx-4 md:-bottom-6 -mb-4 flex flex-wrap items-end gap-3 border-t border-line bg-surface p-4 md:-mx-6 md:-mb-6 md:px-6">
           <label className="w-40 text-[13px] font-semibold">Quantity ({r.uom})
             <input type="number" min="0" step="any" value={qty} onChange={(e) => onQty(e.target.value)} className={`${inputCls} font-normal`} />
           </label>
-          <span className="mr-auto pb-2 text-sm text-ink-2">{Number(qty) > 0 && <strong className="block text-ink">{money(Number(qty) * chosen.price)}</strong>}{arrives && `Arrives about ${shortDay(arrives)}`}</span>
-          <button type="button" onClick={onOrder} disabled={!(Number(qty) > 0)} className={btnCls}>Create order</button>
+          <span className="mr-auto pb-2 text-sm text-ink-2">{can.costs && chosen && Number(qty) > 0 && <strong className="block text-ink">{money(Number(qty) * chosen.price)}</strong>}{arrives && `Arrives about ${shortDay(arrives)}`}</span>
+          <button type="button" onClick={onOrder} disabled={!(Number(qty) > 0)} className={btnCls}>{can.order ? "Create order" : "Ask the store"}</button>
         </div>
       )}
     </SidePanel>

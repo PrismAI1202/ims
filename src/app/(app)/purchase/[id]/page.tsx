@@ -4,7 +4,7 @@ import { Check } from "lucide-react";
 import { db } from "@/server/db";
 import { applyDuePrices } from "@/server/services/prices";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
-import { can } from "@/server/auth/permissions";
+import { can, seesCosts } from "@/server/auth/permissions";
 import {
   amendPurchaseOrder, cancelPurchaseOrder, closePurchaseOrderShort, markPoAccepted, markPoSent, reviewAmendment,
   setPoExpedite, supplierStage, updatePurchaseOrder, type AmendChange, type LineSnap,
@@ -180,7 +180,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
     include: { supplier: true, lines: { include: { item: true }, orderBy: { item: { code: "asc" } } }, amendments: { orderBy: { revision: "desc" } } },
   });
   if (!po) notFound();
-  const canPo = can(user, "po.manage");
+  const canPo = can(user, "po.manage"), costs = seesCosts(user);
   const isAdmin = can(user, "users.manage");
   const open = po.status === "APPROVED" || po.status === "PARTIAL";
   const anyReceived = po.lines.some((l) => Number(l.receivedQty) > 0);
@@ -219,7 +219,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
             <span className="text-sm"><strong className="block">Waiting for the store incharge to approve</strong><span className="text-ink-3">Asked for {po.requestedBy ? `by ${po.requestedBy} ` : ""}on {day(po.createdAt)}. Don&apos;t send it to the supplier until it is approved.</span></span>
             {canPo && <Form action={cancel}><input type="hidden" name="id" value={po.id} /><button className={btnSecondaryCls}>Cancel this request</button></Form>}
           </div>
-          {priceNote && (
+          {costs && priceNote && (
             <p className="rounded-[10px] bg-warn-bg px-3 py-2 text-sm text-warn-ink"><strong>Different price.</strong> A price on this order isn&apos;t the supplier&apos;s price on file. Reason given: {priceNote.reason}</p>
           )}
           {can(user, "po.approve") && (
@@ -329,7 +329,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
             <div className="overflow-x-auto">
               <SortTable className="w-full min-w-[36rem] text-[13px]">
                 <thead className="text-left text-xs text-ink-3">
-                  <tr><th className="py-1.5 pr-3 font-semibold">Item</th><th className="py-1.5 pr-3 text-right font-semibold">Ordered</th><th className="py-1.5 pr-3 text-right font-semibold">Received</th><th className="py-1.5 pr-3 text-right font-semibold">Price</th><th className="py-1.5 font-semibold">Expected</th></tr>
+                  <tr><th className="py-1.5 pr-3 font-semibold">Item</th><th className="py-1.5 pr-3 text-right font-semibold">Ordered</th><th className="py-1.5 pr-3 text-right font-semibold">Received</th>{costs && <th className="py-1.5 pr-3 text-right font-semibold">Price</th>}<th className="py-1.5 font-semibold">Expected</th></tr>
                 </thead>
                 <tbody>
                   {po.lines.map((l) => (
@@ -337,7 +337,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
                       <td className="py-2 pr-3"><Mono className="font-semibold">{l.item.code}</Mono> <span className="text-ink-3">{l.item.name}</span></td>
                       <td className="py-2 pr-3 text-right"><Mono>{Number(l.qty).toLocaleString()} {l.item.uom}</Mono></td>
                       <td className="py-2 pr-3 text-right"><Mono>{Number(l.receivedQty).toLocaleString()}</Mono></td>
-                      <td className="py-2 pr-3 text-right"><Mono>{Number(l.price).toLocaleString()}</Mono></td>
+                      {costs && <td className="py-2 pr-3 text-right"><Mono>{Number(l.price).toLocaleString()}</Mono></td>}
                       <td className="py-2">{l.expectedDate ? day(l.expectedDate) : "—"}{l.askedDate && l.expectedDate && l.askedDate.getTime() !== l.expectedDate.getTime() && <span className={`block text-xs ${l.expectedDate > l.askedDate ? "text-danger-ink" : "text-ink-3"}`}>asked for {day(l.askedDate)}</span>}</td>
                     </tr>
                   ))}
@@ -377,7 +377,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
         </Card>
       )}
 
-      {po.amendments.length > 0 && (
+      {costs && po.amendments.length > 0 && (
         <Card className="space-y-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <Eyebrow>CHANGES</Eyebrow>

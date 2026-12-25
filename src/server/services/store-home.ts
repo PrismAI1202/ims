@@ -5,6 +5,7 @@ import { STORES, storeByKind, storeOfCategory, storeOfLocation, type StoreKind }
 import { buildStoreKpis, materialBars, materialFor, poBars, shortOf, type BomIn, type NeedBar, type PoLineIn, type StoreKpi } from "@/lib/store-home";
 import { qtyBetween } from "@/lib/machine-plan";
 import { dayStart, plantDay } from "@/lib/plant-time";
+import { toOrderCount } from "./buy-requests";
 import { consumableRows } from "./consumables";
 import { runOf } from "./planning";
 import { stockByItem, supplyByItem } from "./stock";
@@ -22,6 +23,7 @@ export interface StoreHome {
   kpis: StoreKpi[];
   cards: { fg: NeedBar[]; wip: NeedBar[]; rm: NeedBar[] };
   posToApprove: number;
+  toOrder: number; // items the planner asked for, not ordered yet
   toCount: number; toRestock: number; // consumables not counted today, and those to order
   wipQty: number;
   /** For the card headers and quick actions: POs due and short, materials short, lots to count and store. */
@@ -35,7 +37,7 @@ export interface StoreHome {
 export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<StoreHome> {
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const end = new Date(today.getTime() + 7 * DAY);
-  const [stock, supply, fgBalances, needs, demand, oldestMr, slips, staging, posToApprove, byStore, lateStaged, consumables] = await Promise.all([
+  const [stock, supply, fgBalances, needs, demand, oldestMr, slips, staging, posToApprove, byStore, lateStaged, consumables, toOrder] = await Promise.all([
     stockByItem(db),
     supplyByItem(db),
     db.stockBalance.findMany({
@@ -54,6 +56,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     stagingCounts(db),
     db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { receivedAt: { lt: new Date(now.getTime() - DAY) } } } }),
     consumableRows(db, now),
+    toOrderCount(db),
   ]);
   const mrToIssue = oldestMr.length;
   const { planned, todayNeed, weekNeed, forParts } = needs;
@@ -98,7 +101,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     posDue: bars.due, fgShort: bars.fgShort, wipShort: bars.wipShort, rmNeeded: allRm.length, toStore: staging.store,
     rmShort: allRm.filter((b) => shortOf(b) > 0).map((b) => ({ code: b.label, short: shortOf(b), uom: b.uom })),
   };
-  return { kpis, cards: { fg: bars.fg, wip: bars.wip, rm }, posToApprove, toCount: consumables.filter((c) => !c.countedToday).length, toRestock: consumables.filter((c) => c.order > 0).length, wipQty: [...wip.values()].reduce((a, b) => a + b, 0), totals };
+  return { kpis, cards: { fg: bars.fg, wip: bars.wip, rm }, posToApprove, toOrder, toCount: consumables.filter((c) => !c.countedToday).length, toRestock: consumables.filter((c) => c.order > 0).length, wipQty: [...wip.values()].reduce((a, b) => a + b, 0), totals };
 }
 
 export interface PlanNeeds {

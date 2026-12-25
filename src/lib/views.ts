@@ -79,7 +79,7 @@ export const VIEWS: ViewDef[] = [
   { key: "bom", href: "/bom", name: "BOMs", what: "Blend ratios and inserts per part. Open a BOM for its planned-versus-actual use and the alternate grades of its materials", group: "SET UP", bar: "#C2410C", actions: ["bom.manage", "equivalents.manage", "reports.view"] },
   { key: "demand", href: "/demand", name: "Customer demand", what: "What each customer ordered and when it is due; upload demand and forecast", group: "SET UP", bar: "#4B5563", requires: "mrp.plan" },
 
-  { key: "mrp", href: "/mrp", name: "Materials to buy", what: "What to buy and make for customer orders, and the supplier orders asked for", group: "BUY & RECEIVE", bar: "#4B5563", requires: "mrp.plan" },
+  { key: "mrp", href: "/mrp", name: "Materials to buy", what: "What to buy and make for customer orders, and what was asked for", group: "BUY & RECEIVE", bar: "#4B5563", requires: "mrp.plan" },
   { key: "grn", href: "/grn", name: "Gate entry & GRN", what: "Vehicle, invoice, lot / heat no., bags and weight", group: "BUY & RECEIVE", bar: "#C2410C", requires: "grn.create" },
 
   { key: "requests", href: "/issue-desk", name: "Issue desk", what: "MR slips from the shop floor, issued FIFO from every store on one issue slip, and what comes back checked in", group: "STORE & SHOP FLOOR", bar: "#1E7A46",

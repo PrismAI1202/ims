@@ -1,6 +1,6 @@
 import { QUALITY_TABS, qualityTabs, readTab } from "@/lib/quality-tabs";
 import { describe, expect, it } from "vitest";
-import { assertCan, can, canView, ForbiddenError, resolveAccess, SYSTEM_ROLES } from "./permissions";
+import { assertCan, can, canView, ForbiddenError, resolveAccess, SYSTEM_ROLES, seesCosts } from "./permissions";
 import { normalize } from "@/server/services/roles";
 import { hubTabs, levelOf, levelPermissions, VIEW_KEYS, viewDef } from "@/lib/views";
 import { tasksFor } from "@/server/services/inbox";
@@ -143,7 +143,9 @@ describe("Orders (Supplier PO and Dispatch merged in)", () => {
     expect(can(role("STORE_INCHARGE"), "dispatch.manage")).toBe(false);
     expect(can(role("DISPATCH_OFFICER"), "dispatch.manage")).toBe(true);
     expect(can(role("DISPATCH_OFFICER"), "po.manage")).toBe(false);
-    expect(can(role("PLANNER"), "po.manage")).toBe(true);
+    expect(can(role("PLANNER"), "po.manage")).toBe(false); // asks the store, which chooses the supplier and orders
+    expect(seesCosts(role("PLANNER"))).toBe(false);
+    expect(seesCosts(role("STORE_INCHARGE"))).toBe(true);
     // Admin can see every order but raises none
     expect(canView(role("ADMIN"), "orders")).toBe(true);
     expect(can(role("ADMIN"), "po.manage")).toBe(false);
@@ -167,9 +169,9 @@ describe("editing customers and suppliers", () => {
 });
 
 describe("prices and who sees customers", () => {
-  it("lets Store and Planner ask, the Planner alone for customer prices, and only Admin approve", () => {
+  it("lets Store ask for supplier prices, the Planner for customer prices, and only Admin approve", () => {
     const who = (p: Parameters<typeof can>[1]) => SYSTEM_ROLES.filter((r) => !r.allAccess && can(resolveAccess(r), p)).map((r) => r.key).sort();
-    expect(who("price.buy")).toEqual(["PLANNER", "STORE_INCHARGE"]);
+    expect(who("price.buy")).toEqual(["STORE_INCHARGE"]);
     expect(who("price.sell")).toEqual(["PLANNER"]);
     expect(who("price.approve")).toEqual(["ADMIN"]);
   });

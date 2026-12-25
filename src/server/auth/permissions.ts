@@ -43,7 +43,7 @@ export type Permission =
 /** What each permission lets a user do, as shown on Settings · Roles & access. */
 export const PERMISSION_LABELS: Record<Permission, string> = {
   "masters.manage": "Edit masters (parts, partners, machines, moulds)",
-  "po.manage": "Raise, edit and close supplier POs",
+  "po.manage": "Choose suppliers and prices, and raise, edit and close supplier POs",
   "po.approve": "Approve or reject supplier orders the Planner asks for",
   "grn.create": "Record gate entries and GRNs",
   "qc.inspect": "Inspect lots and approve alternate grades",
@@ -163,9 +163,9 @@ export const SYSTEM_ROLES: SystemRole[] = [
   },
   {
     key: "PLANNER", name: "Planner", allAccess: false,
-    description: "Imports customer demand, runs MRP, releases POs and plans moulds on machines.",
+    description: "Imports customer demand, runs MRP, asks the store for material and plans moulds on machines.",
     views: ["demand", "mrp", "orders", "planning", "partners"],
-    permissions: ["reorder.view", "plan.manage", "po.manage", "customers.view", "price.buy", "price.sell"],
+    permissions: ["reorder.view", "plan.manage", "customers.view", "price.sell"],
     home: ["planner-kpis", "planner-actions"],
   },
   {
@@ -190,6 +190,9 @@ export function can(user: Holder, permission: Permission): boolean {
 export function canView(user: Viewer, view: string): boolean {
   return !!user && isViewKey(view) && user.views.includes(view);
 }
+
+/** May see what we pay suppliers. The planner asks for material without it: choosing who to buy from, and for how much, is the store's. */
+export const seesCosts = (user: Holder) => (["po.manage", "po.approve", "price.buy", "price.approve", "masters.manage"] as const).some((p) => can(user, p));
 
 export function assertCan(user: Holder, permission: Permission): void {
   if (!can(user, permission)) {

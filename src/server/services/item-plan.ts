@@ -134,16 +134,18 @@ async function makePlan(itemId: string, horizonEnd: Date, qty: number, scrapPct:
   if (!bom) return { deliveries, materials: [], mould: null, minTonnage: null, minutes: null };
 
   const ids = bom.lines.map((l) => l.itemId);
-  const [levels, coming] = await Promise.all([
+  const [levels, coming, asks] = await Promise.all([
     stockByItem(db),
     db.purchaseOrderLine.findMany({ where: { itemId: { in: ids }, po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, include: { po: { select: { status: true } } }, orderBy: { expectedDate: "asc" } }),
+    db.buyRequestLine.findMany({ where: { itemId: { in: ids }, status: "WAITING" }, orderBy: { neededBy: "asc" } }),
   ]);
   const have = new Map(levels.map((s) => [s.itemId, s.onHand]));
   const need = materialFor({ cavities: bom.mould.cavities, partWeightG: Number(bom.partWeightG), runnerWeightG: Number(bom.mould.runnerWeightG ?? 0), scrapPct, lines: [] }, qty);
   const materials = bom.lines.map((l): MakeMaterial => ({
     itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, category: l.item.category, have: have.get(l.itemId) ?? 0,
     needs: qty > 0 ? need.qtyOf({ itemId: l.itemId, kind: l.kind, pct: num(l.pct), qtyPerPart: num(l.qtyPerPart) }) : 0,
-    coming: coming.filter((c) => c.itemId === l.itemId && Number(c.receivedQty) < Number(c.qty)).map((c) => ({ qty: Number(c.qty) - Number(c.receivedQty), on: c.expectedDate, waiting: c.po.status === "PENDING_APPROVAL" })),
+    coming: coming.filter((c) => c.itemId === l.itemId && Number(c.receivedQty) < Number(c.qty)).map((c) => ({ qty: Number(c.qty) - Number(c.receivedQty), on: c.expectedDate, waiting: c.po.status === "PENDING_APPROVAL" }))
+      .concat(asks.filter((a) => a.itemId === l.itemId).map((a) => ({ qty: Number(a.qty), on: a.neededBy, waiting: true }))),
   }));
   const sec = secPerPart(bom.mould.cavities, bom.mould.idealCycleSec === null ? null : Number(bom.mould.idealCycleSec));
   return { deliveries, materials, mould: bom.mould.code, minTonnage: bom.mould.minTonnage, minutes: sec && qty > 0 ? mouldingMin(qty, sec) + (bom.mould.changeMin ?? changeMin) : null };
