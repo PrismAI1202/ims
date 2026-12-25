@@ -12,11 +12,12 @@ const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
  * Pick any number of options from a list, as a filter. Nothing picked means "all". The button says what is picked
  * ("Customer A", "3 customers"); the list has a search box when it is long, and a Clear button.
  */
-export function MultiSelect({ label, options, value, onChange, all, noun, searchable = options.length > 8 }: {
+export function MultiSelect({ label, options, value, onChange, all, noun, searchable = options.length > 8, hideLabel = false }: {
   label: string; options: { value: string; label: string }[]; value: string[]; onChange: (v: string[]) => void;
   all: string; // what the button says when nothing is picked, e.g. "All customers"
   noun: string; // plural for the count, e.g. "customers"
   searchable?: boolean;
+  hideLabel?: boolean; // in a toolbar, where the button already says "All customers"
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -27,11 +28,11 @@ export function MultiSelect({ label, options, value, onChange, all, noun, search
   const text = picked.length === 0 ? all : picked.length === 1 ? picked[0].label : picked.length <= 2 ? picked.map((o) => o.label).join(", ") : `${picked.length} ${noun}`;
   return (
     <div className="block min-w-0 text-[13px] font-semibold">
-      <span id={`${id}-l`}>{label}</span>
+      <span id={`${id}-l`} className={cn(hideLabel && "sr-only")}>{label}</span>
       <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) setQ(""); }}>
         <Popover.Trigger asChild>
           <button type="button" aria-labelledby={`${id}-l`} aria-haspopup="dialog" aria-expanded={open}
-            className={cn(inputClass, "mt-1 flex h-auto min-h-12 cursor-pointer items-center justify-between gap-2 text-left font-normal md:min-h-10")}>
+            className={cn(inputClass, "mt-1 flex h-auto min-h-12 cursor-pointer items-center justify-between gap-2 text-left font-normal md:min-h-10", hideLabel && "mt-0")}>
             <span className={cn("min-w-0 flex-1 truncate", picked.length === 0 && "text-ink-2")}>{text}</span>
             {picked.length > 0 && <span className="flex-none rounded-full bg-primary-soft px-2 text-xs font-semibold text-primary-ink">{picked.length}</span>}
             <ChevronDown size={18} className="flex-none text-ink-3" aria-hidden />

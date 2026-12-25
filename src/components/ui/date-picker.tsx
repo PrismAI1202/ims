@@ -93,6 +93,27 @@ export function DatePicker({ name, label, defaultValue = "", placeholder, quick 
   );
 }
 
+/** A button that opens the calendar to go to a day, e.g. the dates above a board. It posts nothing. */
+export function DayJump({ value, onPick, label, children, className, labels = { prev: "Previous month", next: "Next month" } }: {
+  value: string; onPick: (iso: string) => void; label: string; children: React.ReactNode; className?: string; labels?: { prev: string; next: string };
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Popover.Trigger asChild>
+        <button type="button" title={label} className={cn("flex cursor-pointer items-center gap-2 whitespace-nowrap", className)}>
+          <CalendarDays size={16} className="flex-none text-ink-3" aria-hidden />{children}<span className="sr-only">, {label}</span>
+        </button>
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content align="start" sideOffset={6} aria-label={label} className="z-50 w-80 max-w-[calc(100vw-2rem)] rounded-[10px] border border-line bg-surface p-3 text-ink shadow-md">
+          <Month value={value} onPick={(iso) => { setOpen(false); onPick(iso); }} labels={labels} />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
 /** A / B / C as one row of big segments; times come from plant settings via `shifts`. */
 export function ShiftPicker({ name, label, shifts, defaultValue }: {
   name: string; label: string; shifts: { value: string; label: string; hint: string }[]; defaultValue?: string;

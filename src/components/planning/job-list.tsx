@@ -59,33 +59,31 @@ export function usePlanFilters(jobs: PlanJob[], ctx: PlanContext, poWeeks: Recor
   return { q, setQ, cust, setCust, part, setPart, range, setRange, from, setFrom, to, setTo, customers, partOptions, found, filtering, clear, today, weekOk };
 }
 
-/** Across the top of the planning page: search plus customer, part and delivery-day dropdowns. */
+/** In the planning page's top row: search plus customer, part and delivery-day dropdowns. */
 export function PlanFilters({ f, total }: { f: PlanFilterState; total: number }) {
-  const lbl = "block min-w-0 text-[13px] font-semibold";
+  const lbl = "flex items-center gap-2 text-[13px] font-semibold", field = cn(inputCls, "mt-0 font-normal");
   return (
-    <Card className="mb-4 space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]">
-        <label className={lbl}>Search<span className="relative block">
+    <div className="min-w-0 flex-1 basis-[34rem] space-y-2">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.3fr)_repeat(3,minmax(0,1fr))]">
+        <label className="relative block min-w-0"><span className="sr-only">Search</span>
           <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
-          <input value={f.q} onChange={(e) => f.setQ(e.target.value)} placeholder="Part, mould, customer or PO" className={cn(inputCls, "pl-9 font-normal")} />
-        </span></label>
-        <MultiSelect label="Customer" all="All customers" noun="customers" options={f.customers.map((c) => ({ value: c, label: c }))} value={f.cust}
-          onChange={(v) => { f.setCust(v); f.setPart([]); }} />
-        <MultiSelect label="Part" all={`All parts (${f.partOptions.length})`} noun="parts" options={f.partOptions.map((o) => ({ value: o.id, label: o.label }))} value={f.part} onChange={f.setPart} />
-        <label className={lbl}>Delivery due
-          <select value={f.range} onChange={(e) => f.setRange(e.target.value as Range)} className={cn(inputCls, "font-normal")}>
-            {RANGES.map((r) => <option key={r.key} value={r.key}>{r.label}</option>)}
-          </select>
+          <input value={f.q} onChange={(e) => f.setQ(e.target.value)} placeholder="Part, mould, customer or PO" className={cn(field, "pl-9")} />
         </label>
+        <MultiSelect hideLabel label="Customer" all="All customers" noun="customers" options={f.customers.map((c) => ({ value: c, label: c }))} value={f.cust}
+          onChange={(v) => { f.setCust(v); f.setPart([]); }} />
+        <MultiSelect hideLabel label="Part" all={`All parts (${f.partOptions.length})`} noun="parts" options={f.partOptions.map((o) => ({ value: o.id, label: o.label }))} value={f.part} onChange={f.setPart} />
+        <select aria-label="Delivery due" value={f.range} onChange={(e) => f.setRange(e.target.value as Range)} className={field}>
+          {RANGES.map((r) => <option key={r.key} value={r.key}>{r.key === "all" ? "Any delivery date" : r.label}</option>)}
+        </select>
       </div>
       {f.range === "custom" && (
-        <div className="grid max-w-md grid-cols-2 gap-3">
-          <label className={lbl}>From<input type="date" value={f.from} max={f.to || undefined} onChange={(e) => f.setFrom(e.target.value)} className={cn(inputCls, "font-normal")} /></label>
-          <label className={lbl}>To<input type="date" value={f.to} min={f.from || undefined} onChange={(e) => f.setTo(e.target.value)} className={cn(inputCls, "font-normal")} /></label>
+        <div className="flex flex-wrap gap-3">
+          <label className={lbl}>From<input type="date" value={f.from} max={f.to || undefined} onChange={(e) => f.setFrom(e.target.value)} className={field} /></label>
+          <label className={lbl}>To<input type="date" value={f.to} min={f.from || undefined} onChange={(e) => f.setTo(e.target.value)} className={field} /></label>
         </div>
       )}
       {f.filtering && <p className="text-[13px] text-ink-3">Showing {f.found.length} of {total} parts to plan. Late deliveries count towards the days. <button type="button" onClick={f.clear} className="cursor-pointer font-semibold text-accent hover:underline">Clear filters</button></p>}
-    </Card>
+    </div>
   );
 }
 
@@ -193,20 +191,19 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
     const due = pickedJob.due, late = due < today;
     // One part at a time, with the whole height of the column: the list steps aside until the planner goes back.
     return (
-      <div className="relative min-w-0 lg:min-h-[32rem]">
-        <Card className="flex min-w-0 flex-col gap-3 lg:absolute lg:inset-0">
+      <div className="min-h-0 min-w-0">
+        <Card className="flex min-w-0 flex-col gap-2 lg:h-full lg:overflow-y-auto">
           <button type="button" onClick={() => onPick(null)} className="-ml-1 flex w-fit cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-[13px] font-semibold text-accent hover:underline">
             <ArrowLeft size={16} aria-hidden />All parts to plan <span className="font-normal text-ink-3">{jobs.length}</span>
           </button>
-          <div className="min-h-0 overflow-y-auto rounded-[10px] border border-primary bg-primary-soft/40">
-            <div className="p-3">
+          <div className="@container flex-none rounded-[10px] border border-primary bg-primary-soft/40">
+            <div className="px-3 py-2.5">
               <span className="flex items-center justify-between gap-2">
                 <span className="min-w-0 truncate text-[17px] font-semibold">{pickedPart.name}</span>
                 <span className="flex-none whitespace-nowrap"><Badge tone={late ? "danger" : "neutral"}>{late ? "Late, due" : "Due"} {fmtDate(due)}</Badge></span>
               </span>
-              <span className="mt-0.5 block text-[13px] text-ink-3">{pickedPart.code}</span>
-              <span className="block text-[13px] text-ink-2">{n(pickedJob.qty)} pcs{pickedPart.secPerPart ? `, about ${fmtDuration(mouldingMin(pickedJob.qty, pickedPart.secPerPart))}` : ""}</span>
-              <span className="block truncate text-[13px] text-ink-3">{who(pickedJob, poWeeks[pickedJob.fgItemId], cust)}</span>
+              <span className="mt-0.5 block text-[13px] text-ink-3">{pickedPart.code} · Mould {pickedPart.mould}{pickedPart.minTonnage ? `, ${pickedPart.minTonnage} T or bigger` : ""} · {pickedPart.colour}</span>
+              <span className="block truncate text-[13px] text-ink-2">{n(pickedJob.qty)} pcs to plan, for {who(pickedJob, poWeeks[pickedJob.fgItemId], cust)}</span>
             </div>
             <Place job={pickedJob} ctx={ctx} weeks={poWeeks[pickedJob.fgItemId]} stock={stock[pickedJob.fgItemId]} demandLink={demandLink} manage={manage} qty={qty} what={what} busy={busy} weekOk={weekOk} onQty={onQty} onWhat={onWhat} onPlace={onPlace} onPreview={onPreview} />
           </div>
@@ -215,14 +212,14 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
     );
   }
   return (
-    // Beside the timeline the list takes the timeline's height and scrolls inside; with nothing to plan it sits above it, as tall as its text.
-    <div className={cn("relative min-w-0", jobs.length > 0 && "lg:min-h-[32rem]")}>
-    <Card className={cn("flex min-w-0 flex-col gap-3", jobs.length > 0 && "lg:absolute lg:inset-0")}>
+    // Beside the timeline the list takes the screen's height and scrolls inside; with nothing to plan it sits above it, as tall as its text.
+    <div className="min-h-0 min-w-0">
+    <Card className={cn("flex min-w-0 flex-col gap-3", jobs.length > 0 && "lg:h-full")}>
       <div>
         <h2 className="text-[17px] font-semibold">To plan <span className="font-normal text-ink-3">{found.length === jobs.length ? jobs.length : `${found.length} of ${jobs.length}`}</span></h2>
         <p className="text-[13px] text-ink-3">{jobs.length ? "Ordered, and not covered by stock or the plan. Earliest due first." : "Every open order is covered by stock or the plan."}</p>
       </div>
-      <ul className="-mx-1 min-h-0 space-y-2 overflow-y-auto px-1 pb-1" aria-label="Parts to plan">
+      <ul className="@container -mx-1 min-h-0 space-y-2 overflow-y-auto px-1 pb-1" aria-label="Parts to plan">
         {shown.map(({ j, next }) => {
           const part = ctx.parts[j.fgItemId], open = picked === j.fgItemId, due = next?.due ?? j.due, late = due < today;
           if (!part) return null;
@@ -231,12 +228,13 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
               <button type="button" aria-expanded={open} onClick={() => onPick(open ? null : j.fgItemId)} className="block w-full cursor-pointer rounded-[10px] p-3 text-left"
                 onMouseEnter={(e) => { keepTip(); setTip({ id: j.fgItemId, rect: e.currentTarget.getBoundingClientRect() }); }} onMouseLeave={dropTip}
                 onFocus={(e) => { keepTip(); setTip({ id: j.fgItemId, rect: e.currentTarget.getBoundingClientRect() }); }} onBlur={dropTip}>
-                <span className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate font-semibold">{part.name}</span>
-                  <span className="flex-none whitespace-nowrap"><Badge tone={late ? "danger" : "neutral"}>{late ? "Late, due" : "Due"} {fmtDate(due)}</Badge></span>
+                {/* narrow: stacked with the date at the top right; wide: name and customers, quantity, date in columns */}
+                <span className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @min-[34rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_7rem]">
+                  <span className="truncate font-semibold">{part.name}</span>
+                  <span className="whitespace-nowrap text-right @min-[34rem]:col-start-3 @min-[34rem]:row-span-2"><Badge tone={late ? "danger" : "neutral"}>{late ? "Late, due" : "Due"} {fmtDate(due)}</Badge></span>
+                  <span className="col-span-2 mt-0.5 truncate text-[13px] text-ink-2 @min-[34rem]:col-span-1 @min-[34rem]:col-start-2 @min-[34rem]:row-span-2 @min-[34rem]:row-start-1 @min-[34rem]:mt-0 @min-[34rem]:text-sm">{n(j.qty)} pcs{part.secPerPart ? `, about ${fmtDuration(mouldingMin(j.qty, part.secPerPart))}` : ""}</span>
+                  <span className="col-span-2 truncate text-[13px] text-ink-3 @min-[34rem]:col-span-1 @min-[34rem]:col-start-1 @min-[34rem]:row-start-2">{who(j, poWeeks[j.fgItemId], cust)}</span>
                 </span>
-                <span className="mt-0.5 block text-[13px] text-ink-2">{n(j.qty)} pcs{part.secPerPart ? `, about ${fmtDuration(mouldingMin(j.qty, part.secPerPart))}` : ""}</span>
-                <span className="block truncate text-[13px] text-ink-3">{who(j, poWeeks[j.fgItemId], cust)}</span>
                 {others(poWeeks[j.fgItemId], cust) && <span className="block truncate text-[13px] font-medium text-primary-ink">{others(poWeeks[j.fgItemId], cust)}</span>}
               </button>
             </li>
@@ -269,9 +267,10 @@ function Place({ job, ctx, weeks, stock, demandLink, manage, qty, what, busy, we
   const code = new Map(ctx.machines.map((m) => [m.id, m.code]));
   return (
     <div className="space-y-3 border-t border-line p-3 text-sm">
-      <p className="text-ink-2">{part.name} <span className="text-ink-3">· Mould {part.mould}{part.minTonnage ? `, ${part.minTonnage} T or bigger` : ""} · {part.colour}</span></p>
       {!part.secPerPart ? <p role="alert" className="rounded-[10px] bg-warn-bg p-2.5 text-warn-ink">{whyNot(part, ctx.machines)}</p> : (
-        <>
+        // Side by side where there is room, so the whole part shows without scrolling.
+        <div className="grid gap-3 @min-[36rem]:grid-cols-2 @min-[36rem]:gap-4">
+          <div className="min-w-0 space-y-3">
           {manage && (
             <label className="block text-[13px] font-semibold">What is it for?
               <select value={what} onChange={(e) => choose(e.target.value)} className={cn(inputCls, "font-normal")}>
@@ -284,27 +283,29 @@ function Place({ job, ctx, weeks, stock, demandLink, manage, qty, what, busy, we
           {manage && <label className="block text-[13px] font-semibold">Quantity to make<input value={qty} onChange={(e) => onQty(e.target.value)} inputMode="numeric" aria-invalid={!valid || undefined} className={inputCls} /></label>}
           {valid ? <p className="text-ink-2">{n(count)} × {part.secPerPart.toFixed(2)} s at 85% efficiency = <b className="font-semibold">{fmtDuration(mouldingMin(count, part.secPerPart))}</b>, plus the mould change.</p>
             : <p className="text-danger-ink">Enter a whole number above 0.</p>}
+          </div>
+          <div className="min-w-0">
           {valid && spots.length === 0 && <p className="rounded-[10px] bg-warn-bg p-2.5 text-warn-ink">{whyNot(part, ctx.machines)}</p>}
           {spots.length > 0 && (
             <div className="space-y-2">
               <h3 className="text-[13px] font-semibold">Best machines for it</h3>
               <ul className="space-y-2">
                 {spots.map((s, i) => (
-                  <li key={s.machineId} className="rounded-[10px] border border-line bg-surface p-2.5 hover:border-primary focus-within:border-primary"
+                  <li key={s.machineId} className="rounded-[10px] border border-line bg-surface px-2.5 py-2 hover:border-primary focus-within:border-primary"
                     onMouseEnter={() => onPreview(s)} onMouseLeave={() => onPreview(null)} onFocus={() => onPreview(s)} onBlur={() => onPreview(null)}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold">{code.get(s.machineId)}{s.home && <span className="font-normal text-ink-3"> usual machine</span>}</span>
                       {manage && <Button size="sm" variant={i === 0 ? "primary" : "secondary"} disabled={busy} onClick={() => onPlace(job, s)} aria-label={`Plan ${part.code} on ${code.get(s.machineId)}`}>Plan it</Button>}
                     </div>
-                    <p className="mt-1 text-[13px] text-ink-2">{fmtMoment(s.start)} to {fmtMoment(s.end)}</p>
+                    <p className="mt-0.5 text-[13px] text-ink-2">{fmtMoment(s.start)} to {fmtMoment(s.end)}</p>
                     <p className="text-[13px] text-ink-3">{s.setupMin === 0 ? "No mould change" : s.setupMin === 15 ? "Same mould, 15 min colour purge" : `Mould change ${fmtDuration(s.setupMin)}`}{s.late && <span className="font-semibold text-danger-ink">. Finishes late</span>}</p>
                   </li>
                 ))}
               </ul>
-              {manage && <p className="text-[13px] text-ink-3">Point at a machine to see where it lands on the board. Or tap a time on the board to put it there.</p>}
             </div>
           )}
-        </>
+          </div>
+        </div>
       )}
       {cover && (
         <details className="border-t border-line pt-3">
