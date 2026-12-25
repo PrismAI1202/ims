@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { needsFor, neededBefore, shortBy, shotsFor, type BomMaterial, type BomSpec } from "./bom-need";
+import { amountText, needsFor, neededBefore, shortBy, shotsFor, type BomMaterial, type BomSpec } from "./bom-need";
 
 const mat = (itemId: string, o: Partial<BomMaterial>): BomMaterial => ({ itemId, code: itemId, name: itemId, category: "RM_RESIN", kind: "RESIN", uom: "KG", pct: null, qtyPerPart: null, packSize: null, ...o });
 const bom: BomSpec = {
@@ -14,6 +14,12 @@ describe("needsFor", () => {
     expect(needsFor(bom, 4001).map((x) => [x.line.itemId, x.qty, x.packs])).toEqual([["resin", 23.78, 1], ["mb", 1.26, null], ["insert", 8002, null], ["carton", 3, null]]);
   });
   it("needs nothing for no parts", () => expect(needsFor(bom, 0).every((x) => x.qty === 0)).toBe(true));
+  it("weighs packing bought by the kg instead of rounding it to whole pieces", () => {
+    const bag = mat("bag", { kind: "PACKAGING", qtyPerPart: 0.009, uom: "KG" });
+    expect(needsFor({ cavities: 1, partWeightG: 58, runnerWeightG: 0, lines: [bag] }, 2500)[0].qty).toBe(22.5);
+    expect(amountText(bag)).toBe("0.009 kg a part");
+    expect(amountText({ pct: null, qtyPerPart: 0.02, uom: "NOS" })).toBe("1 for every 50 parts");
+  });
 });
 
 describe("neededBefore", () => {

@@ -145,24 +145,26 @@ model ApiToken {
 // ───────── Masters ─────────
 
 model Customer {
-  id           String             @id @default(cuid())
-  code         String             @unique
-  name         String
-  segment      Segment
-  labelFormat  String             @default("GENERIC") // GENERIC | OEM
-  gstin        String?
-  address      String?
-  active       Boolean            @default(true)
-  boxes        FgBox[]
-  dispatches   Dispatch[]
-  returnables  ReturnableLedger[]
-  demandLines  DemandLine[]
-  customerPos  CustomerPo[]
-  contactName  String?
-  phone        String?
-  email        String?
-  priceChanges PriceChange[]
-  pdirRequired Boolean            @default(false) // QA checks every load before it goes on the truck (automotive customers by default)
+  id                 String              @id @default(cuid())
+  code               String              @unique
+  name               String
+  segment            Segment
+  labelFormat        String              @default("GENERIC") // GENERIC | OEM
+  gstin              String?
+  address            String?
+  active             Boolean             @default(true)
+  boxes              FgBox[]
+  dispatches         Dispatch[]
+  returnables        ReturnableLedger[]
+  demandLines        DemandLine[]
+  customerPos        CustomerPo[]
+  contactName        String?
+  phone              String?
+  email              String?
+  priceChanges       PriceChange[]
+  bomCustomers       BomCustomer[]
+  masterBomCustomers MasterBomCustomer[]
+  pdirRequired       Boolean             @default(false) // QA checks every load before it goes on the truck (automotive customers by default)
 }
 
 model Supplier {
@@ -181,6 +183,8 @@ model Supplier {
   address          String?
   gstin            String?
   priceChanges     PriceChange[]
+  bomLines         BomLine[]
+  masterBomLines   MasterBomLine[]
 }
 
 model Item {
@@ -212,6 +216,11 @@ model Item {
   requestLines     MaterialRequestLine[]
   boms             Bom[]
   bomLines         BomLine[]
+  bomAltsFor       BomAlternate[]        @relation("BomAltFor")
+  masterBom        MasterBom?            @relation("MasterBomFor")
+  inMasterBoms     MasterBomLine[]       @relation("MasterBomLineItem")
+  bomDrafts        BomDraft[]            @relation("BomDraftFor")
+  bomAltsAs        BomAlternate[]        @relation("BomAltItem")
   consumption      BookingConsumption[]
   priceChanges     PriceChange[]
   dayCounts        ConsumableCount[]
@@ -352,8 +361,9 @@ enum Shift {
   C
 }
 
-// One BOM per finished part. RESIN/MASTERBATCH/REGRIND lines are a weight blend (pct sums to 100);
-// BOP/PACKAGING lines are a count per good part.
+// One BOM per finished part: the default recipe. RESIN/MASTERBATCH lines are a weight blend (pct sums to 100); BOP/PACKAGING
+// lines are a count per good part. Regrind is never a default line (REGRIND stays in the enum for old rows only): it is an
+// alternate (BomAlternate), like the approved grades the BOM may use in place of a material.
 model Bom {
   id          String              @id @default(cuid())
   fgItemId    String              @unique
@@ -361,9 +371,13 @@ model Bom {
   mouldId     String
   mould       Mould               @relation(fields: [mouldId], references: [id])
   partWeightG Decimal             @db.Decimal(10, 3) // net weight of one moulded part
+  model       String? // the customer's model or project (Sierra, Tiago MCE II): with the part number it names the BOM
+  defaultQty  Int? // parts to make the BOM page opens with (the monthly schedule); typing another there doesn't change it
+  customers   BomCustomer[]
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
   lines       BomLine[]
+  alternates  BomAlternate[]
   bookings    ProductionBooking[]
   firstOffs   FirstOff[]
 }
@@ -377,6 +391,105 @@ model BomLine {
   kind       BomLineKind
   pct        Decimal?    @db.Decimal(7, 3) // blend lines only
   qtyPerPart Decimal?    @db.Decimal(12, 4) // BOP / packaging only
+  supplierId String? // first choice of supplier; alternate grades from other suppliers are BomAlternate rows
+  supplier   Supplier?   @relation(fields: [supplierId], references: [id])
+}
+
+// An assembly: a finished part made from other finished parts (each with its own moulding BOM) plus inserts and packing for the assembly.
+model MasterBom {
+  id         String              @id @default(cuid())
+  fgItemId   String              @unique
+  fgItem     Item                @relation("MasterBomFor", fields: [fgItemId], references: [id])
+  model      String?
+  defaultQty Int?
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+  lines      MasterBomLine[]
+  customers  MasterBomCustomer[]
+}
+
+// One component of an assembly: a finished part (qty per assembly) or an insert / packing item (with its first-choice supplier).
+model MasterBomLine {
+  id          String    @id @default(cuid())
+  masterBomId String
+  masterBom   MasterBom @relation(fields: [masterBomId], references: [id], onDelete: Cascade)
+  itemId      String
+  item        Item      @relation("MasterBomLineItem", fields: [itemId], references: [id])
+  qty         Decimal   @db.Decimal(12, 4)
+  supplierId  String?
+  supplier    Supplier? @relation(fields: [supplierId], references: [id])
+
+  @@index([masterBomId])
+}
+
+model MasterBomCustomer {
+  masterBomId String
+  masterBom   MasterBom @relation(fields: [masterBomId], references: [id], onDelete: Cascade)
+  customerId  String
+  customer    Customer  @relation(fields: [customerId], references: [id])
+
+  @@id([masterBomId, customerId])
+}
+
+enum BomDraftKind {
+  PART
+  MASTER
+}
+
+// A BOM not finished yet: what the editor had, kept as it was typed, so it can be finished later. Nothing else reads it; saving the BOM
+// for the part removes it. Parts named in a master BOM that have no BOM yet get an empty one, so the list shows what is left to do.
+model BomDraft {
+  id        String       @id @default(cuid())
+  kind      BomDraftKind @default(PART)
+  fgItemId  String?
+  fgItem    Item?        @relation("BomDraftFor", fields: [fgItemId], references: [id])
+  code      String
+  name      String
+  data      Json
+  note      String?
+  createdBy String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@index([fgItemId])
+}
+
+// Who the part is made for: one BOM can serve several customers (a customer's factories are separate customers).
+model BomCustomer {
+  bomId      String
+  bom        Bom      @relation(fields: [bomId], references: [id], onDelete: Cascade)
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  @@id([bomId, customerId])
+  @@index([customerId])
+}
+
+enum BomAltKind {
+  GRADE // an approved grade (EquivalentGrade) of the material, from another supplier, may be used instead
+  REGRIND // regrind may replace part of the material, up to maxPct of the shot weight
+}
+
+// What a BOM allows in place of one of its default materials (`forItemId`, the item of a BOM line). Kept by item, not by line,
+// because saving a BOM writes its lines again.
+model BomAlternate {
+  id        String           @id @default(cuid())
+  bomId     String
+  bom       Bom              @relation(fields: [bomId], references: [id], onDelete: Cascade)
+  forItemId String
+  forItem   Item             @relation("BomAltFor", fields: [forItemId], references: [id])
+  kind      BomAltKind
+  gradeId   String? // GRADE
+  grade     EquivalentGrade? @relation(fields: [gradeId], references: [id], onDelete: Cascade)
+  itemId    String? // REGRIND: the regrind item
+  item      Item?            @relation("BomAltItem", fields: [itemId], references: [id])
+  maxPct    Decimal?         @db.Decimal(7, 3) // REGRIND: at most this % of the shot weight, out of the material's own %
+  note      String?
+  createdAt DateTime         @default(now())
+
+  @@unique([bomId, gradeId])
+  @@unique([bomId, itemId])
+  @@index([bomId])
 }
 
 model ProductionBooking {
@@ -1001,6 +1114,7 @@ model EquivalentGrade {
   approvedById  String?
   approvedAt    DateTime?
   createdAt     DateTime        @default(now())
+  bomAlternates BomAlternate[]
 
   @@unique([groupId, gradeName, supplierId])
 }

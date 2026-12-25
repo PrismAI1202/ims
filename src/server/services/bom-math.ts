@@ -1,10 +1,13 @@
 export type BomLineKind = "RESIN" | "MASTERBATCH" | "REGRIND" | "BOP" | "PACKAGING";
+/** Kinds a default BOM line can have. REGRIND is only for old rows and files: regrind is an alternate now (BomAltInput). */
+export type DefaultLineKind = Exclude<BomLineKind, "REGRIND">;
 
 export interface BomLineInput {
   itemId: string;
   kind: BomLineKind;
   pct?: number; // blend lines (RESIN / MASTERBATCH / REGRIND), by weight
   qtyPerPart?: number; // BOP / PACKAGING
+  supplierId?: string | null; // first choice of supplier (alternate grades from others are alternates)
 }
 
 const BLEND: BomLineKind[] = ["RESIN", "MASTERBATCH", "REGRIND"];
@@ -22,11 +25,11 @@ export function kindForCategory(category: string): BomLineKind | undefined {
 
 const EPS = 0.01;
 
-// Structural rules that need no database. `regrindLimitPct` is the strictest max-regrind among the
-// BOM's resin items (undefined = no limit configured).
-export function validateBomLines(lines: BomLineInput[], regrindLimitPct?: number): string[] {
+// Structural rules of the default BOM that need no database (alternates: validateAlternates).
+export function validateBomLines(lines: BomLineInput[]): string[] {
   const errors: string[] = [];
   if (lines.length === 0) return ["Add at least one material line."];
+  if (lines.some((l) => l.kind === "REGRIND")) errors.push("Regrind isn't part of the default BOM. Allow it as an alternate of the resin instead.");
 
   if (!lines.some((l) => l.kind === "RESIN")) errors.push("A BOM needs at least one resin line.");
 
@@ -43,14 +46,58 @@ export function validateBomLines(lines: BomLineInput[], regrindLimitPct?: number
 
   const blendTotal = lines.filter((l) => isBlend(l.kind)).reduce((s, l) => s + (l.pct ?? 0), 0);
   if (Math.abs(blendTotal - 100) > EPS) {
-    errors.push(`Resin + masterbatch + regrind must add up to 100% (currently ${round(blendTotal, 3)}%).`);
+    errors.push(`Resin + masterbatch must add up to 100% (currently ${round(blendTotal, 3)}%).`);
   }
 
-  const regrind = lines.filter((l) => l.kind === "REGRIND").reduce((s, l) => s + (l.pct ?? 0), 0);
-  if (regrindLimitPct !== undefined && regrind > regrindLimitPct + 1e-9) {
-    errors.push(`Regrind is ${round(regrind, 3)}% but this grade allows at most ${regrindLimitPct}%.`);
-  }
   return [...new Set(errors)];
+}
+
+// ───────── Alternates: what the BOM allows in place of a default material ─────────
+
+/** An approved grade (`gradeId`) or regrind (`itemId`, up to `maxPct` of the shot weight) allowed for the default line of `forItemId`. */
+export type BomAltInput =
+  | { kind: "GRADE"; forItemId: string; gradeId: string }
+  | { kind: "REGRIND"; forItemId: string; itemId: string; maxPct: number };
+
+/**
+ * The rules for alternates that need no database: each stands in for a default material, regrind only for a resin and only within that
+ * resin's own % and its grade's max-regrind (`limitOf`), every regrind of one resin counted together.
+ */
+export function validateAlternates(lines: BomLineInput[], alts: BomAltInput[], limitOf: (itemId: string) => number | undefined = () => undefined): string[] {
+  const errors: string[] = [];
+  const line = new Map(lines.map((l) => [l.itemId, l]));
+  const regrindFor = new Map<string, number>();
+  for (const a of alts) {
+    const l = line.get(a.forItemId);
+    if (!l) { errors.push("An alternate is for a material that isn't in the BOM."); continue; }
+    if (a.kind === "GRADE") continue;
+    if (l.kind !== "RESIN") errors.push("Regrind can only stand in for a resin.");
+    if (!(a.maxPct > 0)) errors.push("Give the most regrind allowed, as a % of the shot weight above 0.");
+    regrindFor.set(a.forItemId, (regrindFor.get(a.forItemId) ?? 0) + (a.maxPct || 0));
+  }
+  for (const [itemId, pct] of regrindFor) {
+    const l = line.get(itemId)!, limit = limitOf(itemId);
+    if (l.kind === "RESIN" && pct > (l.pct ?? 0) + 1e-9) errors.push(`Regrind can't be more than the resin it replaces (${round(l.pct ?? 0, 3)}%).`);
+    if (limit !== undefined && pct > limit + 1e-9) errors.push(`Regrind up to ${round(pct, 3)}% is more than this grade allows (${limit}%).`);
+  }
+  const keys = alts.map((a) => (a.kind === "GRADE" ? `g${a.gradeId}` : `r${a.itemId}`));
+  if (new Set(keys).size !== keys.length) errors.push("The same alternate is listed twice.");
+  return [...new Set(errors)];
+}
+
+/**
+ * Old BOM files and fixtures had regrind as a blend line inside the 100%. Each such line becomes a regrind alternate of the main resin,
+ * allowed up to the same %, and its % goes back onto that resin (what the migration did to the stored BOMs).
+ */
+export function splitRegrind(lines: BomLineInput[]): { lines: BomLineInput[]; alternates: BomAltInput[] } {
+  const regrind = lines.filter((l) => l.kind === "REGRIND");
+  const main = lines.filter((l) => l.kind === "RESIN").sort((a, b) => (b.pct ?? 0) - (a.pct ?? 0))[0];
+  if (!regrind.length || !main) return { lines, alternates: [] };
+  const extra = regrind.reduce((a, l) => a + (l.pct ?? 0), 0);
+  return {
+    lines: lines.filter((l) => l.kind !== "REGRIND").map((l) => (l === main ? { ...l, pct: round((l.pct ?? 0) + extra, 3) } : l)),
+    alternates: regrind.map((l) => ({ kind: "REGRIND", forItemId: main.itemId, itemId: l.itemId, maxPct: l.pct ?? 0 })),
+  };
 }
 
 // The strictest max-regrind among a BOM's resins (undefined = none configured): regrind dilutes every resin in the blend.

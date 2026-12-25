@@ -161,20 +161,21 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
   const open = r.lines.filter((l) => Number(l.issuedQty) < Number(l.qty) - 1e-9);
   // The part the slip's job makes, and the regrind its BOM blends in: a regrind line is only offered lots the BOM takes.
   const fgItemId = r.fgItemId ?? (r.planSlotId ? (await db.planSlot.findUnique({ where: { id: r.planSlotId }, select: { fgItemId: true } }))?.fgItemId ?? null : null);
-  const jobBom = fgItemId ? await db.bom.findUnique({ where: { fgItemId }, select: { fgItem: { select: { code: true } }, lines: { where: { kind: "REGRIND" }, select: { itemId: true } } } }) : null;
+  const jobBom = fgItemId ? await db.bom.findUnique({ where: { fgItemId }, select: { fgItem: { select: { code: true } }, alternates: { select: { kind: true, itemId: true, gradeId: true } } } }) : null;
+  const bomGrades = new Set(jobBom?.alternates.flatMap((a) => (a.kind === "GRADE" && a.gradeId ? [a.gradeId] : [])) ?? []);
   // Regrind the slip asks for on a line of its own is issued there, so a resin line doesn't offer the same lots a second time.
   const ownLines = new Set(r.lines.filter((l) => l.item.category === "REGRIND").map((l) => l.itemId));
 
   const lines = await Promise.all(open.map(async (l): Promise<IssueLineView> => {
     const rule = await regrindRule(db, l.id);
     const isRegrind = l.item.category === "REGRIND";
-    const regrindInBom = isRegrind && fgItemId ? { ok: !!jobBom?.lines.some((b) => b.itemId === l.itemId), bomFor: jobBom?.fgItem.code ?? "this part" } : null;
+    const regrindInBom = isRegrind && fgItemId ? { ok: !!jobBom?.alternates.some((b) => b.kind === "REGRIND" && b.itemId === l.itemId), bomFor: jobBom?.fgItem.code ?? "this part" } : null;
     const own = regrindInBom && !regrindInBom.ok ? [] : sortForPicking(await pickableLots(l.itemId, db));
     const reg = rule ? (await Promise.all(rule.regrindItemIds.filter((id) => !ownLines.has(id)).map((id) => pickableLots(id, db)))).flat() : [];
     const lotIds = [...own, ...reg].map((x) => x.lotId);
     const [info, grades] = await Promise.all([
       db.lot.findMany({ where: { id: { in: lotIds } }, select: { id: true, make: true, returnSource: true, packNo: true, parentLot: { select: { lotNumber: true } }, grnLine: { select: { grn: { select: { po: { select: { supplierId: true, supplier: { select: { name: true } } } } } } } } } }),
-      db.equivalentGrade.findMany({ where: { group: { itemId: l.itemId } }, select: { supplierId: true, gradeName: true, status: true } }),
+      db.equivalentGrade.findMany({ where: { group: { itemId: l.itemId } }, select: { id: true, supplierId: true, gradeName: true, status: true } }),
     ]);
     const meta = new Map(info.map((x) => [x.id, x]));
     const store = storeOfCategory(l.item.category);
@@ -183,9 +184,11 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
       const supplierId = m?.grnLine?.grn.po.supplierId;
       const mine = regrind ? [] : grades.filter((g) => g.supplierId === supplierId);
       const approved = mine.find((g) => g.status === "APPROVED");
-      const kind: LotKind = regrind ? "regrind" : mine.length === 0 ? "fifo" : approved ? "alt" : "blocked";
+      // A job's BOM lists the grades it may take; a slip with no job takes any grade QA approved.
+      const allowed = approved && (!jobBom || mine.some((g) => g.status === "APPROVED" && bomGrades.has(g.id)));
+      const kind: LotKind = regrind ? "regrind" : mine.length === 0 ? "fifo" : allowed ? "alt" : "blocked";
       const note = regrind || isRegrind ? `Regrind${m?.returnSource ? ` · from ${m.returnSource.replace("_", " ").toLowerCase()}` : ""}`
-        : approved ? `Approved grade ${approved.gradeName}` : mine.length ? `Grade ${mine[0].gradeName} not approved by QA` : `Received ${lot.receivedAt.toISOString().slice(0, 10)}`;
+        : allowed ? `Approved grade ${approved.gradeName}` : approved ? `Grade ${approved.gradeName} not in the ${jobBom?.fgItem.code} BOM` : mine.length ? `Grade ${mine[0].gradeName} not approved by QA` : `Received ${lot.receivedAt.toISOString().slice(0, 10)}`;
       return lot.locations.map((loc) => ({
         lotNumber: m?.parentLot?.lotNumber ?? lot.lotNumber, bin: loc.code, available: loc.qty, receivedAt: lot.receivedAt.toISOString(),
         supplier: m?.grnLine?.grn.po.supplier.name ?? (regrind || isRegrind ? "Regrind" : "In-house"), make: m?.make ?? null, kind, note,

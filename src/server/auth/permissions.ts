@@ -1,4 +1,4 @@
-import { hubTabs, isViewKey, VIEW_KEYS, viewDef, type ViewKey } from "@/lib/views";
+import { hubTabs, isViewKey, VIEW_KEYS, VIEWS, viewDef, type ViewKey } from "@/lib/views";
 import { HOME_WIDGETS, isHomeWidget, type HomeWidgetKey } from "@/lib/home-widgets";
 
 export type Permission =
@@ -108,7 +108,8 @@ function homeFor(home: string[], views: readonly string[], permissions: readonly
 export function resolveAccess(role: RoleRecord | null | undefined): Access {
   if (!role) return { views: [], permissions: [], home: ["needs-you"] };
   if (role.allAccess) return { views: [...VIEW_KEYS], permissions: [...PERMISSIONS], home: homeFor(role.home, VIEW_KEYS, PERMISSIONS) };
-  const picked = [...new Set(role.views.filter(isViewKey))]; // stored order is the role's menu order (phone tabs use it)
+  // Stored order is the role's menu order (phone tabs use it); screens everyone has come after the role's own.
+  const picked = [...new Set([...role.views.filter(isViewKey), ...VIEWS.filter((v) => v.everyone).map((v) => v.key)])];
   const granted = new Set<Permission>([...BASE, ...role.permissions.filter(isPermission)]);
   for (const v of picked) {
     const req = viewDef(v)?.requires;

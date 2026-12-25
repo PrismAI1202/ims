@@ -11,6 +11,7 @@ import { simulate, type Row } from "./sim";
 import { makeRng, round } from "./util";
 import { fillDummyContacts } from "../dummy-contacts";
 import { linkLoadedBoxes } from "../../src/server/services/fg";
+import { moveRegrindToAlternates } from "../bom-alternates";
 
 const prisma = new PrismaClient();
 const KEEP = new Set(["User", "AccessRole", "ApiToken", "PushSubscription", "AppSetting", "_prisma_migrations"]);
@@ -99,6 +100,7 @@ async function main() {
   await prisma.customer.updateMany({ where: { segment: "AUTOMOTIVE" }, data: { pdirRequired: true } }); // QA checks their loads from now on
   await fillDummyContacts(prisma);
   await linkLoadedBoxes(prisma); // boxes in stock are for the open orders, due first
+  await moveRegrindToAlternates(prisma); // the simulation writes regrind as a blend line; the BOM keeps it as an alternate
   console.log(`Loaded in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
 }
 

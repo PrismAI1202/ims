@@ -30,9 +30,8 @@ beforeEach(async () => {
   const part = await db.item.create({ data: { code: "FG-1", name: "Cap", category: "FG", uom: "PCS" } });
   const machine = await db.machine.create({ data: { code: "M-01", name: "Press 1" } });
   const mould = await db.mould.create({ data: { code: "MD-1", name: "Cap mould", cavities: 4 } });
-  await db.bom.create({ data: { fgItemId: part.id, mouldId: mould.id, partWeightG: 10, lines: { create: [
-    { itemId: resin.id, kind: "RESIN", pct: 80 }, { itemId: regrind.id, kind: "REGRIND", pct: 20 },
-  ] } } });
+  await db.bom.create({ data: { fgItemId: part.id, mouldId: mould.id, partWeightG: 10, lines: { create: [{ itemId: resin.id, kind: "RESIN", pct: 100 }] },
+    alternates: { create: [{ kind: "REGRIND", forItemId: resin.id, itemId: regrind.id, maxPct: 20 }] } } });
   ids = { stg: stg.id, rm: rm.id, rm2: rm2.id, rg: rg.id, resin: resin.id, regrind: regrind.id, part: part.id, machine: machine.id, mould: mould.id };
 });
 

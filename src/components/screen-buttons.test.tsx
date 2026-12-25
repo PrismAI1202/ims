@@ -20,7 +20,7 @@ describe("ScreenButtons", () => {
     const nav = screen.getByRole("navigation", { name: "Your screens" });
     expect(within(nav).getAllByRole("list")).toHaveLength(1);
     expect(within(nav).queryByRole("heading")).toBeNull();
-    expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/orders", "/partners", "/mrp", "/issue-desk", "/stock", "/quality"]);
+    expect(within(nav).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/orders", "/partners", "/mrp", "/issue-desk", "/stock", "/quality", "/trace"]);
   });
   it("renders nothing when the role has no screens", () => {
     const { container } = render(<ScreenButtons groups={[]} />);

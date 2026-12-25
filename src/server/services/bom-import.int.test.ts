@@ -40,9 +40,10 @@ describe("importBoms with existing parts and materials", () => {
   it("creates a BOM per part from the rows, working out the kind from each item", async () => {
     const r = await load([line("FG-OLD", "RM-PP", 70), line("FG-OLD", "MB-1", 5), line("FG-OLD", "RG-PP", 25), line("FG-OLD", "INS-1", null)]);
     expect(r).toMatchObject({ created: ["FG-OLD"], replaced: [], skipped: [], newItems: [] });
-    const bom = await db.bom.findFirstOrThrow({ include: { lines: true, mould: true } });
+    const bom = await db.bom.findFirstOrThrow({ include: { lines: true, mould: true, alternates: true } });
     expect(Number(bom.partWeightG)).toBe(10);
-    expect(bom.lines.map((l) => [l.kind, l.pct === null ? Number(l.qtyPerPart) : Number(l.pct)]).sort()).toEqual([["BOP", 2], ["MASTERBATCH", 5], ["REGRIND", 25], ["RESIN", 70]]);
+    expect(bom.lines.map((l) => [l.kind, l.pct === null ? Number(l.qtyPerPart) : Number(l.pct)]).sort()).toEqual([["BOP", 2], ["MASTERBATCH", 5], ["RESIN", 95]]);
+    expect(bom.alternates.map((a) => [a.kind, Number(a.maxPct)])).toEqual([["REGRIND", 25]]); // a regrind row is allowed in place of the resin
   });
 
   it("skips a part that already has a BOM unless asked to replace it", async () => {
@@ -79,7 +80,7 @@ describe("importBoms with existing parts and materials", () => {
     await db.item.create({ data: { code: "FG-2", name: "Second", category: "FG", uom: "NOS" } });
     const bad = await rejected(load([line("FG-OLD", "RM-PP", 60), line("FG-OLD", "MB-1", 5), line("FG-2", "RM-PP", 60), line("FG-2", "RG-PP", 40)]));
     expect(bad).toBeInstanceOf(ImportRejected);
-    expect(bad.errors.map((e: { message: string }) => e.message).join(" | ")).toMatch(/FG-OLD: Resin \+ masterbatch \+ regrind must add up to 100%[\s\S]*FG-2: Regrind is 40% but this grade allows at most 25%/);
+    expect(bad.errors.map((e: { message: string }) => e.message).join(" | ")).toMatch(/FG-OLD: Resin \+ masterbatch must add up to 100%[\s\S]*FG-2: Regrind up to 40% is more than this grade allows \(25%\)/);
     expect(await db.bom.count()).toBe(0); // FG-OLD was valid on its own but is not kept
   });
 });
@@ -119,7 +120,7 @@ describe("importBoms creating new parts, materials and suppliers' prices", () =>
     const err = await rejected(load([
       line("FG-NEW", "RM-NEW", 80, { fg_name: "New bracket", material_name: "PA6", material_type: "resin", supplier_code: "SUP-A", price: 1 }),
     ], { createMissing: true }));
-    expect(err.errors[0].message).toMatch(/FG-NEW: Resin \+ masterbatch \+ regrind must add up to 100%/);
+    expect(err.errors[0].message).toMatch(/FG-NEW: Resin \+ masterbatch must add up to 100%/);
     expect(await db.item.count({ where: { code: { in: ["FG-NEW", "RM-NEW"] } } })).toBe(0);
     expect(await db.priceMaster.count()).toBe(0);
   });

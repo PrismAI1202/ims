@@ -1,9 +1,10 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import {
-  expectedConsumption, KIND_CATEGORY, regrindLimit, regrindShare, round, runnerKg, validateBomLines, validateBooking,
-  type BomLineInput,
+  expectedConsumption, KIND_CATEGORY, regrindLimit, regrindShare, round, runnerKg, splitRegrind, validateAlternates, validateBomLines, validateBooking,
+  type BomAltInput, type BomLineInput,
 } from "./bom-math";
+import { finishDrafts } from "./bom-drafts";
 import { DomainError, nextNumber } from "./inventory";
 import { getRule } from "./settings";
 import { defaultBin } from "./store-bins";
@@ -21,62 +22,113 @@ export interface SaveBomInput {
   mouldId: string;
   partWeightG: number;
   lines: BomLineInput[];
+  /** What the BOM allows in place of its materials. Left out, an existing BOM keeps the alternates whose material it still has. */
+  alternates?: BomAltInput[];
+  /** The customer's model or project; left out, an existing BOM keeps its own. */
+  model?: string | null;
+  /** Parts to make the BOM page opens with; left out, an existing BOM keeps its own. */
+  defaultQty?: number | null;
+  /** Who the part is made for; left out, an existing BOM keeps its customers. */
+  customerIds?: string[];
 }
 
 // Creates or replaces the BOM for a finished part, enforcing the blend and max-regrind rules. `saveBomIn` does the work inside
 // a transaction you already have, so an import can create items and BOMs together and roll all of it back on any problem.
 export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
   if (!(input.partWeightG > 0)) throw new DomainError("Part weight must be greater than 0.");
+  if (input.defaultQty !== undefined && input.defaultQty !== null && !(Number.isInteger(input.defaultQty) && input.defaultQty > 0 && input.defaultQty <= 1e8)) {
+    throw new DomainError("Parts to make must be a whole number above 0.", ["defaultQty"]);
+  }
 
   const [fg, mould] = await Promise.all([
     db.item.findUnique({ where: { id: input.fgItemId } }),
     db.mould.findUnique({ where: { id: input.mouldId } }),
   ]);
   if (!fg || fg.category !== "FG") throw new DomainError("Choose a finished-goods item for the BOM.");
+  if (await db.masterBom.findUnique({ where: { fgItemId: fg.id } })) throw new DomainError(`${fg.code} is an assembly with a master BOM, so it isn't moulded. Change its master BOM instead.`, ["fgItemId"]);
   if (!mould || !mould.active) throw new DomainError("Choose a mould that is in service.");
 
-  const items = await db.item.findMany({ where: { id: { in: input.lines.map((l) => l.itemId) } } });
+  // Old files and fixtures still carry regrind as a blend line: it becomes an alternate of the main resin.
+  const split = splitRegrind(input.lines);
+  const lines = split.lines;
+  const existing = await db.bom.findUnique({ where: { fgItemId: input.fgItemId }, include: { alternates: true, lines: { select: { itemId: true, supplierId: true } } } });
+  const kept: BomAltInput[] = input.alternates ?? (existing?.alternates ?? []).flatMap((a): BomAltInput[] =>
+    a.kind === "GRADE" && a.gradeId ? [{ kind: "GRADE", forItemId: a.forItemId, gradeId: a.gradeId }]
+      : a.kind === "REGRIND" && a.itemId ? [{ kind: "REGRIND", forItemId: a.forItemId, itemId: a.itemId, maxPct: Number(a.maxPct ?? 0) }] : [])
+    .filter((a) => lines.some((l) => l.itemId === a.forItemId));
+  const alternates = [...kept, ...split.alternates.filter((a) => a.kind === "REGRIND" && !kept.some((k) => k.kind === "REGRIND" && k.itemId === a.itemId))];
+
+  const altItems = alternates.flatMap((a) => (a.kind === "REGRIND" ? [a.itemId] : []));
+  const items = await db.item.findMany({ where: { id: { in: [...lines.map((l) => l.itemId), ...altItems] } } });
   const byId = new Map(items.map((i) => [i.id, i]));
-  for (const l of input.lines) {
+  for (const l of lines) {
     const item = byId.get(l.itemId);
     if (!item) throw new DomainError("A BOM line refers to an item that does not exist.");
     if (item.category !== KIND_CATEGORY[l.kind]) {
       throw new DomainError(`${item.code} is ${item.category.replace("_", " ")}; it can't be used as a ${l.kind.toLowerCase()} line.`);
     }
   }
-
-  const limit = regrindLimit(input.lines.map((l) => ({ kind: l.kind, maxRegrindPct: byId.get(l.itemId)?.maxRegrindPct?.toNumber() })));
-  const errors = validateBomLines(input.lines, limit);
+  const errors = validateBomLines(lines);
   if (errors.length) throw new DomainError(errors[0]);
+  const limitOf = (itemId: string) => { const v = byId.get(itemId)?.maxRegrindPct; return v === null || v === undefined ? undefined : Number(v); };
+  const altErrors = validateAlternates(lines, alternates, limitOf);
+  if (altErrors.length) throw new DomainError(altErrors[0]);
 
-  // Regrind must be the same polymer family as the resin it dilutes.
-  const grades = new Set(
-    input.lines.filter((l) => l.kind === "RESIN").map((l) => byId.get(l.itemId)?.polymerGrade).filter(Boolean),
-  );
-  for (const l of input.lines.filter((x) => x.kind === "REGRIND")) {
-    const g = byId.get(l.itemId)?.polymerGrade;
-    if (g && grades.size > 0 && !grades.has(g)) {
-      throw new DomainError(`Regrind ${byId.get(l.itemId)?.code} is ${g}, but the resin in this BOM is ${[...grades].join("/")}.`);
+  // Regrind must be the same polymer family as the resin it stands in for, and a grade must be one QA approved for that material.
+  for (const a of alternates) {
+    if (a.kind !== "REGRIND") continue;
+    const rg = byId.get(a.itemId), resin = byId.get(a.forItemId);
+    if (!rg || rg.category !== "REGRIND") throw new DomainError("Only a regrind item can be allowed as regrind.");
+    if (rg.polymerGrade && resin?.polymerGrade && rg.polymerGrade !== resin.polymerGrade) {
+      throw new DomainError(`Regrind ${rg.code} is ${rg.polymerGrade}, but ${resin.code} is ${resin.polymerGrade}.`);
     }
   }
+  const gradeIds = alternates.flatMap((a) => (a.kind === "GRADE" ? [a.gradeId] : []));
+  const grades = gradeIds.length ? await db.equivalentGrade.findMany({ where: { id: { in: gradeIds } }, include: { group: { select: { itemId: true } } } }) : [];
+  for (const a of alternates) {
+    if (a.kind !== "GRADE") continue;
+    const g = grades.find((x) => x.id === a.gradeId);
+    if (!g || g.group.itemId !== a.forItemId) throw new DomainError("An alternate grade isn't a grade of the material it is listed under.");
+    if (g.status !== "APPROVED") throw new DomainError(`Grade ${g.gradeName} isn't approved by QA yet, so it can't be allowed in a BOM.`);
+  }
 
-  const lineData = input.lines.map((l) => ({
-    itemId: l.itemId, kind: l.kind, pct: l.pct ?? null, qtyPerPart: l.qtyPerPart ?? null,
+  // A first-choice supplier must be one in service; customers must exist.
+  const supplierIds = [...new Set(lines.flatMap((l) => (l.supplierId ? [l.supplierId] : [])))];
+  if (supplierIds.length) {
+    const found = await db.supplier.count({ where: { id: { in: supplierIds }, active: true } });
+    if (found !== supplierIds.length) throw new DomainError("A material's supplier isn't an active supplier.", ["supplierId"]);
+  }
+  const customerIds = input.customerIds && [...new Set(input.customerIds.filter(Boolean))];
+  if (customerIds?.length && (await db.customer.count({ where: { id: { in: customerIds } } })) !== customerIds.length) {
+    throw new DomainError("One of the customers doesn't exist.", ["customerId"]);
+  }
+  const model = input.model === undefined ? undefined : input.model?.trim() || null;
+  const head = { ...(model !== undefined && { model }), ...(input.defaultQty !== undefined && { defaultQty: input.defaultQty }) };
+  const customerData = customerIds && { create: customerIds.map((customerId) => ({ customerId })) };
+
+  const lineData = lines.map((l) => ({
+    itemId: l.itemId, kind: l.kind, pct: l.pct ?? null, qtyPerPart: l.qtyPerPart ?? null, // Left out (files, fixtures), a material keeps the supplier it had; an empty choice clears it.
+    supplierId: l.supplierId === undefined ? (existing?.lines.find((x) => x.itemId === l.itemId)?.supplierId ?? null) : l.supplierId || null,
   }));
+  const altData = alternates.map((a) => a.kind === "GRADE"
+    ? { kind: "GRADE" as const, forItemId: a.forItemId, gradeId: a.gradeId }
+    : { kind: "REGRIND" as const, forItemId: a.forItemId, itemId: a.itemId, maxPct: a.maxPct });
   // Whoever asked for this part's BOM has it now, whichever way it was made (the form or an import).
   await db.partRequest.updateMany({ where: { code: fg.code, status: "PENDING" }, data: { status: "DONE", decidedAt: new Date() } });
-  const existing = await db.bom.findUnique({ where: { fgItemId: input.fgItemId } });
+  await finishDrafts(db, "PART", fg.id);
   if (existing) {
     await db.bomLine.deleteMany({ where: { bomId: existing.id } });
+    await db.bomAlternate.deleteMany({ where: { bomId: existing.id } });
+    if (customerIds) await db.bomCustomer.deleteMany({ where: { bomId: existing.id } });
     return db.bom.update({
       where: { id: existing.id },
-      data: { mouldId: input.mouldId, partWeightG: input.partWeightG, lines: { create: lineData } },
-      include: { lines: true },
+      data: { mouldId: input.mouldId, partWeightG: input.partWeightG, ...head, lines: { create: lineData }, alternates: { create: altData }, ...(customerData && { customers: customerData }) },
+      include: { lines: true, alternates: true },
     });
   }
   return db.bom.create({
-    data: { fgItemId: input.fgItemId, mouldId: input.mouldId, partWeightG: input.partWeightG, lines: { create: lineData } },
-    include: { lines: true },
+    data: { fgItemId: input.fgItemId, mouldId: input.mouldId, partWeightG: input.partWeightG, ...head, lines: { create: lineData }, alternates: { create: altData }, ...(customerData && { customers: customerData }) },
+    include: { lines: true, alternates: true },
   });
 }
 
@@ -84,11 +136,11 @@ export async function saveBom(input: SaveBomInput, db: Db = defaultDb) {
   return db.$transaction((tx) => saveBomIn(tx, input));
 }
 
-// Which stock item receives runners and crushed rejects: the BOM's own regrind item, else a REGRIND item of the resin's grade.
+// Which stock item receives runners and crushed rejects: the regrind the BOM allows, else a REGRIND item of the resin's grade.
 export async function findRegrindItemId(
-  db: Db, lines: { kind: string; itemId: string; item: { polymerGrade: string | null } }[],
+  db: Db, lines: { kind: string; itemId: string; item: { polymerGrade: string | null } }[], alternates: { kind: string; itemId: string | null }[] = [],
 ): Promise<string | undefined> {
-  const own = lines.find((l) => l.kind === "REGRIND")?.itemId;
+  const own = alternates.find((a) => a.kind === "REGRIND" && a.itemId)?.itemId ?? lines.find((l) => l.kind === "REGRIND")?.itemId;
   if (own) return own;
   const grade = lines.find((l) => l.kind === "RESIN")?.item.polymerGrade;
   if (!grade) return undefined;
@@ -125,7 +177,7 @@ export async function plannedPoWeek(machineId: string, fgItemId: string, db: Db 
 export async function bookProduction(input: BookProductionInput, db: Db = defaultDb) {
   const bom = await db.bom.findUnique({
     where: { id: input.bomId },
-    include: { mould: true, fgItem: true, lines: { include: { item: true } } },
+    include: { mould: true, fgItem: true, lines: { include: { item: true } }, alternates: true },
   });
   if (!bom) throw new DomainError("Unknown BOM.");
   const machine = await db.machine.findUnique({ where: { id: input.machineId } });
@@ -150,7 +202,9 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
     ? await db.lot.findMany({ where: { lotNumber: { in: cited.map((c) => c.lotNumber.trim()) } }, include: { item: true } })
     : [];
   const lotByNumber = new Map(citedLots.map((l) => [l.lotNumber, l]));
-  const bomItemIds = new Set(bom.lines.map((l) => l.itemId));
+  // Approved grades are lots of the BOM's own items; regrind the BOM allows is an item of its own.
+  const regrindAlts = bom.alternates.filter((a) => a.kind === "REGRIND" && a.itemId);
+  const bomItemIds = new Set([...bom.lines.map((l) => l.itemId), ...regrindAlts.map((a) => a.itemId!)]);
   for (const c of cited) {
     const lot = lotByNumber.get(c.lotNumber.trim());
     if (!lot) throw new DomainError(`Unknown material lot ${c.lotNumber}.`);
@@ -165,7 +219,8 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
     }
   }
   // The BOM keeps regrind within the grade's limit on paper; hold what was actually fed to the same limit.
-  const kindOf = new Map(bom.lines.map((l) => [l.itemId, l.kind]));
+  const kindOf = new Map<string, BomLineInput["kind"]>([...bom.lines.map((l) => [l.itemId, l.kind] as const), ...regrindAlts.map((a) => [a.itemId!, "REGRIND"] as const)]);
+  // As before: what was fed is held to the resin grade's own max-regrind (the BOM's share is checked when the store issues it).
   const limit = regrindLimit(bom.lines.map((l) => ({ kind: l.kind, maxRegrindPct: l.item.maxRegrindPct?.toNumber() })));
   const share = regrindShare(cited.map((c) => ({ kind: kindOf.get(lotByNumber.get(c.lotNumber.trim())!.itemId)!, qty: c.qty })));
   if (limit !== undefined && share !== null && share > limit + 1e-9) {
@@ -184,7 +239,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
     shots: input.shots, goodParts: input.goodParts, rejectParts: input.rejectParts,
   });
 
-  const regrindItemId = await findRegrindItemId(db, bom.lines);
+  const regrindItemId = await findRegrindItemId(db, bom.lines, bom.alternates);
   const bin = runner > 0 && regrindItemId
     ? input.regrindLocationCode
       ? await db.location.findFirst({ where: { code: input.regrindLocationCode, active: true } })

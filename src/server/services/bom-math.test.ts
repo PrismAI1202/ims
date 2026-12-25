@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectedConsumption, regrindLimit, regrindShare, runnerKg, validateBomLines, validateBooking, type BomLineInput } from "./bom-math";
+import { expectedConsumption, regrindLimit, regrindShare, runnerKg, splitRegrind, validateAlternates, validateBomLines, validateBooking, type BomLineInput } from "./bom-math";
 
 describe("regrind on the shop floor", () => {
   it("takes the strictest limit among the resins, ignoring other lines and resins without one", () => {
@@ -14,20 +14,19 @@ describe("regrind on the shop floor", () => {
 });
 
 const good: BomLineInput[] = [
-  { itemId: "pp", kind: "RESIN", pct: 70 },
+  { itemId: "pp", kind: "RESIN", pct: 95 },
   { itemId: "mb", kind: "MASTERBATCH", pct: 5 },
-  { itemId: "rg", kind: "REGRIND", pct: 25 },
   { itemId: "insert", kind: "BOP", qtyPerPart: 2 },
   { itemId: "box", kind: "PACKAGING", qtyPerPart: 0.01 },
 ];
 
 describe("validateBomLines", () => {
-  it("accepts a blend that adds to 100 within the regrind limit", () => {
-    expect(validateBomLines(good, 25)).toEqual([]);
+  it("accepts resin and masterbatch that add to 100", () => {
+    expect(validateBomLines(good)).toEqual([]);
   });
 
   it("rejects a blend that does not add to 100", () => {
-    const bad = good.map((l) => (l.kind === "RESIN" ? { ...l, pct: 60 } : l));
+    const bad = good.map((l) => (l.kind === "RESIN" ? { ...l, pct: 85 } : l));
     expect(validateBomLines(bad)[0]).toMatch(/100%.*currently 90%/);
   });
 
@@ -36,24 +35,36 @@ describe("validateBomLines", () => {
     expect(validateBomLines(ok)).toEqual([]);
   });
 
-  it("enforces the max regrind ratio", () => {
-    const e = validateBomLines(good, 20);
-    expect(e).toHaveLength(1);
-    expect(e[0]).toMatch(/Regrind is 25%.*at most 20%/);
-  });
-
-  it("does not limit regrind when the resin has no limit configured", () => {
-    expect(validateBomLines(good, undefined)).toEqual([]);
+  it("keeps regrind out of the default BOM", () => {
+    expect(validateBomLines([...good, { itemId: "rg", kind: "REGRIND", pct: 5 }]).join()).toMatch(/Regrind isn't part of the default BOM/);
   });
 
   it("requires a resin line and positive quantities", () => {
     expect(validateBomLines([{ itemId: "mb", kind: "MASTERBATCH", pct: 100 }])).toContain("A BOM needs at least one resin line.");
-    expect(validateBomLines([...good.slice(0, 3), { itemId: "i", kind: "BOP", qtyPerPart: 0 }]).join()).toMatch(/quantity per part/);
+    expect(validateBomLines([...good.slice(0, 2), { itemId: "i", kind: "BOP", qtyPerPart: 0 }]).join()).toMatch(/quantity per part/);
     expect(validateBomLines([])).toEqual(["Add at least one material line."]);
   });
 
   it("flags a repeated item", () => {
     expect(validateBomLines([...good, { itemId: "pp", kind: "BOP", qtyPerPart: 1 }]).join()).toMatch(/more than one line/);
+  });
+});
+
+describe("alternates", () => {
+  it("lets regrind stand in for a resin within its % and its grade's limit", () => {
+    const rg = (maxPct: number) => [{ kind: "REGRIND" as const, forItemId: "pp", itemId: "rg", maxPct }];
+    expect(validateAlternates(good, rg(20), () => 25)).toEqual([]);
+    expect(validateAlternates(good, rg(30), () => 25).join()).toMatch(/more than this grade allows \(25%\)/);
+    expect(validateAlternates(good, [{ kind: "REGRIND", forItemId: "mb", itemId: "rg", maxPct: 2 }]).join()).toMatch(/only stand in for a resin/);
+    expect(validateAlternates(good, [{ kind: "GRADE", forItemId: "nope", gradeId: "g" }]).join()).toMatch(/isn't in the BOM/);
+  });
+
+  it("turns an old regrind line into an alternate of the main resin", () => {
+    const old: BomLineInput[] = [{ itemId: "pp", kind: "RESIN", pct: 70 }, { itemId: "mb", kind: "MASTERBATCH", pct: 5 }, { itemId: "rg", kind: "REGRIND", pct: 25 }];
+    expect(splitRegrind(old)).toEqual({
+      lines: [{ itemId: "pp", kind: "RESIN", pct: 95 }, { itemId: "mb", kind: "MASTERBATCH", pct: 5 }],
+      alternates: [{ kind: "REGRIND", forItemId: "pp", itemId: "rg", maxPct: 25 }],
+    });
   });
 });
 
@@ -64,9 +75,8 @@ describe("expectedConsumption", () => {
 
   it("splits the material through the machine by blend percentage", () => {
     const r = expectedConsumption(base);
-    expect(by(r, "pp")).toBeCloseTo(33.6, 4); // 70% of 48 kg
+    expect(by(r, "pp")).toBeCloseTo(45.6, 4); // 95% of 48 kg
     expect(by(r, "mb")).toBeCloseTo(2.4, 4);
-    expect(by(r, "rg")).toBeCloseTo(12, 4);
   });
 
   it("counts inserts on good + rejected parts and packaging on good parts only", () => {
@@ -77,7 +87,7 @@ describe("expectedConsumption", () => {
 
   it("scales linearly with shots", () => {
     const double = expectedConsumption({ ...base, shots: 2000, goodParts: 7800, rejectParts: 100 });
-    expect(by(double, "pp")).toBeCloseTo(67.2, 4);
+    expect(by(double, "pp")).toBeCloseTo(91.2, 4);
   });
 });
 

@@ -155,12 +155,13 @@ async function main() {
         fgItemId: fg.id, mouldId: mould.id, partWeightG: 8.5,
         lines: {
           create: [
-            { itemId: await id("RM-PP-001"), kind: "RESIN", pct: 70 },
+            { itemId: await id("RM-PP-001"), kind: "RESIN", pct: 95 },
             { itemId: await id("MB-BLK-001"), kind: "MASTERBATCH", pct: 5 },
-            { itemId: await id("RG-PP-001"), kind: "REGRIND", pct: 25 },
             { itemId: await id("BOP-INS-M6"), kind: "BOP", qtyPerPart: 2 },
           ],
         },
+        // Regrind may stand in for up to 25% of the shot, out of the resin.
+        alternates: { create: [{ kind: "REGRIND", forItemId: await id("RM-PP-001"), itemId: await id("RG-PP-001"), maxPct: 25 }] },
       },
     });
   }

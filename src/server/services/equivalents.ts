@@ -142,3 +142,10 @@ export async function moveGradeUp(gradeId: string, db: Db = defaultDb) {
     db.equivalentGrade.update({ where: { id: prev.id }, data: { priority: g.priority } }),
   ]);
 }
+
+/** Grades QA approved, of every material: the BOM editor offers those of the BOM's own materials as alternates. */
+export async function approvedGrades(db: Db = defaultDb) {
+  return (await db.equivalentGrade.findMany({
+    where: { status: "APPROVED" }, orderBy: { priority: "asc" }, include: { supplier: { select: { name: true } }, group: { select: { itemId: true } } },
+  })).map((g) => ({ id: g.id, itemId: g.group.itemId, gradeName: g.gradeName, supplier: g.supplier.name }));
+}

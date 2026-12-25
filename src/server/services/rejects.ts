@@ -16,7 +16,7 @@ export type RejectStage = "FIRST_QC" | "FINAL_QC" | "PDI";
 export async function bookingOfLot(tx: Tx | PrismaClient, lot: Pick<Lot, "id" | "supplierLotNo">) {
   return tx.productionBooking.findFirst({
     where: { OR: [{ fgLotId: lot.id }, { bookingNumber: lot.supplierLotNo }] },
-    include: { bom: { include: { lines: { include: { item: true } } } } },
+    include: { bom: { include: { lines: { include: { item: true } }, alternates: true } } },
   });
 }
 
@@ -25,7 +25,7 @@ export async function canRegrind(tx: Tx | PrismaClient, lot: Pick<Lot, "id" | "s
   const booking = await bookingOfLot(tx, lot);
   if (!booking) return { ok: false, why: "No production booking was found for this lot, so its part weight isn't known." };
   if (booking.bom.lines.some((l) => l.kind === "BOP")) return { ok: false, why: "These parts contain inserts, so they can't be reground." };
-  if (!(await findRegrindItemId(tx as PrismaClient, booking.bom.lines))) return { ok: false, why: "There is no regrind item for this resin grade." };
+  if (!(await findRegrindItemId(tx as PrismaClient, booking.bom.lines, booking.bom.alternates))) return { ok: false, why: "There is no regrind item for this resin grade." };
   return { ok: true };
 }
 
@@ -57,7 +57,7 @@ export async function rejectParts(tx: Tx, input: {
   const booking = await bookingOfLot(tx, lot);
   if (!booking) throw new DomainError(`No production booking was found for ${lot.lotNumber}, so its weight isn't known. Scrap the parts instead.`, at);
   if (booking.bom.lines.some((l) => l.kind === "BOP")) throw new DomainError("These parts contain inserts (metal or other bought-out parts), so they can't be reground. Scrap them instead.", at);
-  const regrindItemId = await findRegrindItemId(tx as PrismaClient, booking.bom.lines);
+  const regrindItemId = await findRegrindItemId(tx as PrismaClient, booking.bom.lines, booking.bom.alternates);
   if (!regrindItemId) throw new DomainError("There is no regrind item for this resin grade. Add one in Masters, or scrap the parts.", at);
   const staging = await tx.location.findFirst({ where: { type: "STAGING", active: true }, orderBy: { code: "asc" } });
   if (!staging) throw new DomainError("There is no staging area set up.");

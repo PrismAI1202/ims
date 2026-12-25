@@ -223,14 +223,31 @@ export function ProgressBar({ value, max, color = "var(--primary)" }: { value: n
 export const BLEND_COLORS = { virgin: "#1D4ED8", regrind: "#E98A3E", masterbatch: "#15171A" } as const;
 
 /** Virgin / regrind / masterbatch split, as on the design's BOM cards. */
-export function StackedBar({ parts }: { parts: { pct: number; color: string; label?: string }[] }) {
-  return (
-    <div aria-hidden className="flex h-3.5 gap-0.5 overflow-hidden rounded-[7px] bg-surface-sunken">
-      {parts.filter((p) => p.pct > 0).map((p, i) => (
-        <span key={i} className="flex min-w-1.5 items-center justify-center text-[9px] font-bold text-white" style={{ width: `${p.pct}%`, background: p.color }}>
+/** A bar of parts adding up to 100%. A part's `title` shows on hover and, together, names the bar for screen readers. */
+/** A bar split into coloured parts. `head` puts a small caption above each part, as wide as it is (narrow parts drop their figure). */
+export function StackedBar({ parts }: { parts: { pct: number; color: string; label?: string; title?: string; head?: string; headNote?: string }[] }) {
+  const shown = parts.filter((p) => p.pct > 0), named = shown.some((p) => p.title), heads = shown.some((p) => p.head);
+  const total = shown.reduce((a, p) => a + p.pct, 0) || 100;
+  const bar = (
+    <div {...(named ? { role: "img", "aria-label": shown.map((p) => p.title).filter(Boolean).join("; ") } : { "aria-hidden": true })} className="flex h-3.5 gap-0.5 overflow-hidden rounded-[7px] bg-surface-sunken">
+      {shown.map((p, i) => (
+        <span key={i} title={p.title} className={`flex min-w-1.5 items-center justify-center text-[9px] font-bold text-white${p.title ? " cursor-help" : ""}`} style={{ width: `${p.pct}%`, background: p.color }}>
           {p.pct >= 14 ? p.label : ""}
         </span>
       ))}
+    </div>
+  );
+  if (!heads) return bar;
+  return (
+    <div>
+      <div aria-hidden className="mb-1 flex gap-0.5 text-xs font-semibold text-ink-2">
+        {shown.map((p, i) => (
+          <span key={i} title={p.title} className={`min-w-1.5 whitespace-nowrap ${i === shown.length - 1 ? "overflow-visible" : "truncate"}`} style={{ width: `${(p.pct / total) * 100}%` }}>
+            {p.head}{p.headNote && p.pct / total >= 0.1 ? <span className="font-normal text-ink-3"> {p.headNote}</span> : null}
+          </span>
+        ))}
+      </div>
+      {bar}
     </div>
   );
 }

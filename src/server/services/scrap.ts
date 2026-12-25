@@ -64,7 +64,7 @@ async function approveScrapIn(tx: Tx, input: ApproveScrapInput) {
 
   const booking = await tx.productionBooking.findUnique({
     where: { id: input.bookingId },
-    include: { scrap: { where: { reopenedAt: null } }, bom: { include: { lines: { include: { item: true } } } } },
+    include: { scrap: { where: { reopenedAt: null } }, bom: { include: { lines: { include: { item: true } }, alternates: true } } },
   });
   if (!booking) throw new DomainError("Unknown production booking.");
   const remaining = booking.rejectParts - booking.scrap.reduce((s, x) => s + x.parts, 0);
@@ -81,7 +81,7 @@ async function approveScrapIn(tx: Tx, input: ApproveScrapInput) {
   if (booking.bom.lines.some((l) => l.kind === "BOP")) {
     throw new DomainError("These parts contain inserts (metal or other bought-out parts), so they can't be reground. Scrap them as waste.");
   }
-  const regrindItemId = await findRegrindItemId(tx as Db, booking.bom.lines);
+  const regrindItemId = await findRegrindItemId(tx as Db, booking.bom.lines, booking.bom.alternates);
   if (!regrindItemId) throw new DomainError("There is no regrind item for this resin grade. Add one in Masters first.");
   const bin = input.regrindLocationCode
     ? await tx.location.findFirst({ where: { code: input.regrindLocationCode, active: true } })

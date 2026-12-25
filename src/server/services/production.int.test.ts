@@ -52,7 +52,10 @@ const goodBom = () => ({
 describe("saveBom", () => {
   it("saves a valid BOM and replaces its lines on re-save (no duplicates)", async () => {
     const first = await saveBom(goodBom(), db);
-    expect(first.lines).toHaveLength(4);
+    // The regrind line of an old-style recipe is kept as regrind allowed in place of the resin, and its % goes onto the resin.
+    expect(first.lines).toHaveLength(3);
+    expect(first.lines.find((l) => l.itemId === ids.pp)?.pct?.toNumber()).toBe(95);
+    expect(first.alternates.map((a) => [a.kind, a.itemId, Number(a.maxPct)])).toEqual([["REGRIND", ids.rgPP, 25]]);
     const edit = goodBom();
     edit.lines = [
       { itemId: ids.pp, kind: "RESIN", pct: 95 }, { itemId: ids.mb, kind: "MASTERBATCH", pct: 5 },
@@ -61,6 +64,26 @@ describe("saveBom", () => {
     expect(second.id).toBe(first.id);
     expect(await db.bomLine.count({ where: { bomId: first.id } })).toBe(2);
     expect(await db.bom.count()).toBe(1);
+  });
+
+  it("keeps the model, default quantity, customers and each material's supplier, and keeps them when an import leaves them out", async () => {
+    const cus = await db.customer.create({ data: { code: "TATA-1", name: "TATA IPD-1", segment: "AUTOMOTIVE" } });
+    const sup = await db.supplier.upsert({ where: { code: "TEG" }, update: { active: true }, create: { code: "TEG", name: "TEGRAL" } });
+    const b = { ...goodBom(), model: " Sierra ", defaultQty: 2000, customerIds: [cus.id], lines: [
+      { itemId: ids.pp, kind: "RESIN" as const, pct: 95, supplierId: sup.id }, { itemId: ids.mb, kind: "MASTERBATCH" as const, pct: 5 },
+    ] };
+    const saved = await saveBom(b, db);
+    const read = () => db.bom.findUniqueOrThrow({ where: { id: saved.id }, include: { customers: true, lines: true } });
+    let bom = await read();
+    expect([bom.model, bom.defaultQty, bom.customers.map((c) => c.customerId)]).toEqual(["Sierra", 2000, [cus.id]]);
+    expect(bom.lines.find((l) => l.itemId === ids.pp)?.supplierId).toBe(sup.id);
+    await saveBom({ ...goodBom(), lines: [{ itemId: ids.pp, kind: "RESIN", pct: 95 }, { itemId: ids.mb, kind: "MASTERBATCH", pct: 5 }] }, db);
+    bom = await read();
+    expect([bom.model, bom.defaultQty, bom.customers.length, bom.lines.find((l) => l.itemId === ids.pp)?.supplierId]).toEqual(["Sierra", 2000, 1, sup.id]);
+    await saveBom({ ...b, customerIds: [], lines: [{ ...b.lines[0], supplierId: "" }, b.lines[1]] }, db);
+    bom = await read();
+    expect([bom.customers.length, bom.lines.find((l) => l.itemId === ids.pp)?.supplierId]).toEqual([0, null]);
+    await expect(saveBom({ ...b, defaultQty: 1.5 }, db)).rejects.toThrow(/whole number/);
   });
 
   it("rejects a blend that does not add to 100%", async () => {
@@ -73,7 +96,7 @@ describe("saveBom", () => {
     const b = goodBom();
     b.lines[0] = { itemId: ids.pp, kind: "RESIN", pct: 65 };
     b.lines[2] = { itemId: ids.rgPP, kind: "REGRIND", pct: 30 }; // PP allows 25
-    await expect(saveBom(b, db)).rejects.toThrow(/at most 25%/);
+    await expect(saveBom(b, db)).rejects.toThrow(/grade allows \(25%\)/);
   });
 
   it("rejects regrind of a different polymer than the resin", async () => {
@@ -100,7 +123,7 @@ describe("bookProduction", () => {
     const { booking: b, regrindLotId } = await bookProduction({ ...booking(), bomId: bom.id, machineId: ids.machine }, db);
 
     const exp = Object.fromEntries(b.consumption.map((c) => [c.itemId, Number(c.expectedQty)]));
-    expect(exp[ids.pp]).toBeCloseTo(33.6, 3); // 70% of 1000 shots × 48 g
+    expect(exp[ids.pp]).toBeCloseTo(45.6, 3); // 95% of 1000 shots × 48 g (regrind is only allowed, not planned)
     expect(exp[ids.insert]).toBe(2 * 3950);
     expect(Number(b.runnerKg)).toBe(8); // 1000 × 8 g
 
@@ -177,15 +200,15 @@ describe("varianceReport", () => {
   it("compares BOM-expected use with what the store issued", async () => {
     const bom = await saveBom(goodBom(), db);
     await bookProduction({ shots: 1000, goodParts: 3900, rejectParts: 50, shift: "B", bomId: bom.id, machineId: ids.machine }, db);
-    await stockAndIssue(ids.pp, 100, 40); // expected 33.6 → over-issued by 6.4
+    await stockAndIssue(ids.pp, 100, 50); // expected 45.6 → over-issued by 4.4
 
     const day = (d: number) => new Date(Date.now() + d * 86_400_000);
     const rep = await varianceReport(day(-1), day(1), db);
     const pp = rep.rows.find((r) => r.itemId === ids.pp)!;
-    expect(pp.expected).toBeCloseTo(33.6, 3);
-    expect(pp.issued).toBe(40);
-    expect(pp.variance).toBeCloseTo(6.4, 3);
-    expect(pp.variancePct).toBeCloseTo(19, 0);
+    expect(pp.expected).toBeCloseTo(45.6, 3);
+    expect(pp.issued).toBe(50);
+    expect(pp.variance).toBeCloseTo(4.4, 3);
+    expect(pp.variancePct).toBeCloseTo(9.6, 0);
     const mb = rep.rows.find((r) => r.itemId === ids.mb)!;
     expect(mb.issued).toBe(0);
     expect(mb.variance).toBeLessThan(0); // booked but nothing issued

@@ -151,7 +151,7 @@ describe("Orders (Supplier PO and Dispatch merged in)", () => {
     expect(viewDef("dispatch")).toBeUndefined();
   });
   it("keeps Orders as the dispatch officer's first phone tab", () => {
-    expect(tabsFor(role("DISPATCH_OFFICER").views).map((t) => t.label)).toEqual(["Home", "Orders", "Goods", "More"]);
+    expect(tabsFor(role("DISPATCH_OFFICER").views).map((t) => t.label)).toEqual(["Home", "Orders", "Goods", "Trace", "More"]);
   });
 });
 
@@ -200,7 +200,7 @@ describe("Home widgets per role", () => {
     expect(role("DISPATCH_OFFICER").home).toEqual(["todays-shipments", "needs-you"]);
     expect(role("PRODUCTION_LEAD").home).toEqual(["lead-kpis", "lead-machines", "lead-actions"]);
     expect(role("QA_INSPECTOR").home).toEqual(["quality-kpis", "quality-actions", "quality-deepdive"]);
-    expect(role("ADMIN").home[0]).toBe("plant-overview");
+    expect(role("ADMIN").home).toEqual(["admin-kpis", "admin-actions"]);
     expect(role("STORE_INCHARGE").home).toEqual(["store-kpis", "store-actions", "store-stock"]);
     expect(role("QA_INSPECTOR").home).not.toContain("stock-health");
   });
@@ -308,5 +308,12 @@ describe("the scanner is a button inside steps, not a menu entry", () => {
     }
     expect(canView(role("STORE_INCHARGE"), "scan")).toBe(true);   // still allowed to open /scan from a step
     expect(canView(role("PRODUCTION_LEAD"), "scan")).toBe(false);
+  });
+});
+
+describe("screens everyone has", () => {
+  it("gives every role Traceability, after its own screens, whatever is ticked", () => {
+    for (const r of SYSTEM_ROLES) expect(resolveAccess({ ...r, views: r.views.filter((v) => v !== "trace") }).views).toContain("trace");
+    expect(resolveAccess({ allAccess: false, views: ["orders"], permissions: [], home: [] }).views).toEqual(["orders", "trace"]);
   });
 });

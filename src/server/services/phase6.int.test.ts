@@ -337,8 +337,8 @@ describe("material for planned jobs", () => {
     const j = await job();
     // 4,000 parts x 6 g = 24 kg: 82% resin, 15% regrind, 3% masterbatch; none in the stores
     expect(j).toMatchObject({ machine: "M-07", state: "ask", parts: 4000, po: "PO-77" });
-    expect(Object.fromEntries(j.lines.map((l) => [l.line.code, l.ask]))).toEqual({ "RM-PP": 19.68, "RG-PP": 3.6, "MB-BLK": 0.72 });
-    expect(j.short).toHaveLength(3);
+    expect(Object.fromEntries(j.lines.map((l) => [l.line.code, l.ask]))).toEqual({ "RM-PP": 23.28, "MB-BLK": 0.72 }); // regrind is allowed in place of resin, never asked for
+    expect(j.short).toHaveLength(2);
     const r = await send(j);
     expect(r).toMatchObject({ planSlotId: j.id, machineId: ids.big, fgItemId: ids.fgA, parts: 4000, jobQty: 4000 });
     expect((await list())[0]).toMatchObject({ state: "waiting" });
@@ -402,7 +402,7 @@ describe("material for planned jobs", () => {
     await moveJob({ id: j.id, machineId: ids.small, start: at(3) }, db, NOW);
     const [now] = await list();
     expect(now).toMatchObject({ id: j.id, machine: "M-01", sentTo: "M-07", state: "more", change: 1000 });
-    expect(now.lines.find((l) => l.line.code === "RM-PP")!.ask).toBe(4.92);
+    expect(now.lines.find((l) => l.line.code === "RM-PP")!.ask).toBe(5.82);
   });
 
   it("carries a request over when the plan is made again, and keeps it when the job goes", async () => {

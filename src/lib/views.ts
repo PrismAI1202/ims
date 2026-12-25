@@ -26,6 +26,8 @@ export interface ViewDef {
   tabs?: HubTab[];
   /** For a hub: the line shown above its ticks in Settings (default: "A hub: each tab below is granted on its own."). */
   hubNote?: string;
+  /** Every role has it, whatever is ticked (Traceability: everyone follows the status of a lot, box or order). */
+  everyone?: boolean;
 }
 
 /**
@@ -109,7 +111,7 @@ export const VIEWS: ViewDef[] = [
     { tab: "inward", label: "Return to supplier", what: "Send lots rejected at IQC back with a debit note", permission: "rtv.manage" },
   ] },
 
-  { key: "trace", href: "/trace", name: "Traceability", what: "Back and forward trace of any box or lot", group: "TRACE & REPORTS", bar: "#1D4ED8" },
+  { key: "trace", href: "/trace", name: "Traceability", what: "Back and forward trace of any box or lot", group: "TRACE & REPORTS", bar: "#1D4ED8", everyone: true },
 ];
 
 export const VIEW_KEYS = VIEWS.map((v) => v.key);

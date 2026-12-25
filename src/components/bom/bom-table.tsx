@@ -10,7 +10,7 @@ import type { BomRow, BomRun } from "@/server/services/bom-view";
 import { num, plural } from "@/components/partners/format";
 import { Blend } from "./recipe";
 
-// The list on BOMs: a table on a laptop, cards on a phone. A row opens what to bring for it.
+// The list on BOMs: a table on a laptop, cards on a phone. A row opens the part's BOM.
 
 const LABELS = { selected: (n: number) => `${n} selected`, clear: "Clear", selectAll: "Select all", selectRow: (id: string) => `Select ${id}` };
 const machines = (runs: BomRun[]) => [...new Set(runs.map((r) => r.machine))].join(", ");
@@ -18,9 +18,15 @@ const when = (runs: BomRun[]) => (runs.some((r) => r.running) ? "Running now" : 
 
 const part: Column<BomRow> = {
   key: "part", header: "Part", card: "title",
-  cell: (r) => <span className="flex min-w-0 flex-col py-2"><span className="font-semibold md:max-w-72 md:truncate" title={r.name}>{r.name}</span><span className="text-xs font-normal text-ink-3">{r.code}, mould {r.mould}</span></span>,
+  cell: (r) => (
+    <span className="flex min-w-0 flex-col py-2">
+      <span className="font-semibold md:max-w-72 md:truncate" title={r.title}>{r.title}</span>
+      <span className="text-xs font-normal text-ink-3 md:max-w-72 md:truncate" title={r.model ? r.name : undefined}>{r.model ? r.name : r.code}, mould {r.mouldName && r.mouldName !== r.name ? r.mouldName : r.mould}</span>
+      {r.customers.length > 0 && <span className="text-xs font-normal text-ink-2">{r.customers.map((c) => c.name).join(", ")}</span>}
+    </span>
+  ),
 };
-const blend: Column<BomRow> = { key: "blend", header: "Blend", card: "meta", cell: (r) => <span className="block py-2"><Blend lines={r.lines} /></span> };
+const blend: Column<BomRow> = { key: "blend", header: "Blend", card: "meta", cell: (r) => <span className="block py-2"><Blend lines={r.lines} regrind={r.regrindPct} /></span> };
 const extras: Column<BomRow> = {
   key: "extras", header: "Inserts and packing", card: "meta",
   cell: (r) => {
@@ -31,7 +37,7 @@ const extras: Column<BomRow> = {
   },
 };
 
-export function BomTable({ rows, plan, query, footer, empty }: { rows: BomRow[]; plan: boolean; query: string; footer?: React.ReactNode; empty: React.ReactNode }) {
+export function BomTable({ rows, plan, footer, empty }: { rows: BomRow[]; plan: boolean; footer?: React.ReactNode; empty: React.ReactNode }) {
   const router = useRouter();
   const columns: Column<BomRow>[] = plan ? [
     { key: "machine", header: "Machine", card: "code", cell: (r) => <span className="flex flex-col py-2"><span className="font-semibold">{machines(r.plan!.runs)}</span><span className={`font-sans text-xs ${r.plan!.runs.some((x) => x.running) ? "font-semibold text-primary-ink" : "font-normal text-ink-3"}`}>{when(r.plan!.runs)}</span></span> },
@@ -55,6 +61,6 @@ export function BomTable({ rows, plan, query, footer, empty }: { rows: BomRow[];
   const { sorted, columns: cols, sort } = useSort(rows, columns, sortBy);
   return (
     <DataTable rows={sorted} rowId={(r) => r.id} columns={cols} sort={plan ? sort : undefined} caption={plan ? "Parts on the machines" : "All parts"} labels={LABELS} footer={footer}
-      onOpen={(r) => router.push(`/bom?${query ? `${query}&` : ""}id=${r.id}`, { scroll: false })} empty={<div className="p-4 text-sm text-ink-3">{empty}</div>} />
+      onOpen={(r) => router.push(`/bom/${r.id}`)} empty={<div className="p-4 text-sm text-ink-3">{empty}</div>} />
   );
 }

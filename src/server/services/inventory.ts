@@ -437,7 +437,8 @@ export interface IssueInput {
 export interface RegrindRule { bomFor: string; regrindItemIds: string[]; share: number; regrindPct: number }
 
 /**
- * Whether a resin line of a material request may take regrind, and how much: the BOM of the job its machine runs (machine plan) must blend this resin with that regrind. `share` is the regrind's part of resin + regrind in the BOM (20 of 80 + 20 = 0.2).
+ * Whether a resin line of a material request may take regrind, and how much: the BOM of the job its machine runs (machine plan) must allow
+ * that regrind as an alternate of this resin. `share` is the regrind allowed over the resin's own % (up to 20 of a 100% resin = 0.2).
  */
 export async function regrindRule(tx: Tx | Db, requestLineId: string): Promise<RegrindRule | null> {
   const line = await tx.materialRequestLine.findUnique({ where: { id: requestLineId }, select: { itemId: true, request: { select: { machineId: true, createdAt: true, planSlotId: true } } } });
@@ -450,16 +451,24 @@ export async function regrindRule(tx: Tx | Db, requestLineId: string): Promise<R
     orderBy: { startAt: "desc" }, select: { fgItemId: true },
   });
   for (const slot of slots) {
-    const bom = await tx.bom.findUnique({ where: { fgItemId: slot.fgItemId! }, include: { fgItem: { select: { code: true } }, lines: true } });
+    const bom = await tx.bom.findUnique({ where: { fgItemId: slot.fgItemId! }, include: { fgItem: { select: { code: true } }, lines: true, alternates: { where: { kind: "REGRIND", forItemId: line.itemId } } } });
     const resin = bom?.lines.find((l) => l.kind === "RESIN" && l.itemId === line.itemId);
-    const regrind = bom?.lines.filter((l) => l.kind === "REGRIND") ?? [];
+    const regrind = bom?.alternates.filter((a) => a.itemId) ?? [];
     if (!bom || !resin || regrind.length === 0) continue;
-    const regPct = regrind.reduce((a, l) => a + Number(l.pct ?? 0), 0);
+    // The resin line's % includes what regrind may replace, so the share is the regrind allowed over the resin's own %.
+    const regPct = regrind.reduce((a, x) => a + Number(x.maxPct ?? 0), 0);
     const resinPct = Number(resin.pct ?? 0);
-    if (!(regPct > 0) || !(resinPct + regPct > 0)) continue;
-    return { bomFor: bom.fgItem.code, regrindItemIds: regrind.map((l) => l.itemId), share: regPct / (resinPct + regPct), regrindPct: regPct };
+    if (!(regPct > 0) || !(resinPct > 0)) continue;
+    return { bomFor: bom.fgItem.code, regrindItemIds: regrind.map((x) => x.itemId!), share: Math.min(regPct / resinPct, 1), regrindPct: regPct };
   }
   return null;
+}
+
+/** The part a material request's job makes: named on the request, else its planned job's part (null for a request with no job). */
+export async function jobPart(tx: Tx | Db, request: { fgItemId: string | null; planSlotId: string | null }): Promise<string | null> {
+  if (request.fgItemId) return request.fgItemId;
+  if (!request.planSlotId) return null;
+  return (await tx.planSlot.findUnique({ where: { id: request.planSlotId }, select: { fgItemId: true } }))?.fgItemId ?? null;
 }
 
 /** The next issue slip number: IS-YYMMDD-NNN, the day and a running number within it. */
@@ -507,12 +516,12 @@ export async function issueOnSlip(lines: Omit<IssueInput, "slipNumber" | "client
       if (total > cap + 1e-9 && !reason) {
         throw new DomainError(`${line.item.code}: ${fmt(total)} ${line.item.uom} is more than the request (${fmt(remaining)} left${cap > remaining ? `, ${fmt(cap)} in whole packs` : ""}). Give a reason to issue off the BOM.`, [`variance_${lineId}`]);
       }
-      // Regrind asked for on its own line goes only into a job whose BOM blends it in.
+      // Regrind asked for on its own line goes only into a job whose BOM allows it.
       if (line.item.category === "REGRIND") {
-        const fgItemId = line.request.fgItemId ?? (line.request.planSlotId ? (await tx.planSlot.findUnique({ where: { id: line.request.planSlotId }, select: { fgItemId: true } }))?.fgItemId ?? null : null);
+        const fgItemId = await jobPart(tx, line.request);
         if (fgItemId) {
-          const bom = await tx.bom.findUnique({ where: { fgItemId }, select: { fgItem: { select: { code: true } }, lines: { where: { kind: "REGRIND", itemId: line.itemId }, select: { id: true } } } });
-          if (!bom || bom.lines.length === 0) throw new DomainError(`${line.item.code}: the ${bom?.fgItem.code ?? "job's"} BOM doesn't take this regrind, so it can't be issued for this job.`, [`line_${lineId}`]);
+          const bom = await tx.bom.findUnique({ where: { fgItemId }, select: { fgItem: { select: { code: true } }, alternates: { where: { kind: "REGRIND", itemId: line.itemId }, select: { id: true } } } });
+          if (!bom || bom.alternates.length === 0) throw new DomainError(`${line.item.code}: the ${bom?.fgItem.code ?? "job's"} BOM doesn't take this regrind, so it can't be issued for this job.`, [`line_${lineId}`]);
         }
       }
       const isRegrind = (p: (typeof picks)[number]) => lotOf.get(p.lotNumber)?.item.category === "REGRIND" && lotOf.get(p.lotNumber)?.itemId !== line.itemId;
@@ -543,7 +552,7 @@ async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boo
     const seen = await tx.issueLine.findUnique({ where: { clientUuid: input.clientUuid } });
     if (seen) return { replayed: true as const };
   }
-  const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } }, request: { select: { status: true, requestNumber: true } } } });
+  const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } }, request: { select: { status: true, requestNumber: true, fgItemId: true, planSlotId: true } } } });
   if (line.request.status === "CANCELLED") throw new DomainError(`${line.request.requestNumber} was cancelled. Refresh the page.`);
   const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber }, include: { item: { select: { code: true, category: true } } } });
   if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
@@ -575,9 +584,16 @@ async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boo
     ? (await tx.grnLine.findUnique({ where: { id: lot.grnLineId }, select: { grn: { select: { po: { select: { supplierId: true } } } } } }))?.grn.po.supplierId
     : undefined;
   if (supplierId && !regrind) {
-    const grades = await tx.equivalentGrade.findMany({ where: { supplierId, group: { itemId: line.itemId } }, select: { gradeName: true, status: true } });
+    const grades = await tx.equivalentGrade.findMany({ where: { supplierId, group: { itemId: line.itemId } }, select: { id: true, gradeName: true, status: true } });
     if (grades.length > 0 && !grades.some((g) => g.status === "APPROVED")) {
       throw new DomainError(`Lot ${lot.lotNumber} is grade ${grades[0].gradeName}, which QA hasn't approved for this material. Issue an approved grade.`);
+    }
+    // For a job, the grade must also be one its BOM allows.
+    const approved = grades.filter((g) => g.status === "APPROVED");
+    const fgItemId = approved.length ? await jobPart(tx, line.request) : null;
+    if (fgItemId) {
+      const bom = await tx.bom.findUnique({ where: { fgItemId }, select: { fgItem: { select: { code: true } }, alternates: { where: { kind: "GRADE", gradeId: { in: approved.map((g) => g.id) } }, select: { id: true } } } });
+      if (bom && bom.alternates.length === 0) throw new DomainError(`Lot ${lot.lotNumber} is grade ${approved[0].gradeName}, which the ${bom.fgItem.code} BOM doesn't allow. Issue the BOM's own material or a grade it lists.`);
     }
   }
 

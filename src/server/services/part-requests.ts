@@ -61,9 +61,9 @@ export async function makeRequestedPart(input: { requestId: string; name?: strin
     if (r.status !== "PENDING") throw new DomainError(r.status === "DONE" ? `${r.code} has its BOM already.` : `The request for ${r.code} was turned down.`);
     const item = await tx.item.findUnique({ where: { code: r.code } })
       ?? await createItemIn(tx, { code: r.code, name: name?.trim() || r.name, category: "FG", uom: "NOS", minStock: 0, reorderPoint: 0, maxStock: 0 }, null);
-    await saveBomIn(tx, { ...bom, fgItemId: item.id });
+    const saved = await saveBomIn(tx, { ...bom, fgItemId: item.id });
     await tx.partRequest.updateMany({ where: { code: r.code, status: "DONE", decidedBy: null }, data: { decidedBy: userName } });
-    return { code: r.code };
+    return { code: r.code, bomId: saved.id };
   });
 }
 

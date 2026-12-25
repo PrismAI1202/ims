@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
-import { isBlend, regrindLimit, type BomLineKind } from "@/server/services/bom-math";
+import { isBlend, type BomLineKind } from "@/server/services/bom-math";
 import { can } from "@/server/auth/permissions";
 import { productionPlan } from "@/server/services/job-run";
 import { DOWNTIME_LABEL } from "@/server/services/oee";
@@ -25,11 +25,11 @@ export const instant = false;
 const LOT_ROWS = 4;
 const n = (x: number) => x.toLocaleString("en-IN");
 
-// "RM-PP 70% + MB-BLK 5% + RG-PP 25% · regrind max 25%": what the operator should be loading into the hopper.
-function blendOf(lines: { kind: BomLineKind; pct: { toNumber(): number } | null; item: { code: string; maxRegrindPct: { toNumber(): number } | null } }[]) {
+// "RM-PP 95% + MB-BLK 5% · regrind up to 25%": what the operator should be loading into the hopper.
+function blendOf(lines: { kind: BomLineKind; pct: { toNumber(): number } | null; item: { code: string } }[], alternates: { kind: string; maxPct: { toNumber(): number } | null }[]) {
   const blend = lines.filter((l) => isBlend(l.kind)).map((l) => `${l.item.code} ${l.pct?.toNumber() ?? 0}%`).join(" + ");
-  const limit = regrindLimit(lines.map((l) => ({ kind: l.kind, maxRegrindPct: l.item.maxRegrindPct?.toNumber() })));
-  return limit === undefined ? blend : `${blend} · regrind max ${limit}%`;
+  const regrind = alternates.filter((a) => a.kind === "REGRIND").reduce((a, x) => a + (x.maxPct?.toNumber() ?? 0), 0);
+  return regrind > 0 ? `${blend} · regrind up to ${regrind}%` : blend;
 }
 
 type Search = { error?: string; ok?: string; q?: string; open?: string; view?: string; range?: string; job?: string };
@@ -129,7 +129,7 @@ const ShiftSelect = ({ shift }: { shift: string }) => <label className={label}>S
 /** Parts made without a planned job: the same entry, with the reason it isn't on the plan. */
 async function ExtraWork({ machines, shift }: { machines: { id: string; code: string }[]; shift: string }) {
   const [boms, bins] = await Promise.all([
-    db.bom.findMany({ include: { fgItem: true, mould: true, lines: { include: { item: true } } }, orderBy: { fgItem: { code: "asc" } } }),
+    db.bom.findMany({ include: { fgItem: true, mould: true, lines: { include: { item: true } }, alternates: true }, orderBy: { fgItem: { code: "asc" } } }),
     db.location.findMany({ where: { type: "STORAGE", active: true }, orderBy: { code: "asc" } }),
   ]);
   if (boms.length === 0) return <p className="rounded-xl bg-warn-bg p-3 text-sm text-warn-ink">No BOMs yet. Ask an admin to add one under BOMs.</p>;
@@ -139,7 +139,7 @@ async function ExtraWork({ machines, shift }: { machines: { id: string; code: st
       <p className="mb-3 text-[13px] text-ink-3">For a planned job, open it in the list below instead.</p>
       <Form action={extraWorkAction} className="grid gap-3 md:grid-cols-4">
         <label className={`${label} md:col-span-2`}>Part
-          <select name="bomId" required className={inputCls}>{boms.map((b) => <option key={b.id} value={b.id}>{b.fgItem.code} · {b.mould.code} ({b.mould.cavities} cav) · {blendOf(b.lines)}</option>)}</select>
+          <select name="bomId" required className={inputCls}>{boms.map((b) => <option key={b.id} value={b.id}>{b.fgItem.code} · {b.mould.code} ({b.mould.cavities} cav) · {blendOf(b.lines, b.alternates)}</option>)}</select>
         </label>
         <label className={label}>Machine<select name="machineId" required className={inputCls}>{machines.map((m) => <option key={m.id} value={m.id}>{m.code}</option>)}</select></label>
         <ShiftSelect shift={shift} />
