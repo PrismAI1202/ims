@@ -7,9 +7,10 @@ import { X } from "lucide-react";
  * A client component that keeps "open" in its own state passes `onClose` instead of `closeHref`.
  * `m-0` keeps a parent's `space-y` from adding a margin that would leave a strip of the page showing under it.
  */
-export function SidePanel({ title, subtitle, closeHref, onClose, narrow = false, full = false, footer, children }: {
+export function SidePanel({ title, subtitle, closeHref, onClose, narrow = false, full = false, modal = false, footer, children }: {
   title: string; subtitle?: string; closeHref?: string; onClose?: () => void; narrow?: boolean;
   /** Fills the screen (a small margin on a desktop), for a panel that needs room, like a timeline. */ full?: boolean;
+  /** A large window in the middle of the screen (about 88% of it; the whole screen on a phone), for checking a list before sending it. */ modal?: boolean;
   /** Stays at the bottom, outside the scrolling body (the main buttons). */ footer?: React.ReactNode; children: React.ReactNode;
 }) {
   const closeCls = "flex size-11 flex-none items-center justify-center rounded-xl bg-canvas hover:bg-line";
@@ -18,7 +19,7 @@ export function SidePanel({ title, subtitle, closeHref, onClose, narrow = false,
       {onClose
         ? <button type="button" tabIndex={-1} aria-hidden onClick={onClose} className="absolute inset-0 cursor-default bg-black/45" />
         : <Link href={closeHref ?? "#"} scroll={false} aria-label="Close" className="absolute inset-0 bg-black/45" />}
-      <section className={`absolute flex w-full flex-col overflow-hidden bg-canvas shadow-2xl ${full ? "inset-0 md:inset-3 md:w-auto md:rounded-2xl" : `inset-y-0 right-0 ${narrow ? "md:w-[min(44rem,94vw)]" : "md:w-[min(64rem,94vw)]"}`}`}>
+      <section className={`absolute flex w-full flex-col overflow-hidden bg-canvas shadow-2xl ${full ? "inset-0 md:inset-3 md:w-auto md:rounded-2xl" : modal ? "inset-0 md:inset-x-[6vw] md:inset-y-[6vh] md:w-auto md:rounded-2xl" : `inset-y-0 right-0 ${narrow ? "md:w-[min(44rem,94vw)]" : "md:w-[min(64rem,94vw)]"}`}`}>
         <header className="flex items-start justify-between gap-3 border-b border-line bg-white px-4 py-3.5 md:px-6">
           <span className="flex min-w-0 flex-col">
             <span className="font-display text-lg font-extrabold leading-tight">{title}</span>
