@@ -1,4 +1,5 @@
 import { partsLeft, type PlanContext, type PlanRun } from "./machine-plan";
+import { dueEnd, plantDay } from "./plant-time";
 
 // Which customer deliveries each job on the machine plan is for. One rule, used by the server (what is left to plan) and the board:
 //   1. stock goes to the deliveries due first, because it can be sent now;
@@ -66,4 +67,18 @@ export function ordersOf<D extends OpenDelivery & { poKey: string }>(cover: Cove
     if (s.mine > 0) po.shares.push(s);
   }
   return [...byPo.values()].filter((p) => p.shares.length > 0);
+}
+
+/** How one delivery comes out of a plan. `overdue` was due before today, so no plan can change it; `unplanned` still has parts no job makes. */
+export type Fate = "ok" | "late" | "overdue" | "unplanned";
+export interface DeliveryFate<D> { delivery: D; fate: Fate; jobs: string[]; end: number | null } // `end`: when its last job finishes, null while parts are unplanned
+
+/** Every delivery stock can't cover, and how the plan in `ctx` leaves it. The same deliveries whatever the plan is, so two plans can be compared. */
+export function deliveryFates<D extends OpenDelivery & { due: string }>(ctx: Pick<PlanContext, "runs" | "now">, deliveries: Record<string, D[]>, stock: Record<string, number>): DeliveryFate<D>[] {
+  const end = new Map(ctx.runs.map((r) => [r.id, r.end])), today = plantDay(ctx.now);
+  return Object.entries(deliveries).flatMap(([id, list]) => coverPart(ctx, id, list, stock[id]).lines.filter((l) => l.delivery.open > l.stock).map((l) => {
+    const done = l.left > 0 ? null : Math.max(...l.jobs.map((j) => end.get(j.id)!));
+    const fate: Fate = l.delivery.due < today ? "overdue" : done === null ? "unplanned" : done > dueEnd(l.delivery.due) ? "late" : "ok";
+    return { delivery: l.delivery, fate, jobs: l.jobs.map((j) => j.id), end: done };
+  }));
 }

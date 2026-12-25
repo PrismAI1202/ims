@@ -235,9 +235,9 @@ export async function productionPlan(range: Range, db: Db = defaultDb, now = new
 
 export interface FeedLine { itemId: string; code: string; name: string; uom: string; regrind: boolean; pct: number | null; lots: string[] }
 /** What the job is moulded from, with the lots the store gave this machine in the last two weeks (the newest first). */
-export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()): Promise<{ bomId: string; feed: FeedLine[] } | null> {
+export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()): Promise<{ bomId: string; cavities: number; partWeightG: number; runnerWeightG: number; feed: FeedLine[] } | null> {
   const slot = await db.planSlot.findUnique({ where: { id } });
-  const bom = slot?.fgItemId ? await db.bom.findUnique({ where: { fgItemId: slot.fgItemId }, include: { lines: { where: { kind: { in: ["RESIN", "MASTERBATCH"] } }, include: { item: true } }, alternates: { where: { kind: "REGRIND", itemId: { not: null } }, include: { item: true } } } }) : null;
+  const bom = slot?.fgItemId ? await db.bom.findUnique({ where: { fgItemId: slot.fgItemId }, include: { mould: true, lines: { where: { kind: { in: ["RESIN", "MASTERBATCH"] } }, include: { item: true } }, alternates: { where: { kind: "REGRIND", itemId: { not: null } }, include: { item: true } } } }) : null;
   if (!slot || !bom) return null;
   // The default blend, then the regrind the BOM allows in place of its resin ("only if used").
   const feed = [
@@ -249,7 +249,7 @@ export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()):
     orderBy: { issuedAt: "desc" }, select: { lot: { select: { itemId: true, lotNumber: true } } },
   });
   return {
-    bomId: bom.id,
+    bomId: bom.id, cavities: bom.mould.cavities, partWeightG: Number(bom.partWeightG), runnerWeightG: Number(bom.mould.runnerWeightG ?? 0),
     feed: feed.map((l) => ({
       itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, regrind: l.regrind, pct: l.pct,
       lots: [...new Set(given.filter((g) => g.lot.itemId === l.itemId).map((g) => g.lot.lotNumber))].slice(0, 10),

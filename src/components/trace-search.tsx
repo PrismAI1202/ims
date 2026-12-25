@@ -69,7 +69,7 @@ export function TraceSearch({ initial = "", variant = "page", label, scanTitle, 
   const bar = variant === "bar";
   return (
     <form ref={box} role="search" aria-busy={pending} onSubmit={(e) => { e.preventDefault(); go(ready && at >= 0 ? found.rows[at].code : text); }}
-      className={cn("relative print:hidden", bar ? "ml-3 hidden max-w-sm flex-1 items-center gap-2 rounded-[10px] border border-border-strong bg-surface px-3 focus-within:outline-2 focus-within:outline-focus md:flex" : "flex max-w-3xl flex-wrap items-center gap-2.5")}>
+      className={cn("relative print:hidden", bar ? "hidden w-full max-w-sm flex-1 items-center gap-2 rounded-[10px] border border-border-strong bg-surface px-3 focus-within:outline-2 focus-within:outline-focus md:flex" : "flex max-w-3xl flex-wrap items-center gap-2.5")}>
       {bar ? (
         <>
           <Search size={18} aria-hidden className="flex-none text-ink-3" />
@@ -89,7 +89,7 @@ export function TraceSearch({ initial = "", variant = "page", label, scanTitle, 
         </>
       )}
       <div id={listId} role="listbox" aria-label="Matching codes" hidden={!ready}
-        className={cn("absolute left-0 top-full z-40 mt-1.5 max-h-[60vh] overflow-y-auto rounded-[10px] border border-border-strong bg-surface p-1.5 shadow-md", bar ? "w-[min(34rem,80vw)]" : "w-full max-w-2xl")}>
+        className={cn("absolute left-0 top-full z-40 mt-1.5 max-h-[60vh] overflow-y-auto rounded-[10px] border border-border-strong bg-surface p-1.5 shadow-md", bar ? "right-0 left-auto w-[min(34rem,calc(100vw-1.5rem))]" : "w-full max-w-2xl")}>
         {ready && found.rows.map((r, i) => (
           <button key={`${r.type}|${r.code}`} id={`${listId}-${i}`} type="button" role="option" aria-selected={i === at} tabIndex={-1} onClick={() => go(r.code)} onPointerMove={() => setAt(i)}
             className={cn("flex min-h-11 w-full items-center gap-3 rounded-md px-2.5 py-1.5 text-left", i === at && "bg-primary-soft")}>

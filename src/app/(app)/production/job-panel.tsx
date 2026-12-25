@@ -5,6 +5,7 @@ import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, ProgressBar } from "@/components/ui";
 import { WeightInput } from "@/components/weight-input";
+import { suggestBooking } from "@/lib/booking-suggestion";
 import { shiftAt, STATUS } from "@/lib/production-day";
 import { fmtMoment, HOUR, toInput } from "@/lib/plant-time";
 import { addPartsAction, doneAction, editJobAction, moreTimeAction, notDoneAction, reopenAction } from "./actions";
@@ -23,6 +24,9 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
   const [feed, machines, mould] = job.closedAt ? [null, [], null] : await Promise.all([
     started ? jobFeed(job.id) : null, db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findFirst({ where: { code: job.mould }, select: { minTonnage: true } }),
   ]);
+  // Once the planned time is over, the plan says what the job should have made: offer it ready filled, to check and correct.
+  const sug = feed && job.end <= now && left > 0 && !job.never
+    ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: feed.feed }) : null;
   const hidden = <><input type="hidden" name="job" value={job.id} /><input type="hidden" name="range" value={range} /></>;
   return (
     <SidePanel narrow title={`${job.machine}: ${job.part}`} subtitle={job.name} closeHref={closeHref}>
@@ -47,15 +51,21 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
           <Form action={addPartsAction} className="space-y-3">
             {hidden}<input type="hidden" name="bomId" value={feed.bomId} /><input type="hidden" name="machineId" value={job.machineId} />
             <h3 className="font-semibold">Add parts made</h3>
+            {sug && (
+              <p role="note" className="rounded-[10px] bg-info-bg p-2.5 text-[13px] text-info-ink">
+                <b>Filled in from the plan.</b> The job was planned for {n(job.qty)} parts{job.made > 0 ? ` and ${n(job.made)} are booked, so this is the other ${n(left)}` : ""}. The material is what the store gave this machine.
+                {" "}If rejects, a stop or a different lot made it go otherwise, change the numbers before you save.
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <label className={label}>Good parts<input name="goodParts" type="number" inputMode="numeric" min="0" step="1" required className={inputCls} /></label>
+              <label className={label}>Good parts<input name="goodParts" type="number" inputMode="numeric" min="0" step="1" required defaultValue={sug?.good} className={inputCls} /></label>
               <label className={label}>Rejected<input name="rejectParts" type="number" inputMode="numeric" min="0" step="1" defaultValue={0} className={inputCls} /></label>
-              <label className={label}>Shots<input name="shots" type="number" inputMode="numeric" min="1" step="1" required className={inputCls} /></label>
-              <label className={label}>Shift<select name="shift" defaultValue={shiftAt(now)} className={inputCls}><option>A</option><option>B</option><option>C</option></select></label>
+              <label className={label}>Shots<input name="shots" type="number" inputMode="numeric" min="1" step="1" required defaultValue={sug?.shots} className={inputCls} /></label>
+              <label className={label}>Shift<select name="shift" defaultValue={shiftAt(sug ? job.end - 1 : now)} className={inputCls}><option>A</option><option>B</option><option>C</option></select></label>
             </div>
             <div className="space-y-2">
               <p className="text-[13px] font-semibold">Material used <span className="font-normal text-ink-3">(scan or pick the lot)</span></p>
-              {feed.feed.map((m, i) => <LotRow key={m.itemId} i={i} name={m.name} code={m.code} lots={m.lots} uom={m.uom} note={m.regrind ? "only if used" : undefined} />)}
+              {feed.feed.map((m, i) => <LotRow key={m.itemId} i={i} name={m.name} code={m.code} lots={m.lots} uom={m.uom} note={m.regrind ? "only if used" : undefined} initial={sug?.lots[m.itemId]} />)}
               <details><summary className="cursor-pointer text-[13px] font-semibold text-accent">Used more than one lot?</summary><div className="space-y-2 pt-2">{[0, 1, 2].map((k) => <LotRow key={k} i={feed.feed.length + k} name="Another lot" lots={feed.feed.flatMap((m) => m.lots)} uom="Qty" />)}</div></details>
             </div>
             <details><summary className="cursor-pointer text-[13px] font-semibold text-accent">Runner weight and note</summary>
@@ -121,12 +131,12 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
   );
 }
 
-function LotRow({ i, name, code, lots, uom, note }: { i: number; name: string; code?: string; lots: string[]; uom: string; note?: string }) {
+function LotRow({ i, name, code, lots, uom, note, initial }: { i: number; name: string; code?: string; lots: string[]; uom: string; note?: string; initial?: { lot: string; qty: number } }) {
   return (
     <div className="grid grid-cols-[minmax(0,1fr)_7rem] items-end gap-2">
       {code && <input type="hidden" name={`lotof_${i}`} value={code} />}
-      <label className="block min-w-0 text-[13px]">{name}{note && <span className="text-ink-3"> ({note})</span>}<input name={`lot_${i}`} list={`lots-${i}`} placeholder="Lot tag" autoComplete="off" className={inputCls} /></label>
-      <label className="block text-[13px]">{uom}<input name={`lotqty_${i}`} type="number" inputMode="decimal" min="0" step="any" aria-label={`Quantity used, ${name}`} className={inputCls} /></label>
+      <label className="block min-w-0 text-[13px]">{name}{note && <span className="text-ink-3"> ({note})</span>}<input name={`lot_${i}`} list={`lots-${i}`} placeholder="Lot tag" autoComplete="off" defaultValue={initial?.lot} className={inputCls} /></label>
+      <label className="block text-[13px]">{uom}<input name={`lotqty_${i}`} type="number" inputMode="decimal" min="0" step="any" aria-label={`Quantity used, ${name}`} defaultValue={initial?.qty} className={inputCls} /></label>
       <datalist id={`lots-${i}`}>{[...new Set(lots)].map((l) => <option key={l} value={l} />)}</datalist>
     </div>
   );

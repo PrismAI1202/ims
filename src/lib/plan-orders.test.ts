@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlanRun } from "./machine-plan";
-import { coverOrders, coverPart, ordersOf } from "./plan-orders";
+import { coverOrders, coverPart, deliveryFates, ordersOf } from "./plan-orders";
+import { DAY, dayStart, HOUR } from "./plant-time";
 
 const d = (id: string, open: number, poKey = "PO-1") => ({ id, open, poKey });
 const j = (id: string, qty: number, demandLineId: string | null = null) => ({ id, qty, demandLineId });
@@ -47,5 +48,20 @@ describe("coverPart", () => {
   it("counts only what running jobs still have to make, and a job not on the plan yet", () => {
     const ctx = { now: 50, runs: [run("late", 200, 300), run("now", 0, 100), run("done", -100, 0), run("other", 0, 100, { fgItemId: "B" })] };
     expect(flat(coverPart(ctx, "A", [d("w1", 170)], 0, j("new", 40)))).toEqual([[0, "now:50 late:100 new:20", 0]]);
+  });
+});
+
+describe("deliveryFates", () => {
+  const now = dayStart("2026-12-24") + 9 * HOUR;
+  const run = (id: string, qty: number, start: number, end: number): PlanRun => ({ id, machineId: "m", kind: "JOB", start, end, setupMin: 0, qty, fgItemId: "p", mouldId: "t", demandLineId: null, note: "" });
+  const due = (id: string, open: number, day: string) => ({ id, open, due: day });
+  const weeks = { p: [due("sent", 50, "2026-12-10"), due("old", 100, "2026-12-19"), due("soon", 100, "2026-12-25"), due("next", 100, "2026-12-26"), due("far", 100, "2027-01-05")] };
+  const fates = (runs: PlanRun[]) => deliveryFates({ runs, now }, weeks, { p: 50 }).map((f) => `${f.delivery.id} ${f.fate}`);
+
+  it("says how each delivery stock can't cover comes out", () => {
+    expect(fates([run("a", 200, now + HOUR, now + 5 * HOUR), run("b", 100, now + 5 * HOUR, now + 4 * DAY)])).toEqual(["old overdue", "soon ok", "next late", "far unplanned"]);
+  });
+  it("lists the same deliveries, and the same overdue ones, whatever the plan", () => {
+    expect(fates([])).toEqual(["old overdue", "soon unplanned", "next unplanned", "far unplanned"]);
   });
 });

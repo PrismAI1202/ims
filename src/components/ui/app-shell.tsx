@@ -1,6 +1,6 @@
 "use client";
 
-import { createElement, useSyncExternalStore, useTransition } from "react";
+import { createElement, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
@@ -39,7 +39,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
   return (
     <div className="flex min-h-dvh flex-col bg-canvas text-ink">
       {/* Top bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line bg-surface px-3 print:hidden">
+      <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center gap-x-2 border-b border-line bg-surface px-3 print:hidden">
         <div className="flex min-w-0 items-center gap-2 rounded-[10px] px-2">
           <Factory size={20} aria-hidden className="hidden flex-none text-ink-2 md:block" />
           <div className="min-w-0 leading-tight">
@@ -47,9 +47,20 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
             <div className="truncate font-semibold">{plantName}</div>
           </div>
         </div>
-        <TraceSearch variant="bar" label={labels.search} scanTitle={labels.scanTitle} scanHint={labels.scanHint} scanLabel={labels.scanLabel}
+        {/* The menu: one button per group opens its screens. Beside the search on a wide screen, on its own row below it on a narrower one. */}
+        <nav aria-label={labels.menu} className="order-last -mx-3 hidden h-11 w-[calc(100%+1.5rem)] items-center gap-1 overflow-x-auto border-t border-line px-3 md:flex xl:order-none xl:mx-0 xl:ml-2 xl:h-14 xl:w-auto xl:overflow-visible xl:border-t-0 xl:px-0 print:hidden">
+          <BarLink href="/dashboard" label={labels.home} icon="home" on={lit === "/dashboard"} />
+          {/* Account is in the profile menu on the right, so it is left out here. */}
+          {groups.map((g) => ({ ...g, items: g.items.filter((i) => i.href !== "/account") })).map((g) => {
+            const only = g.items.length === 1 ? g.items[0] : null; // one screen in the group: its own button, no menu to open
+            return only ? <BarLink key={g.name} href={only.href} label={only.name} icon={only.view} on={only.href === lit} badge={only.badge} /> : <NavBucket key={g.name} group={g} lit={lit} />;
+          })}
+        </nav>
+        <div className="flex min-w-0 flex-1 justify-end xl:ml-auto xl:w-72 xl:flex-none">
+          <TraceSearch variant="bar" label={labels.search} scanTitle={labels.scanTitle} scanHint={labels.scanHint} scanLabel={labels.scanLabel}
           suggest={groups.some((g) => g.items.some((i) => i.view === "trace"))} />
-        <div className="ml-auto flex items-center gap-1">
+        </div>
+        <div className="ml-auto flex items-center gap-1 xl:ml-0">
           <Link href="/dashboard" aria-label={labels.notifications} className="flex size-11 items-center justify-center rounded-full text-ink-2 hover:bg-surface-sunken">
             <Bell size={20} aria-hidden />
           </Link>
@@ -77,20 +88,9 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* Side rail (laptop) */}
-        <nav aria-label={labels.menu} className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-60 flex-none flex-col gap-4 overflow-y-auto border-r border-line bg-surface p-3 md:flex print:hidden">
-          <RailLink href="/dashboard" label={labels.home} icon="home" on={lit === "/dashboard"} />
-          {groups.map((g) => (
-            <div key={g.name} className="flex flex-col gap-0.5">
-              <div className="px-3 pb-1 text-xs font-semibold uppercase tracking-[0.04em] text-ink-3">{g.name}</div>
-              {g.items.map((n) => <RailLink key={n.href} href={n.href} label={n.name} icon={n.view} on={n.href === lit} badge={n.badge} />)}
-            </div>
-          ))}
-        </nav>
-
         {/* Page. Old screens are kept light until rebuilt (themed-routes.ts). */}
         <main data-theme={isThemedRoute(pathname) ? undefined : "light"}
-          className="relative min-w-0 flex-1 bg-canvas p-4 pb-28 text-ink md:p-8 md:pb-8 print:p-0">
+          className="relative min-w-0 flex-1 bg-canvas p-4 pb-28 text-ink md:px-6 md:py-6 md:pb-6 print:p-0">
           {children}
         </main>
       </div>
@@ -141,12 +141,50 @@ function ThemeItems({ labels }: { labels: ShellLabels["themes"] }) {
   );
 }
 
-function RailLink({ href, label, icon, on, badge }: { href: string; label: string; icon?: string; on: boolean; badge?: number }) {
+const barLink = "flex min-h-10 flex-none items-center gap-2 whitespace-nowrap rounded-md px-3 text-[15px] font-medium text-ink-2 outline-none hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-focus";
+
+function BarLink({ href, label, icon, on, badge }: { href: string; label: string; icon?: string; on: boolean; badge?: number }) {
   return (
-    <Link href={href} aria-current={on ? "page" : undefined}
-      className={cn("flex min-h-10 items-center gap-2.5 rounded-md px-3 text-[15px] font-medium text-ink-2 hover:bg-surface-sunken", on && "bg-primary-soft font-semibold text-ink")}>
-      {createElement(iconFor(icon), { size: 18, "aria-hidden": true, className: "flex-none" })}<span className="truncate">{label}</span>
-      {badge ? <span className="ml-auto min-w-5 rounded-full bg-danger px-1.5 text-center font-mono text-[11px] font-bold leading-5 text-white"><span className="sr-only">, waiting: </span>{badge}</span> : null}
+    <Link href={href} aria-current={on ? "page" : undefined} className={cn(barLink, on && "bg-primary-soft font-semibold text-ink")}>
+      {createElement(iconFor(icon), { size: 18, "aria-hidden": true, className: "flex-none" })}{label}
+      {badge ? <span className="min-w-5 rounded-full bg-danger px-1.5 text-center font-mono text-[11px] font-bold leading-5 text-white"><span className="sr-only">, waiting: </span>{badge}</span> : null}
     </Link>
+  );
+}
+
+const sentence = (name: string) => name.charAt(0) + name.slice(1).toLowerCase(); // "STORE & SHOP FLOOR" -> "Store & shop floor"
+
+/** One group of screens as a menu button. It opens when the pointer rests on it, or on a click, tap or key press. */
+function NavBucket({ group, lit }: { group: NavGroup; lit: string | undefined }) {
+  const [open, setOpen] = useState(false);
+  const timer = useRef(0);
+  const enter = () => { window.clearTimeout(timer.current); setOpen(true); };
+  const leave = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(false), 150); };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const here = group.items.some((i) => i.href === lit), waiting = group.items.reduce((a, i) => a + (i.badge ?? 0), 0);
+  if (group.items.length === 0) return null;
+  return (
+    <DropdownMenu.Root open={open} onOpenChange={setOpen} modal={false}>
+      <DropdownMenu.Trigger onPointerEnter={enter} onPointerLeave={leave} onPointerDown={(e) => { if (open && e.pointerType === "mouse") e.preventDefault(); }}
+        className={cn(barLink, "cursor-pointer data-[state=open]:bg-surface-sunken", here && "bg-primary-soft font-semibold text-ink")}>
+        {sentence(group.name)}
+        {waiting > 0 && <span className="min-w-5 rounded-full bg-danger px-1.5 text-center font-mono text-[11px] font-bold leading-5 text-white"><span className="sr-only">, waiting: </span>{waiting}</span>}
+        <ChevronDown size={14} aria-hidden className="text-ink-3" />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content align="start" sideOffset={2} onPointerEnter={enter} onPointerLeave={leave} onCloseAutoFocus={(e) => e.preventDefault()}
+          className="z-50 w-72 rounded-[10px] border border-line bg-surface p-1.5 text-ink shadow-md">
+          {group.items.map((n) => (
+            <DropdownMenu.Item key={n.href} asChild>
+              <Link href={n.href} aria-current={n.href === lit ? "page" : undefined}
+                className={cn("flex min-h-10 items-center gap-2.5 rounded-md px-2.5 text-[15px] font-medium text-ink-2 outline-none data-[highlighted]:bg-surface-sunken", n.href === lit && "bg-primary-soft font-semibold text-ink")}>
+                {createElement(iconFor(n.view), { size: 18, "aria-hidden": true, className: "flex-none" })}<span className="truncate">{n.name}</span>
+                {n.badge ? <span className="ml-auto min-w-5 rounded-full bg-danger px-1.5 text-center font-mono text-[11px] font-bold leading-5 text-white"><span className="sr-only">, waiting: </span>{n.badge}</span> : null}
+              </Link>
+            </DropdownMenu.Item>
+          ))}
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
   );
 }

@@ -13,6 +13,7 @@ export { Sheet } from "./sheet";
 export { OptionList, type Option } from "./option-list";
 export { Select } from "./select";
 export { Combobox } from "./combobox";
+export { MultiSelect } from "./multi-select";
 export { DatePicker, ShiftPicker } from "./date-picker";
 export { formatDate, addDays, todayIso } from "./dates";
 export { StatusBadge, Alert, Toast, EmptyState, Skeleton } from "./status";

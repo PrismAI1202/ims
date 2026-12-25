@@ -1,16 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Flash, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card } from "@/components/ui";
 import { Button } from "@/components/ui/button";
-import { partsLeft, removeRuns, soonest, suggestPlan, type PlanContext, type PlanRun } from "@/lib/machine-plan";
-import { DAY, dueEnd, fmtDate, fmtDuration, fmtMoment, fromInput, MIN, plantDay, toInput } from "@/lib/plant-time";
+import { partsLeft, soonest, type PlanContext, type PlanRun } from "@/lib/machine-plan";
+import { dueEnd, fmtDate, fmtDuration, fmtMoment, fromInput, MIN, plantDay, toInput } from "@/lib/plant-time";
 import { ordersOf, type Cover } from "@/lib/plan-orders";
 import type { JobOutcome } from "@/server/services/job-run";
-import type { NewJob, PlanBoardData, PlanPoWeek } from "@/server/services/planning";
-import { blockAction, changeTimeAction, moveAction, removeAction, savePlanAction, updateAction, type PlanResult } from "@/app/(app)/planning/actions";
+import type { PlanPoWeek } from "@/server/services/planning";
+import { blockAction, changeTimeAction, moveAction, removeAction, updateAction, type PlanResult } from "@/app/(app)/planning/actions";
 import { ALL, deliveryOption, OrdersFor, pickedFor, STOCK } from "./orders-for";
 
 export type Send = (action: () => Promise<PlanResult>, done?: () => void) => void;
@@ -146,60 +146,3 @@ export function ChangeTimePanel({ ctx, send, busy, error, onClose }: Base) {
   );
 }
 
-/** Proposes a place for every job to plan. Nothing is saved until the planner says so. */
-export function SuggestPanel({ data, ctx, send, busy, error, onClose }: Base & { data: PlanBoardData }) {
-  const [over, setOver] = useState(false), [within, setWithin] = useState("all"), [skip, setSkip] = useState<Set<string>>(new Set());
-  const waiting = ctx.runs.filter((r) => r.kind === "JOB" && r.start >= ctx.now);
-  const base = useMemo(() => (over ? removeRuns(ctx, new Set(ctx.runs.filter((r) => r.kind === "JOB" && r.start >= ctx.now).map((r) => r.id))) : ctx), [ctx, over]);
-  const until = within === "all" ? "9999" : plantDay(ctx.now + Number(within) * DAY);
-  const jobs = (over ? data.fresh : data.jobs).filter((j) => j.due <= until);
-  const key = jobs.map((j) => j.fgItemId).join() + [...skip].join();
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for the jobs and the skipped ones
-  const { suggestions } = useMemo(() => suggestPlan(base, jobs.filter((j) => !skip.has(j.fgItemId))), [base, key]);
-  const placed = suggestions.filter((s) => s.spot), not = suggestions.filter((s) => !s.spot);
-  const code = new Map(ctx.machines.map((m) => [m.id, m.code]));
-  const change = placed.reduce((a, s) => a + s.spot!.setupMin, 0), late = placed.filter((s) => s.spot!.late).length;
-  // A part whose mould is busy elsewhere has to wait for it: there is one of each mould, so another machine doesn't help.
-  const waitsFor = (s: (typeof placed)[number]) => {
-    const mould = ctx.parts[s.fgItemId].mouldId;
-    return [...base.runs, ...placed.filter((x) => x !== s).map((x) => ({ mouldId: ctx.parts[x.fgItemId].mouldId, fgItemId: x.fgItemId, end: x.spot!.end }))]
-      .some((r) => r.mouldId === mould && r.end > ctx.now && r.end <= s.spot!.start && s.spot!.start - r.end < MIN) ? ctx.parts[s.fgItemId].mould : null;
-  };
-  const save = () => send(() => savePlanAction(placed.map((s): NewJob => ({ machineId: s.spot!.machineId, fgItemId: s.fgItemId, qty: s.qty, start: s.spot!.start, demandLineId: s.demandLineId })), over), onClose);
-  return (
-    <SidePanel title="Suggested plan" subtitle="Earliest due first, each on the machine that finishes it soonest" onClose={onClose}>
-      <div className="space-y-4">
-        <Flash error={error ?? undefined} />
-        <Card className="grid gap-3 sm:grid-cols-2">
-          <label className={label}>Orders due<select value={within} onChange={(e) => setWithin(e.target.value)} className={inputCls}><option value="all">Any time</option><option value="3">In the next 3 days</option><option value="7">In the next 7 days</option><option value="30">In the next 30 days</option></select></label>
-          <label className={label}>Jobs already waiting<select value={over ? "over" : "keep"} onChange={(e) => setOver(e.target.value === "over")} className={inputCls}><option value="keep">Keep them where they are</option><option value="over">Take all {waiting.length} off and plan again</option></select></label>
-        </Card>
-        {placed.length > 0 ? (
-          <>
-            <p className="text-sm"><b className="font-semibold">{placed.length} job{placed.length === 1 ? "" : "s"}</b>, {fmtDuration(change)} of mould changes, {late ? <b className="font-semibold text-danger-ink">{late} finish after the due date</b> : "all on time"}.</p>
-            <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
-              <table className="w-full min-w-[46rem] text-left text-sm">
-                <thead className="text-[13px] text-ink-3"><tr className="border-b border-line">{["Part", "Quantity", "Machine", "Mould change", "Start", "Finish", "Due", ""].map((h, i) => <th key={i} className={`px-3 py-2 font-semibold ${i === 1 ? "text-right" : ""}`}>{h || <span className="sr-only">Leave out</span>}</th>)}</tr></thead>
-                <tbody>
-                  {placed.map((s) => (
-                    <tr key={s.fgItemId} className="border-b border-line last:border-0">
-                      <td className="px-3 py-2 font-semibold">{ctx.parts[s.fgItemId].code}</td><td className="px-3 py-2 text-right tabular-nums">{n(s.qty)}</td><td className="px-3 py-2">{code.get(s.spot!.machineId)}{waitsFor(s) && <span className="block text-xs text-ink-3">after mould {waitsFor(s)} is free</span>}</td>
-                      <td className="px-3 py-2">{s.spot!.setupMin ? fmtDuration(s.spot!.setupMin) : "None"}</td><td className="whitespace-nowrap px-3 py-2">{fmtMoment(s.spot!.start)}</td><td className="whitespace-nowrap px-3 py-2">{fmtMoment(s.spot!.end)}</td>
-                      <td className="whitespace-nowrap px-3 py-2">{s.due && fmtDate(s.due)} {s.spot!.late && <Badge tone="danger">Late</Badge>}</td>
-                      <td className="px-3 py-2"><button type="button" aria-label={`Leave out ${ctx.parts[s.fgItemId].code}`} onClick={() => setSkip(new Set([...skip, s.fgItemId]))} className="cursor-pointer font-semibold text-accent">Leave out</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        ) : <p className="text-sm text-ink-3">There is nothing to plan for these orders.</p>}
-        {not.length > 0 && <Card className="space-y-1 text-sm"><h3 className="font-semibold">{not.length} can’t be planned</h3><ul className="space-y-1">{not.map((s) => <li key={s.fgItemId}><b className="font-semibold">{ctx.parts[s.fgItemId]?.code}</b>: {s.reason}</li>)}</ul></Card>}
-        <div className="flex flex-wrap gap-2">
-          <Button loading={busy} disabled={placed.length === 0} onClick={save}>Save this plan</Button>
-          {skip.size > 0 && <Button variant="ghost" onClick={() => setSkip(new Set())}>Put back {skip.size} left out</Button>}
-        </div>
-      </div>
-    </SidePanel>
-  );
-}

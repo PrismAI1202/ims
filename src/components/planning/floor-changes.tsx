@@ -1,7 +1,6 @@
 "use client";
 
 import { useTransition } from "react";
-import { Card } from "@/components/ui";
 import { Button } from "@/components/ui/button";
 import { fmtMoment } from "@/lib/plant-time";
 import type { PlanChangeRow } from "@/server/services/job-run";
@@ -11,13 +10,14 @@ import { seenAction } from "@/app/(app)/planning/actions";
 export function FloorChanges({ changes }: { changes: PlanChangeRow[] }) {
   const [busy, start] = useTransition();
   if (changes.length === 0) return null;
+  // One line until opened, so the plan stays at the top of the screen.
   return (
-    <Card className="mb-4 space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-semibold">Production changed {changes.length === 1 ? "1 job" : `the plan ${changes.length} times`}</h2>
-        <Button size="sm" variant="secondary" loading={busy} onClick={() => start(async () => { await seenAction(changes.map((c) => c.id)); })}>Mark as seen</Button>
-      </div>
-      <ul className="max-h-64 divide-y divide-line overflow-y-auto text-sm" aria-label="Changes from production">
+    <details className="group mb-4 rounded-xl border border-line bg-surface">
+      <summary className="flex min-h-12 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
+        <span><b className="font-semibold">Production changed {changes.length === 1 ? "1 job" : `the plan ${changes.length} times`}</b> <span className="text-ink-3">since you last looked.</span> <span className="font-semibold text-accent group-open:hidden">Show</span><span className="hidden font-semibold text-accent group-open:inline">Hide</span></span>
+        <Button size="sm" variant="secondary" loading={busy} onClick={(e) => { e.preventDefault(); start(async () => { await seenAction(changes.map((c) => c.id)); }); }}>Mark as seen</Button>
+      </summary>
+      <ul className="max-h-64 divide-y divide-line overflow-y-auto border-t border-line px-4 text-sm" aria-label="Changes from production">
         {changes.map((c) => (
           <li key={c.id} className="grid gap-x-4 gap-y-0.5 py-2 md:grid-cols-[11rem_minmax(0,1fr)_auto]">
             <span className="font-semibold">{c.machine}, {c.part}</span>
@@ -26,6 +26,6 @@ export function FloorChanges({ changes }: { changes: PlanChangeRow[] }) {
           </li>
         ))}
       </ul>
-    </Card>
+    </details>
   );
 }
