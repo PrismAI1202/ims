@@ -12,7 +12,7 @@ import { inputCls } from "@/components/flash";
 import { DownloadLink } from "@/components/download-link";
 import type { FormAction } from "@/lib/action-result";
 import {
-  checkGrid, dueDatesOf, MAX_WEEKS, normCode, parseQty, parseSchedule, rowsFromText, spreadEvenly, trimWeeks, weeksAfterClose, weekSum, type PoGrid,
+  checkGrid, dueDatesOf, MAX_WEEKS, normCode, parseQty, parseSchedule, rowsFromText, spreadEvenly, trimWeeks, weeksAfterClose, weeksToClose, weekSum, type PoGrid,
 } from "@/lib/customer-po";
 
 // New Customer PO: PO details, then the grid filled by pasting the email table, uploading the template, or typing; each row is
@@ -49,12 +49,23 @@ export function CustomerPoEditor({ customers, parts, requests, initial, confirm,
   const [poDate, setPoDate] = useState(initial.poDate);
   const [closeDate, setCloseDate] = useState(initial.closeDate);
   const [weeks, setWeeks] = useState(initial.grid.weeks);
+  // Until someone sets the number of weeks (the buttons, or a pasted or uploaded table, or a saved draft), it follows the PO's dates.
+  const [weeksByHand, setWeeksByHand] = useState(!!initial.id || initial.grid.rows.length > 0);
   const [dueDates, setDueDates] = useState<(string | null)[]>(initial.grid.dueDates ?? []);
   const [rows, setRows] = useState<EditRow[]>(initial.grid.rows.length ? fromGrid(initial.grid) : [blank()]);
-  const [source, setSource] = useState<Source>(initial.grid.rows.length ? "type" : "paste");
+  const [source, setSource] = useState<Source>("type");
   const [paste, setPaste] = useState("");
   const [note, setNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const fitWeeks = (from: string, to: string) => {
+    const fit = weeksToClose(from, to);
+    if (weeksByHand || fit === null) return;
+    // never hide a week that already has a quantity
+    const used = Math.max(0, ...rows.map((r) => r.weeks.findLastIndex((x) => x.trim() !== "") + 1));
+    setWeeks(Math.max(fit, used));
+  };
+  const changeWeeks = (by: number) => { setWeeksByHand(true); setWeeks((w) => Math.min(MAX_WEEKS, Math.max(1, w + by))); };
 
   const nameOf = useMemo(() => new Map(parts.map((p) => [p.code.toUpperCase(), p.name])), [parts]);
   const grid = toGrid(rows, weeks, dueDates);
@@ -78,7 +89,7 @@ export function CustomerPoEditor({ customers, parts, requests, initial, confirm,
     const g = trimWeeks(read);
     if (!g.rows.length) { setNote({ tone: "error", text: `No part rows found in the ${from}. Each row needs a part code, a part name and quantities.` }); return; }
     // A code we know shows our own part name, not the customer's wording.
-    setRows(fromGrid(g).map((r) => ({ ...r, description: nameOf.get(normCode(r.code)) ?? r.description }))); setWeeks(g.weeks); setDueDates([]); setSource("type");
+    setRows(fromGrid(g).map((r) => ({ ...r, description: nameOf.get(normCode(r.code)) ?? r.description }))); setWeeks(g.weeks); setWeeksByHand(true); setDueDates([]); setSource("type");
     setNote({ tone: "ok", text: `Read ${g.rows.length} part${g.rows.length === 1 ? "" : "s"} from the ${from}. Check the rows below, then confirm.` });
   };
   const readPaste = (text: string) => load(parseSchedule(rowsFromText(text)), "pasted table");
@@ -140,10 +151,10 @@ export function CustomerPoEditor({ customers, parts, requests, initial, confirm,
             <input name="poNumber" required defaultValue={initial.poNumber} maxLength={40} placeholder="e.g. 4500012345" className={inputCls} />
           </label>
           <label className="block text-[13px] font-semibold">PO date
-            <input name="poDate" type="date" required value={poDate} onChange={(e) => setPoDate(e.target.value)} className={inputCls} />
+            <input name="poDate" type="date" required value={poDate} onChange={(e) => { setPoDate(e.target.value); fitWeeks(e.target.value, closeDate); }} className={inputCls} />
           </label>
           <label className="block text-[13px] font-semibold">PO close target date
-            <input name="closeDate" type="date" required min={poDate || undefined} value={closeDate} onChange={(e) => setCloseDate(e.target.value)} className={inputCls} />
+            <input name="closeDate" type="date" required min={poDate || undefined} value={closeDate} onChange={(e) => { setCloseDate(e.target.value); fitWeeks(poDate, e.target.value); }} className={inputCls} />
             <span className="mt-1 block text-xs font-normal text-ink-3">Everything on the PO is due by this date</span>
           </label>
           <label className="block text-[13px] font-semibold md:col-span-3">Notes from the customer <span className="font-normal text-ink-3">(optional)</span>
@@ -158,7 +169,7 @@ export function CustomerPoEditor({ customers, parts, requests, initial, confirm,
           <DownloadLink href="/api/v1/customer-po-template"><span className="text-sm font-semibold text-accent">Download the Excel template</span></DownloadLink>
         </div>
         <div className="flex gap-1 rounded-[10px] bg-surface-sunken p-1" role="group" aria-label="How to add the parts">
-          {tab("paste", "Paste from email", ClipboardPaste)}{tab("upload", "Upload Excel / CSV", FileSpreadsheet)}{tab("type", "Type", Keyboard)}
+          {tab("type", "Type", Keyboard)}{tab("upload", "Upload Excel / CSV", FileSpreadsheet)}{tab("paste", "Paste from email", ClipboardPaste)}
         </div>
 
         {source === "paste" && (
@@ -190,8 +201,8 @@ export function CustomerPoEditor({ customers, parts, requests, initial, confirm,
           </span>
           <span className="flex flex-wrap items-center gap-2" role="group" aria-label="Delivery weeks">
             <span className="w-full text-ink-3 sm:w-auto">{weeks} delivery week{weeks === 1 ? "" : "s"}</span>
-            <button type="button" onClick={() => setWeeks((w) => Math.max(1, w - 1))} disabled={weeks <= 1} className={buttonClass({ variant: "secondary", size: "sm" })}>− Delivery week</button>
-            <button type="button" onClick={() => setWeeks((w) => Math.min(MAX_WEEKS, w + 1))} disabled={weeks >= MAX_WEEKS} className={buttonClass({ variant: "secondary", size: "sm" })}>+ Delivery week</button>
+            <button type="button" onClick={() => changeWeeks(-1)} disabled={weeks <= 1} className={buttonClass({ variant: "secondary", size: "sm" })}>− Delivery week</button>
+            <button type="button" onClick={() => changeWeeks(1)} disabled={weeks >= MAX_WEEKS} className={buttonClass({ variant: "secondary", size: "sm" })}>+ Delivery week</button>
           </span>
         </div>
 

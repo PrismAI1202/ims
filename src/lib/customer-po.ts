@@ -93,6 +93,16 @@ export const deliveryDate = (closeDate: string, wk: number, weeks: number): stri
 export const dueDatesOf = (grid: PoGrid, closeDate: string) =>
   Array.from({ length: grid.weeks }, (_, i) => grid.dueDates?.[i] || deliveryDate(closeDate, i + 1, grid.weeks));
 
+/**
+ * How many weekly deliveries fit between the PO date and its close target date, the last on the close date: one a week, the first at
+ * least a week after the PO (24 Dec to 24 Feb is 8). At least 1, at most MAX_WEEKS. Null until both dates are set.
+ */
+export function weeksToClose(poDate: string, closeDate: string): number | null {
+  const from = Date.parse(`${poDate}T00:00:00Z`), to = Date.parse(`${closeDate}T00:00:00Z`);
+  if (Number.isNaN(from) || Number.isNaN(to)) return null;
+  return Math.min(MAX_WEEKS, Math.max(1, Math.floor((to - from) / (7 * 86_400_000))));
+}
+
 /** Delivery weeks (1-based) that have a quantity but are due after the PO closes. They block confirming. */
 export function weeksAfterClose(grid: PoGrid, closeDate: string): number[] {
   return dueDatesOf(grid, closeDate).flatMap((d, i) => (d > closeDate && grid.rows.some((r) => r.weeks[i]) ? [i + 1] : []));

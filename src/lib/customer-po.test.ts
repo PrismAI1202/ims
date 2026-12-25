@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkGrid, demandFromGrid, deliveryDate, dueDatesOf, parseSchedule, rowsFromText, spreadEvenly, trimWeeks, weeksAfterClose, type PoGrid } from "./customer-po";
+import { checkGrid, demandFromGrid, deliveryDate, dueDatesOf, parseSchedule, rowsFromText, spreadEvenly, trimWeeks, weeksAfterClose, weeksToClose, type PoGrid } from "./customer-po";
 
 const nulls = (n: number) => Array<null>(n).fill(null);
 
@@ -149,5 +149,15 @@ describe("demandFromGrid", () => {
       { code: "A", type: "FIRM", dueDate: "2026-12-21", qty: 3000 },
       { code: "A", type: "FORECAST", dueDate: "2027-01-01", qty: 12000 },
     ]);
+  });
+});
+
+describe("weeksToClose", () => {
+  it("fits one delivery a week before the close date, the first at least a week after the PO", () => {
+    expect(weeksToClose("2026-12-24", "2027-02-24")).toBe(8);
+    expect(weeksToClose("2026-12-24", "2027-01-21")).toBe(4);
+    expect(weeksToClose("2026-12-24", "2026-12-27")).toBe(1); // closes within a week: one delivery
+    expect(weeksToClose("2026-12-24", "2027-12-24")).toBe(12); // no more columns than the grid has
+    expect(weeksToClose("2026-12-24", "")).toBeNull();
   });
 });

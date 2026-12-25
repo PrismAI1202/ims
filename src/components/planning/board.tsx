@@ -7,16 +7,17 @@ import { Flash } from "@/components/flash";
 import { Card, headerBtnCls, PageHeader } from "@/components/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { closeGaps, insertRun, machineFits, mouldClashes, moveRun, type PlanContext, type PlanRun } from "@/lib/machine-plan";
+import { closeGaps, insertRun, machineFits, mouldClashes, moveRun, type PlanContext, type PlanRun, type Spot } from "@/lib/machine-plan";
 import { DAY, dayStart, dueEnd, fmtDay, fmtDuration, fmtMoment, fmtTime, HOUR, MIN, plantDay } from "@/lib/plant-time";
 import { coverPart } from "@/lib/plan-orders";
 import { href } from "@/lib/url";
 import type { JobOutcome } from "@/server/services/job-run";
 import type { PlanBoardData, PlanPoWeek } from "@/server/services/planning";
 import { closeGapsAction, moveAction, placeAction } from "@/app/(app)/planning/actions";
-import { JobList } from "./job-list";
+import { JobList, PlanFilters, usePlanFilters } from "./job-list";
 import { ALL, pickedFor, poName } from "./orders-for";
-import { BlockPanel, ChangeTimePanel, RunPanel, SuggestPanel, type Send } from "./panels";
+import { BlockPanel, ChangeTimePanel, RunPanel, type Send } from "./panels";
+import { SuggestPanel } from "./suggest-plan";
 import { VIEWS, type PlanView } from "./views";
 
 const SNAP = 15 * MIN;
@@ -40,6 +41,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
   const [picked, setPicked] = useState<string | null>(null), [qty, setQty] = useState(""), [what, setWhat] = useState<string>(ALL);
   const [panel, setPanel] = useState<"suggest" | "block" | "change" | { run: string } | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
+  const [preview, setPreview] = useState<Spot | null>(null); // where the machine under the pointer would put the part picked on the left
   const suppressClick = useRef(false);
 
   const t0 = dayStart(from), t1 = t0 + days * DAY, { width, tick } = VIEWS[view];
@@ -58,6 +60,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
   const changes = ahead.filter((r) => r.setupMin > 0 && r.start >= ctx.now);
   const late = ahead.filter((r) => lateBy(r)).length;
 
+  const filters = usePlanFilters(jobs, ctx, poWeeks, stock);
   const job = jobs.find((j) => j.fgItemId === picked), part = job ? ctx.parts[job.fgItemId] : undefined;
   const pick = (id: string | null) => { setPicked(id); setWhat(ALL); setQty(String(jobs.find((j) => j.fgItemId === id)?.qty ?? "")); setNote({}); };
 
@@ -145,8 +148,9 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
       {!panel && <div className="mb-4 empty:hidden" aria-live="polite"><Flash error={note.error} ok={note.ok} /></div>}
       {news}
 
-      <div className={cn("grid gap-4", jobs.length > 0 && "xl:grid-cols-[21rem_minmax(0,1fr)]")}>
-        <JobList jobs={jobs} ctx={ctx} poWeeks={poWeeks} stock={stock} demandLink={demandLink} manage={manage} picked={picked} qty={qty} what={what} busy={busy} onPick={pick} onQty={setQty} onWhat={(w, q) => { setWhat(w); if (q) setQty(String(q)); }} onPlace={(_, s) => place(s.machineId, s.start)} />
+      {jobs.length > 0 && <PlanFilters f={filters} total={jobs.length} />}
+      <div className={cn("grid gap-4", jobs.length > 0 && "lg:grid-cols-[17rem_minmax(0,1fr)] xl:grid-cols-[21rem_minmax(0,1fr)]")}>
+        <JobList jobs={jobs} found={filters.found} filtering={filters.filtering} cust={filters.cust} onClear={filters.clear} today={filters.today} weekOk={filters.weekOk} ctx={ctx} poWeeks={poWeeks} stock={stock} demandLink={demandLink} manage={manage} picked={picked} qty={qty} what={what} busy={busy} onPick={pick} onQty={setQty} onWhat={(w, q) => { setWhat(w); if (q) setQty(String(q)); }} onPlace={(_, s) => { setPreview(null); place(s.machineId, s.start); }} onPreview={setPreview} />
 
         <Card className="min-w-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -174,6 +178,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
             </div>}
           </div>
 
+          {preview && (preview.end <= t0 || preview.start >= t1) && <p role="status" className="rounded-[10px] border border-dashed border-primary px-3 py-2 text-sm text-primary-ink">That spot is {fmtMoment(preview.start)} to {fmtMoment(preview.end)}, outside the days shown. Use the arrows or Week and Month to see it.</p>}
           {job && part && manage && <p className="rounded-[10px] bg-primary-soft px-3 py-2 text-sm text-primary-ink">Tap a time on a machine to plan {part.code} there. Machines that are too small for {part.mould} are faded.</p>}
 
           <div ref={scroller} className="relative max-h-[calc(100dvh-13rem)] overflow-auto rounded-[10px] border border-line" tabIndex={0} role="region" aria-label="Machine timeline">
@@ -210,6 +215,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
                         onOpen={() => { if (!suppressClick.current && !r.id.startsWith("new:")) show({ run: r.id }); }}
                         onGrab={(x) => setDrag({ id: r.id, machineId: m.id, start: r.start, from: r.start, x, moved: false })} />)}
                       {drag?.moved && drag.machineId === m.id && <Ghost drag={drag} run={ctx.runs.find((r) => r.id === drag.id)} pct={pct} />}
+                      {preview && preview.machineId === m.id && part && <Preview spot={preview} code={part.code} pct={pct} />}
                       {ctx.now >= t0 && ctx.now < t1 && <span aria-hidden style={{ left: `${pct(ctx.now)}%` }} className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-danger" />}
                     </div>
                   </div>
@@ -255,6 +261,18 @@ function Bar({ run, ctx, lines, left, width, t0, late, clash, outcome, machine, 
         <span className="hidden truncate px-1.5 text-xs @min-[2.75rem]:block">{run.qty ? `${run.qty.toLocaleString("en-IN")} pcs` : run.note}</span>
       </span>
     </button>
+  );
+}
+
+/** Where a suggested machine would put the part: dashed, with the mould change hatched. Only a preview; nothing is planned. */
+function Preview({ spot, code, pct }: { spot: Spot; code: string; pct: (t: number) => number }) {
+  const left = pct(spot.start), width = pct(spot.end) - left, setup = Math.min(1, (spot.setupMin * MIN) / Math.max(1, spot.end - spot.start));
+  if (width <= 0) return null;
+  return (
+    <span aria-hidden style={{ left: `${left}%`, width: `${width}%` }} className={cn("pointer-events-none absolute inset-y-1 z-20 flex overflow-hidden rounded-md border-2 border-dashed bg-primary-soft/80", spot.late ? "border-danger" : "border-primary")}>
+      {setup > 0 && <span className="h-full flex-none" style={{ width: `${setup * 100}%`, background: HATCH }} />}
+      <span className="min-w-0 flex-1 truncate px-1.5 py-1 text-[13px] font-semibold text-primary-ink">{code}<span className="block text-xs font-normal">{fmtTime(spot.start)} to {fmtTime(spot.end)}{spot.late ? ", late" : ""}</span></span>
+    </span>
   );
 }
 

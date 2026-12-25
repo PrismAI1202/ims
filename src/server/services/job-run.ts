@@ -235,9 +235,9 @@ export async function productionPlan(range: Range, db: Db = defaultDb, now = new
 
 export interface FeedLine { itemId: string; code: string; name: string; uom: string; regrind: boolean; pct: number | null; lots: string[] }
 /** What the job is moulded from, with the lots the store gave this machine in the last two weeks (the newest first). */
-export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()): Promise<{ bomId: string; feed: FeedLine[] } | null> {
+export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()): Promise<{ bomId: string; cavities: number; partWeightG: number; runnerWeightG: number; feed: FeedLine[] } | null> {
   const slot = await db.planSlot.findUnique({ where: { id } });
-  const bom = slot?.fgItemId ? await db.bom.findUnique({ where: { fgItemId: slot.fgItemId }, include: { lines: { where: { kind: { in: ["RESIN", "MASTERBATCH", "REGRIND"] } }, include: { item: true } } } }) : null;
+  const bom = slot?.fgItemId ? await db.bom.findUnique({ where: { fgItemId: slot.fgItemId }, include: { mould: true, lines: { where: { kind: { in: ["RESIN", "MASTERBATCH", "REGRIND"] } }, include: { item: true } } } }) : null;
   if (!slot || !bom) return null;
   const given = await db.issueLine.findMany({
     where: { issuedAt: { gte: new Date(now.getTime() - 14 * DAY) }, lot: { itemId: { in: bom.lines.map((l) => l.itemId) } }, requestLine: { request: { OR: [{ planSlotId: id }, { machineId: slot.machineId }] } } },
@@ -245,7 +245,7 @@ export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()):
   });
   const order = { RESIN: 0, MASTERBATCH: 1, REGRIND: 2 } as Record<string, number>;
   return {
-    bomId: bom.id,
+    bomId: bom.id, cavities: bom.mould.cavities, partWeightG: Number(bom.partWeightG), runnerWeightG: Number(bom.mould.runnerWeightG ?? 0),
     feed: [...bom.lines].sort((a, b) => order[a.kind] - order[b.kind]).map((l) => ({
       itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, regrind: l.kind === "REGRIND", pct: l.pct === null ? null : Number(l.pct),
       lots: [...new Set(given.filter((g) => g.lot.itemId === l.itemId).map((g) => g.lot.lotNumber))].slice(0, 10),
