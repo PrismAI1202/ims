@@ -16,7 +16,8 @@ import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { EditPoLines, type LineOption } from "@/components/order-lines";
 import { rupees } from "@/lib/price-history";
-import { plantDay } from "@/lib/plant-time";
+import { fmtDay, plantDay } from "@/lib/plant-time";
+import { jobsAtRisk } from "@/server/services/plan-deliveries";
 import { dateField, readLines } from "@/server/line-form";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
 import { SortTable } from "@/components/data-table";
@@ -196,6 +197,8 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const today = plantDay(new Date().getTime()), toCome = po.lines.filter((l) => Number(l.receivedQty) < Number(l.qty));
   const oneDate = new Set(toCome.map((l) => l.expectedDate?.getTime() ?? 0)).size <= 1;
   const toDate = (d: Date | null | undefined) => { const v = d?.toISOString().slice(0, 10); return v && v >= today ? v : undefined; };
+  // The planned jobs this order holds up, or will if it is late.
+  const held = open || po.status === "PENDING_APPROVAL" ? (await jobsAtRisk()).filter((j) => j.waits.some((w) => w.po?.id === po.id) || j.short.some((s) => s.orders.some((o) => o.po === po.poNumber))) : [];
   const unseen = po.amendments.filter((a) => !a.reviewedAt).length;
   const priceNote = po.amendments.find((a) => a.revision === 0);
   const tone = po.status === "CLOSED" ? "ok" : po.status === "CANCELLED" || po.status === "REJECTED" ? "danger" : po.status === "PARTIAL" || po.status === "PENDING_APPROVAL" ? "warn" : "info";
@@ -237,6 +240,13 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
         <p role="status" className="rounded-[10px] bg-danger-bg px-3 py-2.5 text-sm text-danger-ink">
           <strong>Rejected{po.decidedBy ? ` by ${po.decidedBy}` : ""}{po.decidedAt ? ` on ${day(po.decidedAt)}` : ""}.</strong> {po.rejectReason ?? "No reason was given."}
         </p>
+      )}
+
+      {held.length > 0 && (
+        <div role="status" className="space-y-1.5 rounded-[10px] bg-warn-bg px-3 py-2.5 text-sm text-warn-ink">
+          <p className="font-semibold">{po.acceptedAt ? "Planned jobs that need this delivery. If it is late, they can’t run." : "Planned jobs that need this order. It counts for them once the supplier has accepted it with a delivery date."}</p>
+          <ul>{held.map((j) => <li key={j.id}>{j.name} on {j.machine}, {j.qty.toLocaleString("en-IN")} pcs, starts {fmtDay(j.start)}{j.short.length > 0 && <b className="font-semibold text-danger-ink"> (not enough material now)</b>}</li>)}</ul>
+        </div>
       )}
 
       {/* Where the PO stands with the supplier. Once accepted, the lines are what was agreed and only an amendment changes them. */}

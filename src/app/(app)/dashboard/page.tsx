@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 import { requireUser } from "@/server/auth/guard";
 import { WIDGET_COMPONENTS } from "@/components/home";
+import { PlanRisks } from "@/components/home/plan-risks";
 import { Flash } from "@/components/flash";
 import { PageHeader } from "@/components/ui";
 import { ScreenButtons } from "@/components/screen-buttons";
@@ -28,6 +29,7 @@ export default async function Dashboard({
         subtitle={(user.name ?? "").toLowerCase() === user.roleName.toLowerCase() ? undefined : user.roleName}
       />
       <Flash error={error} ok={ok} />
+      <PlanRisks user={user} />
       {/* "Needs you" first (what to do now), then the screen buttons (where to go); roles without it get the buttons on top. */}
       {!user.home.includes("needs-you") && screens}
       {user.home.map((key) => {

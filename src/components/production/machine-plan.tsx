@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react";
 import type { JobLine } from "@/server/services/job-run";
 import { byMachine, RANGES, STATUS, type DayJob, type MachineJobs, type Range } from "@/lib/production-day";
+import { stopped, waitText } from "@/lib/plan-materials";
 import { DAY, dayStart, fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { nextSort, sortRows, type SortBy, type SortState } from "@/lib/sort";
 import { Badge, Card } from "@/components/ui";
@@ -94,6 +95,13 @@ function MachineHead({ m, open, past, today, onFlip }: { m: MachineJobs<JobLine>
   );
 }
 
+/** Whether the job can run: production must know before the mould goes in. */
+function Material({ j }: { j: JobLine }) {
+  if (!j.needs) return null;
+  if (stopped(j.needs.short)) return <span className="block text-xs font-semibold text-danger-ink">Not enough {j.needs.short.filter((s) => s.stops).map((s) => s.code).join(", ")}</span>;
+  return j.needs.waits.length ? <span className="block text-xs font-medium text-warn-ink">Waits for {[...new Set(j.needs.waits.map(waitText))].join("; ")}</span> : null;
+}
+
 function JobRow({ r, day, base, now }: { r: Row; day: string; base: string; now: number }) {
   const j = r.job, started = j.start <= now, to = `${base}${base.includes("?") ? "&" : "?"}job=${j.id}`;
   const on = (t: number) => (plantDay(t) === day ? fmtTime(t) : t === dayStart(day) + DAY ? "24:00" : `${fmtDay(t)}, ${fmtTime(t)}`);
@@ -101,7 +109,7 @@ function JobRow({ r, day, base, now }: { r: Row; day: string; base: string; now:
   return (
     <li className={cn("grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm", GRID)}>
       <span className="tabular-nums max-md:order-2 max-md:col-span-2 max-md:text-ink-2">{j.never ? "Never started" : `${on(r.from)} to ${on(r.to)}`}</span>
-      <span className="min-w-0 max-md:order-1"><span className="block font-semibold">{j.part}</span><span className="block truncate text-xs text-ink-3">{j.name}</span></span>
+      <span className="min-w-0 max-md:order-1"><span className="block font-semibold">{j.part}</span><span className="block truncate text-xs text-ink-3">{j.name}</span>{!r.later && <Material j={j} />}</span>
       <span className="max-md:order-4"><span className="text-ink-3 md:hidden">For </span>{j.po === "stock" ? <span className="text-ink-3">Stock</span> : j.po}</span>
       <span className="tabular-nums max-md:order-5 md:text-right">{n(r.parts)}<span className="text-ink-3 md:hidden"> parts</span></span>
       <span className="tabular-nums max-md:order-6 md:text-right">{r.later || !started ? <span className="text-ink-3 max-md:hidden">—</span> : <><b className="font-semibold">{n(j.made)}</b> <span className="text-ink-3">of {n(j.qty)}<span className="md:hidden"> made</span></span></>}</span>

@@ -175,7 +175,7 @@ async function main() {
   const monday = mondayOf(new Date());
   const dayOf = (i: number) => new Date(monday.getTime() + i * DAY).toISOString().slice(0, 10);
   for (const [m, d, fg] of [[m1.id, 7, "PROD-A"], [m1.id, 8, "PROD-A"], [m2.id, 7, "PROD-B"], [m2.id, 8, "PROD-B"], [m2.id, 9, "PROD-C"]] as const) {
-    await placeJobs([{ machineId: m, start: dayStart(dayOf(d)) + 6 * HOUR, fgItemId: await item(fg), qty: 5000 }], { userId: admin });
+    await placeJobs([{ machineId: m, start: dayStart(dayOf(d)) + 6 * HOUR, fgItemId: await item(fg), qty: 5000 }], { userId: admin, anyMaterial: true });
   }
   await blockMachine({ machineId: m1.id, start: dayStart(dayOf(9)) + 9 * HOUR, hours: 8, kind: "PM", note: "Machine 1 service", userId: admin });
 

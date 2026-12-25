@@ -1,4 +1,5 @@
 import { insertRun, machineFits, mouldClashes, removeRuns, soonest, whyNot, type PlanContext, type PlanPart, type PlanRun, type RunKind } from "./machine-plan";
+import { allFrom, carried, newShorts, shortText, stopped, type PlanMaterials } from "./plan-materials";
 import { dueEnd, fmtMoment, HOUR, parseMoment } from "./plant-time";
 
 // A machine plan from Excel: reading the rows, and checking them against the machines, moulds and the plan so far. The review screen
@@ -45,9 +46,10 @@ const number = (s: string) => Number(s.replace(/,/g, "").trim() || NaN);
 /**
  * Works out the plan these rows make. Rows on a machine run in the order they are listed; a row without a start follows the one above
  * it on that machine. `replace` takes the machine's not-started jobs off first, between the first row's start and the last row's
- * finish; jobs before and after that stay. Maintenance and trials are only replaced by one in the file at the same time.
+ * finish; jobs before and after that stay. With `mat`, a job without material by its start is an error; rows are served in the order listed.
+ * Maintenance and trials are only replaced by one in the file at the same time.
  */
-export function checkPlan(rows: PlanSheetRow[], base: PlanContext, poLines: Record<string, PoLine[]>, replace: boolean): PlanCheck {
+export function checkPlan(rows: PlanSheetRow[], base: PlanContext, poLines: Record<string, PoLine[]>, replace: boolean, mat?: PlanMaterials): PlanCheck {
   const ctx0 = { ...base };
   const machines = new Map(ctx0.machines.map((m) => [m.code.toUpperCase(), m]));
   const parts = new Map<string, PlanPart>(Object.values(ctx0.parts).map((p) => [p.code.toUpperCase(), p]));
@@ -143,6 +145,14 @@ export function checkPlan(rows: PlanSheetRow[], base: PlanContext, poLines: Reco
     const due = r.demandLineId ? dueOf.get(r.demandLineId) : undefined;
     if (due && p.end > dueEnd(due)) say(r.row, "warn", `Finishes after the order is due (${due.split("-").reverse().join("/")}).`);
     if (clashes.has(r.id)) say(r.row, "warn", `The mould is on ${clashes.get(r.id)} at the same time.`);
+  }
+  if (mat) {
+    const jobs = runs.filter((r) => r.kind === "JOB" && out[r.row].status !== "error"), added = jobs.flatMap((r) => byId.get(r.id) ?? []);
+    const shorts = newShorts([...ctx.runs.filter((r) => !r.id.startsWith("new:")), ...added], jobs.sort((a, b) => a.row - b.row).map((r) => r.id), carried(mat, removed, added), ctx0.now);
+    for (const r of jobs) {
+      const s = shorts.get(r.id) ?? [], stop = stopped(s);
+      if (s.length) say(r.row, stop ? "error" : "warn", `${!stop ? "Packing or regrind is short" : allFrom(s) ? `The material isn't in by its start, ${fmtMoment(byId.get(r.id)!.start)}` : "Not enough material"}. ${s.filter((x) => x.stops === stop).map(shortText).join(". ")}.`);
+    }
   }
   return { rows: out, ctx, removed, errors: out.filter((r) => r.status === "error").length };
 }

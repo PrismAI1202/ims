@@ -3,9 +3,11 @@ import { db as defaultDb } from "@/server/db";
 import { endRun, extendRun, changeQty, insertRun, moveRun, type PlanContext } from "@/lib/machine-plan";
 import { inRange, jobStatus, madeByRun, rangeOf, STATUS, type JobStatus, type MadeBooking, type PlannedJob, type Range } from "@/lib/production-day";
 import { DAY, fmtMoment } from "@/lib/plant-time";
+import type { JobNeeds } from "@/lib/plan-materials";
 import { DomainError } from "./inventory";
 import { jobLabels, loadPlan } from "./job-materials";
-import { changeIn, checkFit, checkQty, checkTime, lockPlan, runOf } from "./planning";
+import { changeIn, checkMaterials, checkMove, checkFit, checkQty, checkTime, lockPlan, runOf } from "./planning";
+import { needsOnPlan } from "./plan-deliveries";
 import { getShiftMinutes } from "./settings";
 
 type Db = PrismaClient;
@@ -148,7 +150,8 @@ export async function editJob(input: EditJob, db: Db = defaultDb, now = new Date
     const split = moved && made > 0, said: string[] = [];
     if (input.qty !== slot.qty) said.push(`Quantity ${n(input.qty)}, was ${n(slot.qty ?? 0)}`);
     let to = slot.machine.code, others = 0, begins = 0;
-    await changeIn(tx, now, (ctx) => {
+    await changeIn(tx, now, async (ctx) => {
+      if (input.qty > (slot.qty ?? 0)) await checkMaterials(tx, ctx, changeQty(ctx, slot.id, input.qty), [slot.id]);
       let cur = input.qty === slot.qty || split ? ctx : changeQty(ctx, slot.id, input.qty);
       if (moved || later) {
         const part = checkFit(ctx, input.machineId, slot.fgItemId), start = input.start ?? now.getTime();
@@ -156,6 +159,7 @@ export async function editJob(input: EditJob, db: Db = defaultDb, now = new Date
         cur = split
           ? insertRun(endRun(cur, slot.id), { ...runOf(slot), id: "new:rest", machineId: input.machineId, start, end: start, setupMin: 0, qty: input.qty - made, mouldId: part.mouldId, note: `Rest of the job from ${slot.machine.code}` })
           : moveRun(cur, slot.id, input.machineId, start);
+        if (!split) await checkMove(tx, ctx, cur, slot.id);
         begins = cur.runs.find((r) => r.id === (split ? "new:rest" : slot.id))!.start;
       }
       others = shifted(ctx, cur, slot.id);
@@ -200,6 +204,7 @@ export async function giveMoreTime(input: { id: string; end: number; reason: str
 
 export interface JobLine extends PlannedJob {
   part: string; name: string; mould: string; po: string; made: number; note: string | null; closedAt: number | null; never: boolean;
+  needs: JobNeeds | null; // what it is short of, and the deliveries it waits for
 }
 
 /** The jobs production works from in these days, the counts for today, and the machines with nothing in them. */
@@ -218,12 +223,12 @@ export async function productionPlan(range: Range, db: Db = defaultDb, now = new
     partsMade(slots, db), getShiftMinutes(db), loadPlan(db, now),
     db.item.findMany({ where: { id: { in: slots.map((s) => s.fgItemId!) } }, select: { id: true, code: true, name: true } }),
   ]);
-  const labels = await jobLabels(plan, slots.map((s) => ({ planSlotId: s.id, machineId: s.machineId })), db), part = new Map(parts.map((p) => [p.id, p]));
+  const labels = await jobLabels(plan, slots.map((s) => ({ planSlotId: s.id, machineId: s.machineId })), db), part = new Map(parts.map((p) => [p.id, p])), needs = await needsOnPlan(plan.ctx, db);
   const all = slots.map((s) => {
     const run = runOf(s), got = made.get(s.id) ?? 0, closedAt = s.closedAt?.getTime() ?? null;
     const line: JobLine = {
       id: s.id, machineId: s.machineId, machine: s.machine.code, part: part.get(s.fgItemId!)?.code ?? "?", name: part.get(s.fgItemId!)?.name ?? "", mould: s.mould?.code ?? plan.ctx.parts[s.fgItemId!]?.mould ?? "—",
-      po: labels.get(s.id)?.po ?? "stock", start: run.start, end: run.end, setupMin: run.setupMin, qty: s.qty ?? 0, made: got, status: jobStatus(run, s.result, got, t, shiftMin), note: s.resultNote, closedAt, never: run.start === run.end,
+      po: labels.get(s.id)?.po ?? "stock", start: run.start, end: run.end, setupMin: run.setupMin, qty: s.qty ?? 0, made: got, status: jobStatus(run, s.result, got, t, shiftMin), note: s.resultNote, closedAt, never: run.start === run.end, needs: s.closedAt ? null : needs.get(s.id) ?? null,
     };
     return { line, in: (r: Range) => inRange({ start: run.start, end: run.end, closedAt }, r, t) };
   });

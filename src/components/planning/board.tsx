@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useLayoutEffect, useMemo, useOptimistic, useRef, useState, useSyncExternalStore, useTransition, type CSSProperties } from "react";
 import { flushSync } from "react-dom";
-import { ChevronLeft, ChevronRight, Columns3, Download, FileSpreadsheet, Rows3, Timer, TriangleAlert, Wand2, Wrench } from "lucide-react";
+import { ChevronLeft, ChevronRight, Columns3, Download, FileSpreadsheet, Rows3, Timer, TriangleAlert, Truck, Wand2, Wrench } from "lucide-react";
 import { Flash } from "@/components/flash";
 import { Card, headerBtnCls } from "@/components/ui";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { cn } from "@/components/ui/cn";
 import { DayJump } from "@/components/ui/date-picker";
 import { closeGaps, insertRun, machineFits, mouldClashes, moveRun, type PlanContext, type PlanRun, type Spot } from "@/lib/machine-plan";
 import { DAY, dayStart, dueEnd, fmtDay, fmtDuration, fmtMoment, fmtTime, HOUR, MIN, plantDay } from "@/lib/plant-time";
+import { freeStock, mostParts, newShorts, planNeeds, readyAt, shortFor, stopped, stopText } from "@/lib/plan-materials";
 import { coverPart } from "@/lib/plan-orders";
 import { href } from "@/lib/url";
 import type { JobOutcome } from "@/server/services/job-run";
@@ -56,7 +57,7 @@ interface Drag { id: string; machineId: string; start: number; moved: boolean; x
 
 /** The machine plan: the jobs to plan beside one timeline row per machine. Times are worked out here as the planner works, then saved by the server. */
 export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flash }: { data: PlanBoardData; outcomes: Record<string, JobOutcome>; news: React.ReactNode; view: PlanView; manage: boolean; demandLink: boolean; flash: { ok?: string; error?: string } }) {
-  const { from, days: base, jobs, poWeeks, stock } = data;
+  const { from, days: base, jobs, poWeeks, stock, materials } = data;
   const router = useRouter();
   const [ctx, setCtx] = useOptimistic<PlanContext>(data.ctx);
   const [busy, start] = useTransition();
@@ -93,12 +94,18 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
   const lateBy = (r: PlanRun) => { const due = linesOf.get(r.id)?.[0].due; return due && r.end > dueEnd(due) ? due : null; };
   const clashes = useMemo(() => mouldClashes(ctx), [ctx]);
 
+  // material: what the plan leaves free, the planned jobs it can't cover, and the ones that wait for a delivery
+  const free = useMemo(() => freeStock(ctx.runs, materials, ctx.now), [ctx, materials]);
+  const needs = useMemo(() => planNeeds(ctx.runs, materials, ctx.now), [ctx, materials]);
+
   const ahead = ctx.runs.filter((r) => r.kind === "JOB" && r.end > ctx.now);
   const changes = ahead.filter((r) => r.setupMin > 0 && r.start >= ctx.now);
-  const late = ahead.filter((r) => lateBy(r)).length;
+  const late = ahead.filter((r) => lateBy(r)).length, noMaterial = ahead.filter((r) => stopped(needs.get(r.id)?.short)).length;
+  const onDelivery = ahead.filter((r) => needs.get(r.id)?.waits.length && !stopped(needs.get(r.id)?.short)).length;
 
   const filters = usePlanFilters(jobs, ctx, poWeeks, stock);
   const job = jobs.find((j) => j.fgItemId === picked), part = job ? ctx.parts[job.fgItemId] : undefined;
+  const readyOn = job ? readyAt(job.fgItemId, Number(qty) || 0, free, materials, ctx.now) : null, ready = readyOn && readyOn > ctx.now ? readyOn : null; // the day after the last delivery the picked part needs
   const pick = (id: string | null) => { setPicked(id); setWhat(ALL); setQty(String(jobs.find((j) => j.fgItemId === id)?.qty ?? "")); setNote({}); };
 
   const act = (action: Parameters<Send>[0], done?: () => void, guess?: () => PlanContext) => start(async () => {
@@ -122,9 +129,13 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
     const m = ctx.machines.find((x) => x.id === machineId)!;
     if (!machineFits(m, part)) { setNote({ error: `${m.code} is ${m.tonnage ?? "?"} T. ${part.mould} needs at least ${part.minTonnage} T.` }); return; }
     if (!part.secPerPart) return;
-    const goal = pickedFor(what, job.demandLineId);
-    act(() => placeAction({ machineId, fgItemId: job.fgItemId, qty: count, start: at, ...goal }), () => setPicked(null),
-      () => insertRun(ctx, { id: "new:placed", machineId, kind: "JOB", start: at, end: at, setupMin: 0, qty: count, fgItemId: job.fgItemId, mouldId: part.mouldId, ...goal, note: "" }));
+    const short = shortFor(job.fgItemId, count, free, materials);
+    if (stopped(short)) { setNote({ error: stopText(`${count.toLocaleString("en-IN")} ${part.code}`, short, mostParts(job.fgItemId, count, free, materials)) }); return; }
+    const goal = pickedFor(what, job.demandLineId), id = "new:placed";
+    const next = insertRun(ctx, { id, machineId, kind: "JOB", start: at, end: at, setupMin: 0, qty: count, fgItemId: job.fgItemId, mouldId: part.mouldId, ...goal, note: "" });
+    const early = newShorts(next.runs, [id], materials, ctx.now).get(id);
+    if (stopped(early)) { setNote({ error: stopText(`${count.toLocaleString("en-IN")} ${part.code}`, early!, 0) }); return; }
+    act(() => placeAction({ machineId, fgItemId: job.fgItemId, qty: count, start: at, ...goal }), () => setPicked(null), () => next);
   };
 
   // Dragging a waiting job with the mouse. Touch scrolls the board instead; the job's panel moves it there.
@@ -220,7 +231,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
           place(m.id, snap(t0 + f * (t1 - t0)));
         }}>
         {ticks.filter((t) => t > t0).map((t) => <span key={t} aria-hidden style={vertical ? { top: `${pct(t)}%` } : { left: `${pct(t)}%` }} className={cn("pointer-events-none absolute", vertical ? "inset-x-0 h-px" : "inset-y-0 w-px", (t - t0) % DAY === 0 ? "bg-border" : "bg-line")} />)}
-        {runs.map((r) => <Bar key={r.id} run={r} ctx={ctx} box={span(r.start, r.end)} vertical={vertical} pxDay={pxDay} t0={t0} late={lateBy(r) !== null} lines={linesOf.get(r.id)} clash={clashes.has(r.id)} outcome={outcomes[r.id]} machine={m.code}
+        {runs.map((r) => <Bar key={r.id} run={r} ctx={ctx} box={span(r.start, r.end)} vertical={vertical} pxDay={pxDay} t0={t0} late={lateBy(r) !== null} lines={linesOf.get(r.id)} clash={clashes.has(r.id)} short={stopped(needs.get(r.id)?.short)} waits={!!needs.get(r.id)?.waits.length} outcome={outcomes[r.id]} machine={m.code}
           faded={drag?.moved === true && drag.id === r.id} draggable={manage && !busy && r.start >= ctx.now && !r.id.startsWith("new:")}
           onOpen={() => { if (!suppressClick.current && !r.id.startsWith("new:")) show({ run: r.id }); }}
           onGrab={(x) => setDrag({ id: r.id, machineId: m.id, start: r.start, from: r.start, x, moved: false })} />)}
@@ -260,7 +271,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
         className={cn("grid min-h-0 flex-1 gap-4", jobs.length === 0 ? "grid-rows-[auto_minmax(0,1fr)]" : cn("lg:grid-rows-[minmax(0,1fr)]", vertical
           ? "lg:grid-cols-[minmax(20rem,1fr)_minmax(0,var(--board))]"
           : "lg:grid-cols-[19rem_minmax(0,1fr)] xl:grid-cols-[23rem_minmax(0,1fr)] 2xl:grid-cols-[26rem_minmax(0,1fr)]"))}>
-        <JobList jobs={jobs} found={filters.found} filtering={filters.filtering} cust={filters.cust} onClear={filters.clear} today={filters.today} weekOk={filters.weekOk} ctx={ctx} poWeeks={poWeeks} stock={stock} demandLink={demandLink} manage={manage} picked={picked} qty={qty} what={what} busy={busy} onPick={pick} onQty={setQty} onWhat={(w, q) => { setWhat(w); if (q) setQty(String(q)); }} onPlace={(_, s) => { setPreview(null); place(s.machineId, s.start); }} onPreview={setPreview} />
+        <JobList free={free} materials={materials} jobs={jobs} found={filters.found} filtering={filters.filtering} cust={filters.cust} onClear={filters.clear} today={filters.today} weekOk={filters.weekOk} ctx={ctx} poWeeks={poWeeks} stock={stock} demandLink={demandLink} manage={manage} picked={picked} qty={qty} what={what} busy={busy} onPick={pick} onQty={setQty} onWhat={(w, q) => { setWhat(w); if (q) setQty(String(q)); }} onPlace={(_, s) => { setPreview(null); place(s.machineId, s.start); }} onPreview={setPreview} />
 
         <Card className="flex min-h-0 min-w-0 flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -287,6 +298,8 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
             <p className="text-ink-2">
               {ahead.length} job{ahead.length === 1 ? "" : "s"} on the plan, {fmtDuration(changes.reduce((a, r) => a + r.setupMin, 0))} of mould changes ahead
               {late > 0 && <>, <b className="font-semibold text-danger-ink">{late} late</b></>}
+              {noMaterial > 0 && <>, <b className="font-semibold text-danger-ink">{noMaterial} without enough material</b></>}
+              {onDelivery > 0 && <>, <b className="font-semibold text-warn-ink">{onDelivery} waiting for a delivery</b></>}
               {clashes.size > 0 && <>, <b className="font-semibold text-danger-ink">{clashes.size} with the mould in two places</b></>}
             </p>
             {manage && <div className="flex flex-wrap gap-1">
@@ -298,7 +311,8 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
 
           {job && part && manage && <p role="status" className="truncate rounded-[10px] bg-primary-soft px-3 py-2 text-sm text-primary-ink">{away
             ? `That spot is ${fmtMoment(preview.start)} to ${fmtMoment(preview.end)}. Scroll the board to see it.`
-            : `Tap a time on a machine to plan ${part.code} there. Faded machines are too small.`}</p>}
+            : stopped(shortFor(job.fgItemId, Number(qty) || 0, free, materials)) ? `${part.code} can’t be planned in this quantity: there isn’t enough material.`
+            : `Tap a time on a machine to plan ${part.code} there${ready ? `, from ${fmtDay(ready)} on, once its material is in` : ""}. Faded machines are too small.`}</p>}
 
           <div ref={scroller} onScroll={look}
             onWheel={(e) => { const el = e.currentTarget; if (!vertical && Math.abs(e.deltaY) > Math.abs(e.deltaX) && el.scrollHeight <= el.clientHeight + 1) el.scrollLeft += e.deltaY; }} // a plain mouse wheel moves through time too
@@ -349,11 +363,13 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
             {([["waiting", "Waiting"], ["running", "Running now"], ["late", "Finishes late"], ["blocked", "Maintenance or trial"], ["done", "Finished"], ["notDone", "Not done"]] as const).map(([k, t]) => <li key={k} className="flex items-center gap-1.5"><span aria-hidden className={cn("size-3.5 rounded border", STYLE[k])} />{t}</li>)}
             <li className="flex items-center gap-1.5"><span aria-hidden className="h-3.5 w-5 rounded border border-border-strong text-ink-2" style={{ background: HATCH }} />Mould change</li>
             <li className="flex items-center gap-1.5"><span aria-hidden className="h-3.5 w-0.5 bg-danger" />Now</li>
+            <li className="flex items-center gap-1.5"><TriangleAlert size={13} aria-hidden />Late or not enough material</li>
+            <li className="flex items-center gap-1.5"><Truck size={13} aria-hidden />Waits for a delivery</li>
           </ul>
         </Card>
       </div>
 
-      {open && <RunPanel key={open.id} {...panelProps} run={open} outcome={outcomes[open.id]} manage={manage} demandLink={demandLink} cover={open.fgItemId ? covers.get(open.fgItemId) : undefined} late={lateBy(open)} clash={clashes.get(open.id)} poWeeks={open.fgItemId ? poWeeks[open.fgItemId] ?? [] : []} />}
+      {open && <RunPanel key={open.id} needs={needs.get(open.id)} {...panelProps} run={open} outcome={outcomes[open.id]} manage={manage} demandLink={demandLink} cover={open.fgItemId ? covers.get(open.fgItemId) : undefined} late={lateBy(open)} clash={clashes.get(open.id)} poWeeks={open.fgItemId ? poWeeks[open.fgItemId] ?? [] : []} />}
       {panel === "suggest" && <SuggestPanel {...panelProps} data={data} />}
       {panel === "block" && <BlockPanel {...panelProps} />}
       {panel === "change" && <ChangeTimePanel {...panelProps} />}
@@ -361,8 +377,8 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
   );
 }
 
-function Bar({ run, ctx, lines, box, vertical, pxDay, t0, late, clash, outcome, machine, faded, draggable, onOpen, onGrab }: {
-  run: PlanRun; ctx: PlanContext; lines?: PlanPoWeek[]; box: CSSProperties; vertical: boolean; pxDay: number; t0: number; late: boolean; clash: boolean; outcome?: JobOutcome; machine: string; faded: boolean; draggable: boolean; onOpen: () => void; onGrab: (x: number) => void;
+function Bar({ run, ctx, lines, box, vertical, pxDay, t0, late, clash, short, waits, outcome, machine, faded, draggable, onOpen, onGrab }: {
+  run: PlanRun; ctx: PlanContext; lines?: PlanPoWeek[]; box: CSSProperties; vertical: boolean; pxDay: number; t0: number; late: boolean; clash: boolean; short: boolean; waits: boolean; outcome?: JobOutcome; machine: string; faded: boolean; draggable: boolean; onOpen: () => void; onGrab: (x: number) => void;
 }) {
   const part = run.fgItemId ? ctx.parts[run.fgItemId] : undefined;
   const name = run.kind === "JOB" ? part?.code ?? "Job" : run.kind === "PM" ? "Maintenance" : "Trial";
@@ -372,7 +388,7 @@ function Bar({ run, ctx, lines, box, vertical, pxDay, t0, late, clash, outcome, 
   const amount = run.qty ? `${run.qty.toLocaleString("en-IN")} pcs` : run.note;
   const what = `${name}${run.qty ? ` ${run.qty.toLocaleString("en-IN")} pcs` : ""}`;
   const who = lines ? `, for ${lines[0].customer}, ${poName(lines[0])}${lines.length > 1 ? ` and ${lines.length - 1} more deliver${lines.length === 2 ? "y" : "ies"}` : ""}` : run.forStock ? ", for stock" : "";
-  const about = `${machine}, ${fmtMoment(run.start)} to ${fmtMoment(run.end)}${run.setupMin ? `, mould change ${fmtDuration(run.setupMin)}` : ""}${late ? ", finishes late" : ""}${clash ? ", mould in two places" : ""}${outcome ? `, ${outcome.made.toLocaleString("en-IN")} made` : ""}${kind === "notDone" ? ", not done" : ""}${who}`;
+  const about = `${machine}, ${fmtMoment(run.start)} to ${fmtMoment(run.end)}${run.setupMin ? `, mould change ${fmtDuration(run.setupMin)}` : ""}${late ? ", finishes late" : ""}${clash ? ", mould in two places" : ""}${short ? ", not enough material" : waits ? ", waits for a delivery" : ""}${outcome ? `, ${outcome.made.toLocaleString("en-IN")} made` : ""}${kind === "notDone" ? ", not done" : ""}${who}`;
   return (
     <button type="button" title={`${what}, ${about}`} aria-label={`${what}, ${about}`} onClick={onOpen}
       onPointerDown={(e) => { if (draggable && e.button === 0 && e.pointerType !== "touch") { e.preventDefault(); e.currentTarget.focus(); onGrab(vertical ? e.clientY : e.clientX); } }}
@@ -382,7 +398,7 @@ function Bar({ run, ctx, lines, box, vertical, pxDay, t0, late, clash, outcome, 
       {room >= 15 && <span className={cn("@container min-w-0 flex-1 leading-tight", room >= 24 && "py-1")}>
         {/* the name stays in sight while a long job is scrolled through; a short one has its quantity on the same line */}
         <span className={cn("sticky block", vertical ? "top-9" : "left-24 w-fit max-w-full")}>
-          <span className="hidden items-center gap-1 px-1.5 text-[13px] font-semibold @min-[2.75rem]:flex">{(late || clash) && <TriangleAlert size={13} aria-hidden className="flex-none" />}<span className="truncate">{name}{room < 40 && <span className="text-xs font-normal"> {amount}</span>}</span></span>
+          <span className="hidden items-center gap-1 px-1.5 text-[13px] font-semibold @min-[2.75rem]:flex">{(late || clash || short) && <TriangleAlert size={13} aria-hidden className="flex-none" />}{waits && !short && <Truck size={13} aria-hidden className="flex-none" />}<span className="truncate">{name}{room < 40 && <span className="text-xs font-normal"> {amount}</span>}</span></span>
           {room >= 40 && <span className="hidden truncate px-1.5 text-xs @min-[2.75rem]:block">{amount}</span>}
         </span>
       </span>}

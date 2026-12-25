@@ -55,7 +55,7 @@ export function buildPlannerKpis(inp: KpiInputs): Kpi[] {
     },
     {
       key: "short", label: "Material short (7 days)", value: n(inp.shortMaterials), href: "/mrp?horizon=7&action=1",
-      sub: inp.shortMaterials ? "Stock + open POs won't cover the plan" : "Stock + open POs cover the plan",
+      sub: inp.shortMaterials ? "Stock + open POs won't cover the orders due" : "Stock + open POs cover the orders due",
       tone: inp.shortMaterials ? "danger" : "ok", needsYou: inp.shortMaterials > 0,
     },
     {

@@ -4,6 +4,7 @@ import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, ProgressBar } from "@/components/ui";
+import { ShortList, WaitList } from "@/components/planning/short-list";
 import { WeightInput } from "@/components/weight-input";
 import { suggestBooking } from "@/lib/booking-suggestion";
 import { shiftAt, STATUS } from "@/lib/production-day";
@@ -45,6 +46,9 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
         </dl>
         {job.closedAt && <Form action={reopenAction}>{hidden}<button className={btnSecondaryCls}>Open again</button></Form>}
       </Card>
+
+      {job.needs && job.needs.short.length > 0 && <ShortList planned short={job.needs.short} />}
+      {job.needs && <WaitList waits={job.needs.waits} />}
 
       {!job.closedAt && started && (feed ? (
         <Card>

@@ -518,7 +518,7 @@ async function loadPlanning() {
   for (const [m, d, fg] of plan) { // each about 20 hours of moulding; days already gone queue up from now
     const fgItemId = await item(fg), sec = parts[fgItemId]?.secPerPart;
     if (!sec) continue;
-    await placeJobs([{ machineId: await mid(m), start: dayStart(dayOf(d)) + 6 * HOUR, fgItemId, qty: Math.floor((20 * 3600 * PLAN_OEE) / sec) }], { userId: admin })
+    await placeJobs([{ machineId: await mid(m), start: dayStart(dayOf(d)) + 6 * HOUR, fgItemId, qty: Math.floor((20 * 3600 * PLAN_OEE) / sec) }], { userId: admin, anyMaterial: true })
       .catch((e) => { if (!(e instanceof DomainError)) throw e; });
   }
   await blockMachine({ machineId: await mid("M-09"), start: dayStart(dayOf(11)) + 9 * HOUR, hours: 4, kind: "TRIAL", note: "MD-212 trial", userId: admin });

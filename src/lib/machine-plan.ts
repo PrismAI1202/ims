@@ -27,7 +27,10 @@ export interface PlanRun {
   qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; note: string;
   forStock?: boolean;             // made for stock: no order gets its parts
 }
-export interface PlanContext { now: number; changeMin: number; machines: PlanMachine[]; parts: Record<string, PlanPart>; runs: PlanRun[] }
+export interface PlanContext {
+  now: number; changeMin: number; machines: PlanMachine[]; parts: Record<string, PlanPart>; runs: PlanRun[];
+  ready?: Record<string, number>; // jobs that wait for a delivery: the day after it. Nothing moves them up to before that (lib/plan-materials.ts)
+}
 
 export const secPerPart = (cavities: number, cycleSec: number | null) => (cycleSec && cycleSec > 0 && cavities > 0 ? cycleSec / cavities : null);
 /** Minutes of moulding for `qty` parts, at the planning efficiency. At least one minute. */
@@ -67,7 +70,7 @@ function workMin(r: PlanRun, ctx: Pick<PlanContext, "parts">): number {
 
 /**
  * Lays one machine's runs out again after a change. `wanted` is when each movable run should start at the earliest; a run never starts
- * before the one ahead of it ends, before now, or on top of a pinned run. Mould changes are worked out afresh from what runs before.
+ * before the one ahead of it ends, before now, before its material is in, or on top of a pinned run. Mould changes are worked out afresh from what runs before.
  */
 function layOut(runs: PlanRun[], wanted: Map<string, number>, ctx: PlanContext): PlanRun[] {
   const placed = runs.filter((r) => isPinned(r, ctx.now));
@@ -75,7 +78,7 @@ function layOut(runs: PlanRun[], wanted: Map<string, number>, ctx: PlanContext):
   let cursor = soonest(ctx.now);
   for (const r of runs.filter((x) => !isPinned(x, ctx.now))) {
     const work = workMin(r, ctx);
-    let start = Math.max(cursor, wanted.get(r.id) ?? r.start);
+    let start = Math.max(cursor, wanted.get(r.id) ?? r.start, ctx.ready?.[r.id] ?? 0);
     for (;;) {
       const setupMin = setupBetween(mouldBefore(placed, start + 1), r, ctx);
       const end = start + (setupMin + work) * MIN;
@@ -123,9 +126,12 @@ export function removeRuns(ctx: PlanContext, ids: Set<string>): PlanContext {
   }
   return out;
 }
+/** Puts a run somewhere else, at the time asked for: whether its material is in by then is for the caller to check. */
 export function moveRun(ctx: PlanContext, id: string, machineId: string, start: number): PlanContext {
   const run = ctx.runs.find((r) => r.id === id);
-  return run ? insertRun(removeRuns(ctx, new Set([id])), { ...run, machineId, start }) : ctx;
+  if (!run) return ctx;
+  const rest = removeRuns(ctx, new Set([id]));
+  return insertRun({ ...rest, ready: { ...rest.ready, [id]: 0 } }, { ...run, machineId, start });
 }
 /** Changes what a run makes. One that has started keeps its start and gets a new end. */
 export function changeQty(ctx: PlanContext, id: string, qty: number): PlanContext {
@@ -175,12 +181,12 @@ export function recalculate(ctx: PlanContext): PlanContext {
 
 export interface Spot { machineId: string; start: number; end: number; setupMin: number; late: boolean; home: boolean }
 
-/** The free places for a job on one machine that disturb nothing: after each run, or from now, where it fits before the next one. */
-function spotsOn(ctx: PlanContext, m: PlanMachine, part: PlanPart, qty: number, due: number | null): Spot[] {
+/** The free places for a job on one machine that disturb nothing: after each run, or from `ready` (now, or when its material is in), where it fits before the next one. */
+function spotsOn(ctx: PlanContext, m: PlanMachine, part: PlanPart, qty: number, due: number | null, ready: number): Spot[] {
   if (!part.secPerPart || !machineFits(m, part)) return [];
   const runs = onMachine(ctx, m.id), work = mouldingMin(qty, part.secPerPart);
   const elsewhere = ctx.runs.filter((r) => r.mouldId === part.mouldId && r.machineId !== m.id && r.end > ctx.now);
-  const from = soonest(ctx.now);
+  const from = Math.max(soonest(ctx.now), ready);
   const starts = new Set([from, ...runs.map((r) => r.end), ...elsewhere.map((r) => r.end)].filter((t) => t >= from));
   const me = { mouldId: part.mouldId, fgItemId: part.fgItemId };
   const out: Spot[] = [];
@@ -210,35 +216,38 @@ const usualMachine: Order = (size) => (a, b) =>
   Number(a.late) - Number(b.late) || (a.late ? a.end - b.end : a.setupMin - b.setupMin || Number(b.home) - Number(a.home) || a.end - b.end)
   || Number(b.home) - Number(a.home) || (size.get(a.machineId) ?? 0) - (size.get(b.machineId) ?? 0);
 
-/** The best place on each machine that can take the job, best first. */
-export function bestSpots(ctx: PlanContext, part: PlanPart, qty: number, dueDay: string | null, order: Order = soonestDone): Spot[] {
+/** The best place on each machine that can take the job, best first. `ready`: not before then, its material isn't in yet. */
+export function bestSpots(ctx: PlanContext, part: PlanPart, qty: number, dueDay: string | null, ready = 0, order: Order = soonestDone): Spot[] {
   const cmp = order(new Map(ctx.machines.map((m) => [m.id, m.tonnage ?? 0])));
   const due = dueDay ? dueEnd(dueDay) : null;
-  return ctx.machines.flatMap((m) => spotsOn(ctx, m, part, qty, due).sort(cmp).slice(0, 1)).sort(cmp);
+  return ctx.machines.flatMap((m) => spotsOn(ctx, m, part, qty, due, ready).sort(cmp).slice(0, 1)).sort(cmp);
 }
 
+export type ReadyAt = (job: JobToPlan, runs: PlanRun[]) => number | null;
 export interface JobToPlan { fgItemId: string; qty: number; due: string | null; demandLineId: string | null }
 export interface Suggestion extends JobToPlan { spot: Spot | null; reason: string }
 
 /**
  * A plan for the jobs not on a machine yet: earliest due first, each where it is done soonest, so free machines are used. Nothing already
  * planned is moved. When that makes more jobs late (small jobs took the big machines), jobs keep to their usual machines instead.
+ * `readyAt` says when a job's material is in, given the plan so far; null when it never is.
  */
-export function suggestPlan(ctx: PlanContext, jobs: JobToPlan[]): { suggestions: Suggestion[]; ctx: PlanContext } {
+export function suggestPlan(ctx: PlanContext, jobs: JobToPlan[], readyAt?: ReadyAt): { suggestions: Suggestion[]; ctx: PlanContext } {
   const late = (p: { suggestions: Suggestion[] }) => p.suggestions.filter((s) => s.spot?.late).length;
-  const wide = planIn(soonestDone, ctx, jobs);
+  const wide = planIn(soonestDone, ctx, jobs, readyAt);
   if (late(wide) === 0) return wide;
-  const usual = planIn(usualMachine, ctx, jobs);
+  const usual = planIn(usualMachine, ctx, jobs, readyAt);
   return late(usual) < late(wide) ? usual : wide;
 }
-function planIn(order: Order, ctx: PlanContext, jobs: JobToPlan[]): { suggestions: Suggestion[]; ctx: PlanContext } {
+function planIn(order: Order, ctx: PlanContext, jobs: JobToPlan[], readyAt?: ReadyAt): { suggestions: Suggestion[]; ctx: PlanContext } {
   let cur = ctx;
   const suggestions: Suggestion[] = [];
   [...jobs].sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || a.fgItemId.localeCompare(b.fgItemId)).forEach((j, i) => {
     const part = ctx.parts[j.fgItemId];
-    const spot = part ? bestSpots(cur, part, j.qty, j.due, order)[0] ?? null : null;
+    const ready = readyAt ? readyAt(j, cur.runs) : 0;
+    const spot = part && ready !== null ? bestSpots(cur, part, j.qty, j.due, ready, order)[0] ?? null : null;
     if (!spot || !part) {
-      suggestions.push({ ...j, spot: null, reason: !part ? "No BOM, so no mould to plan." : whyNot(part, ctx.machines) });
+      suggestions.push({ ...j, spot: null, reason: ready === null ? "Not enough material." : !part ? "No BOM, so no mould to plan." : whyNot(part, ctx.machines) });
       return;
     }
     cur = { ...cur, runs: [...cur.runs, { id: `new:s${i}`, machineId: spot.machineId, kind: "JOB", start: spot.start, end: spot.end, setupMin: spot.setupMin, qty: j.qty, fgItemId: j.fgItemId, mouldId: part.mouldId, demandLineId: j.demandLineId, note: "" }] };

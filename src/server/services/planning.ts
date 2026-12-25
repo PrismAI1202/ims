@@ -5,6 +5,7 @@ import {
   type PlanContext, type PlanPart, type PlanRun,
 } from "@/lib/machine-plan";
 import { checkPlan, MAX_PLAN_ROWS, type PlanSheetRow, type PoLine } from "@/lib/plan-sheet";
+import { carried, carryTo, mostParts, newShorts, freeStock, readyTimes, stopped, stopText, type AskedFor, type Incoming, type NotCounted, type PlanMaterials } from "@/lib/plan-materials";
 import { coverOrders, jobsOf } from "@/lib/plan-orders";
 import { DAY, dayStart, HOUR, plantDay } from "@/lib/plant-time";
 import { basePo, poKeyOf } from "@/lib/po-key";
@@ -121,14 +122,67 @@ export async function planJobs(db: Tx = defaultDb, now = new Date()): Promise<{ 
   return { jobs, fresh, poWeeks, stock: Object.fromEntries(have) };
 }
 
-export interface PlanBoardData { ctx: PlanContext; jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; from: string; days: number }
+/**
+ * What the plan needs from the stores and what is there: usable stock (the same as the BOMs screen counts), what is on its way, the
+ * recipes, and what was given for each job. An order counts from the day after the date the supplier promised when accepting it; until
+ * then, or once that date has passed without the goods, it is only listed as `waiting`. Goods here but not through QC and put away count from tomorrow.
+ */
+export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promise<PlanMaterials> {
+  const [boms, balances, requests, orders] = await Promise.all([
+    db.bom.findMany({ include: { mould: { select: { cavities: true, runnerWeightG: true } }, lines: { include: { item: { select: { code: true, name: true, category: true, uom: true, packSize: true } } } } } }),
+    db.stockBalance.findMany({
+      where: { qty: { gt: 0 }, location: { type: { in: ["STORAGE", "STAGING"] } }, lot: { qcStatus: { not: "REJECTED" }, item: { bomLines: { some: {} } } } },
+      select: { qty: true, location: { select: { type: true } }, lot: { select: { itemId: true, qcStatus: true } } },
+    }),
+    db.materialRequest.findMany({
+      where: { planSlot: { endAt: { gt: now } }, status: { not: "CANCELLED" }, parts: { not: null } }, orderBy: { createdAt: "asc" },
+      select: { planSlotId: true, parts: true, jobQty: true, lines: { select: { itemId: true, issuedQty: true } } },
+    }),
+    db.purchaseOrderLine.findMany({
+      where: { item: { bomLines: { some: {} } }, po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, orderBy: [{ expectedDate: "asc" }, { po: { poNumber: "asc" } }],
+      select: { itemId: true, qty: true, receivedQty: true, expectedDate: true, po: { select: { id: true, poNumber: true, status: true, sentAt: true, acceptedAt: true, supplier: { select: { name: true } } } } },
+    }),
+  ]);
+  const stock: Record<string, number> = {}, asked: Record<string, AskedFor> = {};
+  const incoming: Record<string, Incoming[]> = {}, waiting: Record<string, NotCounted[]> = {}, tomorrow = dayStart(plantDay(now.getTime())) + DAY;
+  for (const b of balances) {
+    if (b.location.type === "STORAGE" && b.lot.qcStatus !== "PENDING_QC") stock[b.lot.itemId] = (stock[b.lot.itemId] ?? 0) + Number(b.qty);
+    else (incoming[b.lot.itemId] ??= []).push({ qty: Number(b.qty), at: tomorrow, po: null });
+  }
+  for (const l of orders) {
+    const qty = Number(l.qty) - Number(l.receivedQty), due = l.expectedDate ? iso(l.expectedDate) : null, { po } = l;
+    if (qty <= 0) continue;
+    if (po.acceptedAt && due && dayStart(due) + DAY > now.getTime()) (incoming[l.itemId] ??= []).push({ qty, at: dayStart(due) + DAY, po: { id: po.id, number: po.poNumber, supplier: po.supplier.name, due } });
+    else (waiting[l.itemId] ??= []).push({ po: po.poNumber, supplier: po.supplier.name, qty, why: po.status === "PENDING_APPROVAL" ? "approval" : po.acceptedAt ? "late" : po.sentAt ? "sent" : "unsent", due });
+  }
+  for (const r of requests) {
+    const a = asked[r.planSlotId!] ??= { parts: 0, jobQty: 0, given: {} };
+    a.parts = r.parts ?? 0; a.jobQty = r.jobQty ?? 0; // the latest request says what is covered
+    for (const l of r.lines) a.given[l.itemId] = (a.given[l.itemId] ?? 0) + Number(l.issuedQty);
+  }
+  return {
+    stock, incoming, waiting, asked,
+    boms: Object.fromEntries(boms.map((b) => [b.fgItemId, {
+      cavities: b.mould.cavities, partWeightG: Number(b.partWeightG), runnerWeightG: Number(b.mould.runnerWeightG ?? 0),
+      lines: b.lines.map((l) => ({
+        itemId: l.itemId, code: l.item.code, name: l.item.name, category: l.item.category, kind: l.kind, uom: l.item.uom,
+        pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart), packSize: l.item.packSize === null ? null : Number(l.item.packSize),
+      })),
+    }])),
+  };
+}
+
+/** The plan, knowing which jobs wait for a delivery, so none is moved up to before it. */
+export const withReady = (ctx: PlanContext, mat: PlanMaterials): PlanContext => ({ ...ctx, ready: readyTimes(ctx.runs, mat, ctx.now) });
+
+export interface PlanBoardData { materials: PlanMaterials; ctx: PlanContext; jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; from: string; days: number }
 
 /** What the Planning screen shows: the runs of these plant days and everything still to come, and the jobs to plan. */
 export async function planBoard(from: string, days: number, db: Db = defaultDb, now = new Date()): Promise<PlanBoardData> {
-  const [ctx, { jobs, fresh, poWeeks, stock }] = await Promise.all([planContext(db, now, new Date(dayStart(from))), planJobs(db, now)]);
+  const [ctx, { jobs, fresh, poWeeks, stock }, materials] = await Promise.all([planContext(db, now, new Date(dayStart(from))), planJobs(db, now), planMaterials(db, now)]);
   const used = new Set([...jobs.map((j) => j.fgItemId), ...fresh.map((j) => j.fgItemId), ...ctx.runs.map((r) => r.fgItemId)]);
   const keep = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([id]) => used.has(id)));
-  return { ctx: { ...ctx, parts: keep(ctx.parts) }, jobs, fresh, poWeeks: keep(poWeeks), stock: keep(stock), from, days };
+  return { ctx: { ...withReady(ctx, materials), parts: keep(ctx.parts) }, jobs, fresh, poWeeks: keep(poWeeks), stock: keep(stock), materials: { ...materials, boms: keep(materials.boms) }, from, days };
 }
 
 /** Each machine's hours for the next 7 days: on jobs (mould changes included) and blocked for maintenance or trials. */
@@ -157,7 +211,7 @@ type PlanEdit = (ctx: PlanContext, tx: Prisma.TransactionClient) => Promise<Plan
 /** The same inside a transaction you already have. `from` also loads the runs that ended since then, so one of them can be changed. */
 export async function changeIn(tx: Prisma.TransactionClient, now: Date, fn: PlanEdit, userId?: string, from = now): Promise<PlanContext> {
   await lockPlan(tx);
-  const before = await planContext(tx, now, from);
+  const before = withReady(await planContext(tx, now, from), await planMaterials(tx, now));
   const after = await fn(before, tx);
   const old = new Map(before.runs.map((r) => [r.id, r])), kept = new Set(after.runs.map((r) => r.id));
   const gone = before.runs.filter((r) => !kept.has(r.id)).map((r) => r.id);
@@ -182,14 +236,25 @@ export async function changeIn(tx: Prisma.TransactionClient, now: Date, fn: Plan
  * the same machine, else the one that starts first. Otherwise it would be asked for twice.
  */
 async function carryRequests(tx: Prisma.TransactionClient, asked: { id: string; planSlotId: string | null }[], old: Map<string, PlanRun>, made: { id: string; machineId: string; fgItemId: string | null; startAt: Date }[]) {
-  const free = [...made].sort((a, b) => a.startAt.getTime() - b.startAt.getTime());
-  for (const slot of new Set(asked.map((a) => a.planSlotId!))) {
-    const was = old.get(slot)!, same = free.filter((m) => m.fgItemId === was.fgItemId);
-    const to = same.find((m) => m.machineId === was.machineId) ?? same[0];
-    if (!to) continue; // off the plan: the request stays, without a job
-    free.splice(free.indexOf(to), 1);
-    await tx.materialRequest.updateMany({ where: { id: { in: asked.filter((a) => a.planSlotId === slot).map((a) => a.id) } }, data: { planSlotId: to.id } });
-  }
+  const to = carryTo([...new Set(asked.map((a) => a.planSlotId!))].map((id) => old.get(id)!), made.map((m) => ({ ...m, start: m.startAt.getTime() })));
+  for (const [slot, planSlotId] of to) await tx.materialRequest.updateMany({ where: { id: { in: asked.filter((a) => a.planSlotId === slot).map((a) => a.id) } }, data: { planSlotId } }); // the rest stay, without a job
+}
+
+/** Refuses these jobs when the raw material or bought-out parts for them aren't there by their start, after every other job on the plan. */
+export async function checkMaterials(tx: Tx, before: PlanContext, after: PlanContext, ids: string[]) {
+  const had = new Set(before.runs.map((r) => r.id)), has = new Map(after.runs.map((r) => [r.id, r]));
+  const mat = carried(await planMaterials(tx, new Date(after.now)), before.runs.filter((r) => !has.has(r.id)), after.runs.filter((r) => !had.has(r.id)));
+  const [id, short] = [...newShorts(after.runs, ids, mat, after.now)].find(([, s]) => stopped(s)) ?? [];
+  if (!id || !short) return;
+  const run = has.get(id)!, others = freeStock(after.runs.filter((r) => !ids.includes(r.id)), mat, after.now);
+  throw new DomainError(stopText(`${run.qty!.toLocaleString("en-IN")} ${after.parts[run.fgItemId!]?.code ?? "parts"}`, short, ids.length === 1 && !mat.asked[id] ? mostParts(run.fgItemId!, run.qty!, others, mat) : 0), ["qty"]);
+}
+/** Refuses moving a job to before its material is in. One that was short already may go anywhere. */
+export async function checkMove(tx: Tx, before: PlanContext, after: PlanContext, id: string) {
+  const mat = await planMaterials(tx, new Date(after.now));
+  if (stopped(newShorts(before.runs, [id], mat, after.now).get(id))) return;
+  const short = newShorts(after.runs, [id], mat, after.now).get(id), run = after.runs.find((r) => r.id === id);
+  if (run && stopped(short)) throw new DomainError(stopText(`${run.qty!.toLocaleString("en-IN")} ${after.parts[run.fgItemId!]?.code ?? "parts"}`, short!, 0), ["start"]);
 }
 
 const machineOf = (ctx: PlanContext, id: string) => {
@@ -216,7 +281,7 @@ const find = (ctx: PlanContext, id: string, now: Date) => {
 export interface NewJob { machineId: string; fgItemId: string; qty: number; start: number; demandLineId?: string | null; forStock?: boolean }
 
 /** Puts jobs on machines. Jobs planned after them move back as needed. `clear` first takes off every job that hasn't started (Suggest plan, starting over). */
-export async function placeJobs(jobs: NewJob[], opts: { clear?: boolean; userId?: string } = {}, db: Db = defaultDb, now = new Date()) {
+export async function placeJobs(jobs: NewJob[], opts: { clear?: boolean; userId?: string; /** Example data only: plans without looking at the stores. */ anyMaterial?: boolean } = {}, db: Db = defaultDb, now = new Date()) {
   if (jobs.length === 0) throw new DomainError("Nothing to plan.");
   return change(db, now, async (ctx, tx) => {
     let cur = opts.clear ? removeRuns(ctx, new Set(ctx.runs.filter((r) => r.kind === "JOB" && r.start >= ctx.now).map((r) => r.id))) : ctx;
@@ -226,15 +291,21 @@ export async function placeJobs(jobs: NewJob[], opts: { clear?: boolean; userId?
       const demandLineId = j.demandLineId && !j.forStock ? await checkPoWeek(j.demandLineId, j.fgItemId, tx) : null;
       cur = insertRun(cur, { id: `new:${i}`, machineId: j.machineId, kind: "JOB", start: j.start, end: j.start, setupMin: 0, qty: j.qty, fgItemId: j.fgItemId, mouldId: part.mouldId, demandLineId, forStock: !!j.forStock, note: "" });
     }
+    if (!opts.anyMaterial) await checkMaterials(tx, ctx, cur, jobs.map((_, i) => `new:${i}`));
     return cur;
   }, opts.userId);
 }
 
 export async function moveJob(input: { id: string; machineId: string; start: number }, db: Db = defaultDb, now = new Date()) {
   checkTime(input.start);
-  return change(db, now, (ctx) => {
+  return change(db, now, async (ctx, tx) => {
     const r = find(ctx, input.id, now);
-    if (r.kind === "JOB") { checkFit(ctx, input.machineId, r.fgItemId); return moveRun(ctx, r.id, input.machineId, input.start); }
+    if (r.kind === "JOB") {
+      checkFit(ctx, input.machineId, r.fgItemId);
+      const next = moveRun(ctx, r.id, input.machineId, input.start);
+      await checkMove(tx, ctx, next, r.id);
+      return next;
+    }
     machineOf(ctx, input.machineId);
     const start = Math.max(input.start, soonest(ctx.now)), end = start + (r.end - r.start);
     const rest = removeRuns(ctx, new Set([r.id]));
@@ -251,6 +322,7 @@ export async function updateJob(input: { id: string; qty: number; demandLineId: 
     if (r.kind !== "JOB") throw new DomainError("Only a job has a quantity and a PO.");
     const forStock = !!input.forStock, demandLineId = forStock ? null : input.demandLineId && input.demandLineId !== r.demandLineId ? await checkPoWeek(input.demandLineId, r.fgItemId, tx) : input.demandLineId;
     const next = input.qty === r.qty ? ctx : changeQty(ctx, r.id, input.qty);
+    if (input.qty > (r.qty ?? 0)) await checkMaterials(tx, ctx, next, [r.id]);
     return { ...next, runs: next.runs.map((x) => (x.id === r.id ? { ...x, demandLineId, forStock } : x)) };
   });
 }
@@ -297,7 +369,7 @@ export async function importPlan(input: { rows: PlanSheetRow[]; replace: boolean
   let result = { added: 0, removed: 0 };
   await change(db, now, async (ctx, tx) => {
     const { poWeeks } = await planJobs(tx, now);
-    const c = checkPlan(input.rows, ctx, poWeeks, input.replace);
+    const c = checkPlan(input.rows, ctx, poWeeks, input.replace, await planMaterials(tx, now));
     if (c.errors) { const i = c.rows.findIndex((r) => r.status === "error"); throw new DomainError(`Row ${i + 1}: ${c.rows[i].messages[0]}${c.errors > 1 ? ` ${c.errors - 1} more to fix.` : ""}`); }
     result = { added: input.rows.length, removed: c.removed.length };
     return c.ctx;

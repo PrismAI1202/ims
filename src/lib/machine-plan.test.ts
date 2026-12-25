@@ -89,6 +89,16 @@ describe("finding a place", () => {
     for (const x of s.filter((y) => y.machineId === "m2")) expect(x.start >= NOW + 4 * HOUR || x.end <= NOW + HOUR).toBe(true);
     expect(s.filter((x) => x.machineId === "m1").every((x) => x.start >= NOW + 7 * HOUR)).toBe(true);
   });
+  it("starts a job no earlier than its material, and never moves a waiting one up to before it", () => {
+    const c = base(), day = NOW + 24 * HOUR;
+    expect(bestSpots(c, c.parts.A, 3600, null, day).every((s) => s.start === day)).toBe(true);
+    const plan: PlanContext = { ...build(job("a", "A", 1, 2), job("b", "B", 30, 1), job("c", "A", 40, 1)), ready: { b: day } };
+    const closed = closeGaps(plan);
+    expect([at(closed, "a")[0], at(closed, "b")[0], at(closed, "c")[0]]).toEqual([0, 24, 26]);
+    expect(at(removeRuns(closed, new Set(["a"])), "b")[0]).toBe(24);
+    const s = suggestPlan(c, [{ fgItemId: "A", qty: 3600, due: null, demandLineId: null }, { fgItemId: "B", qty: 3600, due: null, demandLineId: null }], (j) => (j.fgItemId === "A" ? day : null)).suggestions;
+    expect([s[0].spot?.start, s[1].spot, s[1].reason]).toEqual([day, null, "Not enough material."]);
+  });
   it("suggests by due date, groups moulds, flags late jobs and says why a job can't be planned", () => {
     const { suggestions, ctx } = suggestPlan(base(), [
       { fgItemId: "A", qty: 3600, due: "2026-12-23", demandLineId: null }, { fgItemId: "A2", qty: 3600, due: "2026-12-24", demandLineId: null },

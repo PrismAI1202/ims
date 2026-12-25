@@ -9,10 +9,12 @@ import { MultiSelect } from "@/components/ui/multi-select";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { bestSpots, mouldingMin, whyNot, type PlanContext, type Spot } from "@/lib/machine-plan";
+import { mostParts, planNeeds, readyAt, shortFor, stopped, type Free, type PlanMaterials } from "@/lib/plan-materials";
 import { coverPart, ordersOf } from "@/lib/plan-orders";
-import { fmtDate, fmtDuration, fmtMoment, plantDay } from "@/lib/plant-time";
+import { fmtDate, fmtDay, fmtDuration, fmtMoment, plantDay } from "@/lib/plant-time";
 import { matches } from "@/lib/url";
 import type { PlanJob, PlanPoWeek } from "@/server/services/planning";
+import { ShortList, WaitList } from "./short-list";
 import { ALL, deliveryOption, OrdersFor, pickedFor, poName, STOCK } from "./orders-for";
 
 const n = (x: number) => x.toLocaleString("en-IN");
@@ -174,7 +176,8 @@ function others(weeks: PlanPoWeek[] = [], cust: string[]) {
 }
 
 /** The parts still to plan, earliest due first. A picked one opens to its quantity, how long it takes, and the best machines for it. */
-export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, ctx, poWeeks, stock, demandLink, manage, picked, qty, what, busy, onPick, onQty, onWhat, onPlace, onPreview }: {
+export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, ctx, poWeeks, stock, demandLink, manage, picked, qty, what, busy, onPick, onQty, onWhat, onPlace, onPreview, free, materials }: {
+  free: Free; materials: PlanMaterials; // stock and accepted deliveries no planned job needs, and what each part takes
   jobs: PlanJob[]; found: { j: PlanJob; next?: PlanPoWeek }[]; filtering: boolean; cust: string[]; onClear: () => void; today: string; weekOk: (w: PlanPoWeek) => boolean;
   ctx: PlanContext; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; demandLink: boolean; manage: boolean; picked: string | null; qty: string; what: string; busy: boolean;
   onPick: (id: string | null) => void; onQty: (v: string) => void; onWhat: (what: string, qty?: number) => void; onPlace: (job: PlanJob, spot: Spot) => void; onPreview: (spot: Spot | null) => void;
@@ -205,7 +208,7 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
               <span className="mt-0.5 block text-[13px] text-ink-3">{pickedPart.code} · Mould {pickedPart.mould}{pickedPart.minTonnage ? `, ${pickedPart.minTonnage} T or bigger` : ""} · {pickedPart.colour}</span>
               <span className="block truncate text-[13px] text-ink-2">{n(pickedJob.qty)} pcs to plan, for {who(pickedJob, poWeeks[pickedJob.fgItemId], cust)}</span>
             </div>
-            <Place job={pickedJob} ctx={ctx} weeks={poWeeks[pickedJob.fgItemId]} stock={stock[pickedJob.fgItemId]} demandLink={demandLink} manage={manage} qty={qty} what={what} busy={busy} weekOk={weekOk} onQty={onQty} onWhat={onWhat} onPlace={onPlace} onPreview={onPreview} />
+            <Place job={pickedJob} ctx={ctx} weeks={poWeeks[pickedJob.fgItemId]} stock={stock[pickedJob.fgItemId]} demandLink={demandLink} manage={manage} qty={qty} what={what} busy={busy} free={free} materials={materials} weekOk={weekOk} onQty={onQty} onWhat={onWhat} onPlace={onPlace} onPreview={onPreview} />
           </div>
         </Card>
       </div>
@@ -223,9 +226,11 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
         {shown.map(({ j, next }) => {
           const part = ctx.parts[j.fgItemId], open = picked === j.fgItemId, due = next?.due ?? j.due, late = due < today;
           if (!part) return null;
+          const can = mostParts(j.fgItemId, j.qty, free, materials), stops = can < j.qty ? shortFor(j.fgItemId, j.qty, free, materials).filter((x) => x.stops) : [];
+          const from = stops.length ? null : readyAt(j.fgItemId, j.qty, free, materials, ctx.now);
           return (
             <li key={j.fgItemId} className={cn("rounded-[10px] border", open ? "border-primary bg-primary-soft/40" : "border-line")}>
-              <button type="button" aria-expanded={open} onClick={() => onPick(open ? null : j.fgItemId)} className="block w-full cursor-pointer rounded-[10px] p-3 text-left"
+              <button type="button" aria-expanded={open} onClick={() => { keepTip(); setTip(null); onPick(open ? null : j.fgItemId); }} className="block w-full cursor-pointer rounded-[10px] p-3 text-left"
                 onMouseEnter={(e) => { keepTip(); setTip({ id: j.fgItemId, rect: e.currentTarget.getBoundingClientRect() }); }} onMouseLeave={dropTip}
                 onFocus={(e) => { keepTip(); setTip({ id: j.fgItemId, rect: e.currentTarget.getBoundingClientRect() }); }} onBlur={dropTip}>
                 {/* narrow: stacked with the date at the top right; wide: name and customers, quantity, date in columns */}
@@ -235,6 +240,8 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
                   <span className="col-span-2 mt-0.5 truncate text-[13px] text-ink-2 @min-[34rem]:col-span-1 @min-[34rem]:col-start-2 @min-[34rem]:row-span-2 @min-[34rem]:row-start-1 @min-[34rem]:mt-0 @min-[34rem]:text-sm">{n(j.qty)} pcs{part.secPerPart ? `, about ${fmtDuration(mouldingMin(j.qty, part.secPerPart))}` : ""}</span>
                   <span className="col-span-2 truncate text-[13px] text-ink-3 @min-[34rem]:col-span-1 @min-[34rem]:col-start-1 @min-[34rem]:row-start-2">{who(j, poWeeks[j.fgItemId], cust)}</span>
                 </span>
+                {stops.length > 0 && <span className="mt-0.5 block truncate text-[13px] font-medium text-danger-ink">{can > 0 ? `Material for only ${n(can)} of ${n(j.qty)}` : "No material to start"}: {stops.map((x) => x.code).join(", ")}</span>}
+                {from !== null && from > ctx.now && <span className="mt-0.5 block truncate text-[13px] font-medium text-warn-ink">Can start from {fmtDay(from)}, once its material is in</span>}
                 {others(poWeeks[j.fgItemId], cust) && <span className="block truncate text-[13px] font-medium text-primary-ink">{others(poWeeks[j.fgItemId], cust)}</span>}
               </button>
             </li>
@@ -252,8 +259,8 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
   );
 }
 
-function Place({ job, ctx, weeks, stock, demandLink, manage, qty, what, busy, weekOk, onQty, onWhat, onPlace, onPreview }: {
-  job: PlanJob; weekOk: (w: PlanPoWeek) => boolean; ctx: PlanContext; weeks?: PlanPoWeek[]; stock?: number; demandLink: boolean; manage: boolean; qty: string; what: string; busy: boolean; onQty: (v: string) => void; onWhat: (what: string, qty?: number) => void; onPlace: (job: PlanJob, spot: Spot) => void; onPreview: (spot: Spot | null) => void;
+function Place({ job, free, materials, ctx, weeks, stock, demandLink, manage, qty, what, busy, weekOk, onQty, onWhat, onPlace, onPreview }: {
+  free: Free; materials: PlanMaterials; job: PlanJob; weekOk: (w: PlanPoWeek) => boolean; ctx: PlanContext; weeks?: PlanPoWeek[]; stock?: number; demandLink: boolean; manage: boolean; qty: string; what: string; busy: boolean; onQty: (v: string) => void; onWhat: (what: string, qty?: number) => void; onPlace: (job: PlanJob, spot: Spot) => void; onPreview: (spot: Spot | null) => void;
 }) {
   const part = ctx.parts[job.fgItemId];
   useEffect(() => () => onPreview(null), [onPreview]); // the preview goes with the part
@@ -261,7 +268,11 @@ function Place({ job, ctx, weeks, stock, demandLink, manage, qty, what, busy, we
   // what still has to be planned, delivery by delivery: the choices for what the job is for
   const open = useMemo(() => coverPart(ctx, job.fgItemId, weeks, stock).lines.filter((l) => l.left > 0 && (weekOk(l.delivery) || l.delivery.id === what)), [ctx, job, weeks, stock, weekOk, what]);
   const due = what === STOCK ? null : open.find((l) => l.delivery.id === what)?.delivery.due ?? job.due;
-  const spots = useMemo(() => (valid && part.secPerPart ? bestSpots(ctx, part, count, due).slice(0, 3) : []), [ctx, part, count, valid, due]);
+  // Not before its material is in: now, or the day after the last delivery it needs.
+  const from = valid ? readyAt(job.fgItemId, count, free, materials, ctx.now) ?? ctx.now : ctx.now, waiting = from > ctx.now;
+  const spots = useMemo(() => (valid && part.secPerPart ? bestSpots(ctx, part, count, due, from).slice(0, 3) : []), [ctx, part, count, valid, due, from]);
+  const waits = useMemo(() => (waiting ? planNeeds([...ctx.runs, { id: NEW, machineId: "", kind: "JOB", start: from, end: from + 1, setupMin: 0, qty: count, fgItemId: job.fgItemId }], materials, ctx.now).get(NEW)?.waits ?? [] : []), [ctx, materials, job, count, from, waiting]);
+  const short = valid ? shortFor(job.fgItemId, count, free, materials) : [], stop = stopped(short), most = stop ? mostParts(job.fgItemId, count, free, materials) : count;
   const cover = useMemo(() => (valid ? coverPart(ctx, job.fgItemId, weeks, stock, { id: NEW, qty: count, ...pickedFor(what, job.demandLineId) }) : null), [ctx, job, weeks, stock, count, valid, what]);
   const choose = (v: string) => onWhat(v, v === STOCK ? undefined : v === ALL ? job.qty : Math.ceil(open.find((l) => l.delivery.id === v)?.left ?? job.qty));
   const code = new Map(ctx.machines.map((m) => [m.id, m.code]));
@@ -283,6 +294,10 @@ function Place({ job, ctx, weeks, stock, demandLink, manage, qty, what, busy, we
           {manage && <label className="block text-[13px] font-semibold">Quantity to make<input value={qty} onChange={(e) => onQty(e.target.value)} inputMode="numeric" aria-invalid={!valid || undefined} className={inputCls} /></label>}
           {valid ? <p className="text-ink-2">{n(count)} × {part.secPerPart.toFixed(2)} s at 85% efficiency = <b className="font-semibold">{fmtDuration(mouldingMin(count, part.secPerPart))}</b>, plus the mould change.</p>
             : <p className="text-danger-ink">Enter a whole number above 0.</p>}
+          {short.length > 0 && <ShortList short={short}>
+            {stop && manage && most > 0 && <Button size="sm" variant="secondary" onClick={() => onQty(String(most))}>Make {n(most)} instead</Button>}
+          </ShortList>}
+          {!stop && <WaitList waits={waits} from={from} />}
           </div>
           <div className="min-w-0">
           {valid && spots.length === 0 && <p className="rounded-[10px] bg-warn-bg p-2.5 text-warn-ink">{whyNot(part, ctx.machines)}</p>}
@@ -295,7 +310,7 @@ function Place({ job, ctx, weeks, stock, demandLink, manage, qty, what, busy, we
                     onMouseEnter={() => onPreview(s)} onMouseLeave={() => onPreview(null)} onFocus={() => onPreview(s)} onBlur={() => onPreview(null)}>
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold">{code.get(s.machineId)}{s.home && <span className="font-normal text-ink-3"> usual machine</span>}</span>
-                      {manage && <Button size="sm" variant={i === 0 ? "primary" : "secondary"} disabled={busy} onClick={() => onPlace(job, s)} aria-label={`Plan ${part.code} on ${code.get(s.machineId)}`}>Plan it</Button>}
+                      {manage && <Button size="sm" variant={i === 0 ? "primary" : "secondary"} disabled={busy || stop} title={stop ? "Not enough material" : undefined} onClick={() => onPlace(job, s)} aria-label={`Plan ${part.code} on ${code.get(s.machineId)}`}>Plan it</Button>}
                     </div>
                     <p className="mt-0.5 text-[13px] text-ink-2">{fmtMoment(s.start)} to {fmtMoment(s.end)}</p>
                     <p className="text-[13px] text-ink-3">{s.setupMin === 0 ? "No mould change" : s.setupMin === 15 ? "Same mould, 15 min colour purge" : `Mould change ${fmtDuration(s.setupMin)}`}{s.late && <span className="font-semibold text-danger-ink">. Finishes late</span>}</p>

@@ -1,13 +1,14 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { Truck, X } from "lucide-react";
 import { Flash } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
 import { Badge } from "@/components/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
-import { removeRuns, suggestPlan, type PlanContext, type PlanRun, type Suggestion } from "@/lib/machine-plan";
+import { removeRuns, suggestPlan, type PlanContext, type PlanRun, type ReadyAt, type Suggestion } from "@/lib/machine-plan";
+import { carried, freeStock, mostParts, newShorts, planNeeds, runReadyAt, shortText, stopped, waitText } from "@/lib/plan-materials";
 import { deliveryFates, type DeliveryFate } from "@/lib/plan-orders";
 import { DAY, dayStart, dueEnd, fmtDate, fmtDay, fmtDuration, fmtTime, HOUR, MIN, plantDay } from "@/lib/plant-time";
 import type { NewJob, PlanBoardData, PlanJob, PlanPoWeek } from "@/server/services/planning";
@@ -23,6 +24,7 @@ type Show = Kind | "all";
 type Placed = Suggestion & { id: string; spot: NonNullable<Suggestion["spot"]> };
 const WORST: Kind[] = ["overdue", "late", "ok"];
 
+const EVER = 8e15; // no start yet: with every accepted delivery in
 const n = (x: number) => x.toLocaleString("en-IN");
 const HATCH = "repeating-linear-gradient(135deg, color-mix(in srgb, currentColor 45%, transparent) 0 2px, transparent 2px 6px)";
 const BAR: Record<Kind | "old", string> = {
@@ -41,9 +43,25 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
   const jobs = (over ? data.fresh : data.jobs).filter((j) => j.due <= until);
   const order = new Map<string, PlanJob>(jobs.map((j) => [j.fgItemId, j]));
   const key = jobs.map((j) => j.fgItemId).join() + [...skip].join();
+  // Only parts there is raw material for, in the stores or on an accepted order, earliest due first. The rest are listed with what is missing.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for the jobs and the skipped ones
-  const { suggestions, ctx: after } = useMemo(() => suggestPlan(base, jobs.filter((j) => !skip.has(j.fgItemId))), [base, key]);
+  const { able, noMaterial, readyOf } = useMemo(() => {
+    const want = jobs.filter((j) => !skip.has(j.fgItemId)).sort((a, b) => a.due.localeCompare(b.due) || a.fgItemId.localeCompare(b.fgItemId));
+    const runs = want.map((j): PlanRun => ({ id: `want:${j.fgItemId}`, machineId: "", kind: "JOB", start: EVER, end: EVER + 1, setupMin: 0, qty: j.qty, fgItemId: j.fgItemId, mouldId: null, demandLineId: null, note: "" }));
+    const left = new Set(base.runs.map((r) => r.id)), mat = carried(data.materials, ctx.runs.filter((r) => !left.has(r.id)), runs);
+    const shorts = newShorts([...base.runs, ...runs], runs.map((r) => r.id), mat, ctx.now), of = (j: PlanJob) => shorts.get(`want:${j.fgItemId}`);
+    const able = want.filter((j) => !stopped(of(j)));
+    const free = freeStock([...base.runs, ...runs.filter((r) => !stopped(shorts.get(r.id)))], mat, ctx.now);
+    // When a part's material is in, once the jobs placed before it have theirs. Its earlier requests count under the name `want:`.
+    const alias = new Map<PlanRun, PlanRun>(), named = (r: PlanRun) => (r.id.startsWith("new:s") ? alias.get(r) ?? alias.set(r, { ...r, id: `want:${r.fgItemId}` }).get(r)! : r), runOf = new Map(runs.map((r) => [r.fgItemId, r]));
+    const readyOf: ReadyAt = (j, placed) => runReadyAt(runOf.get(j.fgItemId)!, freeStock(placed.map(named), mat, ctx.now), mat, ctx.now);
+    return { able, readyOf, noMaterial: want.filter((j) => stopped(of(j))).map((j) => ({ j, short: of(j)!.filter((x) => x.stops), most: mostParts(j.fgItemId, j.qty, free, mat) })) };
+  }, [base, key, data.materials]);
+  const { suggestions, ctx: after } = useMemo(() => suggestPlan(base, able, readyOf), [base, able, readyOf]);
+  const needs = useMemo(() => planNeeds(after.runs, data.materials, after.now), [after, data.materials]);
+  const deliveries = (id: string) => [...new Set((needs.get(id)?.waits ?? []).map(waitText))];
   const placed = suggestions.flatMap((s, i): Placed[] => (s.spot ? [{ ...s, spot: s.spot, id: `new:s${i}` }] : [])), not = suggestions.filter((s) => !s.spot);
+  const onDelivery = placed.filter((s) => deliveries(s.id).length > 0).length;
   const change = placed.reduce((a, s) => a + s.spot.setupMin, 0);
 
   const today = plantDay(ctx.now), tomorrow = plantDay(ctx.now + DAY);
@@ -101,7 +119,7 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
 
       {/* What pressing the button will do, in one sentence. */}
       <p className="rounded-xl border border-primary/30 bg-primary-soft px-4 py-3 text-[15px] leading-relaxed text-primary-ink">
-        {placed.length === 0 ? "There is nothing to add for these orders." : over
+        {placed.length === 0 ? noMaterial.length > 0 ? "None of these orders has enough material to be planned yet. What is missing is listed below." : "There is nothing to add for these orders." : over
           ? <>This takes the <b>{W} jobs that haven’t started</b> off the plan and plans them again together with the new orders: <b>{placed.length} jobs</b> in all. Jobs running now are not touched.</>
           : <>This adds <b>{placed.length} new job{placed.length === 1 ? "" : "s"}</b> to the free time on the machines{W > 0 && <>. The <b>{W} jobs already planned stay where they are</b></>}. Nothing changes until you press the button below.</>}
       </p>
@@ -160,7 +178,8 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
               {picked ? (
                 <div className="flex min-h-[3.75rem] flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-primary/40 bg-surface px-4 py-2.5 text-sm">
                   <span className="min-w-0 flex-1"><b className="font-semibold">{ctx.parts[picked.fgItemId].code}</b> <span className="tabular-nums">{n(picked.qty)}</span> pcs <span className="text-ink-3">{ctx.parts[picked.fgItemId].name}</span>
-                    <span className="block text-ink-2">On {ctx.machines.find((m) => m.id === picked.spot.machineId)?.code}, {span(picked)}. {picked.spot.setupMin ? `Mould change ${fmtDuration(picked.spot.setupMin)} first.` : "Mould already in."} <span className="text-ink-3">{forWhom(picked)}</span></span></span>
+                    <span className="block text-ink-2">On {ctx.machines.find((m) => m.id === picked.spot.machineId)?.code}, {span(picked)}. {picked.spot.setupMin ? `Mould change ${fmtDuration(picked.spot.setupMin)} first.` : "Mould already in."} <span className="text-ink-3">{forWhom(picked)}</span></span>
+                    {deliveries(picked.id).length > 0 && <span className="block text-warn-ink">Waits for {deliveries(picked.id).join("; ")}. If it’s late, the job can’t run.</span>}</span>
                   <span className="flex items-center gap-2">{status(picked.id)}</span>
                   <Button variant="ghost" size="sm" onClick={() => leaveOut(picked.fgItemId)}><X size={16} aria-hidden />Leave out</Button>
                 </div>
@@ -193,6 +212,7 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
                           <span className="order-3 col-span-2 md:order-none md:col-span-1">
                             <span className="whitespace-nowrap">{span(s)}</span>
                             <span className="block text-xs text-ink-3">{s.spot.setupMin ? `Mould change ${fmtDuration(s.spot.setupMin)}` : "Mould already in"}{wait ? `, after mould ${wait} is free` : ""}</span>
+                            {deliveries(s.id).length > 0 && <span className="block text-xs font-medium text-warn-ink">Waits for {deliveries(s.id).join("; ")}</span>}
                           </span>
                           <span className="order-4 col-span-2 flex flex-wrap items-center gap-2 md:order-none md:col-span-1">{status(s.id)}</span>
                           <button type="button" aria-label={`Leave out ${part.code}`} title="Leave out of this plan" onClick={() => leaveOut(s.fgItemId)}
@@ -206,6 +226,17 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
             </div>
           )}
         </>
+      )}
+      {onDelivery > 0 && (
+        <p className="flex items-start gap-2 rounded-xl bg-warn-bg p-4 text-sm text-warn-ink"><Truck size={18} aria-hidden className="mt-0.5 flex-none" /><span><b className="font-semibold">{onDelivery === 1 ? "1 of these jobs waits" : `${onDelivery} of these jobs wait`} for a delivery,</b> and can’t run if it is late. Planned from the day after the delivery is due.</span></p>
+      )}
+      {noMaterial.length > 0 && (
+        <div className="space-y-2 rounded-xl border border-danger-ink/40 bg-danger-bg p-4 text-sm text-danger-ink">
+          <h3 className="font-semibold">{noMaterial.length} left out: not enough material</h3>
+          <ul className="space-y-1.5">{noMaterial.map(({ j, short, most }) => (
+            <li key={j.fgItemId}><b className="font-semibold">{ctx.parts[j.fgItemId]?.code}</b> {n(j.qty)} pcs. {short.map(shortText).join(". ")}.{most > 0 && ` Enough for ${n(most)}: plan those from the list on the board.`}</li>
+          ))}</ul>
+        </div>
       )}
       {not.length > 0 && <div className="space-y-1 rounded-xl border border-line bg-surface p-4 text-sm"><h3 className="font-semibold">{not.length} can’t be planned</h3><ul className="space-y-1">{not.map((s) => <li key={s.fgItemId}><b className="font-semibold">{ctx.parts[s.fgItemId]?.code}</b>: {s.reason}</li>)}</ul></div>}
     </SidePanel>

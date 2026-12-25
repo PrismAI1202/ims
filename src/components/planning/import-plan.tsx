@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { rowsFromText } from "@/lib/customer-po";
 import type { PlanContext } from "@/lib/machine-plan";
+import type { PlanMaterials } from "@/lib/plan-materials";
 import { BLANK_ROW, checkPlan, PLAN_COLUMNS, readPlanRows, type PlanSheetRow } from "@/lib/plan-sheet";
 import { fmtDuration, fmtMoment, MIN } from "@/lib/plant-time";
 import { href } from "@/lib/url";
@@ -20,14 +21,14 @@ const PAGE = 100;
 const WIDTH: Record<keyof PlanSheetRow, string> = { machine: "w-24", part: "w-32", qty: "w-24", start: "w-40", po: "w-36", hours: "w-20", note: "w-36" };
 
 /** A plan from Excel: choose the file (or paste the cells), look at what it does, fix rows on the spot, then save. */
-export function ImportPlan({ ctx, poWeeks }: { ctx: PlanContext; poWeeks: Record<string, PlanPoWeek[]> }) {
+export function ImportPlan({ ctx, poWeeks, materials }: { materials: PlanMaterials; ctx: PlanContext; poWeeks: Record<string, PlanPoWeek[]> }) {
   const router = useRouter();
   const [rows, setRows] = useState<PlanSheetRow[]>([]), [name, setName] = useState("");
   const [replace, setReplace] = useState(true), [onlyBad, setOnlyBad] = useState(false), [limit, setLimit] = useState(PAGE);
   const [error, setError] = useState<string | null>(null), [reading, setReading] = useState(false), [paste, setPaste] = useState("");
   const [busy, start] = useTransition();
   const given = useDeferredValue(rows);
-  const check = useMemo(() => checkPlan(given, ctx, poWeeks, replace), [given, ctx, poWeeks, replace]);
+  const check = useMemo(() => checkPlan(given, ctx, poWeeks, replace, materials), [given, ctx, poWeeks, replace, materials]);
   const runs = new Map(check.ctx.runs.map((r) => [r.id, r]));
 
   const load = (cells: string[][], from: string) => {

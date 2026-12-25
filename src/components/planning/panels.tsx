@@ -11,6 +11,8 @@ import { ordersOf, type Cover } from "@/lib/plan-orders";
 import type { JobOutcome } from "@/server/services/job-run";
 import type { PlanPoWeek } from "@/server/services/planning";
 import { blockAction, changeTimeAction, moveAction, removeAction, updateAction, type PlanResult } from "@/app/(app)/planning/actions";
+import type { JobNeeds } from "@/lib/plan-materials";
+import { ShortList, WaitList } from "./short-list";
 import { ALL, deliveryOption, OrdersFor, pickedFor, STOCK } from "./orders-for";
 
 export type Send = (action: () => Promise<PlanResult>, done?: () => void) => void;
@@ -19,7 +21,7 @@ const n = (x: number) => x.toLocaleString("en-IN");
 const label = "block text-[13px] font-semibold";
 
 /** One run: what it is, how its time adds up, and changing it. Everything the mouse can do on the board can be done here. */
-export function RunPanel({ run, outcome, poWeeks, cover, late, clash, manage, demandLink, ctx, send, busy, error, onClose }: Base & { run: PlanRun; outcome?: JobOutcome; poWeeks: PlanPoWeek[]; cover?: Cover<PlanPoWeek>; late: string | null; clash?: string; manage: boolean; demandLink: boolean }) {
+export function RunPanel({ run, needs, outcome, poWeeks, cover, late, clash, manage, demandLink, ctx, send, busy, error, onClose }: Base & { run: PlanRun; needs?: JobNeeds; outcome?: JobOutcome; poWeeks: PlanPoWeek[]; cover?: Cover<PlanPoWeek>; late: string | null; clash?: string; manage: boolean; demandLink: boolean }) {
   const part = run.fgItemId ? ctx.parts[run.fgItemId] : undefined;
   const machine = ctx.machines.find((m) => m.id === run.machineId);
   const [qty, setQty] = useState(String(run.qty ?? "")), [what, setWhat] = useState(run.forStock ? STOCK : run.demandLineId ?? ALL);
@@ -38,6 +40,8 @@ export function RunPanel({ run, outcome, poWeeks, cover, late, clash, manage, de
           {clash && <Badge tone="danger">Mould {part?.mould} is also on {clash} then</Badge>}
           {manage && !done && <Button size="sm" variant="danger-outline" className="ml-auto" loading={busy} onClick={() => send(() => removeAction(run.id), onClose)}>Take off the plan</Button>}
         </div>
+        {needs && !done && needs.short.length > 0 && <ShortList planned short={needs.short} />}
+        {needs && !done && <WaitList waits={needs.waits} />}
         {run.kind === "JOB" && (
           <Card className="space-y-3">
             <div>
