@@ -6,6 +6,7 @@ import type { FormAction } from "@/lib/action-result";
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { TypeTag } from "@/components/mrp-table";
+import { MultiSelect } from "@/components/ui/multi-select";
 
 // The master BOM editor: an assembly and what goes into it. Parts are finished parts with their own moulding BOM; one not in the
 // system yet can be named (code and name), and is created with a BOM draft to finish. Inserts and packing for the assembly come
@@ -75,20 +76,11 @@ export function MasterBomForm({ action, draft, assemblies, parts, materials, sup
         <label className="text-[13px]">Assemblies to make (default)
           <input type="number" min="1" step="1" inputMode="numeric" value={s.defaultQty} onChange={(e) => set({ defaultQty: e.target.value })} placeholder="1000" className={inputCls} />
         </label>
+        {customers.length > 0 && <div className="md:col-span-2 [&>div]:font-normal">
+          <MultiSelect label="Customers" all="No customer yet" noun="customers" options={customers.map((c) => ({ value: c.id, label: c.name }))} value={s.customerIds} onChange={(customerIds) => set({ customerIds })} />
+        </div>}
       </div>
 
-      {customers.length > 0 && (
-        <fieldset className="text-[13px]">
-          <legend className="mb-1">Customers</legend>
-          <div className="flex flex-wrap gap-1.5">
-            {customers.map((c) => (
-              <label key={c.id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-border bg-white px-3 has-[:checked]:border-accent has-[:checked]:bg-accent-soft">
-                <input type="checkbox" checked={s.customerIds.includes(c.id)} onChange={(e) => set({ customerIds: e.target.checked ? [...s.customerIds, c.id] : s.customerIds.filter((x) => x !== c.id) })} className="size-4" />{c.name}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      )}
 
       <section className="space-y-2" aria-label="Parts">
         <h3 className="text-sm font-semibold">Parts</h3>

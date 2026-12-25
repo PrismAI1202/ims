@@ -8,6 +8,7 @@ import { ReasonButton } from "@/components/notice";
 import { AlertTriangle, Check, Minus, Plus } from "lucide-react";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { NewItemCard } from "@/components/new-item-card";
+import { MultiSelect } from "@/components/ui/multi-select";
 import { isBlend, kindForCategory, validateAlternates, validateBomLines, type BomAltInput, type BomLineInput, type BomLineKind } from "@/server/services/bom-math";
 import { BomAlternates, type AltState, type ApprovedGrade } from "@/components/bom/bom-alternates";
 
@@ -77,6 +78,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
     const seeded = (initial?.lines ?? []).map((l, i) => ({ key: i, cat: byId.get(l.itemId)?.category ?? "", itemId: l.itemId, value: String(l.value), supplierId: l.supplierId ?? "" }));
     return { next: seeded.length || 1, rows: seeded.length ? seeded : [{ key: 0, cat: "RM_RESIN", itemId: "", value: "", supplierId: "" }] };
   });
+  const [customerIds, setCustomerIds] = useState<string[]>(initial?.customerIds ?? []);
   const [weight, setWeight] = useState(initial?.partWeightG ? String(initial.partWeightG) : "");
   const [alts, setAlts] = useState<AltState>(() => ({
     grades: (initial?.alternates ?? []).flatMap((a) => (a.kind === "GRADE" ? [`${a.forItemId}|${a.gradeId}`] : [])),
@@ -160,19 +162,11 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
         <label className="text-[13px]">Parts to make (default)
           <input name="defaultQty" type="number" step="1" min="1" inputMode="numeric" defaultValue={initial?.defaultQty ?? ""} placeholder="1000" className={inputCls} />
         </label>
+        {customers.length > 0 && <div className="[&>div]:font-normal">
+          <MultiSelect label="Customers" all="No customer yet" noun="customers" options={customers.map((c) => ({ value: c.id, label: c.name }))} value={customerIds} onChange={setCustomerIds} />
+          {customerIds.map((id) => <input key={id} type="hidden" name="customerId" value={id} />)}
+        </div>}
       </div>
-      {customers.length > 0 && (
-        <fieldset className="text-[13px]">
-          <legend className="mb-1">Customers</legend>
-          <div className="flex flex-wrap gap-1.5">
-            {customers.map((c) => (
-              <label key={c.id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-lg border border-border bg-white px-3 has-[:checked]:border-accent has-[:checked]:bg-accent-soft">
-                <input type="checkbox" name="customerId" value={c.id} defaultChecked={initial?.customerIds?.includes(c.id)} className="size-4 accent-[var(--color-accent)]" />{c.name}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-      )}
 
       {adding?.cat === "FG" && (
         <NewItemCard cat="FG" lockType suppliers={suppliers} onCancel={() => setAdding(null)}
