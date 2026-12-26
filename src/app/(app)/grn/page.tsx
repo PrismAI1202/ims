@@ -1,5 +1,6 @@
 import { ScanField } from "@/components/scan-button";
 import { Form } from "@/components/form";
+import { FileField } from "@/components/file-field";
 import { db } from "@/server/db";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
 import { createGrn, DomainError } from "@/server/services/inventory";
@@ -11,7 +12,10 @@ import { btnCls, Flash, inputCls } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
 import { matches } from "@/lib/url";
 import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
-import { Badge, Card, DataTable, Eyebrow, Mono, PageHeader, StoresTabs } from "@/components/ui";
+import { Badge, Card, DataTable, Eyebrow, Mono, PageHeader } from "@/components/ui";
+import { StoresTabs } from "@/components/stores-tabs";
+import { stagingCounts } from "@/server/services/stores";
+import { storeDef, STORES, type StoreKey } from "@/lib/stores";
 
 export const instant = false;
 
@@ -20,12 +24,14 @@ async function receive(formData: FormData) {
   const user = await requirePermission("grn.create");
   const poId = String(formData.get("poId"));
   const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { lines: true } });
-  return runAction("/grn", "GRN posted. Lots are in staging, pending QC.", async () => {
+  const store = STORES.find((s) => s.key === formData.get("store"))?.key;
+  return runAction(store ? `/grn?store=${store}` : "/grn", "GRN posted. Lots are in staging, pending QC.", async () => {
     const lines = po.lines
       .map((l) => ({
         poLineId: l.id,
         qty: Number(formData.get(`qty_${l.id}`) || 0),
         supplierLotNo: String(formData.get(`lot_${l.id}`) || ""),
+        make: String(formData.get(`make_${l.id}`) || "") || undefined,
         bags: formData.get(`bags_${l.id}`) ? Number(formData.get(`bags_${l.id}`)) : undefined,
       }))
       .filter((l) => l.qty > 0);
@@ -36,7 +42,7 @@ async function receive(formData: FormData) {
       try {
         coaUrl = await saveUpload({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) });
       } catch (e) {
-        throw e instanceof DomainError ? e : new DomainError("The certificate could not be saved.");
+        throw e instanceof DomainError ? new DomainError(e.message, ["coaFile"]) : new DomainError("The certificate could not be saved.", ["coaFile"]);
       }
     }
     // Say which boxes are the problem, so the form comes back with those highlighted and everything else kept.
@@ -62,12 +68,14 @@ async function receive(formData: FormData) {
   });
 }
 
-export default async function GrnPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; po?: string; q?: string }> }) {
+export default async function GrnPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; po?: string; q?: string; store?: string }> }) {
   const user = await requireView("grn");
-  const { error, ok, po: poId, q: rawQ } = await searchParams;
+  const { error, ok, po: poId, q: rawQ, store: storeKey } = await searchParams;
   const q = rawQ?.trim() || undefined;
+  // Opened from a store's tab: the POs bringing that store's items. Opened on its own: every open PO.
+  const store = STORES.some((s) => s.key === storeKey && s.sections.includes("receive")) ? storeDef(storeKey) : null;
   const openPos = await db.purchaseOrder.findMany({
-    where: { status: { in: ["APPROVED", "PARTIAL"] } },
+    where: { status: { in: ["APPROVED", "PARTIAL"] }, ...(store ? { lines: { some: { item: { category: { in: store.categories as never[] } } } } } : {}) },
     orderBy: { createdAt: "desc" },
     include: { supplier: true },
   });
@@ -76,14 +84,14 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
     : null;
   const recent = await db.grn.findMany({
     orderBy: { createdAt: "desc" }, take: 100,
-    include: { po: true, gateEntry: true, lines: { include: { lot: true } } },
+    include: { po: true, gateEntry: true, lines: { include: { lots: { where: { parentLotId: null }, take: 1 } } } },
   });
 
   return (
     <CreateProvider defaultOpen={!!selected}>
     <div className="space-y-4">
       <PageHeader right={<CreateButton label="New GRN" />} eyebrow="INWARD" title="Gate entry & GRN" subtitle="Receive the truck here, then QC the lots in staging">
-        <StoresTabs active="receive" user={user} />
+        <StoresTabs store={(store?.key ?? "rm") as StoreKey} section="receive" user={user} staged={await stagingCounts()} />
       </PageHeader>
       <Flash error={error} ok={ok} />
 
@@ -91,6 +99,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
       <div className="space-y-4">
         <Card>
           <form className="flex max-w-xl items-end gap-3" method="get">
+            {store && <input type="hidden" name="store" value={store.key} />}
             <label className="flex-1 text-[13px]">Receive against PO
               <select name="po" defaultValue={poId ?? ""} className={inputCls}>
                 <option value="">Select an open PO…</option>
@@ -104,6 +113,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
         {selected && (
           <Form action={receive} className="space-y-4">
             <input type="hidden" name="poId" value={selected.id} />
+            {store && <input type="hidden" name="store" value={store.key} />}
             <Card className="space-y-3">
               <Eyebrow>GATE</Eyebrow>
               <div className="text-sm text-ink-2"><Mono>{selected.poNumber}</Mono> · {selected.supplier.name}</div>
@@ -112,7 +122,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
                 <label className="text-[13px]">Supplier invoice no.<input name="invoiceNumber" required className={inputCls} /></label>
                 <div className="space-y-1 text-[13px]">
                   <div>COA {selected.segment === "AUTOMOTIVE" && <b className="text-danger">(mandatory)</b>}</div>
-                  <input name="coaFile" type="file" accept=".pdf,.png,.jpg,.jpeg" aria-label="COA file" className={`${inputCls} py-2.5 text-xs`} />
+                  <FileField name="coaFile" label="COA file" />
                   <input name="coaUrl" placeholder="or type a certificate reference" aria-label="COA reference" className={inputCls} />
                 </div>
               </div>
@@ -120,11 +130,12 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
             <Card className="space-y-3">
               <Eyebrow>RECEIVE</Eyebrow>
               {selected.lines.map((l) => (
-                <div key={l.id} className="grid items-end gap-3 border-t border-line pt-3 first:border-t-0 first:pt-0 md:grid-cols-4">
+                <div key={l.id} className="grid items-end gap-3 border-t border-line pt-3 first:border-t-0 first:pt-0 md:grid-cols-5">
                   <div className="text-sm"><div className="font-semibold">{l.item.code}</div>
                     <div className="text-ink-3">{l.item.name} · open <Mono>{Number(l.qty) - Number(l.receivedQty)}</Mono> {l.item.uom}</div></div>
                   <div className="text-[13px]"><div>Received qty</div>{l.item.uom === "KG" ? <WeightInput name={`qty_${l.id}`} className={inputCls} /> : <input name={`qty_${l.id}`} type="number" step="any" min="0" aria-label="Received qty" className={inputCls} />}</div>
                   <ScanField label="Mfr lot / heat no." name={`lot_${l.id}`} title="Scan the supplier's lot or heat number" hint="The barcode on the supplier's bag, box or certificate." />
+                  <label className="text-[13px]">Make / brand <span className="text-ink-3">(optional)</span><input name={`make_${l.id}`} maxLength={60} placeholder="if bought from a trader" className={inputCls} /></label>
                   <label className="text-[13px]">Bags<input name={`bags_${l.id}`} type="number" min="0" className={inputCls} /></label>
                 </div>
               ))}
@@ -139,10 +150,10 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
       <SearchBar q={q} scan={{ title: "Scan a lot tag" }} placeholder="Search GRN, PO, vehicle, invoice or lot" clearHref="/grn" />
       <DataTable>
         <thead><tr>
-          <th>GRN</th><th>PO</th><th>Vehicle / Invoice</th><th>COA</th><th>Lots (pending QC → QC queue)</th>
+          <th data-sort-default="desc">GRN</th><th>PO</th><th>Vehicle / Invoice</th><th>COA</th><th>Lots (pending QC → QC queue)</th>
         </tr></thead>
         <tbody>
-          {recent.filter((g) => matches(q, g.grnNumber, g.po.poNumber, g.gateEntry?.vehicleNumber, g.gateEntry?.invoiceNumber, ...g.lines.map((l) => l.lot?.lotNumber))).map((g) => (
+          {recent.filter((g) => matches(q, g.grnNumber, g.po.poNumber, g.gateEntry?.vehicleNumber, g.gateEntry?.invoiceNumber, ...g.lines.map((l) => l.lots[0]?.lotNumber))).map((g) => (
             <tr key={g.id}>
               <td className="font-semibold"><Mono>{g.grnNumber}</Mono></td>
               <td><Mono>{g.po.poNumber}</Mono></td>
@@ -150,9 +161,9 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
               <td><CoaRef value={g.coaUrl} /></td>
               <td>
                 <div className="flex flex-wrap gap-1">
-                  {g.lines.map((l) => l.lot && (
-                    <Badge key={l.id} tone={l.lot.qcStatus === "APPROVED" ? "ok" : l.lot.qcStatus === "REJECTED" ? "danger" : "warn"}>
-                      {l.lot.lotNumber} · {l.lot.qcStatus}
+                  {g.lines.map((l) => l.lots[0] && (
+                    <Badge key={l.id} tone={l.lots[0].qcStatus === "APPROVED" ? "ok" : l.lots[0].qcStatus === "REJECTED" ? "danger" : "warn"}>
+                      {l.lots[0].lotNumber} · {l.lots[0].qcStatus}
                     </Badge>
                   ))}
                 </div>

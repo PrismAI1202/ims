@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DomainError } from "./inventory";
 
@@ -18,10 +18,25 @@ export async function setShiftMinutes(minutes: number, db: Db = defaultDb) {
   await db.appSetting.upsert({ where: { key: "shiftMinutes" }, update: { value: String(minutes) }, create: { key: "shiftMinutes", value: String(minutes) } });
 }
 
+export const DEFAULT_MOULD_CHANGE_MIN = 60;
+
+/** Minutes to take one mould out of a machine and fit the next, for moulds without a time of their own. */
+export async function getMouldChangeMin(db: Db | Prisma.TransactionClient = defaultDb): Promise<number> {
+  const n = Number((await db.appSetting.findUnique({ where: { key: "mouldChangeMin" } }))?.value ?? NaN);
+  return Number.isInteger(n) && n >= 0 ? n : DEFAULT_MOULD_CHANGE_MIN;
+}
+
+/** Use `setMouldChange` in planning.ts, which also works the plan out again. */
+export async function saveMouldChangeMin(minutes: number, db: Db | Prisma.TransactionClient = defaultDb) {
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 1440) throw new DomainError("Mould change time must be between 0 and 1,440 whole minutes.", ["minutes"]);
+  await db.appSetting.upsert({ where: { key: "mouldChangeMin" }, update: { value: String(minutes) }, create: { key: "mouldChangeMin", value: String(minutes) } });
+}
+
 // Plant rules an admin can switch on or off under Settings. Stored as "1" / "0" in AppSetting.
 export const PLANT_RULES = {
-  requirePdi: { label: "Final inspection (PDI) required before dispatch", default: true },
+  requirePdi: { label: "Final inspection (PDI) required before packing", default: true },
   requireFirstOff: { label: "First-off approval required before production can be booked", default: false },
+  requireFirstQc: { label: "First QC after moulding: booked parts wait in staging until QA passes them", default: true },
 } as const;
 export type PlantRule = keyof typeof PLANT_RULES;
 

@@ -13,12 +13,12 @@ const nextConfig: NextConfig = {
       { source: "/purchase", destination: "/orders?kind=po", permanent: false },
       { source: "/dispatch", destination: "/orders?kind=dispatch", permanent: false },
       { source: "/qc", destination: "/quality?tab=inward", permanent: false },
-      { source: "/qc/scrap", destination: "/quality?tab=scrap", permanent: false },
+      { source: "/qc/scrap", destination: "/quality?tab=firstqc", permanent: false },
       { source: "/pdi", destination: "/quality?tab=pdi", permanent: false },
-      { source: "/firstoff", destination: "/quality?tab=firstoff", permanent: false },
-      { source: "/rtv", destination: "/quality?tab=rtv", permanent: false },
-      { source: "/issue", destination: "/requests", permanent: false },
-      { source: "/returns", destination: "/requests", permanent: false },
+      { source: "/firstoff", destination: "/quality", permanent: false },
+      { source: "/rtv", destination: "/quality?tab=inward", permanent: false },
+      { source: "/issue", destination: "/issue-desk", permanent: false },
+      { source: "/returns", destination: "/issue-desk?tab=returns", permanent: false },
       { source: "/count", destination: "/stock?view=bins", permanent: false },
       { source: "/approvals", destination: "/stock?view=bins", permanent: false },
       { source: "/returnables", destination: "/fg?tab=crates", permanent: false },
@@ -28,6 +28,8 @@ const nextConfig: NextConfig = {
   },
   experimental: {
     agentUpgrade: "security",
+    // Forms may carry a certificate up to 5 MB (lib/uploads.ts); the default 1 MB stopped bigger ones before our own check could answer.
+    serverActions: { bodySizeLimit: "6mb" },
   },
   ...(process.env.VERCEL ? {} : { output: "standalone" as const }), // slim self-contained build for the Docker image; Vercel builds its own output
   partialPrefetching: true,

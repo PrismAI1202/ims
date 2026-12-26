@@ -1,0 +1,134 @@
+import type { Prisma, PrismaClient } from "@prisma/client";
+import { db as defaultDb } from "@/server/db";
+import { DomainError } from "./inventory";
+import type { QcStageKey } from "./quality";
+
+type Tx = Prisma.TransactionClient;
+
+// Editing a QC decision: it is taken back, so the lot (or the press rejects) waits at its check again, and the inspector accepts or
+// rejects it afresh on a new report. The old report stays in the log, marked as edited. The ledger is never rewritten: what the
+// decision took out of stock comes back as new rows (refType QC_EDIT). A decision whose stock has moved on can't be taken back.
+
+export const QC_EDIT = "QC_EDIT";
+
+/** What a Final QC or PDI decision changed beyond its ledger rows (QcInspection.undo). */
+export interface QcUndo {
+  pdiStatus?: "NOT_REQUIRED" | "PENDING" | "RELEASED" | "HOLD";
+  /** Final QC: the lot at assembly, and where the good parts went from and to. */
+  sourceLotId?: string; fromLocationId?: string; toLocationId?: string | null;
+  /** PDI: boxes that failed, and boxes that were opened. */
+  rejected?: string[]; opened?: string[];
+}
+
+const sum = (xs: { qty: unknown }[]) => Math.round(xs.reduce((a, x) => a + Number(x.qty), 0) * 1000) / 1000;
+
+async function add(tx: Tx, lotId: string, locationId: string, qty: number, type: "SCRAP" | "REGRIND_IN" | "TRANSFER", report: string, userId?: string) {
+  if (qty < 0) {
+    const took = await tx.stockBalance.updateMany({ where: { lotId, locationId, qty: { gte: -qty } }, data: { qty: { increment: qty } } });
+    if (took.count !== 1) throw new DomainError("The stock of this report has just moved. Refresh the page.");
+  } else {
+    await tx.stockBalance.upsert({ where: { lotId_locationId: { lotId, locationId } }, update: { qty: { increment: qty } }, create: { lotId, locationId, qty } });
+  }
+  await tx.stockTransaction.create({ data: { type, lotId, locationId, qty, refType: QC_EDIT, refId: report, note: `QC decision ${report} taken back`, userId } });
+}
+
+/** The regrind made from failed parts goes away again, as long as nobody has touched it. */
+async function undoRegrind(tx: Tx, lotId: string, report: string, userId?: string) {
+  const lot = await tx.lot.findUniqueOrThrow({ where: { id: lotId }, include: { balances: { where: { qty: { gt: 0 } } } } });
+  const [moves, counts] = await Promise.all([tx.stockTransaction.count({ where: { lotId } }), tx.stockCountLine.count({ where: { lotId, count: { status: { in: ["OPEN", "SUBMITTED"] } } } })]);
+  if (moves !== 1 || counts > 0 || lot.balances.length !== 1 || sum(lot.balances) !== Number(lot.receivedQty)) {
+    throw new DomainError(`The store has already handled the regrind from this check (lot ${lot.lotNumber}), so this QC can't be edited.`);
+  }
+  await add(tx, lotId, lot.balances[0].locationId, -Number(lot.receivedQty), "REGRIND_IN", report, userId);
+}
+
+async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: string): Promise<string> {
+  const r = await tx.qcInspection.findFirst({ where: { id, stage }, include: { lot: true } });
+  if (!r) throw new DomainError("Unknown QC report.");
+  if (r.reopenedAt) throw new DomainError("This QC was already edited. Its newer report is in the log.");
+  const { lot } = r, report = r.reportNumber ?? r.id, undo = (r.undo ?? {}) as QcUndo;
+  if (await tx.qcInspection.count({ where: { lotId: lot.id, id: { not: r.id }, reopenedAt: null, inspectedAt: { gt: r.inspectedAt } } })) {
+    throw new DomainError(`Lot ${lot.lotNumber} has been checked again since. Edit the later report instead.`);
+  }
+  if (stage === "FINAL_QC" && !(undo.sourceLotId && undo.fromLocationId)) throw new DomainError("This report was made before QC could be edited, so it can't be taken back.");
+  if (await tx.stockCountLine.count({ where: { lotId: lot.id, count: { status: { in: ["OPEN", "SUBMITTED"] } } } })) {
+    throw new DomainError(`The store is counting lot ${lot.lotNumber}. Edit this QC once that count is decided.`);
+  }
+  // Anything that happened to the lot since the decision. PDI leaves a lot in its bin, so there a move between bins doesn't matter.
+  const since = await tx.stockTransaction.findMany({ where: { lotId: lot.id, createdAt: { gt: r.inspectedAt }, type: { notIn: ["GRN_IN", "PRODUCTION_IN"] }, OR: [{ refId: null }, { refId: { not: report } }] }, select: { type: true, qty: true } });
+  if (since.some((t) => t.type === "RTV_OUT")) throw new DomainError(`Lot ${lot.lotNumber} has already gone back to the supplier, so this QC can't be edited.`);
+  if (stage === "PDI" ? sum(since) !== 0 : since.length > 0) {
+    throw new DomainError(stage === "PDI" ? `Some of lot ${lot.lotNumber} has already left the FG store, so this QC can't be edited.` : `The store has already counted or moved lot ${lot.lotNumber}, so this QC can't be edited.`);
+  }
+
+  const claimed = await tx.qcInspection.updateMany({ where: { id: r.id, reopenedAt: null }, data: { reopenedAt: new Date(), reopenedById: userId } });
+  if (claimed.count !== 1) throw new DomainError("This QC was just edited by someone else. Refresh the page.");
+
+  const from = undo.sourceLotId ?? lot.id;
+  if (r.rejectLotId) await undoRegrind(tx, r.rejectLotId, report, userId);
+  for (const t of await tx.stockTransaction.findMany({ where: { lotId: from, refId: report, type: "SCRAP", refType: { not: QC_EDIT } } })) {
+    await add(tx, from, t.locationId!, -Number(t.qty), "SCRAP", report, userId);
+  }
+
+  if (stage === "IQC" || stage === "FIRST_QC") {
+    await tx.lot.update({ where: { id: lot.id }, data: { qcStatus: "PENDING_QC" } });
+    return lot.lotNumber;
+  }
+  if (stage === "FINAL_QC") {
+    const good = Number(r.passQty ?? 0);
+    if (good > 0) {
+      await add(tx, lot.id, undo.toLocationId!, -good, "TRANSFER", report, userId);
+      await add(tx, from, undo.fromLocationId!, good, "TRANSFER", report, userId);
+    }
+    if (from === lot.id) {
+      await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus ?? "PENDING", pdiNote: null, pdiById: null, pdiAt: null } });
+      return lot.lotNumber;
+    }
+    return (await tx.lot.findUniqueOrThrow({ where: { id: from } })).lotNumber;
+  }
+
+  // PDI: failed and opened boxes are boxes again, and the lot waits for release.
+  if (await tx.fgBox.count({ where: { lotId: lot.id, status: "IN_STOCK", dispatchId: { not: null } } })) {
+    throw new DomainError(`Boxes of lot ${lot.lotNumber} are on a dispatch. Take them off the load first.`);
+  }
+  const back = [...(undo.rejected ?? []), ...(undo.opened ?? [])];
+  if (back.length) await tx.fgBox.updateMany({ where: { id: { in: back } }, data: { status: "IN_STOCK" } });
+  const [held, boxed] = await Promise.all([
+    tx.stockBalance.findMany({ where: { lotId: lot.id, qty: { gt: 0 } } }), tx.fgBox.groupBy({ by: ["locationId"], where: { lotId: lot.id, status: "IN_STOCK" }, _sum: { qty: true } }),
+  ]);
+  if (back.length && boxed.some((b) => (b._sum.qty ?? 0) > Number(held.find((h) => h.locationId === b.locationId)?.qty ?? 0))) {
+    throw new DomainError("The parts of the boxes you opened have been packed again or moved, so this QC can't be edited.");
+  }
+  await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus === "HOLD" ? "HOLD" : "PENDING", pdiNote: null, pdiById: null, pdiAt: null } });
+  return lot.lotNumber;
+}
+
+/** A decision about press rejects: the parts wait for one again. */
+async function reopenPress(tx: Tx, id: string, userId?: string): Promise<string> {
+  const d = await tx.scrapDisposition.findUnique({ where: { id }, include: { booking: true } });
+  if (!d) throw new DomainError("Unknown QC report.");
+  const claimed = await tx.scrapDisposition.updateMany({ where: { id, reopenedAt: null }, data: { reopenedAt: new Date(), reopenedById: userId } });
+  if (claimed.count !== 1) throw new DomainError("This QC was already edited. Its newer decision is in the log.");
+  if (d.regrindLotId) await undoRegrind(tx, d.regrindLotId, d.booking.bookingNumber, userId);
+  return `B:${d.bookingId}`;
+}
+
+const reopen = (tx: Tx, i: { stage: QcStageKey; id: string; press: boolean; userId?: string }) => (i.press ? reopenPress(tx, i.id, i.userId) : reopenReport(tx, i.stage, i.id, i.userId));
+
+/** Takes a decision back. Returns the key of the row that now waits at the check (a lot number, or `B:<bookingId>`). */
+export async function reopenQc(input: { stage: QcStageKey; id: string; press: boolean; userId?: string }, db: PrismaClient = defaultDb): Promise<string> {
+  return db.$transaction((tx) => reopen(tx, input));
+}
+
+/** Why a decision can't be taken back, or null if it can: the same steps, tried and rolled back. */
+export async function whyNotReopen(input: { stage: QcStageKey; id: string; press: boolean }, db: PrismaClient = defaultDb): Promise<string | null> {
+  const tried = new Error("rolled back");
+  try {
+    await db.$transaction(async (tx) => { await reopen(tx, input); throw tried; });
+  } catch (e) {
+    if (e === tried) return null;
+    if (e instanceof DomainError) return e.message;
+    throw e;
+  }
+  return null;
+}

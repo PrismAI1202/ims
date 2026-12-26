@@ -49,7 +49,7 @@ describe("roles", () => {
     await updateRole("QA_INSPECTOR", { name: "QA", views: ["quality"], permissions: ["qc.inspect"] }, db);
     expect(await db.accessRole.findUniqueOrThrow({ where: { key: "QA_INSPECTOR" } })).toMatchObject({ name: "QA", views: ["quality"] });
     await resetRole("QA_INSPECTOR", db);
-    expect(await db.accessRole.findUniqueOrThrow({ where: { key: "QA_INSPECTOR" } })).toMatchObject({ name: "QA Inspector", views: ["quality", "trace", "bom"], home: ["qc-queue", "needs-you"] });
+    expect(await db.accessRole.findUniqueOrThrow({ where: { key: "QA_INSPECTOR" } })).toMatchObject({ name: "QA Inspector", views: ["quality", "trace", "bom"], home: ["quality-kpis", "quality-actions", "quality-deepdive"] });
   });
 
   it("refuses a role that holds the Quality hub with none of its tabs", async () => {
@@ -57,8 +57,8 @@ describe("roles", () => {
     await expect(updateRole("QA_INSPECTOR", { name: "QA", views: ["quality"], permissions: ["rtv.manage"] }, db)).resolves.toBeTruthy();
   });
 
-  it("refuses Material requests or Finished goods with none of their steps ticked", async () => {
-    await expect(updateRole("PRODUCTION_LEAD", { name: "Production Lead", views: ["production", "requests"], permissions: [] }, db)).rejects.toThrow(/Material requests needs at least one/);
+  it("refuses the Issue desk or Finished goods with none of their steps ticked", async () => {
+    await expect(updateRole("PRODUCTION_LEAD", { name: "Production Lead", views: ["production", "requests"], permissions: [] }, db)).rejects.toThrow(/Issue desk needs at least one/);
     await expect(updateRole("DISPATCH_OFFICER", { name: "Dispatch Officer", views: ["orders", "fg"], permissions: [] }, db)).rejects.toThrow(/Finished goods needs at least one/);
     await expect(updateRole("DISPATCH_OFFICER", { name: "Dispatch Officer", views: ["orders", "fg"], permissions: ["crates.manage"] }, db)).resolves.toBeTruthy();
   });

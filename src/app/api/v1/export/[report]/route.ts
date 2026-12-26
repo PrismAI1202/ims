@@ -1,5 +1,5 @@
 import { getApiUser } from "@/server/auth/api-auth";
-import { can } from "@/server/auth/permissions";
+import { can, seesCosts } from "@/server/auth/permissions";
 import { toCsv, toXlsx } from "@/server/services/export-format";
 import { buildReport, isReport, REPORTS } from "@/server/services/report-export";
 
@@ -25,7 +25,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ report: 
 
   const q = new URL(req.url).searchParams;
   const table = await buildReport(report, {
-    from: date(q.get("from")), to: date(q.get("to")), horizonDays: num(q.get("horizon"), 7, 365), scrapPct: num(q.get("scrap"), 0, 50),
+    from: date(q.get("from")), to: date(q.get("to")), horizonDays: num(q.get("horizon"), 7, 365), scrapPct: num(q.get("scrap"), 0, 50), costs: seesCosts(user),
   });
   const stamp = new Date().toISOString().slice(0, 10);
 

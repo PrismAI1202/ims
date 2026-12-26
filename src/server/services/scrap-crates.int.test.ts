@@ -5,6 +5,7 @@ import { packBoxes } from "./fg";
 import { bookProduction, saveBom } from "./production";
 import { approveScrap, pendingScrap } from "./scrap";
 import { traceQuery, type FgTrace } from "./trace";
+import { setRule } from "./settings";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
@@ -14,6 +15,7 @@ let ids: Record<string, string>;
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
+  await setRule("requireFirstQc", false, db); // parts go straight to a bin: First QC has its own tests (quality.int.test.ts)
   for (const t of [
     "ScrapDisposition", "ReturnableLedger", "FgBox", "DispatchLine", "Dispatch", "ProductionLotUse", "BookingConsumption", "ProductionBooking",
     "BomLine", "Bom", "QcInspection", "StockTransaction", "StockBalance", "Lot", "Mould", "Machine", "Location", "Warehouse", "Customer", "Item",

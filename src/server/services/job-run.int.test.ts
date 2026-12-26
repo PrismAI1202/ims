@@ -1,0 +1,155 @@
+import { PrismaClient } from "@prisma/client";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { DAY, HOUR } from "@/lib/plant-time";
+import { closeJob, editJob, giveMoreTime, jobFeed, jobOutcomes, markSeen, productionPlan, reopenJob, unseenChanges } from "./job-run";
+import { planJobs } from "./planning";
+import { bookProduction } from "./production";
+import { setRule } from "./settings";
+
+const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
+const db = new PrismaClient({ datasourceUrl: url });
+afterAll(() => db.$disconnect());
+
+let ids: Record<string, string>;
+const NOW = () => Date.now();
+
+beforeEach(async () => {
+  expect(url).toContain("ims_test");
+  for (const t of ["PlanChange", "BookingConsumption", "ProductionBooking", "BomLine", "Bom", "IssueLine", "MaterialRequestLine", "MaterialRequest", "StockTransaction", "StockBalance", "Lot", "PlanSlot", "DemandLine", "Customer", "Mould", "Machine", "Location", "Warehouse", "Item"]) {
+    await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
+  }
+  await setRule("requireFirstQc", false, db); // these tests are about the plan, not about QA
+  const wh = await db.warehouse.create({ data: { code: "WH", name: "Main" } });
+  await db.location.create({ data: { code: "A-01-01", rack: "A", shelf: "01", bin: "01", type: "STORAGE", warehouseId: wh.id } });
+  const [m1, m2, small] = await Promise.all([["M-1", 200], ["M-2", 200], ["M-3", 50]].map(([code, tonnage]) => db.machine.create({ data: { code: String(code), name: String(code), tonnage: Number(tonnage) } })));
+  const mould = await db.mould.create({ data: { code: "MLD-1", name: "Clip", cavities: 4, idealCycleSec: 20, minTonnage: 100 } });
+  const other = await db.mould.create({ data: { code: "MLD-2", name: "Cap", cavities: 4, idealCycleSec: 20 } });
+  const item = (code: string, category: string) => db.item.create({ data: { code, name: code, category: category as never } });
+  const [fg, fg2, pp] = [await item("FG-1", "FG"), await item("FG-2", "FG"), await item("RM-PP", "RM_RESIN")];
+  const bom = await db.bom.create({ data: { fgItemId: fg.id, mouldId: mould.id, partWeightG: 10, lines: { create: [{ itemId: pp.id, kind: "RESIN", pct: 100 }] } } });
+  await db.bom.create({ data: { fgItemId: fg2.id, mouldId: other.id, partWeightG: 10, lines: { create: [{ itemId: pp.id, kind: "RESIN", pct: 100 }] } } });
+  const cust = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
+  const line = await db.demandLine.create({ data: { customerId: cust.id, fgItemId: fg.id, dueDate: new Date(NOW() + 10 * DAY), qty: 5000, type: "FIRM", customerRef: "PO-7" } });
+  ids = { m1: m1.id, m2: m2.id, small: small.id, mould: mould.id, other: other.id, fg: fg.id, fg2: fg2.id, pp: pp.id, bom: bom.id, line: line.id };
+});
+
+/** A job on the plan, from and to in hours from now. */
+const job = async (from: number, to: number, o: Record<string, unknown> = {}) =>
+  (await db.planSlot.create({ data: { machineId: ids.m1, startAt: new Date(NOW() + from * HOUR), endAt: new Date(NOW() + to * HOUR), qty: 5000, kind: "JOB", mouldId: ids.mould, fgItemId: ids.fg, demandLineId: ids.line, ...o } })).id;
+const behind = (from: number, to: number) => job(from, to, { fgItemId: ids.fg2, mouldId: ids.other, demandLineId: null, qty: 1000 });
+const book = (planSlotId: string, goodParts: number) =>
+  bookProduction({ bomId: ids.bom, machineId: ids.m1, shift: "A", shots: Math.ceil(goodParts / 4), goodParts, rejectParts: 0, planSlotId }, db);
+const slot = (id: string) => db.planSlot.findUniqueOrThrow({ where: { id } });
+const hours = (d: Date) => (d.getTime() - NOW()) / HOUR;
+const line = async (id: string) => (await productionPlan("week", db)).jobs.find((j) => j.id === id)!;
+
+describe("booking against a job", () => {
+  it("adds up the parts, and marks the job done when they are all made", async () => {
+    const id = await job(-3, 5);
+    expect((await book(id, 2000)).jobDone).toBe(false);
+    expect(await line(id)).toMatchObject({ made: 2000, qty: 5000, status: "running", po: "PO-7", machine: "M-1" });
+    expect((await book(id, 3000)).jobDone).toBe(true);
+    expect(await line(id)).toMatchObject({ made: 5000, status: "done" });
+    expect(hours((await slot(id)).endAt)).toBeCloseTo(0, 1);
+    expect(await unseenChanges(db)).toHaveLength(0); // all as planned: nothing to tell
+    await expect(book(id, 10)).rejects.toThrow(/already marked done/);
+  });
+
+  it("wants a reason to finish short, and gives the missing parts back to the planner", async () => {
+    const id = await job(-3, 5);
+    const r = await book(id, 2000);
+    await expect(closeJob(id, { result: "DONE" }, db)).rejects.toThrow(/Say why/);
+    expect(await closeJob(id, { result: "DONE", reason: "Resin ran out" }, db)).toEqual({ machine: "M-1", part: "FG-1", what: "Finished early: 2,000 of 5,000 made" });
+    expect((await planJobs(db)).jobs.map((j) => j.qty)).toEqual([3000]);
+    expect((await db.lot.findUniqueOrThrow({ where: { id: r.fgLotId! } })).demandLineId).toBe(ids.line);
+  });
+
+  it("refuses a job that hasn't started or is for something else", async () => {
+    await expect(book(await job(2, 5), 100)).rejects.toThrow(/change its start to now first/);
+    await expect(book(await behind(-2, 5), 100)).rejects.toThrow(/planner changed this job/);
+  });
+});
+
+describe("done and not done", () => {
+  it("frees the machine, tells the planner why, and can be taken back", async () => {
+    const id = await job(-3, 5), next = await behind(5, 7);
+    await expect(closeJob(id, { result: "DONE" }, db)).rejects.toThrow(/No parts are booked/);
+    await expect(closeJob(id, { result: "NOT_DONE", reason: " " }, db)).rejects.toThrow(/Say why/);
+    await closeJob(id, { result: "NOT_DONE", reason: "Machine down" }, db);
+    expect(hours((await slot(next)).startAt)).toBeLessThan(0.1);
+    expect(await line(id)).toMatchObject({ status: "notDone", note: "Machine down" });
+    const [c] = await unseenChanges(db);
+    expect(c).toMatchObject({ machine: "M-1", part: "FG-1", what: "Not done: 0 of 5,000 made", reason: "Machine down" });
+    await reopenJob(id, undefined, db);
+    expect(await line(id)).toMatchObject({ status: "over" });
+    await markSeen([c.id], db);
+    expect((await unseenChanges(db)).map((x) => x.what)).toEqual(["Opened again"]);
+  });
+
+  it("a job that never started keeps no machine time, and goes back on when opened again", async () => {
+    const id = await job(3, 8), next = await behind(8, 10);
+    await closeJob(id, { result: "NOT_DONE", reason: "No material" }, db);
+    expect(await line(id)).toMatchObject({ status: "notDone", never: true });
+    expect(hours((await slot(next)).startAt)).toBeCloseTo(3, 1);
+    expect((await planJobs(db)).jobs.map((j) => j.qty)).toEqual([5000]);
+    await reopenJob(id, undefined, db);
+    const back = await slot(id);
+    expect(hours(back.startAt)).toBeLessThan(0.1);
+    expect(back.mouldId).toBe(ids.mould);
+    expect(back.endAt.getTime()).toBeGreaterThan(back.startAt.getTime() + HOUR);
+    expect(await db.planSlot.count()).toBe(2);
+  });
+});
+
+describe("changing the job from the floor", () => {
+  it("moves a job and its quantity, and writes down what changed", async () => {
+    const id = await job(2, 10);
+    const news = await editJob({ id, machineId: ids.m2, start: NOW() + 4 * HOUR, qty: 4000, reason: "M-1 heater fault" }, db);
+    const s = await slot(id);
+    expect([s.machineId, s.qty]).toEqual([ids.m2, 4000]);
+    expect(hours(s.startAt)).toBeCloseTo(4, 1);
+    expect(news.what).toMatch(/^Quantity 4,000, was 5,000\. Moved to M-2, starting /);
+    await expect(editJob({ id, machineId: ids.small, start: null, qty: 4000, reason: "try" }, db)).rejects.toThrow(/needs at least 100 T/);
+    await expect(editJob({ id, machineId: ids.m2, start: null, qty: 4000, reason: "try" }, db)).rejects.toThrow(/Nothing is changed/);
+    await expect(editJob({ id, machineId: ids.m2, start: null, qty: 3000, reason: "" }, db)).rejects.toThrow(/Say why/);
+  });
+
+  it("splits a job that is half made: what is made stays, the rest goes to the other machine", async () => {
+    const id = await job(-3, 5);
+    await book(id, 2000);
+    await expect(editJob({ id, machineId: ids.m1, start: null, qty: 1500, reason: "less" }, db)).rejects.toThrow(/already made/);
+    await editJob({ id, machineId: ids.m2, start: null, qty: 5000, reason: "Heater fault" }, db);
+    expect(await line(id)).toMatchObject({ status: "notDone", made: 2000, qty: 5000 });
+    const rest = await db.planSlot.findFirstOrThrow({ where: { machineId: ids.m2 } });
+    expect([rest.qty, rest.demandLineId, rest.result]).toEqual([3000, ids.line, null]);
+    expect((await planJobs(db)).jobs).toHaveLength(0); // 2,000 in stock and 3,000 planned
+  });
+
+  it("gives a job more time, and the next one waits", async () => {
+    const id = await job(-5, -1), next = await behind(-1, 2);
+    expect((await productionPlan("past", db)).jobs.find((j) => j.id === id)!.status).toBe("over"); // just after midnight it ended yesterday, so it is not in this week
+    const news = await giveMoreTime({ id, end: NOW() + 3 * HOUR, reason: "Slow cycle" }, db);
+    expect(news.what).toMatch(/1 later job moved$/);
+    expect(hours((await slot(id)).endAt)).toBeCloseTo(3, 1);
+    expect(hours((await slot(next)).startAt)).toBeCloseTo(3, 1);
+    await expect(giveMoreTime({ id, end: NOW() + HOUR, reason: "less" }, db)).rejects.toThrow(/already has until/);
+  });
+
+  it("won't push back a job that is already making parts", async () => {
+    const id = await job(-5, -1);
+    const next = await job(-1, 2, { demandLineId: null });
+    await book(next, 100);
+    await expect(giveMoreTime({ id, end: NOW() + 3 * HOUR, reason: "Slow cycle" }, db)).rejects.toThrow(/already started on M-1/);
+  });
+});
+
+it("shows the planner what was made, and production which lots the store gave", async () => {
+  const id = await job(-3, 5);
+  await book(id, 700);
+  expect(await jobOutcomes([id], db)).toEqual({ [id]: { made: 700, result: null, note: null } });
+  const lot = await db.lot.create({ data: { lotNumber: "LOT-1", supplierLotNo: "S1", itemId: ids.pp, receivedQty: 50, qcStatus: "APPROVED" } });
+  const req = await db.materialRequest.create({ data: { requestNumber: "MR-1", machineId: ids.m1, lines: { create: [{ itemId: ids.pp, qty: 50 }] } }, include: { lines: true } });
+  await db.issueLine.create({ data: { requestLineId: req.lines[0].id, lotId: lot.id, qty: 50 } });
+  const feed = await jobFeed(id, db);
+  expect(feed).toMatchObject({ bomId: ids.bom, feed: [{ code: "RM-PP", lots: ["LOT-1"] }] });
+});

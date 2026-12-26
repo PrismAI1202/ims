@@ -1,49 +1,77 @@
-import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
-import { pendingScrap } from "@/server/services/scrap";
-import { pdiQueue } from "@/server/services/pdi";
-import { rejectedLots } from "@/server/services/rtv";
-import { isQualityTab, qualityHref, qualityTabs, QUALITY_TAB_LABEL, type QualityTab } from "@/lib/quality-tabs";
+import { can } from "@/server/auth/permissions";
+import { pendingCounts, QUEUES, qcReports } from "@/server/services/quality";
+import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
+import { matches } from "@/lib/url";
 import { Flash } from "@/components/flash";
-import { Chips, PageHeader } from "@/components/ui";
-import { InwardTab } from "./tabs/inward";
-import { ScrapTab } from "./tabs/scrap";
-import { PdiTab } from "./tabs/pdi";
-import { FirstOffTab } from "./tabs/firstoff";
-import { ReturnsTab } from "./tabs/returns";
+import { SearchBar } from "@/components/search-bar";
+import { PageHeader, ScrollArea, SegmentedTabs, ViewTabs } from "@/components/ui";
+import { QcQueueTable, QcReportTable } from "@/components/qc-tables";
+import { CheckDetail } from "./check";
+import { ReportDetail } from "./report";
+import { PdirTab } from "./tabs/pdir";
+import { pdirWaiting } from "@/server/services/pdir";
 
 export const instant = false;
 
-export default async function Quality({
-  searchParams,
-}: { searchParams: Promise<{ tab?: string; q?: string; lot?: string; error?: string; ok?: string }> }) {
-  const user = await requireView("quality");
-  const { tab, q, lot, error, ok } = await searchParams;
-  const allowed = qualityTabs(user.permissions);
-  const active: QualityTab | undefined = isQualityTab(tab) && allowed.includes(tab) ? tab : allowed[0];
+const ABOUT: Record<CheckTab, { from: string; ref: string; what: string }> = {
+  inward: { from: "Supplier", ref: "GRN", what: "Bought material in staging. What passes stays there for the store to count, label and bin." },
+  firstqc: { from: "Machine", ref: "Booking", what: "Moulded parts in staging, and rejects from the press. What passes goes to the WIP store." },
+  finalqc: { from: "At", ref: "Booking", what: "Parts back from assembly. What passes goes to staging, for the store to put in the FG store." },
+  pdi: { from: "Bin", ref: "Booking", what: "Finished goods in the FG store. Parts can be packed and sent only after they pass here." },
+};
 
-  // A count beside each tab the user can open, so the queue is visible before opening it.
-  const counts: Record<QualityTab, () => Promise<number>> = {
-    inward: () => db.lot.count({ where: { qcStatus: "PENDING_QC" } }),
-    scrap: async () => (await pendingScrap()).length,
-    pdi: async () => (await pdiQueue()).filter((l) => l.status === "PENDING").length,
-    firstoff: () => db.firstOff.count({ where: { status: "PENDING" } }),
-    rtv: async () => (await rejectedLots()).length,
+/** The four checks, and the check of a load before it goes on the truck (PDIR, tabs/pdir.tsx). Each of the four is one table of what waits; a row opens the check in its place, and every decision is kept under QC log. */
+export default async function Quality({ searchParams }: {
+  searchParams: Promise<{ tab?: string; show?: string; q?: string; lot?: string; report?: string; check?: string; error?: string; ok?: string }>;
+}) {
+  const user = await requireView("quality");
+  const { tab, show, q, lot, report, check, error, ok } = await searchParams;
+  const allowed = qualityTabs(user.permissions);
+  const asked = readTab(tab);
+  // Every tab shows, with or without data. Someone who doesn't decide at a check sees what waits and its QC log, and nothing to press.
+  const active = asked ?? allowed[0] ?? "inward";
+  const mayCheck = active === "inward" ? can(user, "qc.inspect") : allowed.includes(active);
+  const [pending, toLoad] = await Promise.all([pendingCounts(), pdirWaiting()]);
+  const head = (
+    <>
+      <PageHeader eyebrow="QUALITY" title="Quality" />
+      <Flash error={error} ok={ok} />
+      <ViewTabs label="Checks" tabs={QUALITY_TABS.map((t) => ({ href: qualityHref(t), label: QUALITY_TAB_LABEL[t], active: t === active, n: t === "pdir" ? toLoad : pending[TAB_STAGE[t]] }))} />
+    </>
+  );
+  const look = !mayCheck && (
+    <p className="rounded-lg bg-info-bg px-3 py-2 text-sm text-info-ink">QA decides at this check. You can look, but not change anything.{active === "inward" && can(user, "rtv.manage") && " Rejected lots are yours to send back to the supplier: open one to do it."}</p>
+  );
+  if (active === "pdir") return <div className="space-y-4">{head}{look}<PdirTab check={mayCheck ? check : undefined} mayCheck={mayCheck} /></div>;
+  const stage = TAB_STAGE[active], href = qualityHref(active), log = show === "log";
+
+  const list = async () => {
+    if (log && report) return <ReportDetail stage={stage} id={report} back={`${href}&show=log`} canReturn={can(user, "rtv.manage")} canEdit={mayCheck} />;
+    if (!log && lot) return <CheckDetail tab={active} id={lot} user={user} mayCheck={mayCheck} back={href} />;
+    const hit = (r: { code: string; name: string; lotNumber: string | null }, more: (string | null)[]) => matches(q, r.lotNumber ?? "", r.code, r.name, ...more.map((m) => m ?? ""));
+    const logHref = `${href}&show=log`;
+    const rows = log ? [] : (await QUEUES[stage]()).filter((r) => hit(r, [r.from, r.ref]));
+    const reports = log ? (await qcReports(stage)).filter((r) => hit(r, [r.reportNumber, r.remarks])) : [];
+    return (
+      <div className="space-y-3">
+        <p className="text-sm text-ink-2">{log ? "Every decision made at this check in the last 90 days." : ABOUT[active].what}</p>
+        <SearchBar q={q} keep={{ tab: active, show: log ? "log" : undefined }} clearHref={log ? logHref : href} placeholder={log ? "Search report, lot or item" : "Search lot, item, supplier or booking"}
+          scan={log ? undefined : { param: "lot", title: "Scan a lot tag", hint: "Opens that lot's check." }} />
+        <ScrollArea label={log ? "QC reports" : "Waiting for this check"}>{log ? <QcReportTable rows={reports} base={logHref} />
+          : <QcQueueTable key={active} rows={rows} base={href} fromLabel={ABOUT[active].from} refLabel={ABOUT[active].ref} now={new Date()} />}</ScrollArea>
+      </div>
+    );
   };
-  const n = await Promise.all(allowed.map((t) => counts[t]()));
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="QUALITY" title="Quality" subtitle="Inspections, scrap decisions, final release and returns." />
-      <Flash error={error} ok={ok} />
-      {allowed.length > 1 && (
-        <Chips chips={allowed.map((t, i) => ({ href: qualityHref(t), label: QUALITY_TAB_LABEL[t], active: t === active, n: n[i] }))} />
-      )}
-      {active === "inward" && <InwardTab q={q} lot={lot} />}
-      {active === "scrap" && <ScrapTab />}
-      {active === "pdi" && <PdiTab />}
-      {active === "firstoff" && <FirstOffTab user={user} />}
-      {active === "rtv" && <ReturnsTab />}
+      {head}
+      <div className="max-w-xs">
+        <SegmentedTabs tabs={[{ href, label: "To check", active: !log }, { href: `${href}&show=log`, label: "QC log", active: log }]} />
+      </div>
+      {!lot && !report && look}
+      {await list()}
     </div>
   );
 }

@@ -1,24 +1,19 @@
+import { FlashBox } from "./flash-box";
+import { buttonClass } from "./ui/button";
+import { cn } from "./ui/cn";
+import { inputClass } from "./ui/input-class";
+
+/** A page's message after an action or a refusal; the ✕ closes it (FlashBox). */
 export function Flash({ error, ok }: { error?: string; ok?: string }) {
   if (!error && !ok) return null;
-  return (
-    <p
-      role={error ? "alert" : "status"}
-      className={`rounded-xl px-3 py-2.5 text-sm font-medium ${error ? "bg-danger-bg text-danger" : "bg-ok-bg text-ok-ink"}`}
-    >
-      {error ?? ok}
-    </p>
-  );
+  return <FlashBox tone={error ? "error" : "ok"} text={(error ?? ok)!} />;
 }
 
-export const inputCls =
-  "mt-1 w-full min-h-12 rounded-xl border border-border bg-white px-3.5 text-base text-ink";
-export const btnCls =
-  "inline-flex min-h-12 items-center justify-center rounded-xl bg-accent px-5 text-[15px] font-semibold text-white hover:bg-accent-hover cursor-pointer";
-export const btnSecondaryCls =
-  "inline-flex min-h-12 items-center justify-center rounded-xl border border-border bg-white px-5 text-[15px] font-semibold text-ink hover:bg-canvas cursor-pointer";
-export const btnOkCls =
-  "inline-flex min-h-12 items-center justify-center rounded-xl bg-ok px-5 text-[15px] font-semibold text-white cursor-pointer";
-export const btnWarnCls =
-  "inline-flex min-h-12 items-center justify-center rounded-xl bg-[#f5c451] px-5 text-[15px] font-semibold text-[#3a2a00] cursor-pointer";
-export const btnDangerCls =
-  "inline-flex min-h-12 items-center justify-center rounded-xl bg-danger px-5 text-[15px] font-semibold text-white cursor-pointer";
+// Old helper names, new look (docs/superpowers/specs/2026-12-13-ui-foundation-design.md): every screen updates at once.
+// h-auto + min-h: old callers put inputCls on textareas and file inputs, which must grow with their content.
+export const inputCls = cn("mt-1", inputClass, "h-auto min-h-12 md:h-auto md:min-h-10");
+export const btnCls = buttonClass({ variant: "primary" });
+export const btnSecondaryCls = buttonClass({ variant: "secondary" });
+export const btnOkCls = cn(buttonClass({ variant: "primary" }), "bg-ok-ink text-surface hover:bg-ok-ink");
+export const btnWarnCls = cn(buttonClass({ variant: "secondary" }), "border-warn-ink bg-warn-bg text-warn-ink hover:bg-warn-bg");
+export const btnDangerCls = buttonClass({ variant: "danger" });

@@ -13,17 +13,21 @@ import {
 } from "../src/server/services/inventory";
 import { cancelPurchaseOrder } from "../src/server/services/purchase";
 import { saveBom, bookProduction } from "../src/server/services/production";
-import { packBoxes } from "../src/server/services/fg";
+import { linkLoadedBoxes, packBoxes } from "../src/server/services/fg";
 import { createDispatch, scanBox, completeDispatch, cancelDispatch, recordReturnable } from "../src/server/services/dispatch";
 import { importDemand } from "../src/server/services/demand";
 import { addGrade, createGroup, decideGrade } from "../src/server/services/equivalents";
-import { blockSlot, mondayOf, placeJob } from "../src/server/services/planning";
+import { blockMachine, mondayOf, placeJobs, planContext } from "../src/server/services/planning";
+import { PLAN_OEE } from "../src/lib/machine-plan";
+import { dayStart, HOUR } from "../src/lib/plant-time";
 import { returnMaterial } from "../src/server/services/returns";
 import { returnToVendor } from "../src/server/services/rtv";
 import { decidePdi } from "../src/server/services/pdi";
 import { approveScrap } from "../src/server/services/scrap";
+import { getRule, setRule } from "../src/server/services/settings";
 import { requestFirstOff, decideFirstOff } from "../src/server/services/firstoff";
-import { startCount, saveCount, submitCount, decideCount } from "../src/server/services/stockcount";
+import { confirmCount, startCount, saveCount } from "../src/server/services/stockcount";
+import { fillDummyContacts } from "./dummy-contacts";
 
 const prisma = new PrismaClient();
 
@@ -210,6 +214,7 @@ async function loadDemo() {
   for (const l of LOTS) {
     const po = await createPurchaseOrder({
       supplierId: await sup(l.sup), segment: spec(l.item).coa ? "AUTOMOTIVE" : "NON_AUTOMOTIVE", userId: store, externalRef: l.ref,
+      imported: true, // past purchases: one was a trial lot from a supplier with no price on file
       lines: [{ itemId: await item(l.item), qty: l.ordered ?? l.qty, expectedDate: l.ordered ? day(3) : day(-l.age) }],
     });
     const grn = await createGrn({
@@ -304,6 +309,9 @@ async function loadDemo() {
   ];
   const fgLotOf = new Map<string, string>(); // run key -> lot number
   const bookingOf = new Map<string, string>();
+  // These runs went through First QC long ago: book them straight into their bins. The run at the end of this function waits for it.
+  const firstQc = await getRule("requireFirstQc");
+  await setRule("requireFirstQc", false);
   for (const r of runs) {
     const res = await bookProduction({
       bomId: await bomId(r.fg), machineId: await machineId(r.m), shift: r.shift, shots: r.shots, goodParts: r.good, rejectParts: r.rej,
@@ -317,6 +325,8 @@ async function loadDemo() {
     await prisma.stockTransaction.updateMany({ where: { lotId: lot.id }, data: { createdAt: when } });
   }
 
+  await setRule("requireFirstQc", firstQc);
+
   // QA scrap decisions: the older runs are settled (regrind where allowed), the two newest are waiting
   // (parts with inserts or clips can only be scrapped as waste; the handle and the cap can be reground)
   for (const [key, kind] of [["dt1", "WASTE"], ["bz1", "WASTE"], ["cp1", "REGRIND"], ["hx1", "REGRIND"], ["dt2", "WASTE"], ["cp2", "WASTE"]] as const) {
@@ -325,10 +335,9 @@ async function loadDemo() {
   }
   await prisma.scrapDisposition.updateMany({ where: {}, data: { createdAt: ts(-2, 15) } });
 
-  // Final inspection: most lots are released, two are waiting and one is on hold
-  for (const key of ["dt1", "dt2", "dt3", "bz1", "cp1", "hx1"]) await decidePdi({ lotNumber: fgLotOf.get(key)!, release: true, userId: qa });
+  // Final inspection: most lots are released, two are waiting, and one is put on hold after it was packed (below)
+  for (const key of ["dt1", "dt2", "dt3", "bz1", "cp1", "hx1", "hx2"]) await decidePdi({ lotNumber: fgLotOf.get(key)!, release: true, userId: qa });
   await decidePdi({ lotNumber: fgLotOf.get("cp2")!, release: true, userId: qa });
-  await decidePdi({ lotNumber: fgLotOf.get("hx2")!, release: false, remarks: "Sink marks on the grip of 6 of 32 samples: re-check after the mould is polished", userId: qa });
   // bz2 and hs1 stay in the queue
 
   // ── Pack and ship ──
@@ -356,8 +365,9 @@ async function loadDemo() {
   const loadingBoxes = await pack("dt3", "D-02-02", "CUS-001", 250, 40);
   const loading = await createDispatch({ customerId: customerIds.get("CUS-001")!, lines: [{ itemId: await item("FG-DT220"), qty: 10000 }], userId: disp });
   for (const b of loadingBoxes.slice(0, 31)) await scanBox({ dispatchId: loading.id, scan: b.boxCode });
-  // Packed and ready for the overdue Bharat order, and a pick list that was cancelled
+  // Packed for the overdue Bharat order, then stopped by QA; and a pick list that was cancelled
   await pack("hx2", "D-01-02", "CUS-014", 50, 20);
+  await decidePdi({ lotNumber: fgLotOf.get("hx2")!, release: false, remarks: "Sink marks on the grip of 6 of 32 samples: re-check after the mould is polished", userId: qa });
   const cancelledDc = await createDispatch({ customerId: customerIds.get("CUS-031")!, lines: [{ itemId: await item("FG-CP08"), qty: 2000 }], userId: disp });
   await cancelDispatch(cancelledDc.id);
   await prisma.dispatch.update({ where: { id: cancelledDc.id }, data: { createdAt: ts(-2, 10) } });
@@ -382,18 +392,22 @@ async function loadDemo() {
     const c = await startCount({ locationCode: bin, userId: store });
     const sheet = await prisma.stockCountLine.findMany({ where: { countId: c.id }, include: { lot: true } });
     if (fin !== "open") {
-      await saveCount(c.id, sheet.map((l) => ({ lotNumber: l.lot.lotNumber, countedQty: diffs[l.lot.supplierLotNo] ?? Number(l.systemQty) })), store);
-      await submitCount(c.id, store);
-      if (fin === "approve") await decideCount({ id: c.id, approve: true, note: "Recount agreed; bag weights re-checked", userId: admin });
+      const counted = sheet.map((l) => ({ lotNumber: l.lot.lotNumber, countedQty: diffs[l.lot.supplierLotNo] ?? Number(l.systemQty) }));
+      if (fin === "approve") await confirmCount(c.id, counted, store); else await saveCount(c.id, counted, store);
     }
     await prisma.stockCount.update({ where: { id: c.id }, data: { createdAt: ts(-agoDays, 9), ...(fin === "approve" ? { decidedAt: ts(-agoDays, 14) } : {}) } });
   };
   await count("C-01-02", { "CB40-12": 48 }, "approve", 6);   // history: adjusted by -2
-  await count("A-01-03", { "1200MC-2201": 396 }, "submit", 0); // waiting for the Admin
+  await count("A-01-03", { "1200MC-2201": 396 }, "submit", 0); // counted, not confirmed yet
   await count("B-01-01", {}, "open", 0);                       // sheet open, not counted yet
 
   // ── A put-away already done by Store (history in the ledger) ──
   await transferStock({ lotNumber: lotNo.get("BX-0418")!, fromCode: "C-02-03", toCode: "D-02-03", qty: 20, userId: store });
+
+  // ── Moulded this morning and waiting in staging for First QC ──
+  await setRule("requireFirstQc", true);
+  await bookProduction({ bomId: await bomId("FG-CP08"), machineId: await machineId("M-01"), shift: "A", shots: 575, goodParts: 4600, rejectParts: 0, regrindLocationCode: "A-02-01", userId: prod });
+  await setRule("requireFirstQc", firstQc);
 
   console.log("Core demo loaded: customer orders, POs, lots at every QC stage, production, dispatch, counts, first-off and returns.");
 }
@@ -500,13 +514,15 @@ async function loadPlanning() {
     ["M-01", 2, "FG-CP08"], ["M-01", 3, "FG-CP08"], ["M-09", 5, "FG-HS40"],
     ["M-07", 7, "FG-DT220"], ["M-07", 8, "FG-DT220"], ["M-03", 7, "FG-HX14"], ["M-03", 8, "FG-HX14"], ["M-05", 9, "FG-BZ31"], ["M-01", 8, "FG-CP08"], ["M-09", 10, "FG-HS40"],
   ];
-  for (const [m, d, fg] of plan) {
-    const when = new Date(monday.getTime() + d * DAY);
-    if (when.getUTCDay() === 0) continue;
-    await placeJob({ machineId: await mid(m), day: dayOf(d), fgItemId: await item(fg), userId: admin }).catch((e) => { if (!(e instanceof DomainError)) throw e; });
+  const { parts } = await planContext();
+  for (const [m, d, fg] of plan) { // each about 20 hours of moulding; days already gone queue up from now
+    const fgItemId = await item(fg), sec = parts[fgItemId]?.secPerPart;
+    if (!sec) continue;
+    await placeJobs([{ machineId: await mid(m), start: dayStart(dayOf(d)) + 6 * HOUR, fgItemId, qty: Math.floor((20 * 3600 * PLAN_OEE) / sec) }], { userId: admin, anyMaterial: true })
+      .catch((e) => { if (!(e instanceof DomainError)) throw e; });
   }
-  await blockSlot({ machineId: await mid("M-09"), day: dayOf(1), kind: "TRIAL", note: "MD-212 trial", userId: admin });
-  await blockSlot({ machineId: await mid("M-11"), day: dayOf(2), kind: "PM", note: "Machine PM", userId: admin });
+  await blockMachine({ machineId: await mid("M-09"), start: dayStart(dayOf(11)) + 9 * HOUR, hours: 4, kind: "TRIAL", note: "MD-212 trial", userId: admin });
+  await blockMachine({ machineId: await mid("M-11"), start: dayStart(dayOf(12)) + 9 * HOUR, hours: 8, kind: "PM", note: "Machine PM", userId: admin });
 }
 
 export async function loadAllDemo() {
@@ -514,7 +530,10 @@ export async function loadAllDemo() {
   if (await prisma.lot.findFirst()) { console.log("Plant data already exists; nothing to do. Use npm run demo:reset to start over."); return; }
   await loadMasters();
   await loadDemo();
+  await linkLoadedBoxes(prisma); // the boxes left in stock are for the open orders
   await loadPlanning();
+  await prisma.customer.updateMany({ where: { segment: "AUTOMOTIVE" }, data: { pdirRequired: true } }); // QA checks their loads from now on
+  await fillDummyContacts(prisma);
   console.log("Demo ready. Sign in as demo@ims.local (every screen) or <role>@ims.local, password: password123.");
 }
 

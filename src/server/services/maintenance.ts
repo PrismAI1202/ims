@@ -1,7 +1,9 @@
 import type { PrismaClient, RepairKind } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
+import { fmtDate, plantDay } from "@/lib/plant-time";
 import { DomainError } from "./inventory";
 import { aggregate, reliability } from "./oee";
+import { recalculatePlan } from "./planning";
 import { getShiftMinutes } from "./settings";
 
 type Db = PrismaClient;
@@ -116,7 +118,7 @@ export async function machineReliability(days = 30, db: Db = defaultDb, now = ne
     db.productionBooking.findMany({ where: { producedAt: { gte: from } }, select: { machineId: true, shift: true, producedAt: true } }),
     db.downtime.findMany({ where: { day: { gte: from } } }),
     getShiftMinutes(db),
-    db.planSlot.findMany({ where: { kind: "PM", day: { gte: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())) } }, orderBy: { day: "asc" } }),
+    db.planSlot.findMany({ where: { kind: "PM", endAt: { gt: now } }, orderBy: { startAt: "asc" } }),
   ]);
   const iso = (d: Date) => d.toISOString().slice(0, 10);
   const agg = aggregate(
@@ -130,18 +132,19 @@ export async function machineReliability(days = 30, db: Db = defaultDb, now = ne
     const repairMin = breakdowns.reduce((s, d) => s + d.minutes, 0);
     const r = reliability(a ? a.plannedMin - a.downMin : 0, breakdowns.length, repairMin);
     const next = pmSlots.find((s) => s.machineId === m.id);
-    return { machineId: m.id, code: m.code, breakdowns: breakdowns.length, ...r, nextPm: next ? next.day.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "—" };
+    return { machineId: m.id, code: m.code, breakdowns: breakdowns.length, ...r, nextPm: next ? fmtDate(plantDay(next.startAt.getTime())) : "—" };
   });
 }
 
 export interface MouldSettingsInput {
-  mouldId: string; idealCycleSec?: number | null; minTonnage?: number | null;
+  mouldId: string; idealCycleSec?: number | null; minTonnage?: number | null; changeMin?: number | null;
   pmIntervalShots: number; lifeShots: number; openingShots: number;
 }
 
 export function validateMouldSettings(i: Omit<MouldSettingsInput, "mouldId">): string | null {
   if (i.idealCycleSec != null && !(i.idealCycleSec > 0 && i.idealCycleSec <= 3600)) return "Standard cycle time must be between 0 and 3600 seconds.";
   if (i.minTonnage != null && !(Number.isInteger(i.minTonnage) && i.minTonnage > 0)) return "Minimum tonnage must be a whole number above 0.";
+  if (i.changeMin != null && !(Number.isInteger(i.changeMin) && i.changeMin >= 0 && i.changeMin <= 1440)) return "Mould change time must be between 0 and 1,440 whole minutes.";
   if (!Number.isInteger(i.pmIntervalShots) || i.pmIntervalShots < 1000) return "The PM interval must be at least 1,000 shots.";
   if (!Number.isInteger(i.lifeShots) || i.lifeShots < i.pmIntervalShots) return "Mould life can't be shorter than one PM interval.";
   if (!Number.isInteger(i.openingShots) || i.openingShots < 0) return "The opening shot count can't be negative.";
@@ -153,11 +156,13 @@ export async function updateMouldSettings(input: MouldSettingsInput, db: Db = de
   const err = validateMouldSettings(input);
   if (err) throw new DomainError(err);
   if (!(await db.mould.findUnique({ where: { id: input.mouldId } }))) throw new DomainError("Unknown mould.");
-  return db.mould.update({
+  const saved = await db.mould.update({
     where: { id: input.mouldId },
     data: {
-      idealCycleSec: input.idealCycleSec ?? null, minTonnage: input.minTonnage ?? null,
+      idealCycleSec: input.idealCycleSec ?? null, minTonnage: input.minTonnage ?? null, changeMin: input.changeMin ?? null,
       pmIntervalShots: input.pmIntervalShots, lifeShots: input.lifeShots, openingShots: input.openingShots,
     },
   });
+  await recalculatePlan(db); // the plan's times come from these figures
+  return saved;
 }

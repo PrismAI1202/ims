@@ -1,0 +1,1 @@
+ALTER TABLE "IssueLine" ADD COLUMN "bagTag" TEXT;

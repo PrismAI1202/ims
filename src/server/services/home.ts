@@ -4,7 +4,6 @@ import { DOWNTIME_LABEL } from "./oee";
 import { computeMetrics } from "./metrics";
 import { mouldRows } from "./maintenance";
 import { parseDay } from "./planning";
-import { pendingScrap } from "./scrap";
 
 type Db = PrismaClient;
 
@@ -22,7 +21,7 @@ export function ago(then: Date, now: Date): string {
 export interface MachineCard {
   id: string; code: string; tonnage: number | null;
   mould: string | null;
-  plan: { label: string; note: string } | null; // today's plan slot
+  plan: { label: string; note: string } | null; // running now, or next in the coming 24 hours
   last: { number: string; part: string; shots: number; good: number; reject: number; when: string } | null;
   downtimeMin: number; // minutes stopped today
   lastStop: { reason: string; minutes: number; when: string } | null;
@@ -34,7 +33,8 @@ export async function machineCards(db: Db = defaultDb, now = new Date()): Promis
   const today = parseDay(iso(now));
   const [machines, slots, downs] = await Promise.all([
     db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" }, include: { moulds: { where: { active: true }, orderBy: { code: "asc" }, take: 1 } } }),
-    db.planSlot.findMany({ where: { day: today }, include: { mould: true } }),
+    // what is running now, else the next job in the coming 24 hours
+    db.planSlot.findMany({ where: { endAt: { gt: now }, startAt: { lt: new Date(now.getTime() + DAY) } }, orderBy: { startAt: "asc" }, include: { mould: true } }),
     db.downtime.findMany({ where: { day: { gte: new Date(today.getTime() - 7 * DAY) } }, orderBy: { createdAt: "desc" } }),
   ]);
   const parts = new Map((await db.item.findMany({ where: { id: { in: slots.map((s) => s.fgItemId).filter((x): x is string => !!x) } }, select: { id: true, code: true } })).map((i) => [i.id, i.code]));
@@ -108,7 +108,7 @@ export async function plantOverview(db: Db = defaultDb, now = new Date()): Promi
   const monthly = m.periods[m.periods.length - 1];
   const [overrides, deviations, moulds] = await Promise.all([
     db.issueLine.count({ where: { fifoOverrideReason: { not: null }, issuedAt: { gte: week } } }),
-    db.qcInspection.count({ where: { decision: "DEVIATED", inspectedAt: { gte: week } } }),
+    db.qcInspection.count({ where: { decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: week } } }),
     mouldRows(db),
   ]);
   const top = monthly.pareto[0];
@@ -122,18 +122,4 @@ export async function plantOverview(db: Db = defaultDb, now = new Date()): Promi
       { label: "Moulds overdue for PM", n: moulds.filter((x) => x.state === "OVERDUE").length, href: "/maintenance" },
     ],
   };
-}
-
-export interface QcQueue { inward: { n: number; oldest: string | null }; scrap: number; firstOff: number; pdi: number }
-
-/** QA's queue: inward lots waiting (with the oldest), and rejects waiting for a scrap decision. */
-export async function qcQueue(db: Db = defaultDb, now = new Date()): Promise<QcQueue> {
-  const [n, oldest, scrap, firstOff, pdi] = await Promise.all([
-    db.lot.count({ where: { qcStatus: "PENDING_QC" } }),
-    db.lot.findFirst({ where: { qcStatus: "PENDING_QC" }, orderBy: { receivedAt: "asc" }, select: { receivedAt: true } }),
-    pendingScrap(db),
-    db.firstOff.count({ where: { status: "PENDING" } }),
-    db.lot.count({ where: { pdiStatus: "PENDING" } }),
-  ]);
-  return { inward: { n, oldest: oldest ? ago(oldest.receivedAt, now) : null }, scrap: scrap.length, firstOff, pdi };
 }

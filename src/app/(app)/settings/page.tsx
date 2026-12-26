@@ -171,7 +171,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         <Card className="space-y-2">
           <Eyebrow>PLANT RULES</Eyebrow>
           <Form action={saveRules} className="space-y-1">
-            {rules.map(([rule, on]) => <Tick key={rule} name={rule} value="on" checked={on}>{PLANT_RULES[rule].label}</Tick>)}
+            {rules.filter(([rule, on]) => rule !== "requireFirstOff" || on).map(([rule, on]) => <Tick key={rule} name={rule} value="on" checked={on}>{PLANT_RULES[rule].label}</Tick>)}
             <button className={`${btnSecondaryCls} mt-1`}>Save rules</button>
           </Form>
         </Card>
@@ -347,6 +347,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                         ) : v.levels ? (
                           <ViewAccessRow viewKey={v.key} name={v.name} note={v.requires ? `Includes: ${PERMISSION_LABELS[v.requires].toLowerCase()}` : undefined}
                             levels={v.levels.map((l) => l.label)} defaultOn={role.allAccess || role.views.includes(v.key)} defaultLevel={role.allAccess ? v.levels.length - 1 : levelOf(v, role.permissions)} />
+                        ) : v.everyone ? (
+                          <p className="flex min-h-10 items-center gap-2 text-sm"><span className="font-semibold">{v.name}</span><span className="text-xs text-ink-3">Everyone has it</span></p>
                         ) : (
                           <Tick name="views" value={v.key} checked={role.views.includes(v.key)}>
                             <span className="font-semibold">{v.name}</span>

@@ -1,10 +1,12 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { cancelDispatch, completeDispatch, createDispatch, dispatchProgress, recordReturnable, returnableBalances, scanBox, unscanBox, updateTransport } from "./dispatch";
-import { boxLabel, packBoxes, unboxedQty } from "./fg";
+import { cancelDispatch, challanData, completeDispatch, createDispatch, dispatchProgress, recordReturnable, returnableBalances, scanBox, unscanBox, updateTransport } from "./dispatch";
+import { boxLabel, linkLoadedBoxes, moveBox, packBoxes, packLots, takeStockBoxes, unboxedQty } from "./fg";
+import { fgOverview, findBoxes, packPart, readyFromLot } from "./fg-view";
 import { transferStock } from "./inventory";
 import { bookProduction, saveBom } from "./production";
 import { decidePdi, pdiQueue } from "./pdi";
+import { decidePdir, loadCheck, pdirReport, pdirWaiting, requestPdir } from "./pdir";
 import { setRule } from "./settings";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
@@ -17,6 +19,7 @@ let fgLotId: string;
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
+  await setRule("requireFirstQc", false, db); // parts go straight to a bin: First QC has its own tests (quality.int.test.ts)
   for (const t of [
     "DemandLine", "ReturnableLedger", "FgBox", "DispatchLine", "Dispatch", "BookingConsumption", "ProductionBooking", "BomLine", "Bom",
     "IssueLine", "MaterialRequestLine", "MaterialRequest", "StockTransaction", "StockBalance", "QcInspection", "Lot",
@@ -157,6 +160,15 @@ describe("dispatch scanning", () => {
 });
 
 describe("completeDispatch", () => {
+  it("fixes the selling price as the load leaves, so a later price change never alters the challan", async () => {
+    const boxes = await pack();
+    const d = await openDispatch();
+    for (const b of boxes) await scanBox({ dispatchId: d.id, scan: b.boxCode }, db);
+    expect((await challanData(d.id, db)).items[0].unitPrice).toBe(4.25); // still loading: today's price
+    await completeDispatch({ dispatchId: d.id }, db);
+    await db.item.update({ where: { id: ids.fg }, data: { unitPrice: 9 } });
+    expect((await challanData(d.id, db)).items[0].unitPrice).toBe(4.25);
+  });
   async function fullyLoaded() {
     const boxes = await pack();
     const d = await openDispatch(1000);
@@ -276,8 +288,8 @@ describe("final inspection (PDI)", () => {
   });
 
   it("blocks loading until QA releases the lot, and blocks holding once boxes are on a truck", async () => {
-    await db.lot.update({ where: { id: fgLotId }, data: { pdiStatus: "PENDING" } });
     const [b1, b2] = await pack();
+    await db.lot.update({ where: { id: fgLotId }, data: { pdiStatus: "PENDING" } }); // packed before QA had to come first
     const d = await openDispatch(1000);
     expect((await pdiQueue(db))[0]).toMatchObject({ lotNumber, status: "PENDING", boxes: 2 });
     await expect(scanBox({ dispatchId: d.id, scan: b1.boxCode }, db)).rejects.toThrow(/waiting for final inspection/);
@@ -311,5 +323,173 @@ describe("transport details", () => {
     await cancelDispatch(d.id, db);
     await expect(updateTransport(d.id, { vehicleNumber: "MH12" }, db)).rejects.toThrow(/cancelled/);
     await expect(updateTransport("nope", {}, db)).rejects.toThrow(/Unknown dispatch/);
+  });
+});
+
+describe("boxes belong to a customer PO", () => {
+  const line = (over: Record<string, unknown> = {}) => db.demandLine.create({ data: { customerId: ids.apex, fgItemId: ids.fg, type: "FIRM", qty: 1000, dueDate: new Date("2026-12-28"), customerRef: "PO-B", ...over } as never });
+  const of = async (code: string) => (await db.fgBox.findUniqueOrThrow({ where: { boxCode: code } })).demandLineId;
+  const send = async (codes: string[], qty: number) => {
+    const d = await openDispatch(qty);
+    for (const c of codes) await scanBox({ dispatchId: d.id, scan: c }, db);
+    await completeDispatch({ dispatchId: d.id }, db);
+  };
+
+  it("packs several lots' worth for a PO, taking its customer, with one part-filled box", async () => {
+    const a = await line();
+    const boxes = await packLots({ demandLineId: a.id, qtyPerBox: 400, lots: [{ lotNumber, binCode: "A-01-01", boxes: 2, partBox: 200 }] }, db);
+    expect(boxes.map((b) => [b.qty, b.customerId, b.demandLineId])).toEqual([[400, ids.apex, a.id], [400, ids.apex, a.id], [200, ids.apex, a.id]]);
+  });
+
+  it("refuses an order for another part or one already sent, and packs for stock without one", async () => {
+    const other = await line({ fgItemId: ids.fg2 }), done = await line({ shippedQty: 1000 });
+    await expect(pack({ demandLineId: other.id })).rejects.toThrow(/different part/);
+    await expect(pack({ demandLineId: done.id })).rejects.toThrow(/sent in full/);
+    const [b] = await packBoxes({ lotNumber, binCode: "A-01-01", qtyPerBox: 500, boxCount: 1 }, db);
+    expect([b.customerId, b.demandLineId]).toEqual([ids.apex, null]);
+  });
+
+  it("moves a box to another PO of the same customer or back to stock, and gives stock boxes to a PO", async () => {
+    const a = await line(), b = await line({ customerRef: "PO-A" }), theirs = await line({ customerId: ids.bright });
+    const [box, spare] = await pack({ demandLineId: a.id });
+    await moveBox({ boxCode: box.boxCode, demandLineId: b.id }, db);
+    expect(await of(box.boxCode)).toBe(b.id);
+    await expect(moveBox({ boxCode: box.boxCode, demandLineId: theirs.id }, db)).rejects.toThrow(/different customer/);
+    await moveBox({ boxCode: spare.boxCode, demandLineId: null }, db);
+    await expect(takeStockBoxes({ demandLineId: b.id, fgItemId: ids.fg, count: 2 }, db)).rejects.toThrow(/Only 1 box is left/);
+    expect(await of(spare.boxCode)).toBeNull();
+    expect(await takeStockBoxes({ demandLineId: b.id, fgItemId: ids.fg, count: 1 }, db)).toBe(1);
+    expect(await of(spare.boxCode)).toBe(b.id);
+  });
+
+  it("sends a box against its own PO, not the one due first, and a stock box against the oldest order", async () => {
+    const early = await line({ customerRef: "PO-A", dueDate: new Date("2026-12-21") }), late = await line();
+    const mine = await pack({ demandLineId: late.id, boxCount: 1 }), stock = await pack({ boxCount: 1 });
+    await send([stock[0].boxCode, mine[0].boxCode], 1000);
+    expect((await db.demandLine.findMany({ orderBy: { dueDate: "asc" } })).map((l) => l.shippedQty)).toEqual([500, 500]);
+    expect([await of(stock[0].boxCode), await of(mine[0].boxCode)]).toEqual([early.id, late.id]);
+    await expect(moveBox({ boxCode: mine[0].boxCode, demandLineId: early.id }, db)).rejects.toThrow(/already been dispatched/);
+  });
+
+  it("links loaded boxes to the order due first and leaves the rest for stock", async () => {
+    const late = await line({ qty: 500 }), early = await line({ qty: 500, dueDate: new Date("2026-12-21"), customerRef: "PO-A" });
+    const boxes = await pack({ boxCount: 3 });
+    await linkLoadedBoxes(db);
+    expect((await Promise.all(boxes.map((b) => of(b.boxCode)))).sort()).toEqual([early.id, late.id, null].sort());
+  });
+
+  it("packs only what QA has passed, and shows the rest as with QA for the order due first", async () => {
+    await line({ customerRef: "PO-A", dueDate: new Date("2026-12-21") }); await line();
+    await db.lot.update({ where: { id: fgLotId }, data: { pdiStatus: "PENDING" } });
+    await expect(pack()).rejects.toThrow(/QA hasn't passed lot/);
+    const v = await fgOverview(db);
+    expect(v.orders.map((o) => [o.po, o.loose, o.checking, o.state])).toEqual([["PO-A", 0, 1000, "qa"], ["PO-B", 0, 1000, "qa"]]);
+    expect(v.waiting).toMatchObject([{ lot: lotNumber, boxes: 0, loose: 3000, qty: 3000, due: "2026-12-21", pos: ["PO-A", "PO-B"], customer: "Apex Motors" }]);
+    expect(await packPart(ids.fg, db)).toMatchObject({ lots: [], withQa: 3000 });
+    await decidePdi({ lotNumber, release: false, remarks: "Flash" }, db);
+    await expect(pack()).rejects.toThrow(/on hold, so it can't be packed/);
+    await decidePdi({ lotNumber, release: true }, db);
+    expect(await readyFromLot(lotNumber, db)).toMatchObject({ loose: 3000, boxes: 0 });
+    expect(await pack()).toHaveLength(2);
+  });
+
+  it("shows the orders, QA lots and stock, and finds a box by its PO", async () => {
+    const a = await line();
+    const [b] = await pack({ demandLineId: a.id, boxCount: 1 });
+    await pack({ boxCount: 1 });
+    let v = await fgOverview(db);
+    expect(v.orders.map((o) => [o.po, o.ready, o.stock, o.toCome, o.state])).toEqual([["PO-B", 500, 500, 0, "pack"]]);
+    expect(v.stock.map((s) => [s.boxes, s.qty, s.loose])).toEqual([[1, 500, 2000]]);
+    await db.lot.update({ where: { id: fgLotId }, data: { pdiStatus: "HOLD", pdiNote: "Scratches" } });
+    v = await fgOverview(db);
+    expect(v.held.map((l) => [l.boxes, l.note, [...l.pos].sort()])).toEqual([[2, "Scratches", ["For stock", "PO-B"]]]);
+    expect(v.orders[0]).toMatchObject({ ready: 0, held: 500, toCome: 1000, state: "come" });
+    expect((await packPart(ids.fg, db))?.lots).toEqual([]);
+    const found = await findBoxes({ q: "po-b", filter: "stock", page: 1 }, db);
+    expect([found.total, found.rows[0].boxCode]).toEqual([1, b.boxCode]);
+    expect((await findBoxes({ filter: "nopo", page: 1 }, db)).total).toBe(1);
+  });
+});
+
+describe("QA checks a load before it goes on the truck (PDIR)", () => {
+  const OK = { answers: { size: true, look: true, fit: true, pack: true, label: true }, sizes: "42.1 mm" }, BAD = { ...OK, answers: { ...OK.answers, look: false } };
+  let second: { id: string; lotNumber: string };
+  beforeEach(async () => {
+    await db.customer.update({ where: { id: ids.apex }, data: { pdirRequired: true } });
+    second = await db.lot.create({ data: { lotNumber: "L-NEW", itemId: ids.fg, supplierLotNo: "PB-NEW", receivedQty: 1000, qcStatus: "APPROVED", pdiStatus: "RELEASED", receivedAt: new Date("2030-01-01") } });
+    await db.stockBalance.create({ data: { lotId: second.id, locationId: ids.binA, qty: 1000 } });
+  });
+  const rows = async (dispatchId: string) => (await loadCheck(dispatchId, db)).lots;
+  const decide = async (dispatchId: string, lot: string, checks: typeof OK = OK, over: Record<string, unknown> = {}) =>
+    decidePdir({ id: (await rows(dispatchId)).find((r) => r.lotNumber === lot)!.id, sampleQty: 20, checks, remarks: checks === BAD ? "Scratches" : undefined, userId: "qa", ...over }, db);
+
+  it("sends the oldest lots, and loads only what QA has passed", async () => {
+    const [a, b] = await pack(), [c] = await pack({ lotNumber: "L-NEW", boxCount: 1 });
+    const d = await openDispatch(1000);
+    await expect(scanBox({ dispatchId: d.id, scan: a.boxCode }, db)).rejects.toThrow(/Send the lot to QA first/);
+    expect(await requestPdir({ dispatchId: d.id }, db)).toMatchObject({ lots: [{ lotNumber, qty: 1000 }], short: [] });
+    await expect(requestPdir({ dispatchId: d.id }, db)).rejects.toThrow(/already with QA or passed/);
+    await expect(scanBox({ dispatchId: d.id, scan: a.boxCode }, db)).rejects.toThrow(/still checking/);
+    expect(await pdirWaiting(db)).toBe(1);
+    expect(await decide(d.id, lotNumber)).toMatchObject({ result: "PASSED", waiting: 0 });
+    await scanBox({ dispatchId: d.id, scan: a.boxCode }, db);
+    await expect(scanBox({ dispatchId: d.id, scan: c.boxCode }, db)).rejects.toThrow(/hasn't checked lot L-NEW/);
+    await scanBox({ dispatchId: d.id, scan: b.boxCode }, db);
+    expect((await completeDispatch({ dispatchId: d.id }, db)).status).toBe("DISPATCHED");
+    expect(await pdirReport(d.id, db)).toMatchObject({ lots: [{ status: "PASSED", sampleQty: 20 }] });
+  });
+
+  it("puts a failed lot on hold, takes another one, and keeps both decisions", async () => {
+    await pack(); await pack({ lotNumber: "L-NEW" });
+    const d = await openDispatch(1000);
+    await requestPdir({ dispatchId: d.id }, db);
+    await expect(decide(d.id, lotNumber, BAD, { remarks: " " })).rejects.toThrow(/what is wrong/);
+    await decide(d.id, lotNumber, BAD);
+    expect(await db.lot.findUniqueOrThrow({ where: { id: fgLotId } })).toMatchObject({ pdiStatus: "HOLD", pdiNote: expect.stringContaining("Scratches") });
+    expect((await loadCheck(d.id, db)).toSend).toEqual([{ code: "FG-CLIP", qty: 1000 }]);
+    expect(await requestPdir({ dispatchId: d.id }, db)).toMatchObject({ lots: [{ lotNumber: "L-NEW", qty: 1000 }] });
+    await decide(d.id, "L-NEW");
+    // Sorted and released again: it needs a new check, and the old one stays on record.
+    await decidePdi({ lotNumber, release: true }, db);
+    const box = await db.fgBox.findFirstOrThrow({ where: { lotId: fgLotId } });
+    await expect(scanBox({ dispatchId: d.id, scan: box.boxCode }, db)).rejects.toThrow(/failed QA's check/);
+    await requestPdir({ dispatchId: d.id, scan: box.boxCode }, db);
+    expect((await rows(d.id)).map((r) => r.status).sort()).toEqual(["PASSED", "PENDING"]);
+    expect((await pdirReport(d.id, db))!.lots).toHaveLength(3);
+  });
+
+  it("stops a truck whose boxes are from a lot that failed on another load", async () => {
+    const [a] = await pack({ boxCount: 4 });
+    const one = await openDispatch(500), two = await openDispatch(500);
+    await requestPdir({ dispatchId: one.id }, db);
+    await decide(one.id, lotNumber);
+    await scanBox({ dispatchId: one.id, scan: a.boxCode }, db);
+    await requestPdir({ dispatchId: two.id }, db);
+    await decide(two.id, lotNumber, BAD);
+    await expect(completeDispatch({ dispatchId: one.id }, db)).rejects.toThrow(/on hold by QA. Take its boxes off/);
+  });
+
+  it("checks the answers, lets only one person decide, and says when boxes are short", async () => {
+    await pack({ boxCount: 1 });
+    const d = await openDispatch(1000);
+    expect((await requestPdir({ dispatchId: d.id }, db)).short).toEqual([{ code: "FG-CLIP", qty: 500 }]);
+    await expect(requestPdir({ dispatchId: d.id }, db)).rejects.toThrow(/No more packed boxes are ready for FG-CLIP/);
+    const { id } = (await rows(d.id))[0];
+    await expect(decidePdir({ id, sampleQty: 501, checks: OK }, db)).rejects.toThrow(/between 1 and 500/);
+    await expect(decidePdir({ id, sampleQty: 5, checks: { answers: { size: true }, sizes: "1" } }, db)).rejects.toThrow(/every check/);
+    await expect(decidePdir({ id, sampleQty: 5, checks: { ...OK, sizes: "" } }, db)).rejects.toThrow(/sizes you measured/);
+    const both = await Promise.allSettled([decidePdir({ id, sampleQty: 5, checks: OK }, db), decidePdir({ id, sampleQty: 5, checks: OK }, db)]);
+    expect(both.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  });
+
+  it("is only needed for customers that ask for it, or when dispatch asks", async () => {
+    const [a] = await pack({ customerId: ids.bright });
+    const d = await openDispatch(1000, ids.bright);
+    await scanBox({ dispatchId: d.id, scan: a.boxCode }, db);
+    await requestPdir({ dispatchId: d.id }, db);
+    await expect(completeDispatch({ dispatchId: d.id }, db)).rejects.toThrow(/1000 scanned|500 of 1000/);
+    expect((await db.dispatch.findUniqueOrThrow({ where: { id: d.id } })).pdirRequired).toBe(true);
+    await cancelDispatch(d.id, db);
+    expect(await pdirWaiting(db)).toBe(0); // a cancelled load leaves QA's list
   });
 });

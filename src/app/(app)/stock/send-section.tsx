@@ -1,0 +1,133 @@
+import { db } from "@/server/db";
+import { can } from "@/server/auth/permissions";
+import { storeOfLocation, type StoreDef } from "@/lib/stores";
+import { atAssembly } from "@/server/services/assembly";
+import { storeHoldings } from "@/server/services/stores";
+import { Form } from "@/components/form";
+import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
+import { Badge, Card, Eyebrow, Mono, ScrollArea } from "@/components/ui";
+import type { HomeUser } from "@/components/home/types";
+import { backToWipAction, sendForAssemblyAction, sendToFgAction } from "./actions";
+
+const DAY = 86_400_000;
+const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 });
+const PDI_TONE: Record<string, "warn" | "danger" | "ok" | "neutral"> = { PENDING: "warn", HOLD: "danger", RELEASED: "ok", NOT_REQUIRED: "neutral" };
+
+/**
+ * The WIP store's outflow. Moulded parts (after first QC) wait here; the store sends them to the FG store for open pick lists and the
+ * next 7 days of deliveries, or out to assembly. Parts that a pick list or a delivery due soon needs, and the FG store doesn't hold,
+ * come first.
+ */
+export async function SendSection({ user, store, error, ok }: { user: HomeUser; store: StoreDef; error?: string; ok?: string }) {
+  const back = `/stock?store=${store.key}&view=send`;
+  const now = new Date();
+  const end = new Date(now.getTime() + 7 * DAY);
+  const [wip, fgStock, bins, demand, picking, out] = await Promise.all([
+    storeHoldings("WIP"),
+    storeHoldings("FG"),
+    db.location.findMany({ where: { type: "STORAGE", active: true }, orderBy: { code: "asc" } }),
+    db.demandLine.findMany({ where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { lt: end } }, select: { fgItemId: true, qty: true, shippedQty: true, dueDate: true } }),
+    db.dispatchLine.findMany({ where: { dispatch: { status: "LOADING" } }, select: { itemId: true, qty: true, dispatch: { select: { dcNumber: true } } } }),
+    atAssembly(),
+  ]);
+  const fgBins = bins.filter((b) => storeOfLocation(b) === "FG");
+  const inFg = new Map(fgStock.map((r) => [r.itemId, r.qty]));
+  const due = new Map<string, { qty: number; first: Date }>();
+  for (const d of demand) {
+    const left = d.qty - d.shippedQty;
+    if (left <= 0) continue;
+    const cur = due.get(d.fgItemId) ?? { qty: 0, first: d.dueDate };
+    cur.qty += left;
+    if (d.dueDate < cur.first) cur.first = d.dueDate;
+    due.set(d.fgItemId, cur);
+  }
+  const picks = new Map<string, { qty: number; dcs: Set<string> }>();
+  for (const p of picking) {
+    const cur = picks.get(p.itemId) ?? { qty: 0, dcs: new Set<string>() };
+    cur.qty += p.qty; cur.dcs.add(p.dispatch.dcNumber);
+    picks.set(p.itemId, cur);
+  }
+  const rows = wip.map((r) => {
+    const need = Math.max((due.get(r.itemId)?.qty ?? 0) + (picks.get(r.itemId)?.qty ?? 0) - (inFg.get(r.itemId) ?? 0), 0);
+    return { ...r, need, release: Math.min(need, r.qty), due: due.get(r.itemId), pick: picks.get(r.itemId) };
+  }).sort((a, b) => b.release - a.release || a.code.localeCompare(b.code));
+  const canMove = can(user, "stock.transfer");
+  const toRelease = rows.filter((r) => r.release > 0).length;
+
+  return (
+    <div className="space-y-4">
+      <Flash error={error} ok={ok} />
+      <p className="max-w-3xl text-sm text-ink-2">
+        Moulded parts wait in WIP after first QC. Send them to the FG store when a pick list or a delivery in the next 7 days needs them, or out to assembly.
+        {toRelease > 0 && <> <b>{toRelease} part{toRelease === 1 ? "" : "s"}</b> {toRelease === 1 ? "is" : "are"} needed in FG now.</>}
+      </p>
+      {fgBins.length === 0 && <Card><p className="text-sm text-danger-ink">The FG store has no bins yet. Add a rack under FG · Bins · Edit layout.</p></Card>}
+      {rows.length === 0 && <Card><Badge tone="ok">Empty</Badge><p className="mt-2 text-sm text-ink-3">Nothing is in the WIP store. Moulded parts land here when production is booked.</p></Card>}
+
+      <ScrollArea label="Parts in WIP">
+        <div className="space-y-3">
+          {rows.map((r) => (
+            <Card key={r.itemId} className="space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="flex flex-wrap items-center gap-2">
+                  <Mono className="font-semibold">{r.code}</Mono><span className="text-sm text-ink-2">{r.name}</span>
+                  {r.release > 0 && <Badge tone="danger">Send {n(r.release)} to FG</Badge>}
+                </span>
+                <span className="text-xs text-ink-3">
+                  WIP <Mono className="text-ink">{n(r.qty)}</Mono> · FG <Mono className="text-ink">{n(inFg.get(r.itemId) ?? 0)}</Mono>
+                  {r.due && <> · due in 7 days <Mono className="text-ink">{n(r.due.qty)}</Mono> (first {r.due.first.toISOString().slice(0, 10)})</>}
+                  {r.pick && <> · pick list {[...r.pick.dcs].join(", ")} <Mono className="text-ink">{n(r.pick.qty)}</Mono></>}
+                </span>
+              </div>
+              <ul className="space-y-2">
+                {r.lots.flatMap((l) => l.bins.map((bin) => ({ l, bin }))).map(({ l, bin }) => {
+                  const free = Math.max(l.qty - l.boxed, 0);
+                  return (
+                    <li key={`${l.lotId}:${bin}`} className="rounded-lg border border-line p-2.5">
+                      <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
+                        <Mono className="font-semibold">{l.lotNumber}</Mono>
+                        <span className="text-ink-3">in {bin} · {n(l.qty)} pcs{l.boxed ? ` (${n(l.boxed)} boxed)` : ""} · moulded {l.receivedAt.toISOString().slice(0, 10)}</span>
+                        <Badge tone={PDI_TONE[l.pdi] ?? "neutral"}>PDI {l.pdi.replace("_", " ").toLowerCase()}</Badge>
+                      </div>
+                      {canMove && free > 0 && (
+                        <Form action={sendToFgAction} intents={{ assembly: sendForAssemblyAction }} className="grid items-end gap-2 md:grid-cols-[7rem_1fr_1fr_auto_auto]">
+                          <input type="hidden" name="back" value={back} />
+                          <input type="hidden" name="lotNumber" value={l.lotNumber} />
+                          <input type="hidden" name="fromCode" value={bin} />
+                          <label className="text-[13px]">Qty<input name="qty" type="number" min="1" step="1" max={free} required defaultValue={Math.min(free, r.release || free)} className={inputCls} /></label>
+                          <label className="text-[13px]">FG bin
+                            <select name="toCode" className={inputCls}>{fgBins.map((b) => <option key={b.code} value={b.code}>{b.code}</option>)}</select>
+                          </label>
+                          <label className="text-[13px]">Assembly note <span className="text-ink-3">(for assembly)</span><input name="note" maxLength={200} placeholder="line or vendor" className={inputCls} /></label>
+                          <button className={btnCls} disabled={fgBins.length === 0}>Send to FG</button>
+                          <button name="intent" value="assembly" className={btnSecondaryCls}>Send for assembly</button>
+                        </Form>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          ))}
+        </div>
+      </ScrollArea>
+
+      <section id="assembly" className="scroll-mt-4 space-y-2">
+        <Eyebrow>AT ASSEMBLY</Eyebrow>
+        <p className="max-w-3xl text-sm text-ink-2">These parts still count as ours. When they are assembled, QA checks them: good parts go to the FG store, bad parts leave stock.</p>
+        {out.length === 0 ? <Card><p className="text-sm text-ink-3">Nothing is at assembly. Use “Send for assembly” on a WIP lot above.</p></Card> : (
+          <ul className="divide-y divide-line overflow-hidden rounded-[14px] bg-white text-sm">
+            {out.map((t) => (
+              <li key={t.lotNumber} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+                <span><Mono className="font-semibold">{t.lotNumber}</Mono> {t.code} <span className="text-ink-3">sent {t.since.toISOString().slice(0, 10)}{t.note ? `, ${t.note}` : ""}</span></span>
+                <span className="flex items-center gap-3"><Mono>{n(t.qty)} pcs</Mono>
+                  {canMove && <Form action={backToWipAction}><input type="hidden" name="back" value={back} /><input type="hidden" name="lotNumber" value={t.lotNumber} /><button className={btnSecondaryCls}>Back to WIP</button></Form>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}

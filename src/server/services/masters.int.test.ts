@@ -216,11 +216,11 @@ describe("other masters", () => {
       await expect(removeMould(mould.id, db)).rejects.toThrow(/used by the BOM for FG-EQ/);
 
       const other = await createMould({ code: "mld-d", name: "Planned mould", cavities: "1" }, db);
-      await db.planSlot.create({ data: { machineId: m.id, day: new Date(day(2)), kind: "JOB", mouldId: other.id } });
-      await expect(removeMachine(m.id, db)).rejects.toThrow(/1 planned day coming up/);
-      await expect(removeMould(other.id, db)).rejects.toThrow(/1 planned day coming up/);
+      await db.planSlot.create({ data: { machineId: m.id, startAt: new Date(day(2)), endAt: new Date(day(3)), kind: "JOB", mouldId: other.id } });
+      await expect(removeMachine(m.id, db)).rejects.toThrow(/1 planned job coming up/);
+      await expect(removeMould(other.id, db)).rejects.toThrow(/1 planned job coming up/);
       await db.planSlot.deleteMany();
-      await db.planSlot.create({ data: { machineId: m.id, day: new Date(day(-5)), kind: "JOB", mouldId: other.id } }); // a past plan is only history
+      await db.planSlot.create({ data: { machineId: m.id, startAt: new Date(day(-5)), endAt: new Date(day(-4)), kind: "JOB", mouldId: other.id } }); // a past plan is only history
       await expect(removeMould(other.id, db)).resolves.toBe("deactivated");
       await expect(removeMachine(m.id, db)).resolves.toBe("deactivated");
     });
@@ -384,10 +384,10 @@ describe("suppliers and products, from both ends", () => {
     expect(await db.item.count()).toBe(0);
   });
 
-  it("makes an item's suppliers exactly the list given: add, re-price and remove in one save", async () => {
+  it("makes an item's suppliers exactly the list given: add and remove in one save", async () => {
     const i = await createItemWithSupplier(item(), [{ supplierId: a, price: 120 }, { supplierId: b, price: 110 }], db);
-    await syncItemSuppliers(i.id, [{ supplierId: b, price: 105 }, { supplierId: c, price: 99 }], db);
-    expect(await prices("RM-PP-9")).toEqual([[c, 99], [b, 105]]); // a removed, b re-priced, c added
+    await syncItemSuppliers(i.id, [{ supplierId: b, price: 110 }, { supplierId: c, price: 99 }], db);
+    expect(await prices("RM-PP-9")).toEqual([[c, 99], [b, 110]]); // a removed, b kept, c added; a new price has to be asked for (prices.int.test.ts)
     await syncItemSuppliers(i.id, [], db);
     expect(await prices("RM-PP-9")).toEqual([]);
   });
@@ -411,9 +411,9 @@ describe("suppliers and products, from both ends", () => {
     expect(await prices("RM-X")).toEqual([[a, 10]]);
     await syncSupplierCatalogue(b, [{ itemId: x.id, price: 8 }], db);
     expect(await prices("RM-X")).toEqual([[b, 8], [a, 10]]); // two suppliers for one product
-    await syncSupplierCatalogue(a, [{ itemId: z.id, price: 5 }, { itemId: y.id, price: 22 }], db);
+    await syncSupplierCatalogue(a, [{ itemId: z.id, price: 5 }, { itemId: y.id, price: 20 }], db);
     expect(await prices("RM-X")).toEqual([[b, 8]]);   // a no longer lists X
-    expect(await prices("RM-Y")).toEqual([[a, 22]]);
+    expect(await prices("RM-Y")).toEqual([[a, 20]]);
     expect(await prices("PK-Z")).toEqual([[a, 5]]);
     expect(await db.priceMaster.count({ where: { supplierId: b } })).toBe(1); // b untouched by a's edits
   });

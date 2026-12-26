@@ -10,6 +10,8 @@
 !.yarn/releases
 !.yarn/versions
 
+docs/
+
 # testing
 /coverage
 
@@ -59,3 +61,6 @@ next-env.d.ts
 
 # uploaded certificates (never commit customer/supplier documents)
 /uploads/
+
+# npm run ui:check screenshots
+ui-check-output/

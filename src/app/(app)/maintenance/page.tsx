@@ -45,7 +45,7 @@ async function settingsAction(formData: FormData) {
   const opt = (k: string) => { const v = String(formData.get(k) || "").trim(); return v === "" ? null : Number(v); };
   return runAction(`/maintenance?id=${id}`, "Mould settings saved.", async () => {
     await updateMouldSettings({
-      mouldId: id, idealCycleSec: opt("idealCycleSec"), minTonnage: opt("minTonnage"),
+      mouldId: id, idealCycleSec: opt("idealCycleSec"), minTonnage: opt("minTonnage"), changeMin: opt("changeMin"),
       pmIntervalShots: Number(formData.get("pmIntervalShots")), lifeShots: Number(formData.get("lifeShots")), openingShots: Number(formData.get("openingShots") || 0),
     });
   });
@@ -171,16 +171,17 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
 
           {manage && (
             <details className="rounded-[14px] bg-white p-4">
-              <summary className="min-h-9 cursor-pointer text-sm font-semibold text-accent">Mould settings · cycle time, press size, PM plan</summary>
-              <Form action={settingsAction} className="mt-3 grid gap-3 md:grid-cols-5">
+              <summary className="min-h-9 cursor-pointer text-sm font-semibold text-accent">Mould settings · cycle time, press size, change time, PM plan</summary>
+              <Form action={settingsAction} className="mt-3 grid gap-3 md:grid-cols-3">
                 <input type="hidden" name="mouldId" value={sel.id} />
                 <label className="text-[13px]">Standard cycle (s)<input name="idealCycleSec" type="number" step="any" min="0" defaultValue={mould.idealCycleSec === null ? "" : Number(mould.idealCycleSec)} className={inputCls} /></label>
                 <label className="text-[13px]">Min press (T)<input name="minTonnage" type="number" min="1" step="1" defaultValue={mould.minTonnage ?? ""} className={inputCls} /></label>
+                <label className="text-[13px]">Mould change (min)<input name="changeMin" type="number" min="0" max="1440" step="1" placeholder="Plant default" defaultValue={mould.changeMin ?? ""} className={inputCls} /></label>
                 <label className="text-[13px]">PM every (shots)<input name="pmIntervalShots" type="number" min="1000" step="1" required defaultValue={mould.pmIntervalShots} className={inputCls} /></label>
                 <label className="text-[13px]">Life (shots)<input name="lifeShots" type="number" min="1000" step="1" required defaultValue={mould.lifeShots} className={inputCls} /></label>
                 <label className="text-[13px]">Counter at go-live<input name="openingShots" type="number" min="0" step="1" required defaultValue={mould.openingShots} className={inputCls} /></label>
-                <div className="md:col-span-5"><button className={`${btnCls} w-full md:w-auto`}>Save settings</button></div>
-                <p className="text-xs text-ink-3 md:col-span-5">The standard cycle time is what lets Metrics measure performance. Booked shots are added to the go-live counter automatically.</p>
+                <div className="md:col-span-3"><button className={`${btnCls} w-full md:w-auto`}>Save settings</button></div>
+                <p className="text-xs text-ink-3 md:col-span-3">The machine plan works out job times from the cycle time and mould change. The cycle time also lets Metrics measure performance. Booked shots are added to the go-live counter automatically.</p>
               </Form>
             </details>
           )}
@@ -248,7 +249,7 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
     <div className="space-y-4">
       <PageHeader eyebrow="TOOL ROOM" title="Maintenance" subtitle={`${moulds.filter((m) => m.state === "OVERDUE").length} overdue · ${moulds.filter((m) => m.state === "DUE_SOON").length} due soon`}
         right={canEdit ? (
-          <Link href={toggle} aria-pressed={editing} className={`flex min-h-10 items-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold ${editing ? "bg-on-shell text-ink" : "bg-shell-2 text-on-shell"}`}>
+          <Link href={toggle} aria-pressed={editing} className={`flex min-h-10 items-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold ${editing ? "border border-primary bg-primary-soft text-ink" : "border border-border-strong bg-surface text-ink"}`}>
             {editing ? <><Check size={15} aria-hidden /> Done</> : <><Pencil size={15} aria-hidden /> Edit list</>}
           </Link>
         ) : undefined}>

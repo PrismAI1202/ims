@@ -1,65 +1,136 @@
 @import "tailwindcss";
 
-/* The app UI is light-themed throughout; pin the scheme so OS dark mode doesn't wash out text. */
-:root {
+/* Design tokens: docs/superpowers/specs/2026-12-13-ui-foundation-design.md and the design page.
+   Light is the default; [data-theme="dark"] on <html> switches. A [data-theme="light"] element inside a dark page
+   re-declares the light values: the app frame uses it to keep old screens light until they are rebuilt. */
+:root, [data-theme="light"] {
   color-scheme: light;
-  --canvas: #eeece6;
-  --ink: #15171a;
-  --ink-2: #3d4046;
-  --ink-3: #585c63;
-  --shell: #1c1f23;
-  --shell-2: #2a2e34;
-  --shell-line: #4a4f57;
-  --on-shell: #f4f3ef;
-  --on-shell-2: #b9bcc2;
-  --accent: #c2410c;
-  --accent-hover: #9a3412;
-  --line: #e7e4dd;
-  --border: #d6d3cb;
+  --canvas: #f4f6f9;
+  --surface: #ffffff;
+  --surface-sunken: #eef1f5;
+  --ink: #0f172a;
+  --ink-2: #334155;
+  --ink-3: #526077;
+  --line: #e2e8f0;
+  --border-strong: #7b8798;
+  --primary: #1d4ed8;
+  --primary-hover: #1e40af;
+  --on-primary: #ffffff;
+  --primary-soft: #e6edfc;
+  --primary-ink: #1d4ed8;
+  --focus: #2563eb;
+  --ok-bg: #e3f5ea;
+  --ok-ink: #166534;
+  --warn-bg: #fdf1cf;
+  --warn-ink: #7c4a03;
+  --danger-bg: #fde7e7;
+  --danger-ink: #b42318;
   --danger: #b42318;
-  --danger-bg: #fcedeb;
-  --ok: #1e7a46;
-  --ok-bg: #dcefe3;
-  --ok-ink: #10502d;
-  --warn-bg: #fdf0e4;
-  --warn-ink: #8a4b00;
-  --info-bg: #dbe6fb;
-  --info-ink: #12306e;
+  --on-danger: #ffffff;
+  --info-bg: #e8eef6;
+  --info-ink: #2f4a6b;
+  --scrim: rgb(15 23 42 / 0.45);
+  --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.08);
+  --shadow-md: 0 8px 24px rgb(15 23 42 / 0.14);
+  /* Old names, kept until no screen uses them. */
+  --accent: var(--primary);
+  --accent-hover: var(--primary-hover);
+  --border: #cbd5e1;
+  --ok: #15803d;
+  --shell: #0f172a;
+  --shell-2: #1e293b;
+  --shell-line: #475569;
+  --on-shell: #f1f5f9;
+  --on-shell-2: #b6c2d2;
+  color: var(--ink);
+  background: var(--canvas);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #0b1120;
+  --surface: #151d2e;
+  --surface-sunken: #0f1626;
+  --ink: #e6eaf1;
+  --ink-2: #c3cad6;
+  --ink-3: #97a3b6;
+  --line: #243046;
+  --border-strong: #6b7890;
+  --primary: #6b9cff;
+  --primary-hover: #8fb4ff;
+  --on-primary: #0b1120;
+  --primary-soft: #1b2b4d;
+  --primary-ink: #a7c2ff;
+  --focus: #8fb4ff;
+  --ok-bg: #0f2e1d;
+  --ok-ink: #86e0ab;
+  --warn-bg: #36290a;
+  --warn-ink: #f5cf6a;
+  --danger-bg: #3a1414;
+  --danger-ink: #fda4a4;
+  --danger: #d03434;
+  --on-danger: #ffffff;
+  --info-bg: #1a2638;
+  --info-ink: #adc1db;
+  --scrim: rgb(0 0 0 / 0.6);
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
+  --shadow-md: 0 8px 24px rgb(0 0 0 / 0.6);
 }
 
 @theme inline {
   --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-surface-sunken: var(--surface-sunken);
   --color-ink: var(--ink);
   --color-ink-2: var(--ink-2);
   --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-border-strong: var(--border-strong);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-ink: var(--primary-ink);
+  --color-focus: var(--focus);
+  --color-ok-bg: var(--ok-bg);
+  --color-ok-ink: var(--ok-ink);
+  --color-warn-bg: var(--warn-bg);
+  --color-warn-ink: var(--warn-ink);
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-ink: var(--danger-ink);
+  --color-danger: var(--danger);
+  --color-on-danger: var(--on-danger);
+  --color-info-bg: var(--info-bg);
+  --color-info-ink: var(--info-ink);
+  --color-scrim: var(--scrim);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-border: var(--border);
+  --color-ok: var(--ok);
   --color-shell: var(--shell);
   --color-shell-2: var(--shell-2);
   --color-shell-line: var(--shell-line);
   --color-on-shell: var(--on-shell);
   --color-on-shell-2: var(--on-shell-2);
-  --color-accent: var(--accent);
-  --color-accent-hover: var(--accent-hover);
-  --color-line: var(--line);
-  --color-border: var(--border);
-  --color-danger: var(--danger);
-  --color-danger-bg: var(--danger-bg);
-  --color-ok: var(--ok);
-  --color-ok-bg: var(--ok-bg);
-  --color-ok-ink: var(--ok-ink);
-  --color-warn-bg: var(--warn-bg);
-  --color-warn-ink: var(--warn-ink);
-  --color-info-bg: var(--info-bg);
-  --color-info-ink: var(--info-ink);
-  --font-sans: var(--font-plex-sans), "Segoe UI", sans-serif;
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --font-sans: var(--font-plex-sans), var(--font-plex-deva), system-ui, sans-serif;
   --font-mono: var(--font-plex-mono), ui-monospace, monospace;
-  --font-display: var(--font-archivo), sans-serif;
+  --font-display: var(--font-plex-sans), system-ui, sans-serif;
 }
 
 body {
   background: var(--canvas);
   color: var(--ink);
-  font-family: var(--font-plex-sans), "Segoe UI", sans-serif;
+  font-family: var(--font-plex-sans), var(--font-plex-deva), system-ui, sans-serif;
   font-size: 15px;
+}
+
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@media print {
+  :root, [data-theme] { color-scheme: light; }
+  [data-theme="dark"] { --canvas: #ffffff; --surface: #ffffff; --ink: #000000; --ink-2: #222222; --ink-3: #444444; --line: #cccccc; }
 }
 
 /* A field the form says is missing or wrong (components/form.tsx): red outline and a light red fill. */
@@ -68,6 +139,28 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
   background-color: var(--danger-bg);
   outline: 3px solid color-mix(in srgb, var(--danger) 25%, transparent);
   outline-offset: 0;
+}
+
+/* A column title that sorts its table (components/data-table.tsx). The arrow is decoration: aria-sort says it to a screen reader. */
+th[data-sortable] {
+  cursor: pointer;
+  user-select: none;
+}
+th[data-sortable]:hover,
+th[data-sortable][aria-sort] {
+  color: var(--ink);
+}
+th[data-sortable]::after {
+  content: " ↕" / "";
+  opacity: 0.4;
+}
+th[data-sortable][aria-sort="ascending"]::after {
+  content: " ↑" / "";
+  opacity: 1;
+}
+th[data-sortable][aria-sort="descending"]::after {
+  content: " ↓" / "";
+  opacity: 1;
 }
 
 /* Phones: DataTable rows become cards. Labels come from the column headers (components/data-table.tsx). */

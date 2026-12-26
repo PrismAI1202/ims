@@ -1,7 +1,9 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createMaterialRequest, issueStock, pickableLots } from "./inventory";
+import { bomRows } from "./bom-view";
 import { bookProduction, saveBom, varianceReport } from "./production";
+import { setRule } from "./settings";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
@@ -11,9 +13,10 @@ let ids: Record<string, string>;
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
+  await setRule("requireFirstQc", false, db); // parts go straight to a bin: First QC has its own tests (quality.int.test.ts)
   for (const t of [
     "BookingConsumption", "ProductionBooking", "BomLine", "Bom", "IssueLine", "MaterialRequestLine", "MaterialRequest",
-    "StockTransaction", "StockBalance", "QcInspection", "Lot", "Mould", "Machine", "Location", "Warehouse", "Item",
+    "StockTransaction", "StockBalance", "QcInspection", "Lot", "PlanSlot", "DemandLine", "Customer", "Mould", "Machine", "Location", "Warehouse", "Item",
   ]) {
     await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
   }
@@ -49,7 +52,10 @@ const goodBom = () => ({
 describe("saveBom", () => {
   it("saves a valid BOM and replaces its lines on re-save (no duplicates)", async () => {
     const first = await saveBom(goodBom(), db);
-    expect(first.lines).toHaveLength(4);
+    // The regrind line of an old-style recipe is kept as regrind allowed in place of the resin, and its % goes onto the resin.
+    expect(first.lines).toHaveLength(3);
+    expect(first.lines.find((l) => l.itemId === ids.pp)?.pct?.toNumber()).toBe(95);
+    expect(first.alternates.map((a) => [a.kind, a.itemId, Number(a.maxPct)])).toEqual([["REGRIND", ids.rgPP, 25]]);
     const edit = goodBom();
     edit.lines = [
       { itemId: ids.pp, kind: "RESIN", pct: 95 }, { itemId: ids.mb, kind: "MASTERBATCH", pct: 5 },
@@ -58,6 +64,26 @@ describe("saveBom", () => {
     expect(second.id).toBe(first.id);
     expect(await db.bomLine.count({ where: { bomId: first.id } })).toBe(2);
     expect(await db.bom.count()).toBe(1);
+  });
+
+  it("keeps the model, default quantity, customers and each material's supplier, and keeps them when an import leaves them out", async () => {
+    const cus = await db.customer.create({ data: { code: "TATA-1", name: "TATA IPD-1", segment: "AUTOMOTIVE" } });
+    const sup = await db.supplier.upsert({ where: { code: "TEG" }, update: { active: true }, create: { code: "TEG", name: "TEGRAL" } });
+    const b = { ...goodBom(), model: " Sierra ", defaultQty: 2000, customerIds: [cus.id], lines: [
+      { itemId: ids.pp, kind: "RESIN" as const, pct: 95, supplierId: sup.id }, { itemId: ids.mb, kind: "MASTERBATCH" as const, pct: 5 },
+    ] };
+    const saved = await saveBom(b, db);
+    const read = () => db.bom.findUniqueOrThrow({ where: { id: saved.id }, include: { customers: true, lines: true } });
+    let bom = await read();
+    expect([bom.model, bom.defaultQty, bom.customers.map((c) => c.customerId)]).toEqual(["Sierra", 2000, [cus.id]]);
+    expect(bom.lines.find((l) => l.itemId === ids.pp)?.supplierId).toBe(sup.id);
+    await saveBom({ ...goodBom(), lines: [{ itemId: ids.pp, kind: "RESIN", pct: 95 }, { itemId: ids.mb, kind: "MASTERBATCH", pct: 5 }] }, db);
+    bom = await read();
+    expect([bom.model, bom.defaultQty, bom.customers.length, bom.lines.find((l) => l.itemId === ids.pp)?.supplierId]).toEqual(["Sierra", 2000, 1, sup.id]);
+    await saveBom({ ...b, customerIds: [], lines: [{ ...b.lines[0], supplierId: "" }, b.lines[1]] }, db);
+    bom = await read();
+    expect([bom.customers.length, bom.lines.find((l) => l.itemId === ids.pp)?.supplierId]).toEqual([0, null]);
+    await expect(saveBom({ ...b, defaultQty: 1.5 }, db)).rejects.toThrow(/whole number/);
   });
 
   it("rejects a blend that does not add to 100%", async () => {
@@ -70,7 +96,7 @@ describe("saveBom", () => {
     const b = goodBom();
     b.lines[0] = { itemId: ids.pp, kind: "RESIN", pct: 65 };
     b.lines[2] = { itemId: ids.rgPP, kind: "REGRIND", pct: 30 }; // PP allows 25
-    await expect(saveBom(b, db)).rejects.toThrow(/at most 25%/);
+    await expect(saveBom(b, db)).rejects.toThrow(/grade allows \(25%\)/);
   });
 
   it("rejects regrind of a different polymer than the resin", async () => {
@@ -97,7 +123,7 @@ describe("bookProduction", () => {
     const { booking: b, regrindLotId } = await bookProduction({ ...booking(), bomId: bom.id, machineId: ids.machine }, db);
 
     const exp = Object.fromEntries(b.consumption.map((c) => [c.itemId, Number(c.expectedQty)]));
-    expect(exp[ids.pp]).toBeCloseTo(33.6, 3); // 70% of 1000 shots × 48 g
+    expect(exp[ids.pp]).toBeCloseTo(45.6, 3); // 95% of 1000 shots × 48 g (regrind is only allowed, not planned)
     expect(exp[ids.insert]).toBe(2 * 3950);
     expect(Number(b.runnerKg)).toBe(8); // 1000 × 8 g
 
@@ -109,6 +135,16 @@ describe("bookProduction", () => {
     expect(await db.stockTransaction.count({ where: { lotId: lot.id, type: "REGRIND_IN" } })).toBe(1);
     // the regrind can be issued back to the floor through the normal flow
     expect((await pickableLots(ids.rgPP, db))[0].available).toBe(8);
+  });
+
+  it("tags the finished-goods lot with the PO week of the job running now", async () => {
+    const bom = await saveBom(goodBom(), db);
+    const cust = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
+    const line = await db.demandLine.create({ data: { customerId: cust.id, fgItemId: ids.fg, dueDate: new Date("2027-01-07"), qty: 10000, type: "FIRM" } });
+    const hour = 3_600_000;
+    await db.planSlot.create({ data: { machineId: ids.machine, startAt: new Date(Date.now() - hour), endAt: new Date(Date.now() + hour), kind: "JOB", mouldId: ids.mould, fgItemId: ids.fg, demandLineId: line.id } });
+    const { fgLotId } = await bookProduction({ ...booking(), bomId: bom.id, machineId: ids.machine }, db);
+    expect((await db.lot.findUniqueOrThrow({ where: { id: fgLotId! } })).demandLineId).toBe(line.id);
   });
 
   it("uses a weighed runner figure over the calculated one", async () => {
@@ -164,15 +200,15 @@ describe("varianceReport", () => {
   it("compares BOM-expected use with what the store issued", async () => {
     const bom = await saveBom(goodBom(), db);
     await bookProduction({ shots: 1000, goodParts: 3900, rejectParts: 50, shift: "B", bomId: bom.id, machineId: ids.machine }, db);
-    await stockAndIssue(ids.pp, 100, 40); // expected 33.6 → over-issued by 6.4
+    await stockAndIssue(ids.pp, 100, 50); // expected 45.6 → over-issued by 4.4
 
     const day = (d: number) => new Date(Date.now() + d * 86_400_000);
     const rep = await varianceReport(day(-1), day(1), db);
     const pp = rep.rows.find((r) => r.itemId === ids.pp)!;
-    expect(pp.expected).toBeCloseTo(33.6, 3);
-    expect(pp.issued).toBe(40);
-    expect(pp.variance).toBeCloseTo(6.4, 3);
-    expect(pp.variancePct).toBeCloseTo(19, 0);
+    expect(pp.expected).toBeCloseTo(45.6, 3);
+    expect(pp.issued).toBe(50);
+    expect(pp.variance).toBeCloseTo(4.4, 3);
+    expect(pp.variancePct).toBeCloseTo(9.6, 0);
     const mb = rep.rows.find((r) => r.itemId === ids.mb)!;
     expect(mb.issued).toBe(0);
     expect(mb.variance).toBeLessThan(0); // booked but nothing issued
@@ -185,5 +221,23 @@ describe("varianceReport", () => {
     const past = await varianceReport(new Date("2020-01-01"), new Date("2020-02-01"), db);
     expect(past.rows).toEqual([]);
     expect(past.totals.bookings).toBe(0);
+  });
+});
+
+describe("bomRows", () => {
+  const NOW = new Date("2026-10-21T10:00:00.000Z"), at = (h: number) => new Date(NOW.getTime() + h * 3_600_000);
+  it("lists the parts on the machines in running order, and gives shared stock to the first one", async () => {
+    const other = (await db.item.create({ data: { code: "FG-CAP", name: "FG-CAP", category: "FG" } })).id, idle = (await db.item.create({ data: { code: "FG-IDLE", name: "FG-IDLE", category: "FG" } })).id;
+    for (const fgItemId of [ids.fg, other, idle]) await saveBom({ fgItemId, mouldId: ids.mould, partWeightG: 10, lines: [{ itemId: ids.pp, kind: "RESIN", pct: 100 }] }, db);
+    const lot = (lotNumber: string, qcStatus: "APPROVED" | "PENDING_QC", qty: number) => db.lot.create({ data: { lotNumber, supplierLotNo: lotNumber, itemId: ids.pp, qcStatus, receivedQty: qty, balances: { create: { locationId: ids.bin, qty } } } });
+    await lot("L1", "APPROVED", 60);
+    await lot("L2", "PENDING_QC", 500); // not usable yet
+    const run = (fgItemId: string, from: number, to: number) => db.planSlot.create({ data: { machineId: ids.machine, mouldId: ids.mould, fgItemId, kind: "JOB", qty: 4000, startAt: at(from), endAt: at(to) } });
+    await run(other, 10, 20); await run(ids.fg, -5, 5); await run(idle, 24 * 8, 24 * 9); // the last is past the week
+    const { all, planned } = await bomRows(db, NOW);
+    expect(all.map((r) => r.code)).toEqual(["FG-CAP", "FG-CLIP", "FG-IDLE"]);
+    // half of FG-CLIP is made: 500 shots x 48 g = 24 kg. FG-CAP needs 48 kg and 36 is left.
+    expect(planned.map((r) => [r.code, r.plan!.qty, r.plan!.runs[0].running, r.before[ids.pp], r.plan!.short.map((s) => s.qty)])).toEqual([["FG-CLIP", 2000, true, 0, []], ["FG-CAP", 4000, false, 24, [12]]]);
+    expect(all[2]).toMatchObject({ plan: null, stock: { [ids.pp]: 60 }, before: { [ids.pp]: 72 }, maxRegrindPct: 25 });
   });
 });

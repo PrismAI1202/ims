@@ -1,8 +1,8 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
-  createGrn, createMaterialRequest, createPurchaseOrder, DomainError, issueStock,
-  pickableLots, recordQc, transferStock,
+  createGrn, createMaterialRequest, createPurchaseOrder, DomainError, issueStock, nextPoNumber,
+  pickableLots, recordQc, transferMany, transferStock,
 } from "./inventory";
 import { stockByItem } from "./stock";
 import { decideCount } from "./stockcount";
@@ -38,6 +38,7 @@ beforeEach(async () => {
   supplierId = (await db.supplier.create({ data: { code: "S1", name: "Sup", leadTimeDays: 5 } })).id;
   resinId = (await db.item.create({ data: { code: "RM1", name: "PP", category: "RM_RESIN", minStock: 100, reorderPoint: 200, maxStock: 1000 } })).id;
   boxId = (await db.item.create({ data: { code: "BX1", name: "Box", category: "PACKAGING", uom: "NOS", requiresCoa: false } })).id;
+  await db.priceMaster.createMany({ data: [resinId, boxId].map((itemId) => ({ itemId, supplierId, price: 10 })) });
 });
 
 async function receiveLot(qty: number, lotNo: string, opts: { coa?: string; segment?: "AUTOMOTIVE" | "NON_AUTOMOTIVE"; itemId?: string } = {}) {
@@ -73,6 +74,19 @@ describe("GRN", () => {
     const row = (await stockByItem(db)).find((r) => r.code === "RM1");
     expect(row?.onHand).toBe(0);
     expect(row?.pendingQc).toBe(500);
+  });
+});
+
+describe("PO numbers", () => {
+  it("are PO-YYMMDD-NNN, numbered on within the day they are raised", async () => {
+    const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, "");
+    const before = await db.purchaseOrder.count({ where: { poNumber: { startsWith: `PO-${stamp}-` } } });
+    const a = await createPurchaseOrder({ supplierId, segment: "NON_AUTOMOTIVE", lines: [{ itemId: resinId, qty: 1 }] }, db);
+    const b = await createPurchaseOrder({ supplierId, segment: "NON_AUTOMOTIVE", lines: [{ itemId: resinId, qty: 1 }] }, db);
+    expect(a.poNumber).toBe(`PO-${stamp}-${String(before + 1).padStart(3, "0")}`);
+    expect(b.poNumber).toBe(`PO-${stamp}-${String(before + 2).padStart(3, "0")}`);
+    expect(await nextPoNumber(db)).toBe(`PO-${stamp}-${String(before + 3).padStart(3, "0")}`);
+    expect(await nextPoNumber(db, new Date("2027-03-01T10:00:00Z"))).toBe("PO-270301-001"); // a new day starts again at 001
   });
 });
 
@@ -175,6 +189,24 @@ describe("transfer", () => {
     expect((await transferStock(t, db)).replayed).toBe(true);
     const b2 = await db.stockBalance.findFirstOrThrow({ where: { lotId: lot.id, location: { code: "A-01-02" } } });
     expect(Number(b2.qty)).toBe(100);
+  });
+
+  it("moves several lots at once, and none when one move asks for more than is left", async () => {
+    const { lot } = await receiveLot(500, "HEAT-1");
+    await recordQc({ lotId: lot.id, decision: "APPROVED", putawayLocationCode: "A-01-01" }, db);
+    const qtyIn = async (code: string) => Number((await db.stockBalance.findFirst({ where: { lotId: lot.id, location: { code } } }))?.qty ?? 0);
+    // Two moves out of the same bin: the second counts what the first already took.
+    await expect(transferMany([
+      { lotNumber: lot.lotNumber, fromCode: "A-01-01", toCode: "A-01-02", qty: 300 },
+      { lotNumber: lot.lotNumber, fromCode: "A-01-01", toCode: "A-01-02", qty: 300 },
+    ], "u", db)).rejects.toThrow(/Nothing was moved/);
+    expect(await qtyIn("A-01-01")).toBe(500);
+    await transferMany([
+      { lotNumber: lot.lotNumber, fromCode: "A-01-01", toCode: "A-01-02", qty: 300 },
+      { lotNumber: lot.lotNumber, fromCode: "A-01-02", toCode: "A-01-01", qty: 100 },
+    ], "u", db);
+    expect([await qtyIn("A-01-01"), await qtyIn("A-01-02")]).toEqual([300, 200]);
+    await expect(transferMany([], "u", db)).rejects.toThrow(DomainError);
   });
 
   it("refuses to move a pending-QC lot into storage", async () => {

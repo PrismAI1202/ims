@@ -213,12 +213,19 @@ describe("planMrp: what is behind each row", () => {
 
     const machine = await db.machine.create({ data: { code: "M1", name: "Press 1" } });
     await db.mould.update({ where: { id: ids.mouldId }, data: { idealCycleSec: 20 } });
-    await db.planSlot.create({ data: { machineId: machine.id, day: new Date("2026-10-22"), kind: "JOB", mouldId: ids.mouldId, fgItemId: ids.fg } });
+    await db.planSlot.create({ data: { machineId: machine.id, startAt: new Date("2026-10-22T00:00:00Z"), endAt: new Date("2026-10-22T10:00:00Z"), setupMin: 60, qty: 6000, kind: "JOB", mouldId: ids.mouldId, fgItemId: ids.fg } });
     const after = (await planMrp(opts, db)).rows.find((r) => r.code === "FG-CLIP")!;
     expect(after.plannedDays).toBe(1);
-    expect(after.inProduction).toBeGreaterThan(5000); // one machine-day on a 4-cavity mould at a 20 s cycle
+    expect(after.inProduction).toBe(6000); // what the job is planned to make
     expect(after.suggested).toBeLessThan(before.suggested);
     expect(after.incoming).toBe(after.inProduction);
+
+    // the same job made for stock: the order is still made in full, and the job only counts towards refilling the stock
+    await db.planSlot.updateMany({ data: { forStock: true } });
+    const stock = (await planMrp(opts, db)).rows.find((r) => r.code === "FG-CLIP")!;
+    expect(stock).toMatchObject({ inProduction: 0, forStock: 6000, incoming: 0, projected: before.projected });
+    expect(stock.suggested).toBeGreaterThanOrEqual(-before.projected);
+    expect(stock.suggested).toBeLessThan(before.suggested);
   });
 
   it("lists the open POs for a material and the stock waiting for QC", async () => {

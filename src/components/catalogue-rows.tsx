@@ -19,6 +19,8 @@ export function CatalogueRows({ kind, options, initial, unit, emptyNote, compact
 }) {
   const [{ rows }, setState] = useState(() => ({ next: initial.length, rows: initial.map((r, i) => ({ key: i, id: r.id, price: r.price })) as Row[] }));
   const byId = new Map(options.map((o) => [o.id, o]));
+  // A price already on file changes only through "Change price", with a reason and an approval, so it is shown but not typed over.
+  const onFile = new Map(initial.map((r) => [r.id, r.price]));
   const taken = new Set(rows.map((r) => r.id).filter(Boolean));
   const noun = kind === "supplier" ? "supplier" : "product";
   const set = (key: number, patch: Partial<Row>) => setState((s) => ({ ...s, rows: s.rows.map((r) => (r.key === key ? { ...r, ...patch } : r)) }));
@@ -41,7 +43,7 @@ export function CatalogueRows({ kind, options, initial, unit, emptyNote, compact
                 )}
                 <label className="block min-w-0 text-[13px]">
                   <span className="text-xs text-ink-3 md:sr-only">{kind === "supplier" ? "Supplier" : "Product"}{compact && o?.category && <b className="ml-1.5 font-mono" style={{ color: itemType(o.category).color }}>{itemType(o.category).tag}</b>}</span>
-                  <select name={name} value={r.id} onChange={(e) => set(r.key, { id: e.target.value })} className={`${inputCls} mt-1 md:mt-0`}>
+                  <select name={name} value={r.id} onChange={(e) => set(r.key, { id: e.target.value, price: onFile.get(e.target.value) ?? (onFile.has(r.id) ? "" : r.price) })} className={`${inputCls} mt-1 md:mt-0`}>
                     <option value="">— choose a {noun} —</option>
                     {options.map((x) => <option key={x.id} value={x.id} disabled={taken.has(x.id) && x.id !== r.id}>{x.category ? `[${itemType(x.category).tag}] ` : ""}{x.label}{taken.has(x.id) && x.id !== r.id ? " (already listed)" : ""}</option>)}
                   </select>
@@ -49,7 +51,7 @@ export function CatalogueRows({ kind, options, initial, unit, emptyNote, compact
                 <label className="block text-[13px]">
                   <span className="text-xs text-ink-3 md:sr-only">Price (₹{u ? ` per ${u}` : ""})</span>
                   <span className="relative mt-1 block md:mt-0">
-                    <input name="price" type="number" min="0" step="any" inputMode="decimal" placeholder="Price ₹" value={r.price} onChange={(e) => set(r.key, { price: e.target.value })} className={`${inputCls} mt-0 pr-14`} />
+                    <input name="price" type="number" min="0" step="any" inputMode="decimal" placeholder="Price ₹" value={r.price} onChange={(e) => set(r.key, { price: e.target.value })} readOnly={onFile.has(r.id)} title={onFile.has(r.id) ? "On file. Use Change price to ask for a new one" : undefined} className={`${inputCls} mt-0 pr-14 ${onFile.has(r.id) ? "bg-surface-sunken text-ink-2" : ""}`} />
                     {u && <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-ink-3">/{u}</span>}
                   </span>
                 </label>

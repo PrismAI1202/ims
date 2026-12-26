@@ -1,3 +1,4 @@
+import { storeOfLocation, type StoreKind } from "@/lib/stores";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import type { z } from "zod";
 import { db as defaultDb } from "@/server/db";
@@ -5,6 +6,7 @@ import {
   binPart, customerSchema, itemSchema, locationSchema, machineSchema, mouldSchema, supplierSchema,
 } from "@/lib/schemas/masters";
 import { DomainError } from "./inventory";
+import { removePrices, setFirstPrice, setFirstSellingPrice } from "./prices";
 
 type Db = PrismaClient;
 
@@ -56,7 +58,7 @@ export async function createItemIn(tx: Prisma.TransactionClient, raw: unknown, s
   if (list.length && !BOUGHT(v.category)) throw new DomainError(`${v.category === "FG" ? "Finished goods are made here" : "Regrind is made here"}, so there is no supplier to set.`, ["category"]);
   checkDistinct(list.map((r) => r.supplierId), "supplierId", "A supplier is listed more than once.");
   const item = await guarded("An item", () => tx.item.create({ data: v }));
-  for (const s of list) await upsertSupplierPrice(tx, item.id, s);
+  for (const s of list) await addSupplierPrice(tx, item.id, s);
   return item;
 }
 
@@ -65,7 +67,8 @@ function checkDistinct(ids: string[], field: string, message: string) {
 }
 
 /**
- * Makes the item's suppliers exactly this list: new ones are added, prices are updated, and any supplier left out is removed.
+ * Makes the item's suppliers exactly this list: new ones are added with their first price, and any supplier left out is removed. A
+ * supplier already listed keeps its price: changing one needs a reason and an approval (see prices.ts), so a different price is refused.
  * A bought item can have several (MRP offers the cheapest and the buyer may pick another); finished goods and regrind have none.
  */
 export async function syncItemSuppliers(itemId: string, rows: SupplierPriceInput[], db: Db = defaultDb) {
@@ -77,8 +80,8 @@ export async function syncItemSuppliersIn(tx: Prisma.TransactionClient, itemId: 
   if (!item) throw new DomainError("That item doesn't exist any more.");
   if (rows.length && !BOUGHT(item.category)) throw new DomainError(`${item.code} is made here, so it has no supplier.`);
   checkDistinct(rows.map((r) => r.supplierId), "supplierId", "A supplier is listed more than once.");
-  for (const r of rows) await upsertSupplierPrice(tx, itemId, r);
-  await tx.priceMaster.deleteMany({ where: { itemId, supplierId: { notIn: rows.map((r) => r.supplierId) } } });
+  for (const r of rows) await addSupplierPrice(tx, itemId, r);
+  await removePrices(tx, { itemId, supplierId: { notIn: rows.map((r) => r.supplierId) } });
 }
 
 /**
@@ -94,32 +97,29 @@ export async function syncSupplierCatalogue(supplierId: string, rows: { itemId: 
   const made = items.find((i) => !BOUGHT(i.category));
   if (made) throw new DomainError(`${made.code} is made here, so no supplier can supply it.`, ["itemId"]);
   return db.$transaction(async (tx) => {
-    for (const r of rows) await upsertSupplierPrice(tx, r.itemId, { supplierId, price: r.price });
-    await tx.priceMaster.deleteMany({ where: { supplierId, itemId: { notIn: rows.map((r) => r.itemId) } } });
+    for (const r of rows) await addSupplierPrice(tx, r.itemId, { supplierId, price: r.price });
+    await removePrices(tx, { supplierId, itemId: { notIn: rows.map((r) => r.itemId) } });
   });
 }
 
-async function upsertSupplierPrice(db: Db | Prisma.TransactionClient, itemId: string, s: SupplierPriceInput) {
+async function addSupplierPrice(tx: Prisma.TransactionClient, itemId: string, s: SupplierPriceInput) {
   if (!Number.isFinite(s.price) || s.price < 0) throw new DomainError("The buying price can't be negative.");
-  const sup = await db.supplier.findUnique({ where: { id: s.supplierId } });
+  const sup = await tx.supplier.findUnique({ where: { id: s.supplierId } });
   if (!sup || !sup.active) throw new DomainError("Choose an active supplier.");
-  return db.priceMaster.upsert({
-    where: { itemId_supplierId: { itemId, supplierId: s.supplierId } },
-    update: { price: s.price }, create: { itemId, supplierId: s.supplierId, price: s.price },
-  });
+  return setFirstPrice(tx, itemId, s.supplierId, s.price);
 }
 
-/** Sets (or changes) what a supplier charges for an item. */
+/** Lists a supplier for an item with its first price. Later changes go through proposePrice. */
 export async function setSupplierPrice(itemId: string, s: SupplierPriceInput, db: Db = defaultDb) {
   const item = await db.item.findUnique({ where: { id: itemId } });
   if (!item) throw new DomainError("That item doesn't exist any more.");
   if (!BOUGHT(item.category)) throw new DomainError(`${item.code} is made here, so it has no supplier.`);
-  return upsertSupplierPrice(db, itemId, s);
+  return db.$transaction((tx) => addSupplierPrice(tx, itemId, s));
 }
 
 export async function removeSupplierPrice(itemId: string, supplierId: string, db: Db = defaultDb) {
-  const r = await db.priceMaster.deleteMany({ where: { itemId, supplierId } });
-  if (r.count === 0) throw new DomainError("That supplier isn't listed for this item.");
+  const gone = await db.$transaction((tx) => removePrices(tx, { itemId, supplierId }));
+  if (gone === 0) throw new DomainError("That supplier isn't listed for this item.");
 }
 
 /** Saves the item's details and its supplier list together, so a half-saved item can't happen. */
@@ -140,10 +140,17 @@ export async function updateItem(id: string, raw: unknown, db: Db = defaultDb) {
     shelfLifeDays: v.shelfLifeDays ?? null,
     maxRegrindPct: v.maxRegrindPct ?? null,
     hsnCode: v.hsnCode ?? null,
-    unitPrice: v.unitPrice ?? null,
+    unitPrice: undefined, // never changed here: the first one is set below, later ones are asked for and approved (prices.ts)
+    packSize: v.packSize ?? null,
   };
+  if (v.unitPrice !== undefined) await setFirstSellingPrice(db, id, v.unitPrice);
   return guarded("An item", () => db.item.update({ where: { id }, data }));
 }
+
+/** Blanked-out optional fields must be sent as null, or Prisma leaves the old value. */
+const cleared = (v: { contactName?: string; phone?: string; email?: string; address?: string; gstin?: string }) => ({
+  contactName: v.contactName ?? null, phone: v.phone ?? null, email: v.email ?? null, address: v.address ?? null, gstin: v.gstin ?? null,
+});
 
 export async function createSupplier(raw: unknown, db: Db = defaultDb) {
   const v = parse(supplierSchema, raw);
@@ -152,18 +159,17 @@ export async function createSupplier(raw: unknown, db: Db = defaultDb) {
 
 export async function updateSupplier(id: string, raw: unknown, db: Db = defaultDb) {
   const v = parse(supplierSchema, raw);
-  return guarded("A supplier", () => db.supplier.update({ where: { id }, data: v }));
+  return guarded("A supplier", () => db.supplier.update({ where: { id }, data: { ...v, ...cleared(v) } }));
 }
 
 export async function createCustomer(raw: unknown, db: Db = defaultDb) {
   const v = parse(customerSchema, raw);
-  return guarded("A customer", () => db.customer.create({ data: v }));
+  return guarded("A customer", () => db.customer.create({ data: { ...v, pdirRequired: v.pdirRequired ?? v.segment === "AUTOMOTIVE" } }));
 }
 
 export async function updateCustomer(id: string, raw: unknown, db: Db = defaultDb) {
   const v = parse(customerSchema, raw);
-  // Blanked-out optional fields must be sent as null, or Prisma leaves the old value.
-  return guarded("A customer", () => db.customer.update({ where: { id }, data: { ...v, gstin: v.gstin ?? null, address: v.address ?? null } }));
+  return guarded("A customer", () => db.customer.update({ where: { id }, data: { ...v, ...cleared(v) } }));
 }
 
 export type RemoveOutcome = "deleted" | "deactivated";
@@ -177,7 +183,7 @@ export async function removeSupplier(id: string, db: Db = defaultDb): Promise<Re
     const s = await tx.supplier.findUnique({ where: { id } });
     if (!s) throw new DomainError("That supplier doesn't exist any more.");
     if (!s.active) throw new DomainError(`${s.name} is already inactive.`);
-    const open = await tx.purchaseOrder.count({ where: { supplierId: id, status: { in: ["APPROVED", "PARTIAL"] } } });
+    const open = await tx.purchaseOrder.count({ where: { supplierId: id, status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } });
     if (open > 0) throw new DomainError(`${s.name} has ${open} open PO${open === 1 ? "" : "s"}. Close or cancel ${open === 1 ? "it" : "them"} first.`);
     const history = (await Promise.all([
       tx.purchaseOrder.count({ where: { supplierId: id } }), tx.returnToVendor.count({ where: { supplierId: id } }), tx.equivalentGrade.count({ where: { supplierId: id } }),
@@ -224,7 +230,9 @@ export async function createLocation(raw: unknown, db: Db = defaultDb) {
  * Adds a bin to a rack from the Stores bin map. The rack's warehouse is reused (a new rack goes in the first warehouse),
  * and STG is reserved for the staging area, so storage racks can't be given that name.
  */
-export async function addBin(raw: { rack: unknown; shelf: unknown; bin: unknown }, db: Db = defaultDb) {
+const STORE_KINDS: StoreKind[] = ["RM", "CONSUMABLES", "PKG", "REGRIND", "WIP", "FG"];
+
+export async function addBin(raw: { rack: unknown; shelf: unknown; bin: unknown; store?: unknown }, db: Db = defaultDb) {
   const rack = String(raw.rack ?? "").trim().toUpperCase();
   if (rack === "STG") throw new DomainError("STG is the staging area; choose another rack name.");
   const inRack = rack ? await db.location.findFirst({ where: { rack } }) : null;
@@ -239,7 +247,9 @@ export async function addBin(raw: { rack: unknown; shelf: unknown; bin: unknown 
   const code = `${part(raw.rack, "Rack")}-${part(raw.shelf, "Shelf")}-${part(raw.bin, "Bin")}`;
   const retired = await db.location.findFirst({ where: { code, active: false } });
   if (retired) return db.location.update({ where: { id: retired.id }, data: { active: true } });
-  return createLocation({ warehouseId, rack: raw.rack, shelf: raw.shelf, bin: raw.bin, type: "STORAGE" }, db);
+  // A new bin joins its rack's store; a new rack takes the store it was added from (Stores tab), else is read from its name.
+  const store = inRack ? storeOfLocation(inRack) : (STORE_KINDS.includes(raw.store as StoreKind) ? raw.store as StoreKind : storeOfLocation({ type: "STORAGE", rack }));
+  return createLocation({ warehouseId, rack: raw.rack, shelf: raw.shelf, bin: raw.bin, type: "STORAGE", store }, db);
 }
 
 // ───────── Editing the store layout: remove and rename ─────────
@@ -248,7 +258,7 @@ type Loc = { id: string; code: string; rack: string; shelf: string; bin: string;
 
 /** Why a bin can't be taken out of the layout right now, or null when it is empty and idle. */
 async function blocker(db: Db | Prisma.TransactionClient, l: Loc): Promise<string | null> {
-  if (l.type === "STAGING") return `${l.code} is the staging area and can't be removed.`;
+  if (l.type !== "STORAGE") return l.type === "STAGING" ? `${l.code} is the staging area and can't be removed.` : "The assembly place can't be removed.";
   const [stock, boxes, counts] = await Promise.all([
     db.stockBalance.count({ where: { locationId: l.id, qty: { gt: 0 } } }),
     db.fgBox.count({ where: { locationId: l.id, status: "IN_STOCK" } }),
@@ -285,7 +295,7 @@ export async function removeRack(rack: string, db: Db = defaultDb) {
   return db.$transaction(async (tx) => {
     const bins = await tx.location.findMany({ where: { rack: name, active: true } });
     if (bins.length === 0) throw new DomainError(`Rack ${name} doesn't exist any more.`);
-    if (bins.some((b) => b.type === "STAGING")) throw new DomainError("The staging area can't be removed.");
+    if (bins.some((b) => b.type !== "STORAGE")) throw new DomainError("The staging and assembly areas can't be removed.");
     const stuck = (await Promise.all(bins.map((b) => blocker(tx, b).then((why) => (why ? b.code : null))))).filter((c): c is string => !!c);
     if (stuck.length) throw new DomainError(`Rack ${name} can't be removed yet: ${stuck.join(", ")} ${stuck.length === 1 ? "is" : "are"} not empty.`);
     for (const b of bins) await drop(tx, b);
@@ -299,7 +309,7 @@ async function renameRows(db: Db, where: Prisma.LocationWhereInput, change: Part
   return db.$transaction(async (tx) => {
     const rows = await tx.location.findMany({ where, orderBy: { code: "asc" } });
     if (rows.length === 0) throw new DomainError(none);
-    if (rows.some((r) => r.type === "STAGING")) throw new DomainError("The staging area can't be renamed.");
+    if (rows.some((r) => r.type !== "STORAGE")) throw new DomainError("The staging and assembly areas can't be renamed.");
     const next = rows.map((r) => { const n = { rack: r.rack, shelf: r.shelf, bin: r.bin, ...change }; return { r, ...n, code: `${n.rack}-${n.shelf}-${n.bin}` }; });
     if (next.every((n) => n.code === n.r.code)) throw new DomainError("That is already the name.");
     const taken = await tx.location.findMany({ where: { code: { in: next.map((n) => n.code) }, id: { notIn: rows.map((r) => r.id) } } });
@@ -362,19 +372,17 @@ export async function updateMould(id: string, raw: unknown, db: Db = defaultDb) 
   }));
 }
 
-const startOfToday = () => new Date(new Date().toISOString().slice(0, 10) + "T00:00:00.000Z");
-
 /**
  * Takes a machine out of the list. One that was never used is deleted; one with bookings, stops, plans or first-offs is retired
- * (hidden from pickers, history kept) and its moulds are set free. Refused while it has upcoming plan slots.
+ * (hidden from pickers, history kept) and its moulds are set free. Refused while it has upcoming plan runs.
  */
 export async function removeMachine(id: string, db: Db = defaultDb): Promise<RemoveOutcome> {
   return db.$transaction(async (tx) => {
     const m = await tx.machine.findUnique({ where: { id } });
     if (!m) throw new DomainError("That machine doesn't exist any more.");
     if (!m.active) throw new DomainError(`${m.code} is already retired.`);
-    const planned = await tx.planSlot.count({ where: { machineId: id, day: { gte: startOfToday() } } });
-    if (planned > 0) throw new DomainError(`${m.code} has ${planned} planned day${planned === 1 ? "" : "s"} coming up. Clear ${planned === 1 ? "it" : "them"} on Planning first.`);
+    const planned = await tx.planSlot.count({ where: { machineId: id, endAt: { gt: new Date() } } });
+    if (planned > 0) throw new DomainError(`${m.code} has ${planned} planned job${planned === 1 ? "" : "s"} coming up. Clear ${planned === 1 ? "it" : "them"} on Planning first.`);
     const history = (await Promise.all([
       tx.productionBooking.count({ where: { machineId: id } }), tx.downtime.count({ where: { machineId: id } }),
       tx.planSlot.count({ where: { machineId: id } }), tx.firstOff.count({ where: { machineId: id } }),
@@ -389,7 +397,7 @@ export async function removeMachine(id: string, db: Db = defaultDb): Promise<Rem
   });
 }
 
-/** The same for a mould. Refused while any BOM runs on it (move those parts to another mould first) or it has upcoming plan slots. */
+/** The same for a mould. Refused while any BOM runs on it (move those parts to another mould first) or it has upcoming plan runs. */
 export async function removeMould(id: string, db: Db = defaultDb): Promise<RemoveOutcome> {
   return db.$transaction(async (tx) => {
     const m = await tx.mould.findUnique({ where: { id }, include: { boms: { include: { fgItem: true } } } });
@@ -399,8 +407,8 @@ export async function removeMould(id: string, db: Db = defaultDb): Promise<Remov
       const parts = m.boms.map((b) => b.fgItem.code);
       throw new DomainError(`${m.code} is used by the BOM${parts.length === 1 ? "" : "s"} for ${parts.slice(0, 4).join(", ")}${parts.length > 4 ? "…" : ""}. Move ${parts.length === 1 ? "it" : "them"} to another mould first.`);
     }
-    const planned = await tx.planSlot.count({ where: { mouldId: id, day: { gte: startOfToday() } } });
-    if (planned > 0) throw new DomainError(`${m.code} has ${planned} planned day${planned === 1 ? "" : "s"} coming up. Clear ${planned === 1 ? "it" : "them"} on Planning first.`);
+    const planned = await tx.planSlot.count({ where: { mouldId: id, endAt: { gt: new Date() } } });
+    if (planned > 0) throw new DomainError(`${m.code} has ${planned} planned job${planned === 1 ? "" : "s"} coming up. Clear ${planned === 1 ? "it" : "them"} on Planning first.`);
     const history = (await Promise.all([
       tx.downtime.count({ where: { mouldId: id } }), tx.pmRecord.count({ where: { mouldId: id } }),
       tx.repairTicket.count({ where: { mouldId: id } }), tx.planSlot.count({ where: { mouldId: id } }),

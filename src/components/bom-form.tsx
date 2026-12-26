@@ -3,25 +3,32 @@
 import type { FormAction } from "@/lib/action-result";
 import { Form } from "@/components/form";
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { ReasonButton } from "@/components/notice";
 import { AlertTriangle, Check, Minus, Plus } from "lucide-react";
-import { btnCls, inputCls } from "@/components/flash";
+import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { NewItemCard } from "@/components/new-item-card";
-import { isBlend, kindForCategory, validateBomLines, type BomLineInput, type BomLineKind } from "@/server/services/bom-math";
+import { MultiSelect } from "@/components/ui/multi-select";
+import { isBlend, kindForCategory, validateAlternates, validateBomLines, type BomAltInput, type BomLineInput, type BomLineKind } from "@/server/services/bom-math";
+import { BomAlternates, type AltState, type ApprovedGrade } from "@/components/bom/bom-alternates";
 
-// The BOM editor: one numbered, colour-coded card per material, as many as the part needs, with the blend rules checked live.
-// Rows post as repeated `itemId` and `value` fields (a percentage for blend lines, a quantity per part for inserts and packaging).
+// The BOM editor: the default recipe as one numbered, colour-coded card per material, with the blend rules checked live, then the
+// alternates the BOM allows (components/bom/bom-alternates.tsx). Rows post as repeated `itemId` and `value` fields (a percentage for
+// resin and masterbatch, a quantity per part for inserts and packaging).
 
 export interface BomItem { id: string; code: string; name: string; uom: string; category: string; polymerGrade: string | null; maxRegrindPct: number | null }
-export interface BomInitial { fgItemId?: string; mouldId?: string; partWeightG?: number; lines: { itemId: string; value: number }[] }
+export interface BomInitial {
+  fgItemId?: string; mouldId?: string; partWeightG?: number; lines: { itemId: string; value: number; supplierId?: string | null }[];
+  model?: string; defaultQty?: number | null; customerIds?: string[];
+  alternates?: ({ kind: "GRADE"; forItemId: string; gradeId: string } | { kind: "REGRIND"; forItemId: string; itemId: string; maxPct: number })[];
+}
 
-interface Row { key: number; cat: string; itemId: string; value: string }
+interface Row { key: number; cat: string; itemId: string; value: string; supplierId: string }
 
 // What each kind of material is called, how it is measured, and the colour that carries through the card, the summary and the BOM list.
 const KINDS: { cat: string; kind: BomLineKind; label: string; short: string; add: string; color: string; unit: string }[] = [
   { cat: "RM_RESIN", kind: "RESIN", label: "Resin", short: "RM", add: "Resin", color: "#1D4ED8", unit: "% by weight" },
   { cat: "RM_MASTERBATCH", kind: "MASTERBATCH", label: "Masterbatch", short: "MB", add: "Masterbatch", color: "#15171A", unit: "% by weight" },
-  { cat: "REGRIND", kind: "REGRIND", label: "Regrind", short: "RG", add: "Regrind", color: "#E98A3E", unit: "% by weight" },
   { cat: "BOP", kind: "BOP", label: "Insert / bought-out", short: "BOP", add: "Insert", color: "#7A4E14", unit: "per part" },
   { cat: "PACKAGING", kind: "PACKAGING", label: "Packaging", short: "PKG", add: "Packaging", color: "#1E7A46", unit: "per good part" },
 ];
@@ -30,14 +37,24 @@ const BY_CAT = new Map(KINDS.map((k) => [k.cat, k]));
 const g = (n: number) => `${(Math.round(n * 1000) / 1000).toLocaleString()} g`;
 const pct = (n: number) => `${Math.round(n * 1000) / 1000}%`;
 
-export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, suppliers, canAddItems, initial, back }: {
+export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, suppliers, canAddItems, initial, back, requested, grades = [], canGroups = false, cancel, customers = [], prices = [], withBom = [], pickExisting, draftAction, draftId }: {
   action: FormAction;
+  draftAction?: FormAction; // "Save as draft": keeps what is typed, unchecked, to finish later
+  draftId?: string; // the draft this editor was opened from: saving the BOM (or the draft again) replaces it
+  withBom?: string[]; // finished parts that have a BOM already
+  pickExisting?: string; // New BOM: picking one of those opens this address + the part's id, which fills the form with its BOM
+  customers?: { id: string; code: string; name: string }[]; // who the part can be made for; a BOM can be for several
+  prices?: { itemId: string; supplierId: string }[]; // supplier prices on file: those suppliers are offered first for a material
+  grades?: ApprovedGrade[]; // grades QA approved, of any material: the ones of this BOM's materials are offered as alternates
+  canGroups?: boolean; // may open Equivalent groups
+  cancel?: React.ReactNode;
   fgItems: { id: string; code: string; name: string }[];
-  moulds: { id: string; code: string; cavities: number }[];
+  moulds: { id: string; code: string; name: string; cavities: number }[];
   items: BomItem[];
   suppliers: { id: string; name: string }[];
   canAddItems: boolean; // may create new parts and materials (Masters access)
   initial?: BomInitial;
+  requested?: { id: string; code: string; name: string; have: boolean }; // a BOM the planner asked for; `have`: the part exists already
   back: string; // where the page returns on an error, so the editor stays open
 }) {
   // Parts and materials created from inside this form join the lists straight away, without a reload that would lose the BOM.
@@ -45,24 +62,40 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   const [addedFg, setAddedFg] = useState<{ id: string; code: string; name: string }[]>([]);
   const items = [...itemsProp, ...added];
   const fgItems = [...fgProp, ...addedFg];
-  const [fgId, setFgId] = useState(initial?.fgItemId ?? fgProp[0]?.id ?? "");
+  const router = useRouter();
+  const [fgId, setFgId] = useState(initial?.fgItemId ?? "");
+  const hasBom = new Set(withBom);
+  const loaded = !!initial?.fgItemId && hasBom.has(initial.fgItemId) && (initial.lines?.length ?? 0) > 0; // filled in from that part's BOM
+  const pickPart = (id: string) => {
+    // A part with a BOM brings it in; leaving a part whose BOM was brought in starts the new part afresh instead of copying it unseen.
+    if (pickExisting && id && (hasBom.has(id) || loaded)) router.replace(`${pickExisting}${id}`, { scroll: false });
+    else setFgId(id);
+  };
   const [adding, setAdding] = useState<{ cat: string; rowKey?: number; lock: boolean } | null>(null);
   const [note, setNote] = useState("");
   const byId = new Map(items.map((i) => [i.id, i]));
   const [{ rows }, setState] = useState(() => {
-    const seeded = (initial?.lines ?? []).map((l, i) => ({ key: i, cat: byId.get(l.itemId)?.category ?? "", itemId: l.itemId, value: String(l.value) }));
-    return { next: seeded.length || 1, rows: seeded.length ? seeded : [{ key: 0, cat: "RM_RESIN", itemId: "", value: "" }] };
+    const seeded = (initial?.lines ?? []).map((l, i) => ({ key: i, cat: byId.get(l.itemId)?.category ?? "", itemId: l.itemId, value: String(l.value), supplierId: l.supplierId ?? "" }));
+    return { next: seeded.length || 1, rows: seeded.length ? seeded : [{ key: 0, cat: "RM_RESIN", itemId: "", value: "", supplierId: "" }] };
   });
+  const [customerIds, setCustomerIds] = useState<string[]>(initial?.customerIds ?? []);
   const [weight, setWeight] = useState(initial?.partWeightG ? String(initial.partWeightG) : "");
+  const [alts, setAlts] = useState<AltState>(() => ({
+    grades: (initial?.alternates ?? []).flatMap((a) => (a.kind === "GRADE" ? [`${a.forItemId}|${a.gradeId}`] : [])),
+    regrind: (initial?.alternates ?? []).flatMap((a, i) => (a.kind === "REGRIND" ? [{ key: i + 1, forItemId: a.forItemId, itemId: a.itemId, pct: String(a.maxPct) }] : [])),
+  }));
   type St = { next: number; rows: Row[] };
   const change = (f: (s: St) => St) => setState((s) => f(s));
-  const add = (cat = "") => change((s) => ({ next: s.next + 1, rows: [...s.rows, { key: s.next, cat, itemId: "", value: "" }] }));
+  const add = (cat = "") => change((s) => ({ next: s.next + 1, rows: [...s.rows, { key: s.next, cat, itemId: "", value: "", supplierId: "" }] }));
+  // Suppliers with a price on file for an item: the ones a PO can go to, so they are offered first and the only one is picked for you.
+  const pricedFor = (itemId: string) => new Set(prices.filter((p) => p.itemId === itemId).map((p) => p.supplierId));
+  const firstSupplier = (itemId: string) => { const s = suppliers.filter((x) => pricedFor(itemId).has(x.id)); return s.length === 1 ? s[0].id : ""; };
   const remove = (key: number) => change((s) => (s.rows.length > 1 ? { ...s, rows: s.rows.filter((r) => r.key !== key) } : s));
   const created = (it: BomItem) => {
     const rowKey = adding?.rowKey;
     setAdded((a) => [...a, it]);
     if (rowKey !== undefined) change((st) => ({ ...st, rows: st.rows.map((r) => (r.key === rowKey ? { ...r, cat: it.category, itemId: it.id } : r)) }));
-    else change((st) => ({ next: st.next + 1, rows: [...st.rows, { key: st.next, cat: it.category, itemId: it.id, value: "" }] }));
+    else change((st) => ({ next: st.next + 1, rows: [...st.rows, { key: st.next, cat: it.category, itemId: it.id, value: "", supplierId: "" }] }));
     setAdding(null);
     setNote(`Created ${it.code}. It is in the item master now, so Stores tracks it and it can be put on a PO.`);
   };
@@ -81,42 +114,58 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
     lines.push(isBlend(kind) ? { itemId: it.id, kind, pct: Number.isFinite(v) && r.value !== "" ? v : undefined } : { itemId: it.id, kind, qtyPerPart: Number.isFinite(v) && r.value !== "" ? v : undefined });
   }
   const sum = (kind: BomLineKind) => lines.filter((l) => l.kind === kind).reduce((a, l) => a + (l.pct ?? 0), 0);
-  const virgin = sum("RESIN"), mb = sum("MASTERBATCH"), regrind = sum("REGRIND");
-  const total = virgin + mb + regrind;
-  const resins = lines.filter((l) => l.kind === "RESIN").map((l) => byId.get(l.itemId)!);
-  const limits = resins.filter((r) => r.maxRegrindPct !== null);
-  const strictest = limits.length ? limits.reduce((a, b) => (b.maxRegrindPct! < a.maxRegrindPct! ? b : a)) : undefined;
-  const errors = validateBomLines(lines, strictest?.maxRegrindPct ?? undefined);
-  // Regrind must be the same polymer as the resin it dilutes (the server checks this too).
-  const grades = new Set(resins.map((r) => r.polymerGrade).filter(Boolean));
-  for (const l of lines.filter((x) => x.kind === "REGRIND")) {
-    const gr = byId.get(l.itemId)?.polymerGrade;
-    if (gr && grades.size > 0 && !grades.has(gr)) errors.push(`Regrind ${byId.get(l.itemId)!.code} is ${gr}, but the resin here is ${[...grades].join("/")}.`);
-  }
+  const virgin = sum("RESIN"), mb = sum("MASTERBATCH");
+  const total = virgin + mb;
+  const errors = validateBomLines(lines);
+  // Alternates of materials no longer in the recipe are dropped; the rest are checked as the server will.
+  const inRecipe = new Set(lines.map((l) => l.itemId));
+  const altInput: BomAltInput[] = [
+    ...alts.grades.map((k) => k.split("|")).filter(([f]) => inRecipe.has(f)).map(([forItemId, gradeId]) => ({ kind: "GRADE" as const, forItemId, gradeId })),
+    ...alts.regrind.filter((r) => r.itemId && inRecipe.has(r.forItemId)).map((r) => ({ kind: "REGRIND" as const, forItemId: r.forItemId, itemId: r.itemId, maxPct: Number(r.pct) || 0 })),
+  ];
+  errors.push(...validateAlternates(lines, altInput, (id) => byId.get(id)?.maxRegrindPct ?? undefined));
+  if (alts.regrind.some((r) => !r.itemId)) errors.push("Choose the regrind for each regrind row, or remove the row.");
+  const regrind = altInput.reduce((a, x) => a + (x.kind === "REGRIND" ? x.maxPct : 0), 0);
   const ready = errors.length === 0 && w > 0;
   const gap = Math.round((100 - total) * 1000) / 1000;
 
   return (
-    <Form action={action} className="space-y-4">
+    <Form action={action} intents={draftAction ? { draft: draftAction } : undefined} className="space-y-4">
       <input type="hidden" name="back" value={back} />
+      {draftId && <input type="hidden" name="draftId" value={draftId} />}
+      {requested && <input type="hidden" name="requestId" value={requested.id} />}
       <div className="grid gap-3 md:grid-cols-3">
-        <label className="text-[13px]">
+        {requested ? (
+          <label className="text-[13px]">{requested.have ? "Finished part" : "New finished part"} {requested.code}
+            <input name="partName" required maxLength={120} readOnly={requested.have} defaultValue={requested.name} aria-label="Part name" className={inputCls} />
+          </label>
+        ) : <label className="text-[13px]">
           <span className="flex items-baseline justify-between gap-2">Finished part
             {canAddItems && <button type="button" onClick={() => setAdding({ cat: "FG", lock: true })} className="cursor-pointer text-xs font-semibold text-accent">New part…</button>}
           </span>
-          <select name="fgItemId" required value={fgId} onChange={(e) => setFgId(e.target.value)} className={inputCls}>
-            {fgItems.length === 0 && <option value="">No finished parts yet</option>}
-            {fgItems.map((i) => <option key={i.id} value={i.id}>{i.code} · {i.name}</option>)}
+          <select name="fgItemId" required value={fgId} onChange={(e) => pickPart(e.target.value)} className={inputCls}>
+            <option value="">{fgItems.length === 0 ? "No finished parts yet" : "— choose a part —"}</option>
+            {fgItems.map((i) => <option key={i.id} value={i.id}>{i.code} · {i.name}{pickExisting && hasBom.has(i.id) ? " (has a BOM)" : ""}</option>)}
           </select>
+        </label>}
+        <label className="text-[13px]">Model / project
+          <input name="model" maxLength={60} defaultValue={initial?.model ?? ""} placeholder="e.g. Sierra" className={inputCls} />
         </label>
         <label className="text-[13px]">Mould
           <select name="mouldId" required defaultValue={initial?.mouldId} className={inputCls}>
-            {moulds.map((m) => <option key={m.id} value={m.id}>{m.code} · {m.cavities}-cavity</option>)}
+            {moulds.map((m) => <option key={m.id} value={m.id}>{m.name && m.name !== m.code ? `${m.name} (${m.code})` : m.code} · {m.cavities}-cavity</option>)}
           </select>
         </label>
         <label className="text-[13px]">Net part weight (g)
           <input name="partWeightG" type="number" step="any" min="0" required value={weight} onChange={(e) => setWeight(e.target.value)} className={inputCls} />
         </label>
+        <label className="text-[13px]">Parts to make (default)
+          <input name="defaultQty" type="number" step="1" min="1" inputMode="numeric" defaultValue={initial?.defaultQty ?? ""} placeholder="1000" className={inputCls} />
+        </label>
+        {customers.length > 0 && <div className="[&>div]:font-normal">
+          <MultiSelect label="Customers" all="No customer yet" noun="customers" options={customers.map((c) => ({ value: c.id, label: c.name }))} value={customerIds} onChange={setCustomerIds} />
+          {customerIds.map((id) => <input key={id} type="hidden" name="customerId" value={id} />)}
+        </div>}
       </div>
 
       {adding?.cat === "FG" && (
@@ -127,7 +176,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <span className="text-[13px] font-semibold">Materials</span>
-          <span className="text-xs text-ink-3">Resin, masterbatch and regrind are % by weight and must total 100%. Inserts and packaging are a quantity per part.</span>
+          <span className="text-xs text-ink-3">The default recipe. Resin and masterbatch are % by weight and must total 100%. Inserts and packaging are a quantity per part.</span>
         </div>
 
         <ol className="space-y-2.5">
@@ -139,7 +188,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
             const options = r.cat ? items.filter((x) => x.category === r.cat || x.id === r.itemId) : items;
             return (
               <li key={r.key} className="overflow-hidden rounded-xl border border-border bg-canvas" style={{ borderLeft: `6px solid ${k?.color ?? "#C9C5BC"}` }}>
-                <div className="grid items-start gap-x-3 gap-y-2.5 p-3 md:grid-cols-[2rem_minmax(0,1fr)_9.5rem_6.5rem_2rem]">
+                <div className="grid items-start gap-x-3 gap-y-2.5 p-3 md:grid-cols-[2rem_minmax(0,1fr)_12rem_9.5rem_6.5rem_2rem]">
                   <div className="flex items-center justify-between gap-2 md:contents">
                     <span className="flex items-center gap-2 md:contents">
                       <span className="flex size-7 flex-none items-center justify-center rounded-full bg-ink font-mono text-xs font-bold text-white md:mt-2.5" aria-hidden>{i + 1}</span>
@@ -154,7 +203,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
                   <label className="block min-w-0 text-[13px]">
                     <span className="mb-1 hidden items-center gap-1.5 text-[11px] font-bold md:flex" style={{ color: k?.color ?? "#6B7280" }}>{k?.label ?? "Material"}<span className="font-normal text-ink-3">· {k?.unit ?? "choose a material"}</span></span>
                     <span className="mb-1 block text-xs text-ink-3 md:hidden">Material</span>
-                    <select name="itemId" required value={r.itemId} onChange={(e) => set(r.key, { itemId: e.target.value })} className={`${inputCls} mt-0`}>
+                    <select name="itemId" required value={r.itemId} onChange={(e) => set(r.key, { itemId: e.target.value, supplierId: firstSupplier(e.target.value) })} className={`${inputCls} mt-0`}>
                       <option value="">— choose {r.cat ? (BY_CAT.get(r.cat)?.label ?? "").toLowerCase() : "a material"} —</option>
                       {r.cat ? options.map((x) => <option key={x.id} value={x.id} disabled={chosen.has(x.id) && x.id !== r.itemId}>{x.code} · {x.name}{chosen.has(x.id) && x.id !== r.itemId ? " (already used)" : ""}</option>)
                         : KINDS.map((kk) => (
@@ -164,6 +213,21 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
                         ))}
                     </select>
                     {canAddItems && !it && <button type="button" onClick={() => setAdding({ cat: r.cat || "RM_RESIN", rowKey: r.key, lock: !!r.cat })} className="mt-1 cursor-pointer text-xs font-semibold text-accent">Not in the list? Add a new {(k?.label ?? "material").toLowerCase()}…</button>}
+                  </label>
+
+                  <label className="block min-w-0 text-[13px]">
+                    <span className="mb-1 block text-xs text-ink-3 md:hidden">Supplier</span>
+                    <span className="mb-1 hidden text-[11px] font-bold text-ink-3 md:block">Supplier</span>
+                    <select name="supplierId" value={r.supplierId} onChange={(e) => set(r.key, { supplierId: e.target.value })} className={`${inputCls} mt-0`}>
+                      <option value="">— none —</option>
+                      {(() => {
+                        const priced = pricedFor(r.itemId), on = suppliers.filter((x) => priced.has(x.id)), off = suppliers.filter((x) => !priced.has(x.id));
+                        return <>
+                          {on.length > 0 && <optgroup label="Price on file">{on.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>}
+                          {off.length > 0 && <optgroup label={on.length ? "Other suppliers (no price yet)" : "No price on file yet"}>{off.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>}
+                        </>;
+                      })()}
+                    </select>
                   </label>
 
                   <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 md:contents">
@@ -204,23 +268,24 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
         </div>
       </div>
 
+      <BomAlternates lines={lines} items={byId} grades={grades} state={alts} onChange={setAlts} canGroups={canGroups} />
+
       <section aria-live="polite" aria-label="Blend check" className="space-y-2.5 rounded-xl bg-canvas p-3.5">
         <div className="flex h-3.5 gap-0.5 overflow-hidden rounded-[7px] bg-white" aria-hidden>
-          {[{ p: virgin, c: "#1D4ED8" }, { p: regrind, c: "#E98A3E" }, { p: mb, c: "#15171A" }].filter((x) => x.p > 0).map((x, i) => (
+          {[{ p: virgin, c: "#1D4ED8" }, { p: mb, c: "#15171A" }].filter((x) => x.p > 0).map((x, i) => (
             <span key={i} style={{ width: `${Math.min(x.p, 100)}%`, background: x.c }} />
           ))}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-[13px]">
           <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-ink-2">
             <span><span className="mr-1 inline-block size-2 rounded-full" style={{ background: "#1D4ED8" }} />Resin <b>{pct(virgin)}</b></span>
-            <span><span className="mr-1 inline-block size-2 rounded-full" style={{ background: "#E98A3E" }} />Regrind <b>{pct(regrind)}</b></span>
             <span><span className="mr-1 inline-block size-2 rounded-full" style={{ background: "#15171A" }} />Masterbatch <b>{pct(mb)}</b></span>
           </span>
           <span className={`flex items-center gap-1 font-semibold ${Math.abs(gap) < 0.01 ? "text-ok-ink" : gap > 0 ? "text-warn-ink" : "text-danger"}`}>
             {Math.abs(gap) < 0.01 ? <><Check size={15} aria-hidden /> Blend is 100%</> : gap > 0 ? <>Blend is {pct(total)}: add {pct(gap)} more</> : <>Blend is {pct(total)}: {pct(-gap)} over</>}
           </span>
         </div>
-        {strictest && <p className="text-xs text-ink-3">Regrind {pct(regrind)} of the {strictest.maxRegrindPct}% this resin allows ({strictest.code}).</p>}
+        {regrind > 0 && <p className="text-xs text-ink-3">Regrind may replace up to {pct(regrind)} of the shot weight, out of the resin.</p>}
         {errors.length > 0 && rows.some((r) => r.itemId || r.value) && (
           <ul className="space-y-0.5 text-[13px] text-warn-ink">
             {errors.map((e) => <li key={e} className="flex items-start gap-1.5"><AlertTriangle size={14} className="mt-0.5 flex-none" aria-hidden />{e}</li>)}
@@ -230,7 +295,9 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
 
       <div className="flex flex-wrap items-center gap-3">
         <button className={`${btnCls} w-full disabled:cursor-not-allowed disabled:opacity-50 md:w-auto`} disabled={fgItems.length === 0 || !ready}>Save BOM</button>
-        {!ready && <span className="text-xs text-ink-3">{w > 0 ? "Fix the points above to save." : "Enter the net part weight and a blend that adds up to 100%."}</span>}
+        {draftAction && <button name="intent" value="draft" formNoValidate className={`${btnSecondaryCls} w-full md:w-auto`}>Save as draft</button>}
+        {cancel}
+        {!ready && <span className="text-xs text-ink-3">{w > 0 ? "Fix the points above to save" : "Enter the net part weight and a blend that adds up to 100%"}{draftAction ? ", or save it as a draft to finish later." : "."}</span>}
       </div>
     </Form>
   );

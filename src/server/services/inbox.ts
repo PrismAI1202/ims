@@ -1,12 +1,17 @@
+import { requestsToIssue } from "./issue-desk";
 import { qualityHref } from "@/lib/quality-tabs";
+import { storeByKind, storeOfCategory, type StoreKind } from "@/lib/stores";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { can, canView, type Permission } from "@/server/auth/permissions";
 import type { ViewKey } from "@/lib/views";
+import { draftPos } from "./customer-po";
+import { toOrderCount } from "./buy-requests";
+import { consumableRows } from "./consumables";
 import { mouldRows } from "./maintenance";
-import { mondayOf, planWeek } from "./planning";
-import { pendingScrap } from "./scrap";
-import { pdiQueue } from "./pdi";
+import { planJobs } from "./planning";
+import { pendingCounts } from "./quality";
+import { pdirWaiting } from "./pdir";
 import { rejectedLots } from "./rtv";
 import { stockByItem, supplyByItem } from "./stock";
 import { needsPo } from "./supply-steps";
@@ -28,6 +33,8 @@ interface TaskDef extends Omit<InboxTask, "count"> {
   view: ViewKey;
   perm?: Permission;
   count: (db: Db, ctx: Ctx) => Promise<number>;
+  /** Where the work is now, when that depends on the data (the store holding the lots); `href` otherwise. */
+  link?: (db: Db) => Promise<string>;
 }
 
 const WEEK = 7 * 86_400_000;
@@ -37,6 +44,38 @@ const TASKS: TaskDef[] = [
   {
     key: "gate", view: "grn", kind: "act", href: "/grn", title: "Trucks at the gate", sub: "Gate entries with no GRN yet",
     count: (db) => db.gateEntry.count({ where: { grns: { none: {} } } }),
+  },
+  {
+    key: "po-amendments", view: "settings", perm: "users.manage", kind: "act", href: "/orders?dir=buy&po=amended",
+    title: "Supplier PO changes to review", sub: "Changed after the supplier accepted, or raised at a different price; open each and mark it seen",
+    count: (db) => db.purchaseOrder.count({ where: { amendments: { some: { reviewedAt: null } } } }),
+  },
+  {
+    key: "prices", view: "partners", perm: "price.approve", kind: "act", href: "/partners/prices", title: "Price changes to approve", sub: "Supplier and customer prices; the old price stays until you decide",
+    count: (db) => db.priceChange.count({ where: { status: "PENDING" } }),
+  },
+  ...(["BUY", "SELL"] as const).map((side): TaskDef => ({
+    key: `prices-rejected-${side.toLowerCase()}`, view: "partners", perm: side === "BUY" ? "price.buy" : "price.sell", kind: "watch", href: "/partners/prices",
+    title: side === "BUY" ? "Your supplier prices rejected this week" : "Your customer prices rejected this week", sub: "The admin's reason is on each",
+    count: (db, { userId, now }) => db.priceChange.count({ where: { side, status: "REJECTED", requestedById: userId, decidedAt: { gte: new Date(now.getTime() - WEEK) } } }),
+  })),
+  {
+    key: "part-requests", view: "bom", perm: "bom.manage", kind: "act", href: "/bom", title: "Products that need a BOM", sub: "A customer PO waits for each; the planner asked",
+    count: (db) => db.partRequest.count({ where: { status: "PENDING" } }),
+  },
+  {
+    key: "drafts-ready", view: "demand", perm: "mrp.plan", kind: "act", href: "/demand", title: "Draft customer POs to go on with", sub: "The admin has answered about the BOM they waited for",
+    count: async (db) => (await draftPos(db)).filter((d) => d.rejected.length > 0 || (d.asked && d.ready)).length,
+  },
+  {
+    key: "to-order", view: "orders", perm: "po.manage", kind: "act", href: "/purchase/to-order", title: "Materials to order",
+    sub: "Asked for by the planner; choose the supplier and raise the order",
+    count: (db) => toOrderCount(db),
+  },
+  {
+    key: "po-approve", view: "orders", perm: "po.approve", kind: "act", href: "/purchase/approvals", title: "Supplier orders to approve",
+    sub: "Asked for by the planner; they go to the supplier once approved",
+    count: (db) => db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
   },
   {
     key: "receive", view: "grn", kind: "watch", href: "/grn", title: "POs to receive", sub: "Released or part-received supplier POs",
@@ -56,52 +95,72 @@ const TASKS: TaskDef[] = [
     },
   },
   {
-    key: "to-plan", view: "planning", perm: "plan.manage", kind: "act", href: "/planning", title: "Parts to plan on a machine", sub: "Firm demand not yet covered by planned machine days",
-    count: async (db, { now }) => (await planWeek(mondayOf(now), db, now)).jobs.filter((j) => j.left > 0).length,
+    key: "to-plan", view: "planning", perm: "plan.manage", kind: "act", href: "/planning", title: "Parts to plan on a machine", sub: "Ordered, and not covered by stock or the machine plan",
+    count: async (db, { now }) => (await planJobs(db, now)).jobs.length,
   },
   {
-    key: "qc", view: "quality", perm: "qc.inspect", kind: "act", href: qualityHref("inward"), title: "Lots waiting for inward QC", sub: "Received and held in staging",
-    count: (db) => db.lot.count({ where: { qcStatus: "PENDING_QC" } }),
+    key: "plan-changes", view: "planning", perm: "plan.manage", kind: "act", href: "/planning", title: "Plan changes from production", sub: "Jobs moved, changed or not done, with the reason",
+    count: (db) => db.planChange.count({ where: { seenAt: null } }),
   },
   {
-    key: "putaway", view: "stock", perm: "stock.transfer", kind: "act", href: "/stock?view=bins", title: "Lots to put away", sub: "QC-approved, still in staging",
+    key: "qc", view: "quality", perm: "qc.inspect", kind: "act", href: qualityHref("inward"), title: "Lots waiting for IQC", sub: "Received and held in staging",
+    count: async (db) => (await pendingCounts(db)).IQC,
+  },
+  {
+    key: "putaway", view: "stock", perm: "stock.transfer", kind: "act", href: "/stock?store=rm&view=staging", title: "Lots to count and store", sub: "QC-approved, still in staging",
     count: (db) => db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { qcStatus: { in: ["APPROVED", "DEVIATED"] } } } }),
+    // The staging section of the store that holds the most of them (QA passed them; counting and binning is that store's).
+    link: async (db) => {
+      const rows = await db.stockBalance.findMany({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { qcStatus: { in: ["APPROVED", "DEVIATED"] } } }, select: { lot: { select: { item: { select: { category: true } } } } } });
+      const by = new Map<StoreKind, number>();
+      for (const r of rows) { const k = storeOfCategory(r.lot.item.category); by.set(k, (by.get(k) ?? 0) + 1); }
+      const top = [...by].sort((a, b) => b[1] - a[1])[0];
+      return top ? `/stock?store=${storeByKind(top[0]).key}&view=staging` : "/stock?store=rm&view=staging";
+    },
   },
   {
-    key: "issue", view: "requests", perm: "stock.issue", kind: "act", href: "/requests", title: "Requests to issue", sub: "Open shop-floor requisitions, FIFO lot shown",
-    count: (db) => db.materialRequest.count({ where: OPEN_REQUEST }),
+    key: "consumables-count", view: "stock", perm: "stock.count", kind: "act", href: "/stock?store=consumables&view=count", title: "Consumables to count today", sub: "The day-end count; what is missing was used",
+    count: async (db, { now }) => (await consumableRows(db, now)).filter((c) => !c.countedToday).length,
   },
   {
-    key: "my-requests", view: "requests", perm: "request.create", kind: "watch", href: "/requests", title: "Your requests not yet issued", sub: "Waiting on stores",
+    key: "consumables-restock", view: "stock", perm: "po.manage", kind: "act", href: "/stock?store=consumables&view=restock", title: "Consumables to restock", sub: "Running low for how fast they are used",
+    count: async (db, { now }) => (await consumableRows(db, now)).filter((c) => c.order > 0).length,
+  },
+  {
+    key: "issue", view: "requests", perm: "stock.issue", kind: "act", href: "/issue-desk", title: "MR slips to issue", sub: "Asked for by the shop floor, with stock to give",
+    count: async (db) => (await requestsToIssue(db)).length,
+  },
+  {
+    key: "my-requests", view: "requests", perm: "request.create", kind: "watch", href: "/requests#all-requests", title: "Your MR slips not yet issued", sub: "Waiting on stores",
     count: (db, { userId }) => db.materialRequest.count({ where: { ...OPEN_REQUEST, requestedById: userId } }),
   },
   {
-    key: "rtv", view: "quality", perm: "rtv.manage", kind: "act", href: qualityHref("rtv"), title: "Rejected lots to send back", sub: "Sitting in staging, no debit note yet",
+    key: "rtv", view: "quality", perm: "rtv.manage", kind: "act", href: qualityHref("inward"), title: "Rejected lots to send back", sub: "Sitting in staging, no debit note yet",
     count: async (db) => (await rejectedLots(db)).length,
   },
   {
-    key: "pdi", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdi"), title: "FG lots waiting for final inspection", sub: "Dispatch can't load them until released",
-    count: async (db) => (await pdiQueue(db)).filter((l) => l.status === "PENDING").length,
+    key: "pdi", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdi"), title: "FG lots waiting for PDI", sub: "They can't be packed or sent until released",
+    count: async (db) => (await pendingCounts(db)).PDI,
   },
   {
-    key: "firstoff", view: "quality", perm: "firstoff.approve", kind: "act", href: qualityHref("firstoff"), title: "First-offs to approve", sub: "Asked for by production after a set-up",
-    count: (db) => db.firstOff.count({ where: { status: "PENDING" } }),
+    key: "pdir", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdir"), title: "Lots to check before loading", sub: "Picked for a truck, which can't load them until you pass them",
+    count: (db) => pdirWaiting(db),
   },
   {
-    key: "firstoff-mine", view: "quality", perm: "firstoff.request", kind: "watch", href: qualityHref("firstoff"), title: "Your first-offs waiting for QA", sub: "Production can't be booked until approved",
-    count: (db, { userId }) => db.firstOff.count({ where: { status: "PENDING", requestedById: userId } }),
+    key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("finalqc"), title: "Parts at assembly waiting for Final QC", sub: "Good ones go back to the store, failed ones to regrind or scrap",
+    count: async (db) => (await pendingCounts(db)).FINAL_QC,
   },
   {
-    key: "counting", view: "stock", perm: "stock.count", kind: "act", href: "/stock?view=bins", title: "Count sheets in progress", sub: "Opened but not yet sent for approval",
+    key: "counting", view: "stock", perm: "stock.count", kind: "act", href: "/stock?view=bins", title: "Count sheets in progress", sub: "Opened but not finished",
     count: (db) => db.stockCount.count({ where: { status: "OPEN" } }),
   },
   {
-    key: "adjustments", view: "stock", perm: "stock.adjust", kind: "act", href: "/stock?view=bins", title: "Stock counts to approve", sub: "Submitted by Store, waiting for a decision",
+    key: "adjustments", view: "stock", perm: "stock.adjust", kind: "act", href: "/stock?view=bins", title: "Older stock counts to confirm", sub: "Sent for approval before; confirm or drop them",
     count: (db) => db.stockCount.count({ where: { status: "SUBMITTED" } }),
   },
   {
-    key: "scrap", view: "quality", perm: "scrap.approve", kind: "act", href: qualityHref("scrap"), title: "Rejects waiting for a decision", sub: "Regrind or waste, per booking",
-    count: async (db) => (await pendingScrap(db)).length,
+    key: "scrap", view: "quality", perm: "scrap.approve", kind: "act", href: qualityHref("firstqc"), title: "Moulded parts waiting for First QC", sub: "Booked lots to pass, and press rejects to regrind or scrap",
+    count: async (db) => (await pendingCounts(db)).FIRST_QC,
   },
   {
     key: "grades", view: "bom", perm: "qc.inspect", kind: "act", href: "/bom/groups", title: "Alternate grades to approve", sub: "Added by purchase, waiting on QA",
@@ -125,7 +184,7 @@ const TASKS: TaskDef[] = [
   },
   {
     key: "deviations", view: "process", kind: "watch", href: "/process", title: "QC deviations this week", sub: "Lots accepted on deviation",
-    count: (db, { now }) => db.qcInspection.count({ where: { decision: "DEVIATED", inspectedAt: { gte: new Date(now.getTime() - WEEK) } } }),
+    count: (db, { now }) => db.qcInspection.count({ where: { decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   },
 ];
 
@@ -141,8 +200,9 @@ export async function inbox(user: Who & { id: string }, db: Db = defaultDb, now 
   const keys = new Set(tasksFor(user));
   const defs = TASKS.filter((t) => keys.has(t.key));
   const counts = await Promise.all(defs.map((t) => t.count(db, { userId: user.id, now })));
+  const links = await Promise.all(defs.map((t, i) => (t.link && counts[i] > 0 ? t.link(db) : t.href)));
   return defs
-    .map(({ key, title, sub, href, kind }, i) => ({ key, title, sub, href, kind, count: counts[i] }))
+    .map(({ key, title, sub, kind }, i) => ({ key, title, sub, href: links[i], kind, count: counts[i] }))
     .filter((t) => t.count > 0)
     .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "act" ? -1 : 1));
 }

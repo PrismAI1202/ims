@@ -14,8 +14,10 @@ import { codeOf } from "@/lib/scan-parse";
 
 type Note = void | string | Promise<void | string>;
 
-export function ScanButton({ onScan, title, hint, continuous = false, label = "Scan with the camera", className = "", size = "md" }: {
+export function ScanButton({ onScan, title, hint, continuous = false, label = "Scan with the camera", className = "", size = "md", variant = "default" }: {
   onScan: (code: string) => Note; title: string; hint?: string; continuous?: boolean; label?: string; className?: string; size?: "sm" | "md";
+  /** "fab": only the icon; the caller's className sets the whole look (the raised Scan button in the phone tab bar). */
+  variant?: "default" | "fab";
 }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
@@ -70,11 +72,11 @@ export function ScanButton({ onScan, title, hint, continuous = false, label = "S
   return (
     <>
       <button type="button" onClick={() => { setLog([]); setTyped(""); setOpen(true); }} aria-label={label} title={label}
-        className={`flex flex-none cursor-pointer items-center justify-center rounded-xl border border-border bg-white text-ink hover:border-accent hover:text-accent ${size === "sm" ? "size-10" : "size-12"} ${className}`}>
-        <ScanLine size={size === "sm" ? 18 : 20} aria-hidden />
+        className={variant === "fab" ? `cursor-pointer ${className}` : `flex flex-none cursor-pointer items-center justify-center rounded-xl border border-border bg-white text-ink hover:border-accent hover:text-accent ${size === "sm" ? "size-10" : "size-12"} ${className}`}>
+        <ScanLine size={variant === "fab" ? 26 : size === "sm" ? 18 : 20} aria-hidden />
       </button>
       {open && createPortal(
-        <div className="fixed inset-0 z-[80] flex items-end justify-center md:items-center" role="dialog" aria-modal="true" aria-label={title}>
+        <div data-theme="light" className="fixed inset-0 z-[80] flex items-end justify-center md:items-center" role="dialog" aria-modal="true" aria-label={title}>
           <button type="button" aria-label="Close the camera" onClick={() => setOpen(false)} className="absolute inset-0 cursor-default bg-black/60" />
           <div className="relative max-h-[94dvh] w-full space-y-3 overflow-y-auto rounded-t-2xl bg-white p-4 shadow-2xl md:max-w-md md:rounded-2xl">
             <header className="flex items-start justify-between gap-3">

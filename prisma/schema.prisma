@@ -26,10 +26,13 @@ enum ItemCategory {
   RETURNABLE
   FG
   REGRIND
+  CONSUMABLE
 }
 
 enum PoStatus {
   DRAFT
+  PENDING_APPROVAL // asked for, waiting for the Store Incharge; nothing can be received against it
+  REJECTED // refused, with PurchaseOrder.rejectReason; final, a new request is raised instead
   APPROVED
   PARTIAL
   CLOSED
@@ -52,9 +55,29 @@ enum QcStatus {
   DEVIATED
 }
 
+// The stores a plant keeps (Stores tabs). Each rack belongs to one; staging has none (its lots show in the store their item goes to).
+enum StoreKind {
+  RM // resin, masterbatch, additives, fillers and BOPs
+  CONSUMABLES
+  PKG
+  REGRIND
+  WIP // moulded parts after first QC, before they move to FG
+  FG
+}
+
+// Where returned material (regrind, BOPs taken out of rejected parts) came from.
+enum ReturnSource {
+  FIRST_QC
+  FINAL_QC
+  PDI
+  CUSTOMER
+  RUNNER
+}
+
 enum LocationType {
   STAGING
   STORAGE
+  ASSEMBLY // parts out for assembly: still ours, not ready to send (services/assembly.ts)
 }
 
 enum TxnType {
@@ -81,14 +104,14 @@ enum RequestStatus {
 // ───────── Users & API tokens ─────────
 
 model User {
-  id           String     @id @default(cuid())
-  email        String     @unique
+  id           String             @id @default(cuid())
+  email        String             @unique
   name         String
   passwordHash String
   role         String // AccessRole.key
-  access       AccessRole @relation(fields: [role], references: [key])
-  active       Boolean    @default(true)
-  createdAt    DateTime   @default(now())
+  access       AccessRole         @relation(fields: [role], references: [key])
+  active       Boolean            @default(true)
+  createdAt    DateTime           @default(now())
   tokens       ApiToken[]
   pushes       PushSubscription[]
 }
@@ -122,18 +145,26 @@ model ApiToken {
 // ───────── Masters ─────────
 
 model Customer {
-  id          String             @id @default(cuid())
-  code        String             @unique
-  name        String
-  segment     Segment
-  labelFormat String             @default("GENERIC") // GENERIC | OEM
-  gstin       String?
-  address     String?
-  active      Boolean            @default(true)
-  boxes       FgBox[]
-  dispatches  Dispatch[]
-  returnables ReturnableLedger[]
-  demandLines DemandLine[]
+  id                 String              @id @default(cuid())
+  code               String              @unique
+  name               String
+  segment            Segment
+  labelFormat        String              @default("GENERIC") // GENERIC | OEM
+  gstin              String?
+  address            String?
+  active             Boolean             @default(true)
+  boxes              FgBox[]
+  dispatches         Dispatch[]
+  returnables        ReturnableLedger[]
+  demandLines        DemandLine[]
+  customerPos        CustomerPo[]
+  contactName        String?
+  phone              String?
+  email              String?
+  priceChanges       PriceChange[]
+  bomCustomers       BomCustomer[]
+  masterBomCustomers MasterBomCustomer[]
+  pdirRequired       Boolean             @default(false) // QA checks every load before it goes on the truck (automotive customers by default)
 }
 
 model Supplier {
@@ -146,6 +177,14 @@ model Supplier {
   pos              PurchaseOrder[]
   prices           PriceMaster[]
   returns          ReturnToVendor[]
+  contactName      String?
+  phone            String?
+  email            String?
+  address          String?
+  gstin            String?
+  priceChanges     PriceChange[]
+  bomLines         BomLine[]
+  masterBomLines   MasterBomLine[]
 }
 
 model Item {
@@ -170,13 +209,22 @@ model Item {
   returnableLedger ReturnableLedger[]
   demandLines      DemandLine[]
   stockTracked     Boolean               @default(false) // returnable containers only: true = we own them and track their stock
+  packSize         Decimal?              @db.Decimal(14, 3) // one sack or pack (resin 25 kg): an issue rounds up to whole packs and the extra comes back
   prices           PriceMaster[]
   poLines          PurchaseOrderLine[]
   lots             Lot[]
   requestLines     MaterialRequestLine[]
+  buyLines         BuyRequestLine[]
   boms             Bom[]
   bomLines         BomLine[]
+  bomAltsFor       BomAlternate[]        @relation("BomAltFor")
+  masterBom        MasterBom?            @relation("MasterBomFor")
+  inMasterBoms     MasterBomLine[]       @relation("MasterBomLineItem")
+  bomDrafts        BomDraft[]            @relation("BomDraftFor")
+  bomAltsAs        BomAlternate[]        @relation("BomAltItem")
   consumption      BookingConsumption[]
+  priceChanges     PriceChange[]
+  dayCounts        ConsumableCount[]
 }
 
 model PriceMaster {
@@ -189,6 +237,50 @@ model PriceMaster {
   validFrom  DateTime @default(now())
 
   @@unique([itemId, supplierId])
+}
+
+enum PriceSide {
+  BUY // what a supplier charges us
+  SELL // what we charge a customer
+}
+
+enum PriceChangeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+// Every price change, asked for with a reason and decided by whoever holds price.approve. Rows are never overwritten: the approved ones
+// are the price history. BUY has a supplier. SELL with a customer is that customer's own price; SELL without one is the part's standard
+// price (Item.unitPrice), charged to customers that have no price of their own. PriceMaster and Item.unitPrice hold the price in force.
+model PriceChange {
+  id            String            @id @default(cuid())
+  side          PriceSide
+  itemId        String
+  item          Item              @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  supplierId    String?
+  supplier      Supplier?         @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  customerId    String?
+  customer      Customer?         @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  oldPrice      Decimal?          @db.Decimal(14, 4)
+  newPrice      Decimal           @db.Decimal(14, 4)
+  effectiveFrom DateTime          @db.Date
+  reason        String
+  attachment    String? // the supplier's letter or quotation ("file:...", see storage.ts)
+  status        PriceChangeStatus @default(PENDING)
+  createdAt     DateTime          @default(now())
+  requestedById String?
+  requestedBy   String? // names as they were at the time
+  decidedAt     DateTime?
+  decidedById   String?
+  decidedBy     String?
+  decisionNote  String?
+  appliedAt     DateTime? // when an approved price became the one in force (a future start date waits; see applyDuePrices)
+
+  @@index([itemId, supplierId])
+  @@index([itemId, customerId])
+  @@index([status, effectiveFrom])
 }
 
 model Warehouse {
@@ -207,6 +299,7 @@ model Location {
   shelf       String
   bin         String
   type        LocationType       @default(STORAGE)
+  store       StoreKind? // which store the rack belongs to; null for staging
   active      Boolean            @default(true) // false: removed from the layout but kept, because stock history points at it
   balances    StockBalance[]
   txns        StockTransaction[]
@@ -241,6 +334,7 @@ model Mould {
   // Performance and planning: standard cycle time and the smallest press this mould can run on.
   idealCycleSec   Decimal?       @db.Decimal(7, 2)
   minTonnage      Int?
+  changeMin       Int? // minutes to take the old mould out and fit this one; null = the plant's default (AppSetting mouldChangeMin)
   // Maintenance: shots = openingShots + shots booked in production; a PM is due every pmIntervalShots.
   openingShots    Int            @default(0)
   lifeShots       Int            @default(1000000)
@@ -268,8 +362,9 @@ enum Shift {
   C
 }
 
-// One BOM per finished part. RESIN/MASTERBATCH/REGRIND lines are a weight blend (pct sums to 100);
-// BOP/PACKAGING lines are a count per good part.
+// One BOM per finished part: the default recipe. RESIN/MASTERBATCH lines are a weight blend (pct sums to 100); BOP/PACKAGING
+// lines are a count per good part. Regrind is never a default line (REGRIND stays in the enum for old rows only): it is an
+// alternate (BomAlternate), like the approved grades the BOM may use in place of a material.
 model Bom {
   id          String              @id @default(cuid())
   fgItemId    String              @unique
@@ -277,9 +372,13 @@ model Bom {
   mouldId     String
   mould       Mould               @relation(fields: [mouldId], references: [id])
   partWeightG Decimal             @db.Decimal(10, 3) // net weight of one moulded part
+  model       String? // the customer's model or project (Sierra, Tiago MCE II): with the part number it names the BOM
+  defaultQty  Int? // parts to make the BOM page opens with (the monthly schedule); typing another there doesn't change it
+  customers   BomCustomer[]
   createdAt   DateTime            @default(now())
   updatedAt   DateTime            @updatedAt
   lines       BomLine[]
+  alternates  BomAlternate[]
   bookings    ProductionBooking[]
   firstOffs   FirstOff[]
 }
@@ -293,6 +392,105 @@ model BomLine {
   kind       BomLineKind
   pct        Decimal?    @db.Decimal(7, 3) // blend lines only
   qtyPerPart Decimal?    @db.Decimal(12, 4) // BOP / packaging only
+  supplierId String? // first choice of supplier; alternate grades from other suppliers are BomAlternate rows
+  supplier   Supplier?   @relation(fields: [supplierId], references: [id])
+}
+
+// An assembly: a finished part made from other finished parts (each with its own moulding BOM) plus inserts and packing for the assembly.
+model MasterBom {
+  id         String              @id @default(cuid())
+  fgItemId   String              @unique
+  fgItem     Item                @relation("MasterBomFor", fields: [fgItemId], references: [id])
+  model      String?
+  defaultQty Int?
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+  lines      MasterBomLine[]
+  customers  MasterBomCustomer[]
+}
+
+// One component of an assembly: a finished part (qty per assembly) or an insert / packing item (with its first-choice supplier).
+model MasterBomLine {
+  id          String    @id @default(cuid())
+  masterBomId String
+  masterBom   MasterBom @relation(fields: [masterBomId], references: [id], onDelete: Cascade)
+  itemId      String
+  item        Item      @relation("MasterBomLineItem", fields: [itemId], references: [id])
+  qty         Decimal   @db.Decimal(12, 4)
+  supplierId  String?
+  supplier    Supplier? @relation(fields: [supplierId], references: [id])
+
+  @@index([masterBomId])
+}
+
+model MasterBomCustomer {
+  masterBomId String
+  masterBom   MasterBom @relation(fields: [masterBomId], references: [id], onDelete: Cascade)
+  customerId  String
+  customer    Customer  @relation(fields: [customerId], references: [id])
+
+  @@id([masterBomId, customerId])
+}
+
+enum BomDraftKind {
+  PART
+  MASTER
+}
+
+// A BOM not finished yet: what the editor had, kept as it was typed, so it can be finished later. Nothing else reads it; saving the BOM
+// for the part removes it. Parts named in a master BOM that have no BOM yet get an empty one, so the list shows what is left to do.
+model BomDraft {
+  id        String       @id @default(cuid())
+  kind      BomDraftKind @default(PART)
+  fgItemId  String?
+  fgItem    Item?        @relation("BomDraftFor", fields: [fgItemId], references: [id])
+  code      String
+  name      String
+  data      Json
+  note      String?
+  createdBy String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@index([fgItemId])
+}
+
+// Who the part is made for: one BOM can serve several customers (a customer's factories are separate customers).
+model BomCustomer {
+  bomId      String
+  bom        Bom      @relation(fields: [bomId], references: [id], onDelete: Cascade)
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id])
+
+  @@id([bomId, customerId])
+  @@index([customerId])
+}
+
+enum BomAltKind {
+  GRADE // an approved grade (EquivalentGrade) of the material, from another supplier, may be used instead
+  REGRIND // regrind may replace part of the material, up to maxPct of the shot weight
+}
+
+// What a BOM allows in place of one of its default materials (`forItemId`, the item of a BOM line). Kept by item, not by line,
+// because saving a BOM writes its lines again.
+model BomAlternate {
+  id        String           @id @default(cuid())
+  bomId     String
+  bom       Bom              @relation(fields: [bomId], references: [id], onDelete: Cascade)
+  forItemId String
+  forItem   Item             @relation("BomAltFor", fields: [forItemId], references: [id])
+  kind      BomAltKind
+  gradeId   String? // GRADE
+  grade     EquivalentGrade? @relation(fields: [gradeId], references: [id], onDelete: Cascade)
+  itemId    String? // REGRIND: the regrind item
+  item      Item?            @relation("BomAltItem", fields: [itemId], references: [id])
+  maxPct    Decimal?         @db.Decimal(7, 3) // REGRIND: at most this % of the shot weight, out of the material's own %
+  note      String?
+  createdAt DateTime         @default(now())
+
+  @@unique([bomId, gradeId])
+  @@unique([bomId, itemId])
+  @@index([bomId])
 }
 
 model ProductionBooking {
@@ -315,8 +513,11 @@ model ProductionBooking {
   consumption   BookingConsumption[]
   lotUses       ProductionLotUse[]
   scrap         ScrapDisposition[]
+  planSlotId    String? // the planned job these parts were made for; null = work outside the plan, or booked before jobs were linked
+  planSlot      PlanSlot?            @relation(fields: [planSlotId], references: [id], onDelete: SetNull)
 
   @@index([producedAt])
+  @@index([planSlotId])
 }
 
 // Expected material use frozen at booking time, so later BOM edits don't rewrite history.
@@ -332,20 +533,35 @@ model BookingConsumption {
 // ───────── Procurement ─────────
 
 model PurchaseOrder {
-  id          String              @id @default(cuid())
-  poNumber    String              @unique
-  externalRef String? // the supplier-facing or other system's PO number, when POs are also tracked elsewhere
-  supplierId  String
-  supplier    Supplier            @relation(fields: [supplierId], references: [id])
-  segment     Segment             @default(NON_AUTOMOTIVE)
-  status      PoStatus            @default(DRAFT)
-  expedite    Boolean             @default(false) // the supplier is asked to deliver faster than its lead time
+  id           String              @id @default(cuid())
+  poNumber     String              @unique
+  externalRef  String? // the supplier-facing or other system's PO number, when POs are also tracked elsewhere
+  supplierId   String
+  supplier     Supplier            @relation(fields: [supplierId], references: [id])
+  segment      Segment             @default(NON_AUTOMOTIVE)
+  status       PoStatus            @default(DRAFT)
+  expedite     Boolean             @default(false) // the supplier is asked to deliver faster than its lead time
   expediteNote String?
-  createdAt   DateTime            @default(now())
-  createdById String?
-  lines       PurchaseOrderLine[]
-  gateEntries GateEntry[]
-  grns        Grn[]
+  createdAt    DateTime            @default(now())
+  createdById  String?
+  // The approval step (PENDING_APPROVAL -> APPROVED or REJECTED). Names are kept as they were at the time.
+  requestedBy  String?
+  decidedAt    DateTime?
+  decidedById  String?
+  decidedBy    String?
+  rejectReason String?
+  // The supplier side: when the PO went out, and when the supplier confirmed it. Once accepted the lines are locked and a
+  // change is a numbered amendment with a reason (PoAmendment), so what was agreed is never overwritten silently.
+  sentAt       DateTime?
+  acceptedAt   DateTime?
+  supplierAck  String? // the supplier's own order or acknowledgement number
+  supplierNote String? // what the supplier said when accepting (required then)
+  revision     Int                 @default(0)
+  lines        PurchaseOrderLine[]
+  gateEntries  GateEntry[]
+  grns         Grn[]
+  amendments   PoAmendment[]
+  buyLines     BuyRequestLine[]
 
   @@unique([supplierId, externalRef]) // an imported PO can't be loaded twice
 }
@@ -359,11 +575,76 @@ model PurchaseOrderLine {
   qty          Decimal       @db.Decimal(14, 3)
   receivedQty  Decimal       @default(0) @db.Decimal(14, 3)
   price        Decimal       @db.Decimal(14, 4)
-  expectedDate DateTime?
+  expectedDate DateTime? // what was asked for, then what the supplier promised on accepting
+  askedDate    DateTime? // the date asked for, kept when the supplier accepts
   grnLines     GrnLine[]
 }
 
+// ───────── What the planner asks the store to buy ─────────
+
+enum BuyLineStatus {
+  WAITING
+  ORDERED
+  REJECTED
+  CANCELLED
+}
+
+// The planner says what is needed, how much and by when. The store incharge sees every waiting line added up per item, chooses the
+// supplier and price, and raises the supplier orders. No supplier or price is kept here.
+model BuyRequest {
+  id            String           @id @default(cuid())
+  requestNumber String           @unique
+  fgItemId      String? // the part it is for, when asked from the machine plan; null = from Materials to buy
+  parts         Int? // how many of that part
+  poNumbers     String[]         @default([]) // the customer POs it is for
+  createdAt     DateTime         @default(now())
+  createdById   String?
+  createdBy     String? // the name at the time
+  lines         BuyRequestLine[]
+
+  @@index([fgItemId])
+}
+
+model BuyRequestLine {
+  id          String         @id @default(cuid())
+  requestId   String
+  request     BuyRequest     @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  itemId      String
+  item        Item           @relation(fields: [itemId], references: [id])
+  qty         Decimal        @db.Decimal(14, 3)
+  neededBy    DateTime?
+  status      BuyLineStatus  @default(WAITING)
+  decidedAt   DateTime?
+  decidedById String?
+  decidedBy   String?
+  reason      String? // why it was rejected
+  poId        String? // the supplier order it went on
+  po          PurchaseOrder? @relation(fields: [poId], references: [id], onDelete: SetNull)
+
+  @@index([status, itemId])
+}
+
 // ───────── Inward: gate entry, GRN, lots, QC ─────────
+
+// One change to a supplier PO after the supplier accepted it. `changes` holds each line before and after
+// ({ itemId, code, before: {qty, price, date} | null, after: … | null }). Admins are told and mark it seen.
+model PoAmendment {
+  id           String        @id @default(cuid())
+  poId         String
+  po           PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)
+  revision     Int
+  reason       String
+  changes      Json
+  createdAt    DateTime      @default(now())
+  createdById  String?
+  createdBy    String? // the name at the time, so the log reads the same if the user is later removed
+  reviewedAt   DateTime?
+  reviewedById String?
+  reviewedBy   String?
+
+  @@unique([poId, revision])
+  @@index([reviewedAt])
+}
 
 model GateEntry {
   id            String         @id @default(cuid())
@@ -395,7 +676,7 @@ model GrnLine {
   grn      Grn               @relation(fields: [grnId], references: [id], onDelete: Cascade)
   poLineId String
   poLine   PurchaseOrderLine @relation(fields: [poLineId], references: [id])
-  lot      Lot?
+  lots     Lot[] // the received lot, then the packs it was split into
 }
 
 model Lot {
@@ -403,16 +684,31 @@ model Lot {
   lotNumber     String             @unique // internal, printed on QR tag
   itemId        String
   item          Item               @relation(fields: [itemId], references: [id])
-  grnLineId     String?            @unique
+  grnLineId     String? // the GRN line it came in on; packs split from a lot at count & label share their parent's
   grnLine       GrnLine?           @relation(fields: [grnLineId], references: [id])
+  // A pack split from a received lot at count & label ("sack 3 of 80"): its own lot for FIFO, issue and trace, under its parent.
+  parentLotId   String?
+  parentLot     Lot?               @relation("LotPacks", fields: [parentLotId], references: [id], onDelete: Restrict)
+  packs         Lot[]              @relation("LotPacks")
+  packNo        Int?
   supplierLotNo String // manufacturer lot / heat number
+  make          String? // manufacturer or brand, when the supplier is a trader
   bags          Int?
   receivedQty   Decimal            @db.Decimal(14, 3)
   receivedAt    DateTime           @default(now())
   expiryDate    DateTime?
   qcStatus      QcStatus           @default(PENDING_QC)
   pdiStatus     PdiStatus          @default(NOT_REQUIRED)
+  demandLineId  String? // FG lots: the customer PO week it was made for (from the plan slot the booking ran on)
+  demandLine    DemandLine?        @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
   pdiNote       String?
+  // Returned material (regrind, extracted BOPs): where it came from, why, and the customer PO week or forecast it was made for.
+  returnSource  ReturnSource?
+  returnReason  String?
+  reportRef     String? // the QC report, log or NCR number / link
+  podRef        String? // proof of delivery, when it came back from a customer
+  returnForId   String?
+  returnFor     DemandLine?        @relation("LotReturnFor", fields: [returnForId], references: [id], onDelete: SetNull)
   pdiById       String?
   pdiAt         DateTime?
   inspections   QcInspection[]
@@ -423,24 +719,56 @@ model Lot {
   lotUses       ProductionLotUse[]
   countLines    StockCountLine[]
   returns       ReturnToVendor[]
+  pdirLots      PdirLot[]
 
   @@index([itemId, qcStatus, receivedAt])
+  @@index([grnLineId])
+  @@index([parentLotId])
 }
 
 model QcInspection {
-  id            String   @id @default(cuid())
+  id            String        @id @default(cuid())
   lotId         String
-  lot           Lot      @relation(fields: [lotId], references: [id])
-  mfi           Decimal? @db.Decimal(10, 3)
-  moisturePct   Decimal? @db.Decimal(6, 3)
-  density       Decimal? @db.Decimal(8, 4)
-  tensile       Decimal? @db.Decimal(10, 3)
+  lot           Lot           @relation(fields: [lotId], references: [id])
+  mfi           Decimal?      @db.Decimal(10, 3)
+  moisturePct   Decimal?      @db.Decimal(6, 3)
+  density       Decimal?      @db.Decimal(8, 4)
+  tensile       Decimal?      @db.Decimal(10, 3)
   decision      QcStatus
   remarks       String?
   coaUrl        String?
-  countedQty    Decimal? @db.Decimal(14, 3) // what the inspector counted in staging, against the GRN quantity
-  inspectedAt   DateTime @default(now())
+  countedQty    Decimal?      @db.Decimal(14, 3) // what the inspector counted in staging, against the GRN quantity
+  // The QC report: which check it was, how many passed and failed, and where the failed ones went.
+  stage         QcStage       @default(IQC)
+  reportNumber  String?       @unique // QR-YYMMDD-NNNN
+  passQty       Decimal?      @db.Decimal(14, 3)
+  failQty       Decimal?      @db.Decimal(14, 3)
+  regrindQty    Decimal?      @db.Decimal(14, 3) // of the failed ones: reground
+  scrapQty      Decimal?      @db.Decimal(14, 3) // of the failed ones: scrapped
+  rejectAction  RejectAction? // null when the failed parts were split between regrind and scrap
+  rejectLotId   String? // the regrind lot the failed parts became
+  inspectedAt   DateTime      @default(now())
   inspectedById String?
+  reopenedAt    DateTime? // the decision was taken back to be made again; the report stays as a record and counts nowhere
+  reopenedById  String?
+  undo          Json? // what the decision changed beyond its ledger rows (QcUndo in qc-edit.ts)
+
+  @@index([stage, inspectedAt])
+}
+
+/// The four checks a lot can go through: inward (bought material), after moulding, after assembly, and before dispatch.
+enum QcStage {
+  IQC
+  FIRST_QC
+  FINAL_QC
+  PDI
+}
+
+/// What happens to what failed a check: bought material goes back to its supplier or is scrapped; parts made here are reground or scrapped.
+enum RejectAction {
+  RETURN
+  SCRAP
+  REGRIND
 }
 
 // ───────── Stock ─────────
@@ -482,8 +810,17 @@ model MaterialRequest {
   status        RequestStatus         @default(OPEN)
   machineId     String?
   requestedById String?
+  planSlotId    String? // the planned job the material is for; null = the job was taken off the plan, or a request from before jobs
+  planSlot      PlanSlot?             @relation(fields: [planSlotId], references: [id], onDelete: SetNull)
+  fgItemId      String? // the part that job makes, kept if the job goes
+  parts         Int? // parts covered once this request and the job's earlier ones are met; null = an extra request
+  jobQty        Int? // the job's planned quantity when this was asked: a different quantity now means the plan changed
+  poNumbers     String[]              @default([]) // the customer POs the job was for when this was asked; empty = made for stock
+  reason        String? // why, for material beyond what a planned job needs
   createdAt     DateTime              @default(now())
   lines         MaterialRequestLine[]
+
+  @@index([planSlotId])
 }
 
 model MaterialRequestLine {
@@ -505,9 +842,14 @@ model IssueLine {
   lot                Lot                 @relation(fields: [lotId], references: [id])
   qty                Decimal             @db.Decimal(14, 3)
   fifoOverrideReason String?
+  varianceReason     String? // issued off the BOM (more or less than asked, or regrind in the blend), and why
+  slipNumber         String? // the issue slip it went out on: IS-YYMMDD-NNN, shared by the lines issued together
+  bagTag             String? // the bag the store scanned or typed before it left (a bag lot's number, or a supplier's bag numbers for a lot never split)
   clientUuid         String?             @unique
   issuedById         String?
   issuedAt           DateTime            @default(now())
+
+  @@index([slipNumber])
 }
 
 // ───────── Phase 3: FG boxes, dispatch, returnables ─────────
@@ -515,6 +857,8 @@ model IssueLine {
 enum BoxStatus {
   IN_STOCK
   DISPATCHED
+  REJECTED // failed PDI: its parts left stock
+  OPENED // opened at PDI: its parts are loose again
 }
 
 enum DispatchStatus {
@@ -531,24 +875,27 @@ enum ReturnableMove {
 // A labelled box of finished parts. Stock lives on the lot's balance; a box only reserves part of it
 // until it is scanned onto a truck.
 model FgBox {
-  id           String    @id @default(cuid())
-  boxCode      String    @unique // human + QR key
+  id           String      @id @default(cuid())
+  boxCode      String      @unique // human + QR key
   lotId        String
-  lot          Lot       @relation(fields: [lotId], references: [id])
+  lot          Lot         @relation(fields: [lotId], references: [id])
   customerId   String
-  customer     Customer  @relation(fields: [customerId], references: [id])
+  customer     Customer    @relation(fields: [customerId], references: [id])
   locationId   String
-  location     Location  @relation(fields: [locationId], references: [id])
+  location     Location    @relation(fields: [locationId], references: [id])
   qty          Int
   shift        String? // snapshot for the label
   machineCode  String?
   batchCode    String? // production booking number
   producedDate DateTime
-  status       BoxStatus @default(IN_STOCK)
+  status       BoxStatus   @default(IN_STOCK)
   dispatchId   String?
-  dispatch     Dispatch? @relation(fields: [dispatchId], references: [id])
-  createdAt    DateTime  @default(now())
+  dispatch     Dispatch?   @relation(fields: [dispatchId], references: [id])
+  demandLineId String? // the customer PO (one delivery of it) the box is for; null while in stock = "For stock", kept for a later order
+  demandLine   DemandLine? @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
+  createdAt    DateTime    @default(now())
 
+  @@index([demandLineId])
   @@index([lotId, status])
   @@index([dispatchId])
 }
@@ -567,6 +914,46 @@ model Dispatch {
   lines         DispatchLine[]
   boxes         FgBox[]
   returnables   ReturnableLedger[]
+  pdirRequired  Boolean            @default(false) // the customer's setting when the load was made
+  pdir          Pdir?
+}
+
+/// The pre-dispatch check (PDIR) of one load. See services/pdir.ts.
+model Pdir {
+  id         String    @id @default(cuid())
+  number     String    @unique
+  dispatchId String    @unique
+  dispatch   Dispatch  @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
+  createdAt  DateTime  @default(now())
+  lots       PdirLot[]
+}
+
+/// QA's check of one lot of a load. A lot sent again gets a new row; the newest one counts.
+model PdirLot {
+  id            String     @id @default(cuid())
+  pdirId        String
+  pdir          Pdir       @relation(fields: [pdirId], references: [id], onDelete: Cascade)
+  lotId         String
+  lot           Lot        @relation(fields: [lotId], references: [id])
+  qty           Int // parts of this lot meant for the load
+  status        PdirStatus @default(PENDING)
+  sampleQty     Int?
+  checks        Json? // lib/pdir.ts PdirChecks
+  remarks       String?
+  requestedById String?
+  createdAt     DateTime   @default(now())
+  decidedById   String?
+  decidedAt     DateTime?
+
+  @@index([pdirId])
+  @@index([lotId])
+  @@index([status])
+}
+
+enum PdirStatus {
+  PENDING
+  PASSED
+  FAILED
 }
 
 model DispatchLine {
@@ -576,6 +963,7 @@ model DispatchLine {
   itemId     String
   item       Item     @relation(fields: [itemId], references: [id])
   qty        Int
+  unitPrice  Decimal? @db.Decimal(14, 4) // the selling price when it left; set on dispatch, so a later price change never alters an old challan
 }
 
 // Customer-owned crates, trolleys and pallets: issued with a dispatch, returned later. Balance = issued - returned.
@@ -615,23 +1003,84 @@ model DemandImport {
 }
 
 model DemandLine {
-  id         String        @id @default(cuid())
-  importId   String?
-  import     DemandImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
-  customerId String
-  customer   Customer      @relation(fields: [customerId], references: [id])
-  fgItemId   String
-  fgItem     Item          @relation(fields: [fgItemId], references: [id])
-  dueDate    DateTime      @db.Date
-  qty        Int
-  shippedQty Int           @default(0) // how much of a firm or spot order has gone out on completed dispatches (see allocateShipment)
-  customerRef String? // the customer's own PO number, when the order was entered or loaded with one
-  type       DemandType
-  createdAt  DateTime      @default(now())
+  id           String        @id @default(cuid())
+  importId     String?
+  import       DemandImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
+  customerId   String
+  customer     Customer      @relation(fields: [customerId], references: [id])
+  fgItemId     String
+  fgItem       Item          @relation(fields: [fgItemId], references: [id])
+  dueDate      DateTime      @db.Date
+  qty          Int
+  shippedQty   Int           @default(0) // how much of a firm or spot order has gone out on completed dispatches (see allocateShipment)
+  customerRef  String? // the customer's own PO number, when the order was entered or loaded with one
+  customerPoId String? // the Customer PO this line is one week of (New Customer PO); null for older and uploaded lines
+  customerPo   CustomerPo?   @relation(fields: [customerPoId], references: [id], onDelete: Cascade)
+  planSlots    PlanSlot[]
+  lots         Lot[]
+  returnLots   Lot[]         @relation("LotReturnFor")
+  boxes        FgBox[]
+  type         DemandType
+  createdAt    DateTime      @default(now())
 
   @@index([dueDate])
   @@index([customerId, fgItemId, type])
   @@index([customerId, customerRef])
+  @@index([customerPoId])
+}
+
+enum CustomerPoStatus {
+  DRAFT // saved while being entered: the grid lives in `draft`, nothing reaches MRP or the plan
+  CONFIRMED // its weeks are demand lines (FIRM), and the tentative next-month column FORECAST lines
+}
+
+// A customer's PO as received (usually a monthly week-wise schedule by email): header here, one DemandLine per part per week.
+model CustomerPo {
+  id           String           @id @default(cuid())
+  customerId   String
+  customer     Customer         @relation(fields: [customerId], references: [id])
+  poNumber     String
+  poDate       DateTime         @db.Date
+  closeDate    DateTime         @db.Date // PO close target date: the last day anything on it is due; delivery weeks count back from it
+  notes        String?
+  status       CustomerPoStatus @default(DRAFT)
+  draft        Json? // the grid while DRAFT (see lib/customer-po.ts PoGrid)
+  createdById  String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  confirmedAt  DateTime?
+  lines        DemandLine[]
+  partRequests PartRequest[]
+
+  @@unique([customerId, poNumber])
+  @@index([status])
+}
+
+enum PartRequestStatus {
+  PENDING // the admin still has to create the product and its BOM
+  DONE // the part has a BOM (set by saving one, however it was reached)
+  REJECTED
+}
+
+// A product on a customer PO that can't be planned yet: we don't have it, or it has no BOM. The planner asks, the admin creates the BOM,
+// and the PO stays a draft until then (services/part-requests.ts).
+model PartRequest {
+  id            String            @id @default(cuid())
+  code          String // upper-case part code
+  name          String
+  note          String?
+  status        PartRequestStatus @default(PENDING)
+  customerPoId  String? // the draft it was first asked from
+  customerPo    CustomerPo?       @relation(fields: [customerPoId], references: [id], onDelete: SetNull)
+  requestedById String?
+  requestedBy   String? // names as they were at the time
+  createdAt     DateTime          @default(now())
+  decidedAt     DateTime?
+  decidedBy     String?
+  reason        String? // why the admin said no
+
+  @@index([status])
+  @@index([code])
 }
 
 // ───────── Phase 5: traceability and scrap ─────────
@@ -666,6 +1115,8 @@ model ScrapDisposition {
   note         String?
   approvedById String?
   createdAt    DateTime          @default(now())
+  reopenedAt   DateTime? // taken back: these parts wait for a decision again
+  reopenedById String?
 
   @@index([bookingId])
 }
@@ -709,6 +1160,7 @@ model EquivalentGrade {
   approvedById  String?
   approvedAt    DateTime?
   createdAt     DateTime        @default(now())
+  bomAlternates BomAlternate[]
 
   @@unique([groupId, gradeName, supplierId])
 }
@@ -786,21 +1238,59 @@ enum PlanKind {
 }
 
 // One machine-day in the weekly mould x machine plan.
+// One run on a machine: from startAt to endAt, with the mould change inside it (lib/machine-plan.ts works the times out).
 model PlanSlot {
-  id        String   @id @default(cuid())
-  machineId String
-  machine   Machine  @relation(fields: [machineId], references: [id])
-  day       DateTime @db.Date
-  kind      PlanKind @default(JOB)
-  mouldId   String?
-  mould     Mould?   @relation(fields: [mouldId], references: [id])
-  fgItemId  String? // the part being made, for JOB slots
-  note      String?
-  userId    String?
-  createdAt DateTime @default(now())
+  id           String      @id @default(cuid())
+  machineId    String
+  machine      Machine     @relation(fields: [machineId], references: [id])
+  startAt      DateTime
+  endAt        DateTime
+  setupMin     Int         @default(0) // mould change or purge at the start, inside startAt..endAt
+  qty          Int? // parts to make, for JOB runs
+  kind         PlanKind    @default(JOB)
+  mouldId      String?
+  mould        Mould?      @relation(fields: [mouldId], references: [id])
+  fgItemId     String? // the part being made, for JOB runs
+  demandLineId String? // the customer PO week this job is made for (JOB runs); null = not tied to a PO
+  demandLine   DemandLine? @relation(fields: [demandLineId], references: [id], onDelete: SetNull)
+  forStock     Boolean     @default(false) // JOB runs: made for stock, so open orders do not get its parts by themselves
+  note         String?
+  userId       String?
+  createdAt    DateTime    @default(now())
 
-  @@unique([machineId, day])
-  @@index([day])
+  // What production says about the job. A closed job ends when it was closed, so its machine is free from then on.
+  result     PlanResult?
+  resultNote String? // why it is not done, or was finished with fewer parts
+  closedAt   DateTime?
+  closedById String?
+
+  materialRequests MaterialRequest[]
+  bookings         ProductionBooking[]
+  changes          PlanChange[]
+
+  @@index([machineId, startAt])
+  @@index([endAt])
+}
+
+enum PlanResult {
+  DONE
+  NOT_DONE
+}
+
+// A change production made to the plan (moved, other quantity, more time, not done), for the Planner to read. Never edited.
+model PlanChange {
+  id         String    @id @default(cuid())
+  planSlotId String?
+  planSlot   PlanSlot? @relation(fields: [planSlotId], references: [id], onDelete: SetNull)
+  machine    String
+  part       String
+  what       String
+  reason     String
+  userId     String?
+  createdAt  DateTime  @default(now())
+  seenAt     DateTime? // when the Planner marked it seen
+
+  @@index([seenAt, createdAt])
 }
 
 // Small key/value settings (e.g. shift length in minutes).
@@ -847,6 +1337,19 @@ model StockCountLine {
   countedQty Decimal?   @db.Decimal(14, 3) // null until entered
 
   @@unique([countId, lotId])
+}
+
+// The day-end count of a consumable: counted less than the system means that much was used.
+model ConsumableCount {
+  id          String   @id @default(cuid())
+  itemId      String
+  item        Item     @relation(fields: [itemId], references: [id])
+  systemQty   Decimal  @db.Decimal(14, 3)
+  countedQty  Decimal  @db.Decimal(14, 3)
+  countedById String?
+  createdAt   DateTime @default(now())
+
+  @@index([itemId, createdAt])
 }
 
 // ───────── Returns to supplier ─────────

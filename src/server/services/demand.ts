@@ -1,3 +1,4 @@
+import { poKeyOf } from "@/lib/po-key";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import type { DemandRow, RowError } from "./demand-import";
@@ -10,21 +11,29 @@ type Db = PrismaClient;
 export const remainingQty = (d: { qty: number; shippedQty: number }) => Math.max(d.qty - d.shippedQty, 0);
 
 /**
- * A completed dispatch fulfils the customer's open firm and spot orders for that part, oldest due date first. Forecast lines are
- * not orders and are never closed by a shipment. Shipping more than is on order simply leaves the last line complete.
+ * A completed dispatch fulfils the customer's open firm and spot orders. A box fills the PO it was packed for first (its deliveries due
+ * first), then, like a box for stock, the customer's oldest open order for the part. Forecast lines are not orders and are never closed
+ * by a shipment. Shipping more than is on order simply leaves the lines complete. Returns the order line each box went to.
  */
-export async function allocateShipment(tx: Pick<PrismaClient, "demandLine">, customerId: string, fgItemId: string, qty: number) {
-  let left = qty;
-  const open = await tx.demandLine.findMany({
-    where: { customerId, fgItemId, type: { in: ["FIRM", "SPOT"] } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
+export async function allocateBoxes(tx: Pick<PrismaClient, "demandLine">, customerId: string, boxes: { id: string; fgItemId: string; qty: number; demandLineId: string | null }[]): Promise<Map<string, string>> {
+  const lines = await tx.demandLine.findMany({
+    where: { customerId, fgItemId: { in: [...new Set(boxes.map((b) => b.fgItemId))] }, type: { in: ["FIRM", "SPOT"] } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
   });
-  for (const l of open) {
-    if (left <= 0) break;
-    const take = Math.min(remainingQty(l), left);
-    if (take <= 0) continue;
-    await tx.demandLine.update({ where: { id: l.id }, data: { shippedQty: { increment: take } } });
-    left -= take;
+  const left = new Map(lines.map((l) => [l.id, Math.max(0, remainingQty(l))])), sent = new Map<string, number>(), went = new Map<string, string>();
+  const poOf = new Map(lines.map((l) => [l.id, poKeyOf(l)]));
+  // Boxes packed for a PO go before boxes for stock, so stock never takes their place.
+  for (const b of [...boxes].sort((a, c) => Number(!a.demandLineId) - Number(!c.demandLineId))) {
+    const mine = b.demandLineId ? poOf.get(b.demandLineId) : undefined, open = lines.filter((l) => l.fgItemId === b.fgItemId);
+    let qty = b.qty;
+    for (const l of [...open.filter((x) => poOf.get(x.id) === mine), ...open.filter((x) => poOf.get(x.id) !== mine)]) {
+      const take = Math.min(left.get(l.id)!, qty);
+      if (take <= 0) continue;
+      left.set(l.id, left.get(l.id)! - take); sent.set(l.id, (sent.get(l.id) ?? 0) + take); qty -= take;
+      if (!went.has(b.id)) went.set(b.id, l.id);
+    }
   }
+  for (const [id, n] of sent) await tx.demandLine.update({ where: { id }, data: { shippedQty: { increment: n } } });
+  return went;
 }
 
 export interface ImportResult { importId: string; imported: number; replaced: number }
