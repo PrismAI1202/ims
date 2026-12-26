@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   createGrn, createMaterialRequest, createPurchaseOrder, DomainError, issueStock, nextPoNumber,
-  pickableLots, recordQc, transferStock,
+  pickableLots, recordQc, transferMany, transferStock,
 } from "./inventory";
 import { stockByItem } from "./stock";
 import { decideCount } from "./stockcount";
@@ -189,6 +189,24 @@ describe("transfer", () => {
     expect((await transferStock(t, db)).replayed).toBe(true);
     const b2 = await db.stockBalance.findFirstOrThrow({ where: { lotId: lot.id, location: { code: "A-01-02" } } });
     expect(Number(b2.qty)).toBe(100);
+  });
+
+  it("moves several lots at once, and none when one move asks for more than is left", async () => {
+    const { lot } = await receiveLot(500, "HEAT-1");
+    await recordQc({ lotId: lot.id, decision: "APPROVED", putawayLocationCode: "A-01-01" }, db);
+    const qtyIn = async (code: string) => Number((await db.stockBalance.findFirst({ where: { lotId: lot.id, location: { code } } }))?.qty ?? 0);
+    // Two moves out of the same bin: the second counts what the first already took.
+    await expect(transferMany([
+      { lotNumber: lot.lotNumber, fromCode: "A-01-01", toCode: "A-01-02", qty: 300 },
+      { lotNumber: lot.lotNumber, fromCode: "A-01-01", toCode: "A-01-02", qty: 300 },
+    ], "u", db)).rejects.toThrow(/Nothing was moved/);
+    expect(await qtyIn("A-01-01")).toBe(500);
+    await transferMany([
+      { lotNumber: lot.lotNumber, fromCode: "A-01-01", toCode: "A-01-02", qty: 300 },
+      { lotNumber: lot.lotNumber, fromCode: "A-01-02", toCode: "A-01-01", qty: 100 },
+    ], "u", db);
+    expect([await qtyIn("A-01-01"), await qtyIn("A-01-02")]).toEqual([300, 200]);
+    await expect(transferMany([], "u", db)).rejects.toThrow(DomainError);
   });
 
   it("refuses to move a pending-QC lot into storage", async () => {

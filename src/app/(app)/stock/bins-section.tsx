@@ -4,14 +4,15 @@ import { db } from "@/server/db";
 import { can, canView } from "@/server/auth/permissions";
 import { storeOfLocation, type StoreDef } from "@/lib/stores";
 import { Form } from "@/components/form";
-import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
+import { btnCls, btnSecondaryCls, Flash } from "@/components/flash";
 import { ScanSearch } from "@/components/scan-search";
 import { Drawer, dotted, field, RemoveButton } from "@/components/edit-mode";
 import { Card, Eyebrow, Mono } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import type { HomeUser } from "@/components/home/types";
 import { BinCount, CountsStrip } from "./counts";
-import { addBinAction, removeBinAction, removeRackAction, renameBinAction, renameRackAction, renameShelfAction, transfer } from "./actions";
+import { BulkMove, type BoardBin } from "@/components/stores/bulk-move";
+import { addBinAction, bulkTransfer, removeBinAction, removeRackAction, renameBinAction, renameRackAction, renameShelfAction } from "./actions";
 
 type BinState = "full" | "part" | "empty" | "hold";
 // Edit layout keeps the coloured tiles; the bin map itself is the design's white tiles with a fill bar.
@@ -28,11 +29,11 @@ function Back({ to }: { to: string }) {
   return <input type="hidden" name="back" value={to} />;
 }
 
-export interface BinsSearch { bin?: string; item?: string; edit?: string; move?: string; to?: string; error?: string; ok?: string }
+export interface BinsSearch { bin?: string; item?: string; edit?: string; move?: string; error?: string; ok?: string }
 
 /**
  * One store's bins, as in the design: a grid of bin tiles (what each holds and how full it is) and the selected bin beside it, with
- * its lots oldest first. "Move stock" picks a From bin, then a To bin, then the lot and quantity. "Edit layout" adds, renames and
+ * its lots oldest first. "Move stock" opens the bulk move board (BulkMove): lots dragged from bins on the left to bins on the right. "Edit layout" adds, renames and
  * removes racks and bins.
  */
 export async function BinsSection({ user, store, sp }: { user: HomeUser; store: StoreDef; sp: BinsSearch }) {
@@ -78,22 +79,16 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
 
   // The design opens on a bin: the one asked for, else the first holding the item searched for, else the first with stock.
   const moving = canMove && !editing && sp.move === "1";
-  const shown = selected ?? (moving || editing ? undefined
+  const shown = selected ?? (editing ? undefined
     : locations.find((l) => highlight.has(l.code)) ?? locations.find((l) => (byLoc.get(l.id)?.length ?? 0) > 0) ?? locations[0]);
   const shownBalances = shown ? byLoc.get(shown.id) ?? [] : [];
-  // Move stock: From is the selected bin, To another storage bin of the same store (WIP to FG is "Send to FG").
-  const from = moving ? selected : undefined;
-  const fromKind = from ? storeOfLocation(from) ?? store.kind : undefined;
-  const to = from && sp.to ? allLocations.find((l) => l.code === sp.to && l.type === "STORAGE" && l.id !== from.id && storeOfLocation(l) === fromKind) : undefined;
-  const movable = from && from.type === "STORAGE" ? shownBalances.map((b) => ({ b, max: Math.max(Number(b.qty) - (boxed.get(`${b.lotId}:${b.locationId}`) ?? 0), 0) }))
-    .filter(({ b, max }) => max > 0 && b.lot.qcStatus !== "PENDING_QC" && b.lot.qcStatus !== "REJECTED") : [];
-  const tileHref = (code: string) => !moving ? `${base}&bin=${code}${keep}`
-    : !from ? `${base}&move=1&bin=${code}${keep}`
-    : code === from.code ? `${base}&move=1${keep}`
-    : `${base}&move=1&bin=${from.code}&to=${code}${keep}`;
-  const moveTip = !moving ? "" : !from ? "Select the bin to move stock from."
-    : movable.length === 0 ? `Nothing in ${from.code} can be moved: pick another From bin.`
-    : !to ? "Select a second bin to move stock into." : "";
+  // Move stock: this store's storage bins, each with the lots that may leave it (approved or deviated, not in labelled boxes).
+  const board: BoardBin[] = moving ? locations.filter((l) => l.type === "STORAGE").map((l) => ({
+    code: l.code, items: itemsIn(l.id),
+    lots: (byLoc.get(l.id) ?? []).filter((b) => b.lot.qcStatus !== "PENDING_QC" && b.lot.qcStatus !== "REJECTED")
+      .map((b) => ({ b, max: Math.max(Number(b.qty) - (boxed.get(`${b.lotId}:${b.locationId}`) ?? 0), 0) })).filter(({ max }) => max > 0)
+      .map(({ b, max }) => ({ lotNumber: b.lot.lotNumber, itemCode: b.lot.item.code, itemName: b.lot.item.name, uom: b.lot.item.uom, max, received: b.lot.receivedAt.toISOString().slice(0, 10), packNo: b.lot.packNo })),
+  })) : [];
   // Bins have no capacity on file, so the bar shows how much of what was put in each bin is still there.
   const leftPct = (locId: string) => {
     const bs = byLoc.get(locId) ?? [];
@@ -230,18 +225,18 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <h2 className="text-[17px] font-semibold">Bins</h2>
             <span className="text-[13px] text-ink-3">
-              {moving ? "Move stock: pick the From bin, then the To bin." : `${locations.length} bins · ${used} in use · tap a bin to see its lots, oldest first.`}
+              {`${locations.length} bins · ${used} in use · tap a bin to see its lots, oldest first.`}
             </span>
             <span className="ml-auto flex flex-wrap items-center gap-2">
               <ScanSearch mode="locate" title="Scan a lot, box or bin" hint="A bin label opens that bin; a lot tag or box label opens the bin it is in." />
               {canMove && (
-                <Link href={moving ? `${base}&bin=${from?.code ?? ""}${keep}` : `${base}&move=1${shown && shownBalances.length > 0 ? `&bin=${shown.code}` : ""}${keep}`}
-                  scroll={false} className={cn(moving ? btnSecondaryCls : btnCls, "gap-1.5")}>
-                  <ArrowRightLeft size={15} aria-hidden />{moving ? "Cancel move" : "Move stock"}
+                <Link href={`${base}&move=1${keep}`} scroll={false} className={cn(btnCls, "gap-1.5")}>
+                  <ArrowRightLeft size={15} aria-hidden />Move stock
                 </Link>
               )}
             </span>
           </div>
+          {moving && <BulkMove bins={board} initialItem={sp.item} action={bulkTransfer} back={`${base}${keep}`} cancelHref={`${base}${keep}`} />}
           <CountsStrip user={user} store={store} base={base} />
           {sp.item && <p className="text-sm text-ink-2">Showing bins that hold <Mono className="font-semibold">{sp.item}</Mono> (outlined). <Link href={base} className="font-semibold text-accent">Clear</Link></p>}
 
@@ -251,20 +246,17 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
                 const items = itemsIn(l.id);
                 const count = countOf.get(l.id);
                 const qc = (byLoc.get(l.id) ?? []).some((b) => b.lot.qcStatus === "PENDING_QC");
-                const isFrom = moving ? l.id === from?.id : l.id === shown?.id;
-                const isTo = l.id === to?.id;
+                const isFrom = l.id === shown?.id;
                 const empty = items.length === 0;
                 const pct = leftPct(l.id);
                 return (
-                  <Link key={l.id} href={tileHref(l.code)} scroll={false} aria-pressed={isFrom || isTo}
-                    aria-label={`${l.code}${empty ? ", empty" : `, holds ${items.join(", ")}`}${qc ? ", QC hold" : ""}${isFrom && moving ? ", moving from" : ""}${isTo ? ", moving to" : ""}`}
+                  <Link key={l.id} href={`${base}&bin=${l.code}${keep}`} scroll={false} aria-pressed={isFrom}
+                    aria-label={`${l.code}${empty ? ", empty" : `, holds ${items.join(", ")}`}${qc ? ", QC hold" : ""}`}
                     className={cn("flex min-h-[84px] flex-col gap-1.5 rounded-[10px] p-3 text-left",
-                      isFrom ? "border-2 border-info-ink bg-info-bg/60" : isTo ? "border-2 border-ok-ink bg-ok-bg" : empty ? "border border-dashed border-border-strong bg-canvas" : "border border-line bg-surface hover:border-border-strong",
-                      highlight.has(l.code) && !isFrom && !isTo && "ring-2 ring-accent ring-offset-1")}>
+                      isFrom ? "border-2 border-info-ink bg-info-bg/60" : empty ? "border border-dashed border-border-strong bg-canvas" : "border border-line bg-surface hover:border-border-strong",
+                      highlight.has(l.code) && !isFrom && "ring-2 ring-accent ring-offset-1")}>
                     <span className="flex items-center justify-between gap-1.5">
                       <span className="font-mono text-[13px] font-medium">{l.code}</span>
-                      {moving && isFrom && <span className={cn(chip, "bg-info-ink text-white")}>From</span>}
-                      {isTo && <span className={cn(chip, "bg-ok-ink text-white")}>To</span>}
                     </span>
                     <span className="truncate text-xs text-ink-3">{empty ? "Empty" : items.slice(0, 2).join(", ") + (items.length > 2 ? ` +${items.length - 2}` : "")}</span>
                     {(qc || count) && (
@@ -284,11 +276,11 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
 
             <aside aria-label={shown ? `Bin ${shown.code}` : "Selected bin"} className="flex min-w-0 flex-[2_1_360px] flex-col gap-3 self-start rounded-[10px] border border-line bg-canvas p-4">
               {!shown ? (
-                <p className="text-sm text-ink-2">{moveTip || "Select a bin to see what is in it."}</p>
+                <p className="text-sm text-ink-2">Select a bin to see what is in it.</p>
               ) : (
                 <>
                   <div className="flex flex-col gap-0.5">
-                    <Eyebrow>{moving ? "MOVE FROM" : "SELECTED BIN"}</Eyebrow>
+                    <Eyebrow>SELECTED BIN</Eyebrow>
                     <span className="font-mono text-xl font-medium">{shown.code}</span>
                     <span className="text-[13px] text-ink-3">
                       {shown.type === "STAGING" ? "Staging area" : shown.type === "ASSEMBLY" ? "Out for assembly"
@@ -296,30 +288,7 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
                         : `${itemsIn(shown.id).join(", ")} · ${shownBalances.length} lot${shownBalances.length === 1 ? "" : "s"} · ${leftPct(shown.id)}% of what was put in still here`}
                     </span>
                   </div>
-                  {/* The bin's count happens here: open a sheet, fill it in, or approve it. Move mode shows only the move. */}
-                  {moveTip && <p className="text-[13px] text-ink-2">{moveTip}</p>}
-
-                  {from && to && movable.length > 0 && (
-                    <Form action={transfer} className="space-y-3 rounded-lg border border-info-ink bg-surface p-3">
-                      <input type="hidden" name="fromCode" value={from.code} />
-                      <input type="hidden" name="toCode" value={to.code} />
-                      <input type="hidden" name="back" value={`${base}&bin=${to.code}${keep}`} />
-                      <p className="text-sm font-semibold">Move stock <Mono>{from.code}</Mono> → <Mono>{to.code}</Mono></p>
-                      <label className="block text-xs font-medium text-ink-2">Lot
-                        <select name="lotNumber" required className={cn(inputCls, "mt-1 font-mono")}>
-                          {movable.map(({ b, max }) => <option key={b.id} value={b.lot.lotNumber}>{b.lot.lotNumber} · {b.lot.item.code} · up to {max.toLocaleString("en-IN")} {b.lot.item.uom}</option>)}
-                        </select>
-                      </label>
-                      <label className="block text-xs font-medium text-ink-2">Qty to move
-                        <input name="qty" type="number" inputMode="decimal" step="any" min="0" required max={Math.max(...movable.map((m) => m.max))} className={cn(inputCls, "mt-1 font-mono")} />
-                      </label>
-                      <div className="flex flex-wrap gap-2">
-                        <button className={btnCls}>Confirm move</button>
-                        <Link href={`${base}&move=1&bin=${from.code}${keep}`} scroll={false} className={btnSecondaryCls}>Cancel</Link>
-                      </div>
-                    </Form>
-                  )}
-                  {!moving && <BinCount user={user} location={shown} back={`${base}&bin=${encodeURIComponent(shown.code)}${keep}`} />}
+                  {<BinCount user={user} location={shown} back={`${base}&bin=${encodeURIComponent(shown.code)}${keep}`} />}
                   {shownBalances.map((b, i) => {
                     const onBox = boxed.get(`${b.lotId}:${b.locationId}`) ?? 0;
                     return (

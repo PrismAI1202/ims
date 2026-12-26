@@ -335,9 +335,13 @@ export interface TransferInput {
 
 // Idempotent on clientUuid so an offline-queued scan can be replayed safely.
 export async function transferStock(input: TransferInput, db: Db = defaultDb) {
-  if (!(input.qty > 0)) throw new DomainError("Quantity must be positive.");
-  if (input.fromCode === input.toCode) throw new DomainError("Source and destination bins are the same.");
-  return db.$transaction(async (tx) => {
+  return db.$transaction((tx) => transferIn(tx, input));
+}
+
+/** One move inside the caller's transaction (transferStock, and transferMany for the bulk move board). */
+async function transferIn(tx: Tx, input: TransferInput) {
+    if (!(input.qty > 0)) throw new DomainError("Quantity must be positive.");
+    if (input.fromCode === input.toCode) throw new DomainError("Source and destination bins are the same.");
     if (input.clientUuid) {
       const seen = await tx.stockTransaction.findUnique({ where: { clientUuid: `${input.clientUuid}:out` } });
       if (seen) return { replayed: true as const };
@@ -372,7 +376,28 @@ export async function transferStock(input: TransferInput, db: Db = defaultDb) {
       type: "TRANSFER", userId: input.userId, refType: "TRANSFER", clientUuid: input.clientUuid,
     });
     return { replayed: false as const };
-  });
+}
+
+export interface BulkMove { lotNumber: string; fromCode: string; toCode: string; qty: number }
+
+/**
+ * The Stores bulk move board: several lots, from several bins, to several bins, all or nothing. Each move is checked as a single
+ * move would be (QC status, labelled boxes, assembly), and a lot can't leave a bin with more than it holds, counting the moves
+ * before it (moveWithin refuses more than the bin holds at that point).
+ */
+export async function transferMany(moves: BulkMove[], userId?: string, db: Db = defaultDb) {
+  if (moves.length === 0) throw new DomainError("Drag a lot onto a bin on the right before confirming.");
+  return db.$transaction(async (tx) => {
+    for (const m of moves) {
+      try {
+        await transferIn(tx, { ...m, userId });
+      } catch (e) {
+        if (e instanceof DomainError) throw new DomainError(`${m.lotNumber} ${m.fromCode} → ${m.toCode}: ${e.message} Nothing was moved.`);
+        throw e;
+      }
+    }
+    return { moved: moves.length };
+  }, { timeout: 30_000 });
 }
 
 // ───────── Material requests & issue ─────────

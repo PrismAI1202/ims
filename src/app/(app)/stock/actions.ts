@@ -2,7 +2,7 @@
 
 import type { ReturnSource } from "@prisma/client";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
-import { DomainError, transferStock } from "@/server/services/inventory";
+import { DomainError, transferMany, transferStock, type BulkMove } from "@/server/services/inventory";
 import { addBin, removeBin, removeRack, renameBin, renameRack, renameShelf } from "@/server/services/masters";
 import { backToWip, sendForAssembly } from "@/server/services/assembly";
 import { saveDayCount } from "@/server/services/consumables";
@@ -24,6 +24,19 @@ export async function transfer(formData: FormData) {
   const user = await requirePermission("stock.transfer");
   return runAction(backOf(formData), "Stock moved.", async () => {
     await transferStock({ lotNumber: text(formData, "lotNumber"), fromCode: text(formData, "fromCode"), toCode: text(formData, "toCode"), qty: num(formData, "qty"), userId: user.id });
+  });
+}
+
+/** The bulk move board: every move it queued, as one JSON `payload`, saved all or nothing. */
+export async function bulkTransfer(formData: FormData) {
+  const user = await requirePermission("stock.transfer");
+  let moves: BulkMove[] = [];
+  try {
+    const raw = JSON.parse(text(formData, "payload") || "[]") as unknown;
+    if (Array.isArray(raw)) moves = raw.map((m) => ({ lotNumber: String(m?.lotNumber ?? ""), fromCode: String(m?.fromCode ?? ""), toCode: String(m?.toCode ?? ""), qty: Number(m?.qty) }));
+  } catch { /* an empty list is refused below */ }
+  return runAction(backOf(formData), `${moves.length} move${moves.length === 1 ? "" : "s"} done.`, async () => {
+    await transferMany(moves, user.id);
   });
 }
 
