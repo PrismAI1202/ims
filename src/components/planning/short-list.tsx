@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Truck } from "lucide-react";
 import { allFrom, orderText, stopped, type Short, type Wait } from "@/lib/plan-materials";
 import { fmtDate, fmtDay } from "@/lib/plant-time";
@@ -6,7 +7,7 @@ import { cn } from "@/components/ui/cn";
 const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 
 /** The materials there isn't enough of for a job. Red when it can't be made without them; amber when only packing or regrind is short. */
-export function ShortList({ short, planned = false, children }: { short: Short[]; /** The job is on the plan already. */ planned?: boolean; children?: React.ReactNode }) {
+export function ShortList({ short, planned = false, links = false, children }: { short: Short[]; /** The person can open supplier orders. */ links?: boolean; /** The job is on the plan already. */ planned?: boolean; children?: React.ReactNode }) {
   const stop = stopped(short), from = stop ? allFrom(short) : null, list = [...short].sort((a, b) => Number(b.stops) - Number(a.stops));
   const notCounted = list.some((s) => s.stops && !s.from && s.orders.length > 0);
   return (
@@ -18,7 +19,7 @@ export function ShortList({ short, planned = false, children }: { short: Short[]
             <span className="flex flex-wrap justify-between gap-x-3"><span><b className="font-semibold">{s.code}</b> {s.name}{stop && !s.stops ? " (doesn’t stop the job)" : ""}</span>
               <span className="tabular-nums">needs {n(s.need)} {s.uom}, {s.have ? n(s.have) : "none"} free</span></span>
             {s.from ? <span className="block text-[13px]">Enough from {fmtDay(s.from)}, once the delivery is in.</span>
-              : s.orders.map((o) => <span key={o.po} className="block text-[13px]">{n(o.qty)} {s.uom} ordered, but {orderText(o)}.</span>)}
+              : s.orders.map((o) => <span key={o.po} className="block text-[13px]">{o.why === "asked" ? <>{n(o.qty)} {s.uom} asked for ({o.po}). The store hasn’t ordered it yet.</> : <>{n(o.qty)} {s.uom} ordered, but {links && o.id ? <><Link href={`/purchase/${o.id}`} className="font-semibold underline">{o.po}</Link>{orderText(o).slice(o.po.length)}</> : orderText(o)}.</>}</span>)}
           </li>
         ))}
       </ul>

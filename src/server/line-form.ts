@@ -37,3 +37,6 @@ export function readPriceRows(f: FormData, key: "supplierId" | "itemId"): { id: 
   });
   return rows;
 }
+
+/** The items on a request to buy: `item`, with `qty_<id>` and `by_<id>`. */
+export const askLines = (data: FormData) => data.getAll("item").map(String).map((itemId) => ({ itemId, qty: Number(data.get(`qty_${itemId}`)), neededBy: dateField(data.get(`by_${itemId}`)) ?? null }));

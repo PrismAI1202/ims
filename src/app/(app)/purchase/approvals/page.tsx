@@ -91,7 +91,7 @@ export default async function PoApprovalsPage({ searchParams }: { searchParams: 
                   </div>
                   <div className="overflow-x-auto">
                     <SortTable className="w-full text-sm">
-                      <thead><tr className="text-left text-xs text-ink-3"><th className="py-1 pr-3 font-semibold">Item</th><th className="pr-3 font-semibold">Ordering</th><th className="pr-3 font-semibold">On hand</th><th className="pr-3 font-semibold">Other open POs</th><th className="pr-3 font-semibold">Min / ROP</th><th className="font-semibold">Wanted by</th></tr></thead>
+                      <thead><tr className="text-left text-xs text-ink-3"><th className="py-1 pr-3 font-semibold">Item</th><th className="pr-3 font-semibold">Ordering</th><th className="pr-3 font-semibold">On hand</th><th className="pr-3 font-semibold">Also ordered or asked for</th><th className="pr-3 font-semibold">Min / ROP</th><th className="font-semibold">Wanted by</th></tr></thead>
                       <tbody>
                         {p.lines.map((l) => {
                           const s = stockOf.get(l.itemId);

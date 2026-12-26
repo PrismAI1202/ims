@@ -6,9 +6,10 @@ import { roundUp } from "@/server/services/mrp-engine";
 import { consumableRows } from "@/server/services/consumables";
 import { onOrderValue, stockPrices } from "@/server/services/stock-price";
 import { poRequests } from "@/server/services/po-requests";
-import { can as may, canView } from "@/server/auth/permissions";
-import { tellApprovers } from "@/server/po-approval-push";
-import { dateField } from "@/server/line-form";
+import { can as may, canView, seesCosts } from "@/server/auth/permissions";
+import { askedRequests, askToBuy, takeBackAsked } from "@/server/services/buy-requests";
+import { tellApprovers, tellBuyers } from "@/server/po-approval-push";
+import { askLines, dateField } from "@/server/line-form";
 import { MrpWorkspace, type MatRow, type MatTab } from "@/components/mrp-table";
 import { TYPE_GROUPS } from "@/lib/item-types";
 import { Flash } from "@/components/flash";
@@ -31,6 +32,11 @@ async function order(formData: FormData) {
   const scrapPct = clamp(String(formData.get("scrap")), 2, 0, 50);
   const type = typeOf(formData.get("type"));
   const back = `/mrp?horizon=${horizonDays}&scrap=${scrapPct}${type === "all" ? "" : `&type=${type}`}`;
+  const by = { id: user.id, name: user.name };
+  // Without the right to buy, it is a request: items, quantities and dates. The store incharge chooses the supplier.
+  if (!may(user, "po.manage")) {
+    return runAction(`${back}&tab=requests`, "Asked for. The store incharge chooses the supplier and raises the order.", async () => { tellBuyers(await askToBuy({ lines: askLines(formData) }, by), user); }, back);
+  }
   let made: { id: string; poNumber: string }[] = [];
   return runAction(() => `${back}${waits ? "&tab=requests" : ""}`, () => {
     const list = made.map((p) => p.poNumber).join(", ");
@@ -51,6 +57,12 @@ async function order(formData: FormData) {
   }, back);
 }
 
+async function takeBack(formData: FormData) {
+  "use server";
+  const user = await requirePermission("mrp.plan");
+  return runAction("/mrp?tab=requests", "Taken back.", () => takeBackAsked([String(formData.get("line"))], { id: user.id, name: user.name }));
+}
+
 const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
 // A product is made, a raw material is bought. Regrind is neither: it comes from our own rejects, so it only shows under Stock.
 const listOf = (r: PlanRow): MatRow["list"] => (r.suggested <= 0 ? "enough" : r.buyable ? "buy" : r.category === "FG" ? "make" : "enough");
@@ -62,8 +74,9 @@ export default async function MrpPage({
   const sp = await searchParams;
   const horizonDays = clamp(sp.horizon, 30, 7, 365);
   const scrapPct = clamp(sp.scrap, 2, 0, 50);
-  const [{ rows, idle }, requests, paid, money, consumables] = await Promise.all([planMrp({ horizonDays, scrapPct }), poRequests(), stockPrices(), onOrderValue(), consumableRows()]);
-  const priceOf = (itemId: string) => { const p = paid.get(itemId); return { avg: p?.stock.avg ?? null, worth: p?.stock.value ?? 0, unpriced: p?.stock.unpriced ?? 0, lastPaid: p?.last ?? null }; };
+  const costs = seesCosts(user), none = { value: 0, items: 0, orders: 0 };
+  const [{ rows, idle }, requests, asks, paid, money, consumables] = await Promise.all([planMrp({ horizonDays, scrapPct }), poRequests(), askedRequests(), stockPrices(), onOrderValue(), consumableRows()]);
+  const priceOf = (itemId: string) => { const p = costs ? paid.get(itemId) : undefined; return { avg: p?.stock.avg ?? null, worth: p?.stock.value ?? 0, unpriced: p?.stock.unpriced ?? 0, lastPaid: p?.last ?? null }; };
 
   // Most urgent first: what to buy by its order date, what to make by the day it is needed.
   const urgency = (r: PlanRow) => (r.buyable ? r.orderBy : r.earliestDue)?.getTime() ?? Infinity;
@@ -73,7 +86,7 @@ export default async function MrpPage({
       have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: r.inProduction, forStock: r.forStock, plannedDays: r.plannedDays, pendingQc: r.pendingQc,
       need, left: r.onHand + r.incoming - need, amount: r.suggested, policy: r.policy,
       safeLevel: Math.max(r.policy === "KANBAN" ? r.minStock : r.reorderPointLevel, r.safetyStock),
-      needBy: iso(r.earliestDue), next: r.role === "FG" ? r.demandLines.map((d) => ({ due: iso(d.dueDate)!, qty: d.qty })) : [], options: r.options, rejected: r.rejected && { poId: r.rejected.poId, poNumber: r.rejected.poNumber, reason: r.rejected.reason, by: r.rejected.by }, ...priceOf(r.itemId),
+      needBy: iso(r.earliestDue), next: r.role === "FG" ? r.demandLines.map((d) => ({ due: iso(d.dueDate)!, qty: d.qty })) : [], options: costs ? r.options : r.options.map((o) => ({ ...o, name: "", price: 0 })), rejected: r.rejected && { reason: r.rejected.reason, by: r.rejected.by }, ...priceOf(r.itemId),
     }; }),
     ...idle.filter((r) => r.category !== "CONSUMABLE").map((r): MatRow => ({
       itemId: r.itemId, code: r.code, name: r.name, uom: r.uom, category: r.category, list: "enough",
@@ -92,12 +105,13 @@ export default async function MrpPage({
         right={<span className={headerBtnCls}><DownloadLink href={`/api/v1/export/mrp?format=xlsx&horizon=${horizonDays}&scrap=${scrapPct}`}>Download Excel</DownloadLink></span>} />
       <Flash error={sp.error} ok={sp.ok} />
       <MrpWorkspace
-        rows={list} money={money} consumables={consumables} horizonDays={horizonDays} scrapPct={scrapPct} presets={HORIZON_PRESETS} today={new Date().toISOString().slice(0, 10)}
+        rows={list} money={costs ? money : { sent: none, waiting: none }} takeBack={takeBack}
+        asks={asks.map((a) => ({ ...a, at: a.at.toISOString(), lines: a.lines.map((l) => ({ ...l, neededBy: iso(l.neededBy), po: l.po && { ...l.po, due: iso(l.po.due) } })) }))} consumables={consumables} horizonDays={horizonDays} scrapPct={scrapPct} presets={HORIZON_PRESETS} today={new Date().toISOString().slice(0, 10)}
         initialTab={sp.tab === "enough" ? "stock" : TABS.find((t) => t === sp.tab) ?? "buy"} initialType={typeOf(sp.type)} action={order}
-        requests={requests.map((r) => ({ ...r, askedAt: r.askedAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null }))}
+        requests={requests.map((r) => ({ ...r, value: costs ? r.value : 0, askedAt: r.askedAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null }))}
         can={{
           orders: canView(user, "orders"), planning: canView(user, "planning"), quality: canView(user, "quality"), bom: canView(user, "bom"),
-          stock: canView(user, "stock"), masters: canView(user, "masters"), approve: may(user, "po.approve"),
+          stock: canView(user, "stock"), masters: canView(user, "masters"), approve: may(user, "po.approve"), order: may(user, "po.manage"), costs,
         }}
       />
     </div>

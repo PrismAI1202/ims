@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { ScanSearch } from "@/components/scan-search";
 import { Form } from "@/components/form";
 import Link from "next/link";
+import { toOrderCount } from "@/server/services/buy-requests";
 import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, Plus, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
 import { db } from "@/server/db";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
@@ -179,7 +180,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const outView: "pos" | "dispatches" = sp.view === "dispatches" || sp.kind === "dispatch" || sp.new === "dispatch" ? "dispatches" : "pos";
   const sideHref = (s: "in" | "out") => (s === "in" ? "/orders" : "/orders?dir=sell");
 
-  const all = await listOrders();
+  const [all, toOrder] = await Promise.all([listOrders(), canPo ? toOrderCount() : 0]);
   const today = new Date(new Date().toDateString());
 
   // Supplier POs and dispatches share the plain list filters. Status defaults to "active" so the list opens on what still needs doing.
@@ -297,7 +298,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
       {/* What can be added on the side that is open. */}
       <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none] empty:hidden md:flex-wrap">
         {side === "in" && canPo && <>
-          <Link href="/orders/po/new" className={btnLink}><Plus size={16} aria-hidden /> New supplier PO</Link>
+          <Link href="/purchase/to-order" className={btnLink}>Materials to order{toOrder > 0 && <span className="ml-1.5 rounded-full bg-warn-bg px-2 text-xs font-bold leading-5 text-warn-ink">{toOrder}</span>}</Link>
+          <Link href="/orders/po/new" className={btnLink2}><Plus size={16} aria-hidden /> New supplier PO</Link>
           <Link href={u({ new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import supplier POs</Link>
         </>}
         {side === "out" && <>

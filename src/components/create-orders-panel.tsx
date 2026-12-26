@@ -15,17 +15,19 @@ import { avgRupees } from "@/lib/price-history";
 // Item, quantity, price, amount, remove. In a narrow card the numbers go under the item, and remove stays at its top right.
 const COLS = "grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.5rem] gap-x-4 gap-y-2 @min-[44rem]:grid-cols-[minmax(0,1fr)_11rem_11rem_7rem_2.5rem]";
 
+type OrderRow = Pick<MatRow, "itemId" | "code" | "name" | "uom" | "policy" | "lastPaid" | "needBy">;
+
 /** The last look before ordering: one card per order (the same grouping the server uses), with quantities, dates and the total. */
-export function CreateOrdersPanel({ rows, today, needsApproval, action, hidden, supplierOf, qtyOf, onQty, onRemove, onClose }: {
-  rows: MatRow[]; today: string; needsApproval: boolean; action: FormAction; hidden: Record<string, string>;
-  supplierOf: (r: MatRow) => SupplierOption | undefined; qtyOf: (r: MatRow) => string; onQty: (itemId: string, v: string) => void; onRemove: (itemId: string) => void; onClose: () => void;
+export function CreateOrdersPanel<R extends OrderRow>({ rows, today, needsApproval, action, hidden, supplierOf, qtyOf, onQty, onRemove, onClose }: {
+  rows: R[]; today: string; needsApproval: boolean; action: FormAction; hidden: Record<string, string>;
+  supplierOf: (r: R) => SupplierOption | undefined; qtyOf: (r: R) => string; onQty: (itemId: string, v: string) => void; onRemove: (itemId: string) => void; onClose: () => void;
 }) {
   const [dates, setDates] = useState<Record<string, string>>({});
   const [fast, setFast] = useState(false);
   // The price starts at what was paid last time and can be changed to what was agreed with the supplier.
   const [prices, setPrices] = useState<Record<string, string>>({});
   const [reason, setReason] = useState<string | null>(null);
-  const startPrice = (r: MatRow, s: SupplierOption) => String(r.lastPaid?.price ?? s.price);
+  const startPrice = (r: R, s: SupplierOption) => String(r.lastPaid?.price ?? s.price);
   const ready = rows.flatMap((r) => { const s = supplierOf(r); return s ? [{ itemId: r.itemId, supplierId: s.id, policy: r.policy, row: r, supplier: s }] : []; });
   const missing = rows.filter((r) => !supplierOf(r));
   const groups = groupForPos(ready);

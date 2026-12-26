@@ -6,6 +6,7 @@ import { db as defaultDb } from "@/server/db";
 import { can, canView, type Permission } from "@/server/auth/permissions";
 import type { ViewKey } from "@/lib/views";
 import { draftPos } from "./customer-po";
+import { toOrderCount } from "./buy-requests";
 import { consumableRows } from "./consumables";
 import { mouldRows } from "./maintenance";
 import { planJobs } from "./planning";
@@ -65,6 +66,11 @@ const TASKS: TaskDef[] = [
   {
     key: "drafts-ready", view: "demand", perm: "mrp.plan", kind: "act", href: "/demand", title: "Draft customer POs to go on with", sub: "The admin has answered about the BOM they waited for",
     count: async (db) => (await draftPos(db)).filter((d) => d.rejected.length > 0 || (d.asked && d.ready)).length,
+  },
+  {
+    key: "to-order", view: "orders", perm: "po.manage", kind: "act", href: "/purchase/to-order", title: "Materials to order",
+    sub: "Asked for by the planner; choose the supplier and raise the order",
+    count: (db) => toOrderCount(db),
   },
   {
     key: "po-approve", view: "orders", perm: "po.approve", kind: "act", href: "/purchase/approvals", title: "Supplier orders to approve",

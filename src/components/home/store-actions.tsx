@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRightLeft, ClipboardCheck, PackageCheck, Wrench, type LucideIcon } from "lucide-react";
+import { ArrowRightLeft, ClipboardCheck, PackageCheck, ShoppingCart, Wrench, type LucideIcon } from "lucide-react";
 import { can, canView, type Permission } from "@/server/auth/permissions";
 import { viewDef, type ViewKey } from "@/lib/views";
 import { Eyebrow } from "@/components/ui";
@@ -7,9 +7,10 @@ import { cn } from "@/components/ui/cn";
 import { storeHomeData } from "./store-data";
 import type { HomeProps } from "./types";
 
-// The store incharge's key actions, as the Planner's (same card): approve the supplier orders the planner asks for, count and store what QA released,
+// The store incharge's key actions, as the Planner's (same card): order what the planner asked for, approve the supplier orders the planner asks for, count and store what QA released,
 // and move moulded parts out of WIP (to assembly, or to the FG store for dispatch).
 const ACTIONS: { key: string; href: string; label: string; sub: string; view: ViewKey; perm?: Permission; icon: LucideIcon }[] = [
+  { key: "order", href: "/purchase/to-order", label: "Materials to order", sub: "What the planner asked for, added up per item", view: "orders", perm: "po.manage", icon: ShoppingCart },
   { key: "approve", href: "/purchase/approvals", label: "Approve POs", sub: "Supplier orders the planner asked for", view: "orders", perm: "po.approve", icon: ClipboardCheck },
   { key: "store", href: "/stock?store=rm&view=staging", label: "Count & store", sub: "Count, label and bin what staging holds", view: "stock", perm: "stock.transfer", icon: PackageCheck },
   { key: "assembly", href: "/stock?store=wip&view=send#assembly", label: "Send for assembly", sub: "Moulded parts out of the WIP store", view: "stock", perm: "stock.transfer", icon: Wrench },
@@ -19,11 +20,11 @@ const ACTIONS: { key: string; href: string; label: string; sub: string; view: Vi
 export async function StoreActions({ user }: HomeProps): Promise<React.ReactNode> {
   const actions = ACTIONS.filter((a) => canView(user, a.view) && (!a.perm || can(user, a.perm)));
   if (actions.length === 0) return null;
-  const { posToApprove, totals, kpis } = await storeHomeData();
+  const { posToApprove, toOrder, totals, kpis } = await storeHomeData();
   // The number on each card: what waits for it now.
   const release = Number(kpis.find((k) => k.key === "wip-release")?.value.replace(/,/g, "") ?? 0);
   const count: Record<string, { n: number; urgent: boolean }> = {
-    approve: { n: posToApprove, urgent: true }, store: { n: totals.toStore, urgent: totals.toStore > 0 }, fg: { n: release, urgent: release > 0 },
+    order: { n: toOrder, urgent: true }, approve: { n: posToApprove, urgent: true }, store: { n: totals.toStore, urgent: totals.toStore > 0 }, fg: { n: release, urgent: release > 0 },
   };
   return (
     <section className="space-y-2">

@@ -18,7 +18,7 @@ export class DomainError extends Error {
 export async function nextNumber(
   tx: Tx, prefix: string,
   table: "purchaseOrder" | "grn" | "gateEntry" | "materialRequest" | "lot" | "productionBooking" | "fgBox" | "dispatch"
-    | "stockCount" | "returnToVendor" | "qcInspection" | "pdir",
+    | "stockCount" | "returnToVendor" | "qcInspection" | "pdir" | "buyRequest",
 ) {
   const count = await (tx[table] as unknown as { count: () => Promise<number> }).count();
   const stamp = new Date().toISOString().slice(2, 10).replace(/-/g, "");

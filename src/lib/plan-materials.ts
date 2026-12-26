@@ -12,9 +12,9 @@ import { fmtDate, fmtDay } from "./plant-time";
 export interface AskedFor { parts: number; jobQty: number; given: Record<string, number> }
 /** Material on its way: an accepted order (`po`), or goods already here that QC or the store still has to deal with (no `po`). Usable from `at`. */
 export interface Incoming { qty: number; at: number; po: { id: string; number: string; supplier: string; due: string } | null }
-/** An order that doesn't count, and why. */
-export interface NotCounted { po: string; supplier: string; qty: number; why: "approval" | "unsent" | "sent" | "late"; due: string | null }
-export interface PlanMaterials { stock: Record<string, number>; incoming: Record<string, Incoming[]>; waiting: Record<string, NotCounted[]>; boms: Record<string, BomSpec>; asked: Record<string, AskedFor> }
+/** An order that doesn't count, and why. `asked`: the planner asked for it and the store hasn't ordered it; `po` is then the request's number. */
+export interface NotCounted { id?: string; po: string; supplier: string; qty: number; why: "asked" | "approval" | "unsent" | "sent" | "late"; due: string | null }
+export interface PlanMaterials { stock: Record<string, number>; incoming: Record<string, Incoming[]>; waiting: Record<string, NotCounted[]>; boms: Record<string, BomSpec>; asked: Record<string, AskedFor>; /** Parts that material was asked for or ordered for, by part. */ buying?: Record<string, number> }
 /** A material there isn't enough of. `have`: free for this job when it starts. `stops`: the job can't be planned without it. `from`: when there is enough, if it is coming. */
 export interface Short { itemId: string; code: string; name: string; uom: string; need: number; have: number; stops: boolean; from: number | null; orders: NotCounted[] }
 /** A delivery a job can't start without. */
@@ -75,6 +75,9 @@ export function freeStock(runs: Job[], mat: PlanMaterials, now: number): Free {
   for (const r of runs) book(free, toTake(r, mat, now), r.start);
   return free;
 }
+
+/** All of a material that is free once every accepted delivery is in and every planned job has its own. */
+export const freeInAll = (free: Free, itemId: string) => freeAt(free, itemId, EVER);
 
 /** What is missing to make `qty` more of a part, starting at `at`; without a start, once every accepted delivery is in. */
 export const shortFor = (fgItemId: string, qty: number, free: Free, mat: PlanMaterials, at = EVER): Short[] =>
@@ -160,11 +163,11 @@ export function carried(mat: PlanMaterials, gone: Job[], added: Job[]): PlanMate
 // ── In words ──
 
 const WHY: Record<NotCounted["why"], (due: string | null) => string> = {
-  approval: () => "waiting for approval", unsent: () => "not sent to the supplier yet", sent: () => "not accepted by the supplier yet",
+  asked: () => "not ordered by the store yet", approval: () => "waiting for approval", unsent: () => "not sent to the supplier yet", sent: () => "not accepted by the supplier yet",
   late: (due) => (due ? `late, was due ${fmtDate(due)}` : "accepted without a delivery date"),
 };
 /** "PO-7 (Supplier A) is not accepted by the supplier yet" */
-export const orderText = (o: NotCounted) => `${o.po} (${o.supplier}) is ${WHY[o.why](o.due)}`;
+export const orderText = (o: NotCounted) => `${o.supplier ? `${o.po} (${o.supplier})` : `request ${o.po}`} is ${WHY[o.why](o.due)}`;
 /** "RM-6 on PO-7 from Supplier A, due 3 Jan" */
 export const waitText = (w: Wait) => (w.po ? `${w.code} on ${w.po.number} from ${w.po.supplier}, due ${fmtDate(w.po.due)}` : `${w.code}, which is here but not checked and stored yet`);
 /** "BOP-8 Metal Clip: needs 2,600 NOS, 800 free" */
@@ -175,5 +178,5 @@ export const allFrom = (s: Short[]) => s.filter((x) => x.stops).reduce<number | 
 export function stopText(what: string, s: Short[], most: number) {
   const list = s.filter((x) => x.stops), from = allFrom(s);
   if (list.length && from) return `The material for ${what} isn't in by then. ${list.map(shortText).join(". ")}. It can start from ${fmtDay(from)}.`;
-  return `Not enough material for ${what}. ${list.map(shortText).join(". ")}. ${most > 0 ? `There is enough for ${n(most)}.` : list.some((x) => x.orders.length) ? "An order counts once the supplier has accepted it with a delivery date." : "Order it first. It counts once the supplier has accepted the order with a delivery date."}`;
+  return `Not enough material for ${what}. ${list.map(shortText).join(". ")}. ${most > 0 ? `There is enough for ${n(most)}.` : list.some((x) => x.orders.length) ? "An order counts once the supplier has accepted it with a delivery date." : "Ask for it first. It counts once the supplier has accepted the order with a delivery date."}`;
 }

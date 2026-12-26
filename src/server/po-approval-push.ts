@@ -17,6 +17,22 @@ export function tellApprovers(pos: { id: string; poNumber: string }[], by: { id:
   });
 }
 
+/** Tells whoever buys (the Store Incharge) that the planner asked for material. */
+export function tellBuyers(request: { requestNumber: string; lines: unknown[] }, by: { id: string; name: string }) {
+  pushAfter({ view: "orders", perm: "po.manage", exceptUserId: by.id }, {
+    title: `${request.lines.length} item${request.lines.length === 1 ? "" : "s"} to order`, body: `Asked for by ${by.name} (${request.requestNumber})`, url: "/purchase/to-order", tag: "buy-request",
+  });
+}
+
+/** Tells the Planner what became of the material they asked for: ordered, or rejected with a reason. */
+export function tellAsked(what: { ordered: string[] } | { rejected: string; codes: string[] }, by: { id: string; name: string }) {
+  const no = "rejected" in what;
+  pushAfter({ view: "mrp", perm: "mrp.plan", exceptUserId: by.id }, {
+    title: no ? `${what.codes.join(", ")}: request rejected` : "The material you asked for is ordered",
+    body: no ? `${by.name}: ${what.rejected.trim()}` : `${what.ordered.join(", ")}. It counts for the plan once the supplier accepts with a delivery date.`, url: "/mrp?tab=requests", tag: "po-decision",
+  });
+}
+
 /** Tells the Planner that the supplier accepted an order but will deliver later than asked. */
 export function tellLatePromise(po: { id: string; poNumber: string }, later: { code: string; promised: Date }[], by: { id: string }) {
   if (later.length === 0) return;

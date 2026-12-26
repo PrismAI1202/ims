@@ -8,20 +8,19 @@ import type { HomeUser } from "./types";
 const userFor = (key: string) => ({ id: "u", name: "Test", roleName: key, ...resolveAccess(SYSTEM_ROLES.find((r) => r.key === key)!) }) as unknown as HomeUser;
 
 describe("PlannerActions (Quick actions)", () => {
-  it("gives the Planner the six key actions, in the planner's order, each linking to its screen", () => {
+  it("gives the Planner the five key actions, in the planner's order, each linking to its screen", () => {
     render(<PlannerActions user={userFor("PLANNER")} />);
     const nav = screen.getByRole("navigation", { name: "Quick actions" });
     const links = within(nav).getAllByRole("link");
     expect(links.map((a) => a.textContent?.trim())).toEqual([
       expect.stringContaining("New Customer PO"),
       expect.stringContaining("Materials to buy"),
-      expect.stringContaining("New Supplier PO"),
       expect.stringContaining("Month Planning"),
       expect.stringContaining("Plan"),
       expect.stringContaining("Close order"),
     ]);
     expect(links.map((a) => a.getAttribute("href"))).toEqual([
-      "/demand/po/new", "/mrp", "/orders/po/new", "/planning/month", "/planning", "/orders/close",
+      "/demand/po/new", "/mrp", "/planning/month", "/planning", "/orders/close",
     ]);
   });
 

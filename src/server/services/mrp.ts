@@ -15,7 +15,8 @@ export interface PlanOptions { horizonDays: number; scrapPct: number; today?: Da
 
 
 // Every active supplier with a price on file for each item, cheapest first. The first is the default; the buyer may pick another.
-async function suppliersFor(db: Db, itemIds: string[]) {
+export interface SupplierChoice { id: string; name: string; price: number; leadTimeDays: number }
+export async function suppliersFor(db: Db, itemIds: string[]) {
   await applyDuePrices(db);
   const prices = await db.priceMaster.findMany({ where: { itemId: { in: itemIds }, supplier: { active: true } }, include: { supplier: true } });
   const by = new Map<string, { id: string; name: string; price: number; leadTimeDays: number }[]>();
@@ -45,7 +46,7 @@ export interface PlanRow extends MrpRow {
   options: { id: string; name: string; price: number; leadTimeDays: number }[]; // every active supplier with a price for it, cheapest first
   orderBy: Date | null;
   late: boolean;
-  /** `incoming` split by where it comes from: open POs and orders waiting for approval for materials, machine-plan output for a finished good.
+  /** `incoming` split by where it comes from: open POs, and what was asked for (requests to buy and orders waiting for approval), for materials, machine-plan output for a finished good.
    *  `forStock` is planned output marked For stock: it is not in `incoming`, because it refills the stock and never covers an order. */
   onOrder: number; waiting: number; inProduction: number; forStock: number; plannedDays: number;
   pendingQc: number;
@@ -58,7 +59,7 @@ export interface PlanRow extends MrpRow {
   /** The last request for it, when that was rejected and nothing has been ordered since. */
   rejected: RejectedRequest | null;
 }
-export interface RejectedRequest { poId: string; poNumber: string; reason: string; by: string | null; at: Date | null }
+export interface RejectedRequest { poId: string | null; poNumber: string; reason: string; by: string | null; at: Date | null }
 
 export interface IdleItem { itemId: string; code: string; name: string; uom: string; category: string; onHand: number; pendingQc: number; onOrder: number; waiting: number; projected: number }
 
@@ -67,7 +68,7 @@ const DAY_MS = 86_400_000;
 async function loadInputs(db: Db, today: Date, maxDays: number) {
   const startOfToday = new Date(today.toISOString().slice(0, 10));
   const horizonEnd = new Date(startOfToday.getTime() + maxDays * DAY_MS);
-  const [stock, openPo, boms, demandAll, itemRows, slots, rejectedLines] = await Promise.all([
+  const [stock, openPo, boms, demandAll, itemRows, slots, rejectedLines, asks] = await Promise.all([
     stockByItem(db),
     db.purchaseOrderLine.findMany({ where: { po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, include: { po: { include: { supplier: true } } } }),
     db.bom.findMany({ include: { mould: true, lines: true } }),
@@ -75,22 +76,30 @@ async function loadInputs(db: Db, today: Date, maxDays: number) {
     db.item.findMany({ where: { active: true } }),
     db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, endAt: { gt: today }, startAt: { lt: new Date(horizonEnd.getTime() + DAY_MS) } } }),
     db.purchaseOrderLine.findMany({ where: { po: { status: "REJECTED" } }, include: { po: true }, orderBy: { po: { createdAt: "asc" } } }),
+    db.buyRequestLine.findMany({ where: { status: { not: "CANCELLED" } }, include: { request: true }, orderBy: { request: { createdAt: "asc" } } }),
   ]);
-  // A rejection matters until the item is asked for again.
+  // A rejection matters until the item is asked for again. It is a supplier order or a request to buy, whichever was turned down last.
+  const no = [
+    ...rejectedLines.map((l) => ({ itemId: l.itemId, at: l.po.createdAt, r: { poId: l.poId, poNumber: l.po.poNumber, reason: l.po.rejectReason ?? "No reason was given.", by: l.po.decidedBy, at: l.po.decidedAt } })),
+    ...asks.filter((l) => l.status === "REJECTED").map((l) => ({ itemId: l.itemId, at: l.request.createdAt, r: { poId: null, poNumber: l.request.requestNumber, reason: l.reason ?? "No reason was given.", by: l.decidedBy, at: l.decidedAt } })),
+  ].sort((x, y) => x.at.getTime() - y.at.getTime());
   const rejected = new Map<string, RejectedRequest>();
-  if (rejectedLines.length > 0) {
-    const since = await db.purchaseOrderLine.findMany({
-      where: { itemId: { in: [...new Set(rejectedLines.map((l) => l.itemId))] }, po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL", "CLOSED"] } } },
-      select: { itemId: true, po: { select: { createdAt: true } } },
-    });
-    for (const l of rejectedLines) {
-      if (since.some((s) => s.itemId === l.itemId && s.po.createdAt > l.po.createdAt)) rejected.delete(l.itemId);
-      else rejected.set(l.itemId, { poId: l.poId, poNumber: l.po.poNumber, reason: l.po.rejectReason ?? "No reason was given.", by: l.po.decidedBy, at: l.po.decidedAt });
+  if (no.length > 0) {
+    const since = [
+      ...(await db.purchaseOrderLine.findMany({
+        where: { itemId: { in: [...new Set(no.map((l) => l.itemId))] }, po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL", "CLOSED"] } } },
+        select: { itemId: true, po: { select: { createdAt: true } } },
+      })).map((l) => ({ itemId: l.itemId, at: l.po.createdAt })),
+      ...asks.filter((l) => l.status !== "REJECTED").map((l) => ({ itemId: l.itemId, at: l.request.createdAt })),
+    ];
+    for (const l of no) {
+      if (since.some((s) => s.itemId === l.itemId && s.at > l.at)) rejected.delete(l.itemId);
+      else rejected.set(l.itemId, l.r);
     }
   }
   // Only what is still to ship counts: a completed order has been made and sent, and must not be planned again.
   const demand = demandAll.filter((d) => remainingQty(d) > 0).map((d) => ({ ...d, qty: remainingQty(d) }));
-  return { now: today, startOfToday, stock, openPo, boms, demand, itemRows, slots, rejected };
+  return { now: today, startOfToday, stock, openPo, boms, demand, itemRows, slots, rejected, asks: asks.filter((l) => l.status === "WAITING") };
 }
 type Inputs = Awaited<ReturnType<typeof loadInputs>>;
 
@@ -105,6 +114,7 @@ function rowsFor(inp: Inputs, days: number, scrapPct: number) {
     const to = l.po.status === "PENDING_APPROVAL" ? waiting : onOrder;
     to.set(l.itemId, (to.get(l.itemId) ?? 0) + Math.max(Number(l.qty) - Number(l.receivedQty), 0));
   }
+  for (const l of inp.asks) waiting.set(l.itemId, (waiting.get(l.itemId) ?? 0) + Number(l.qty)); // asked for, not ordered by the store yet
 
   const made = new Map<string, { parts: number; forStock: number; days: number }>();
   for (const sl of inp.slots) {
@@ -218,6 +228,25 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
   return { rows: planned, idle, horizonEnd: main.horizonEnd, demandLines: main.demand.length, demandSpread: spreadOf(inp, { lines: later._count, parts: later._sum.qty ?? 0 }) };
 }
 
+/** Settles each item's supplier (the cheapest unless one was chosen) and price. A supplier needs a price on file for the item, and a different price needs a reason. */
+export function supplierLines(items: { itemId: string; code: string; policy: "KANBAN" | "ROP"; options: SupplierChoice[]; supplierId?: string; qty: number; price?: number; expectedDate?: Date }[], priceReason?: string) {
+  const offFile: string[] = [];
+  const lines = items.map(({ itemId, code, policy, options, supplierId, qty, price: asked, expectedDate }) => {
+    if (options.length === 0) throw new DomainError(`${code} has no supplier price on file. Add one on the item first.`);
+    const chosen = supplierId ? options.find((o) => o.id === supplierId) : options[0];
+    if (!chosen) throw new DomainError(`That supplier has no price on file for ${code}. Choose one of its suppliers, or add the price on the item.`);
+    if (!(qty > 0)) throw new DomainError(`Quantity for ${code} must be above 0.`);
+    const price = asked ?? chosen.price;
+    if (!(price > 0)) throw new DomainError(`Price for ${code} must be above 0.`, [`price_${itemId}`]);
+    if (Math.round(price * 1e4) !== Math.round(chosen.price * 1e4)) offFile.push(code);
+    return { itemId, supplierId: chosen.id, policy, qty, price, expectedDate };
+  });
+  if (offFile.length && (priceReason?.trim().length ?? 0) < 5) {
+    throw new DomainError(`The price of ${offFile.join(", ")} isn't the supplier's price on file. Say why, so the admin knows.`, ["priceReason"]);
+  }
+  return lines;
+}
+
 // Turns chosen suggestions into POs (approved, or waiting for the Store Incharge with `needsApproval`). Quantities and prices are recomputed on the server; the client says which items, and
 // optionally a different quantity, supplier, price or expected date. A supplier other than the cheapest must have a price on file for the
 // item. A price other than the one on file (agreed with the supplier) needs `priceReason`, checked before any PO is made. Lines for the same supplier go on one PO unless `club` is false (see lib/po-groups).
@@ -233,24 +262,11 @@ export async function createPosFromPlan(
   const { rows } = await planMrp(input.opts, db);
   const byItem = new Map(rows.map((r) => [r.itemId, r]));
 
-  const lines: { itemId: string; supplierId: string; policy: "KANBAN" | "ROP"; qty: number; price: number; expectedDate?: Date }[] = [];
-  const offFile: string[] = [];
-  for (const sel of input.selections) {
+  const lines = supplierLines(input.selections.map((sel) => {
     const r = byItem.get(sel.itemId);
     if (!r || !r.buyable) throw new DomainError("One of the selected items no longer needs ordering. Refresh the plan.");
-    if (r.options.length === 0) throw new DomainError(`${r.code} has no supplier price on file. Add one on the item first.`);
-    const chosen = sel.supplierId ? r.options.find((o) => o.id === sel.supplierId) : r.options[0];
-    if (!chosen) throw new DomainError(`That supplier has no price on file for ${r.code}. Choose one of its suppliers, or add the price on the item.`);
-    const qty = sel.qty ?? r.suggested;
-    if (!(qty > 0)) throw new DomainError(`Quantity for ${r.code} must be above 0.`);
-    const price = sel.price ?? chosen.price;
-    if (!(price > 0)) throw new DomainError(`Price for ${r.code} must be above 0.`, [`price_${r.itemId}`]);
-    lines.push({ itemId: r.itemId, supplierId: chosen.id, policy: r.policy, qty, price, expectedDate: sel.expectedDate ?? r.earliestDue ?? undefined });
-    if (Math.round(price * 1e4) !== Math.round(chosen.price * 1e4)) offFile.push(r.code);
-  }
-  if (offFile.length && (input.priceReason?.trim().length ?? 0) < 5) {
-    throw new DomainError(`The price of ${offFile.join(", ")} isn't the supplier's price on file. Say why, so the admin knows.`, ["priceReason"]);
-  }
+    return { ...sel, code: r.code, policy: r.policy, options: r.options, qty: sel.qty ?? r.suggested, expectedDate: sel.expectedDate ?? r.earliestDue ?? undefined };
+  }), input.priceReason);
 
   const created = [];
   for (const g of groupForPos(lines, input.club ?? true)) {
