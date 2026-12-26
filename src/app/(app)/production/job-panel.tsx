@@ -6,10 +6,12 @@ import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, ProgressBar } from "@/components/ui";
 import { ShortList, WaitList } from "@/components/planning/short-list";
 import { WeightInput } from "@/components/weight-input";
+import { JobOutcome } from "@/components/production/job-outcome";
 import { suggestBooking } from "@/lib/booking-suggestion";
 import { shiftAt, STATUS } from "@/lib/production-day";
 import { fmtMoment, HOUR, toInput } from "@/lib/plant-time";
-import { addPartsAction, doneAction, editJobAction, moreTimeAction, notDoneAction, reopenAction } from "./actions";
+import { addPartsAction, doneAction, editJobAction, moreTimeAction, notDoneAction, reopenAction, undoBookingAction } from "./actions";
+import { TakeBack } from "@/components/production/take-back";
 
 const n = (x: number) => x.toLocaleString("en-IN");
 const label = "block text-[13px] font-semibold [&_input]:font-normal [&_select]:font-normal";
@@ -28,6 +30,11 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
   // Once the planned time is over, the plan says what the job should have made: offer it ready filled, to check and correct.
   const sug = feed && job.end <= now && left > 0 && !job.never
     ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: feed.feed }) : null;
+  // Otherwise (still running, or opened again with every part booked) the job's last booking is the best guess: same lots, same numbers.
+  const last = feed && !sug ? await lastBooking(job.id, feed.feed.map((m) => m.itemId)) : null;
+  const fill = sug ? { good: sug.good, rejects: 0, shots: sug.shots, shift: shiftAt(job.end - 1), lots: sug.lots, extra: [] as { lot: string; qty: number }[] }
+    : last ? { ...last, shift: shiftAt(now) } : null;
+  const entries = await db.productionBooking.findMany({ where: { planSlotId: job.id }, orderBy: { producedAt: "desc" }, select: { id: true, bookingNumber: true, producedAt: true, shift: true, goodParts: true, rejectParts: true } });
   const hidden = <><input type="hidden" name="job" value={job.id} /><input type="hidden" name="range" value={range} /></>;
   return (
     <SidePanel narrow title={`${job.machine}: ${job.part}`} subtitle={job.name} closeHref={closeHref}>
@@ -47,6 +54,26 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
         {job.closedAt && <Form action={reopenAction}>{hidden}<button className={btnSecondaryCls}>Open again</button></Form>}
       </Card>
 
+      {/* What was booked on this job, each with Take back for an entry made by mistake (twice, or on the wrong job). */}
+      {entries.length > 0 && (
+        <Card className="space-y-2">
+          <h3 className="font-semibold">Parts booked on this job</h3>
+          <ul className="divide-y divide-line">
+            {entries.map((e) => (
+              <li key={e.id} className="space-y-1.5 py-2">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                  <span className="font-mono text-[13px]">{e.bookingNumber}</span>
+                  <span className="text-ink-3">{fmtMoment(e.producedAt.getTime())} · shift {e.shift}</span>
+                  <span className="ml-auto tabular-nums"><b>{n(e.goodParts)}</b> good{e.rejectParts ? `, ${n(e.rejectParts)} rejected` : ""}</span>
+                </div>
+                <TakeBack action={undoBookingAction} bookingId={e.id} number={e.bookingNumber} fields={{ job: job.id, range }} />
+              </li>
+            ))}
+          </ul>
+          {entries.length > 1 && <p className="text-xs text-ink-3">Booked the same parts twice? Take back the extra entry. It can be taken back until QA checks the parts or the store moves them.</p>}
+        </Card>
+      )}
+
       {job.needs && job.needs.short.length > 0 && <ShortList planned short={job.needs.short} />}
       {job.needs && <WaitList waits={job.needs.waits} />}
 
@@ -61,16 +88,21 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
                 {" "}If rejects, a stop or a different lot made it go otherwise, change the numbers before you save.
               </p>
             )}
+            {last && (
+              <p role="note" className="rounded-[10px] bg-info-bg p-2.5 text-[13px] text-info-ink">
+                <b>Filled in from the last booking</b> of this job ({n(last.good)} good, shift {last.shift0}, {last.at}). Saving adds these parts{left <= 0 ? `, and all ${n(job.qty)} planned are already booked` : ""}: change the numbers to what was made since.
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <label className={label}>Good parts<input name="goodParts" type="number" inputMode="numeric" min="0" step="1" required defaultValue={sug?.good} className={inputCls} /></label>
-              <label className={label}>Rejected<input name="rejectParts" type="number" inputMode="numeric" min="0" step="1" defaultValue={0} className={inputCls} /></label>
-              <label className={label}>Shots<input name="shots" type="number" inputMode="numeric" min="1" step="1" required defaultValue={sug?.shots} className={inputCls} /></label>
-              <label className={label}>Shift<select name="shift" defaultValue={shiftAt(sug ? job.end - 1 : now)} className={inputCls}><option>A</option><option>B</option><option>C</option></select></label>
+              <label className={label}>Good parts<input name="goodParts" type="number" inputMode="numeric" min="0" step="1" required defaultValue={fill?.good} className={inputCls} /></label>
+              <label className={label}>Rejected<input name="rejectParts" type="number" inputMode="numeric" min="0" step="1" defaultValue={fill?.rejects ?? 0} className={inputCls} /></label>
+              <label className={label}>Shots<input name="shots" type="number" inputMode="numeric" min="1" step="1" required defaultValue={fill?.shots} className={inputCls} /></label>
+              <label className={label}>Shift<select name="shift" defaultValue={fill?.shift ?? shiftAt(now)} className={inputCls}><option>A</option><option>B</option><option>C</option></select></label>
             </div>
             <div className="space-y-2">
               <p className="text-[13px] font-semibold">Material used <span className="font-normal text-ink-3">(scan or pick the lot)</span></p>
-              {feed.feed.map((m, i) => <LotRow key={m.itemId} i={i} name={m.name} code={m.code} lots={m.lots} uom={m.uom} note={m.regrind ? "only if used" : undefined} initial={sug?.lots[m.itemId]} />)}
-              <details><summary className="cursor-pointer text-[13px] font-semibold text-accent">Used more than one lot?</summary><div className="space-y-2 pt-2">{[0, 1, 2].map((k) => <LotRow key={k} i={feed.feed.length + k} name="Another lot" lots={feed.feed.flatMap((m) => m.lots)} uom="Qty" />)}</div></details>
+              {feed.feed.map((m, i) => <LotRow key={m.itemId} i={i} name={m.name} code={m.code} lots={m.lots} uom={m.uom} note={m.regrind ? "only if used" : undefined} initial={fill?.lots[m.itemId]} />)}
+              <details open={!!fill?.extra.length}><summary className="cursor-pointer text-[13px] font-semibold text-accent">Used more than one lot?</summary><div className="space-y-2 pt-2">{[0, 1, 2].map((k) => <LotRow key={k} i={feed.feed.length + k} name="Another lot" lots={feed.feed.flatMap((m) => m.lots)} uom="Qty" initial={fill?.extra[k]} />)}</div></details>
             </div>
             <details><summary className="cursor-pointer text-[13px] font-semibold text-accent">Runner weight and note</summary>
               <div className="grid gap-3 pt-2 sm:grid-cols-2">
@@ -83,32 +115,22 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
         </Card>
       ) : <Card><p className="text-sm text-ink-2">This part has no BOM, so parts can&apos;t be added. Ask an admin to add one.</p></Card>)}
 
-      {!job.closedAt && (
+      {/* A started job: Done, Needs more time and Not done are one question. One that hasn't started can only be called off. */}
+      {!job.closedAt && started && (
         <Card>
-          <Form action={doneAction} intents={{ notDone: notDoneAction }} className="space-y-3">
-            {hidden}
-            <h3 className="font-semibold">{started ? "Is the job finished?" : "Can't run this job?"}</h3>
-            {started && left > 0 && <p className="text-[13px] text-ink-3">{n(left)} parts are still to make. If you close it now, say why. They go back to the planner.</p>}
-            {(left > 0 || !started) && <Reason>Reason</Reason>}
-            <div className="flex flex-wrap gap-2">
-              {started && <button className={btnCls}>Done</button>}
-              <button name="intent" value="notDone" className={btnSecondaryCls}>Not done</button>
-            </div>
-          </Form>
+          <JobOutcome job={job.id} range={range} left={left} over={over} defaultEnd={toInput(Math.max(job.end, now) + 2 * HOUR)}
+            done={doneAction} notDone={notDoneAction} moreTime={moreTimeAction} />
         </Card>
       )}
-
-      {!job.closedAt && started && (
-        <Card><details open={over}><summary className={fold}>Needs more time?</summary>
-          <Form action={moreTimeAction} className="space-y-3 pt-3">
+      {!job.closedAt && !started && (
+        <Card>
+          <Form action={notDoneAction} className="space-y-3">
             {hidden}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className={label}>New finish<input type="datetime-local" name="end" required defaultValue={toInput(Math.max(job.end, now) + 2 * HOUR)} className={inputCls} /></label>
-              <Reason>Reason</Reason>
-            </div>
-            <button className={btnSecondaryCls}>Give more time</button>
+            <h3 className="font-semibold">Can&apos;t run this job?</h3>
+            <Reason>Reason</Reason>
+            <button className={btnSecondaryCls}>Not done</button>
           </Form>
-        </details></Card>
+        </Card>
       )}
 
       {!job.closedAt && !over && (
@@ -133,6 +155,22 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
       )}
     </SidePanel>
   );
+}
+
+/** The job's last booking as form defaults: parts, shots and the lots used, the first lot of each BOM material on its own row and the rest below. */
+async function lastBooking(jobId: string, feedItems: string[]) {
+  const b = await db.productionBooking.findFirst({
+    where: { planSlotId: jobId }, orderBy: { producedAt: "desc" },
+    select: { goodParts: true, rejectParts: true, shots: true, shift: true, producedAt: true, lotUses: { select: { qty: true, lot: { select: { lotNumber: true, itemId: true } } } } },
+  });
+  if (!b) return null;
+  const lots: Record<string, { lot: string; qty: number }> = {};
+  const extra: { lot: string; qty: number }[] = [];
+  for (const u of b.lotUses) {
+    const row = { lot: u.lot.lotNumber, qty: Number(u.qty) };
+    if (feedItems.includes(u.lot.itemId) && !lots[u.lot.itemId]) lots[u.lot.itemId] = row; else extra.push(row);
+  }
+  return { good: b.goodParts, rejects: b.rejectParts, shots: b.shots, shift0: b.shift, at: fmtMoment(b.producedAt.getTime()), lots, extra: extra.slice(0, 3) };
 }
 
 function LotRow({ i, name, code, lots, uom, note, initial }: { i: number; name: string; code?: string; lots: string[]; uom: string; note?: string; initial?: { lot: string; qty: number } }) {

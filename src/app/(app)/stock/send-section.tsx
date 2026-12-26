@@ -1,8 +1,9 @@
 import { db } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { storeOfLocation, type StoreDef } from "@/lib/stores";
-import { atAssembly } from "@/server/services/assembly";
-import { storeHoldings } from "@/server/services/stores";
+import { atAssembly, type AtAssembly } from "@/server/services/assembly";
+import { AssemblyRow, type AssemblyLot } from "@/components/stores/assembly-row";
+import { storeHoldings, type StoreLot } from "@/server/services/stores";
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { Badge, Card, Eyebrow, Mono, ScrollArea } from "@/components/ui";
@@ -11,6 +12,37 @@ import { backToWipAction, sendForAssemblyAction, sendToFgAction } from "./action
 
 const DAY = 86_400_000;
 const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 });
+/**
+ * One row per lot and bin. Packs Count & label split a lot into show as that lot, with what they hold together, and are sent
+ * together (pack by pack, in order); moulded parts in WIP aren't boxed, so the store never picks a pack.
+ */
+function lotsByBin(lots: StoreLot[]) {
+  const rows = new Map<string, { lotNumber: string; bin: string; qty: number; boxed: number; receivedAt: Date; pdi: string; packs: { lot: string; no: number }[] }>();
+  for (const l of lots) {
+    const name = l.parent ?? l.lotNumber;
+    for (const [bin, at] of Object.entries(l.atBin)) {
+      const key = `${name}:${bin}`;
+      const row = rows.get(key) ?? rows.set(key, { lotNumber: name, bin, qty: 0, boxed: 0, receivedAt: l.receivedAt, pdi: l.pdi, packs: [] }).get(key)!;
+      row.qty += at.qty; row.boxed += at.boxed;
+      if (l.pdi === "HOLD" || (l.pdi === "PENDING" && row.pdi !== "HOLD")) row.pdi = l.pdi;
+      row.packs.push({ lot: l.lotNumber, no: l.packNo ?? 0 });
+    }
+  }
+  return [...rows.values()].map((r) => ({ ...r, packs: r.packs.sort((a, b) => a.no - b.no).map((p) => p.lot) }));
+}
+
+/** Lots at assembly, whole: packs of one lot together, passed and waiting parts apart. */
+function assemblyLots(rows: AtAssembly[]): AssemblyLot[] {
+  const lots = new Map<string, AssemblyLot & { nos: { lot: string; no: number }[] }>();
+  for (const r of rows) {
+    const name = r.parent ?? r.lotNumber, key = `${name}:${r.passed}`;
+    const lot = lots.get(key) ?? lots.set(key, { lotNumber: name, code: r.code, qty: 0, since: r.since.toISOString().slice(0, 10), note: r.note, hold: false, passed: r.passed, packs: [], nos: [] }).get(key)!;
+    lot.qty += r.qty; lot.hold ||= r.hold;
+    lot.nos.push({ lot: r.lotNumber, no: r.packNo ?? 0 });
+  }
+  return [...lots.values()].map(({ nos, ...l }) => ({ ...l, packs: nos.sort((a, b) => a.no - b.no).map((p) => p.lot) }));
+}
+
 const PDI_TONE: Record<string, "warn" | "danger" | "ok" | "neutral"> = { PENDING: "warn", HOLD: "danger", RELEASED: "ok", NOT_REQUIRED: "neutral" };
 
 /**
@@ -80,20 +112,21 @@ export async function SendSection({ user, store, error, ok }: { user: HomeUser; 
                 </span>
               </div>
               <ul className="space-y-2">
-                {r.lots.flatMap((l) => l.bins.map((bin) => ({ l, bin }))).map(({ l, bin }) => {
-                  const free = Math.max(l.qty - l.boxed, 0);
+                {lotsByBin(r.lots).map((g) => {
+                  const free = Math.max(g.qty - g.boxed, 0);
                   return (
-                    <li key={`${l.lotId}:${bin}`} className="rounded-lg border border-line p-2.5">
+                    <li key={`${g.lotNumber}:${g.bin}`} className="rounded-lg border border-line p-2.5">
                       <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
-                        <Mono className="font-semibold">{l.lotNumber}</Mono>
-                        <span className="text-ink-3">in {bin} · {n(l.qty)} pcs{l.boxed ? ` (${n(l.boxed)} boxed)` : ""} · moulded {l.receivedAt.toISOString().slice(0, 10)}</span>
-                        <Badge tone={PDI_TONE[l.pdi] ?? "neutral"}>PDI {l.pdi.replace("_", " ").toLowerCase()}</Badge>
+                        <Mono className="font-semibold">{g.lotNumber}</Mono>
+                        <span className="text-ink-3">in {g.bin} · {n(g.qty)} pcs{g.boxed ? ` (${n(g.boxed)} boxed)` : ""}{g.packs.length > 1 ? ` · ${g.packs.length} packs` : ""} · moulded {g.receivedAt.toISOString().slice(0, 10)}</span>
+                        <Badge tone={PDI_TONE[g.pdi] ?? "neutral"}>PDI {g.pdi.replace("_", " ").toLowerCase()}</Badge>
                       </div>
                       {canMove && free > 0 && (
                         <Form action={sendToFgAction} intents={{ assembly: sendForAssemblyAction }} className="grid items-end gap-2 md:grid-cols-[7rem_1fr_1fr_auto_auto]">
                           <input type="hidden" name="back" value={back} />
-                          <input type="hidden" name="lotNumber" value={l.lotNumber} />
-                          <input type="hidden" name="fromCode" value={bin} />
+                          <input type="hidden" name="lotLabel" value={g.lotNumber} />
+                          {g.packs.map((p) => <input key={p} type="hidden" name="lotNumber" value={p} />)}
+                          <input type="hidden" name="fromCode" value={g.bin} />
                           <label className="text-[13px]">Qty<input name="qty" type="number" min="1" step="1" max={free} required defaultValue={Math.min(free, r.release || free)} className={inputCls} /></label>
                           <label className="text-[13px]">FG bin
                             <select name="toCode" className={inputCls}>{fgBins.map((b) => <option key={b.code} value={b.code}>{b.code}</option>)}</select>
@@ -114,16 +147,12 @@ export async function SendSection({ user, store, error, ok }: { user: HomeUser; 
 
       <section id="assembly" className="scroll-mt-4 space-y-2">
         <Eyebrow>AT ASSEMBLY</Eyebrow>
-        <p className="max-w-3xl text-sm text-ink-2">These parts still count as ours. When they are assembled, QA checks them: good parts go to the FG store, bad parts leave stock.</p>
+        <p className="max-w-3xl text-sm text-ink-2">These parts still count as ours. When they are assembled, QA checks them (Quality › Final QC): bad parts leave stock, and passed lots wait here for you to put away in WIP or move to FG.</p>
         {out.length === 0 ? <Card><p className="text-sm text-ink-3">Nothing is at assembly. Use “Send for assembly” on a WIP lot above.</p></Card> : (
           <ul className="divide-y divide-line overflow-hidden rounded-[14px] bg-white text-sm">
-            {out.map((t) => (
-              <li key={t.lotNumber} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-                <span><Mono className="font-semibold">{t.lotNumber}</Mono> {t.code} <span className="text-ink-3">sent {t.since.toISOString().slice(0, 10)}{t.note ? `, ${t.note}` : ""}</span></span>
-                <span className="flex items-center gap-3"><Mono>{n(t.qty)} pcs</Mono>
-                  {canMove && <Form action={backToWipAction}><input type="hidden" name="back" value={back} /><input type="hidden" name="lotNumber" value={t.lotNumber} /><button className={btnSecondaryCls}>Back to WIP</button></Form>}
-                </span>
-              </li>
+            {assemblyLots(out).map((t) => (
+              <AssemblyRow key={t.lotNumber} lot={t} back={back} action={backToWipAction} canMove={canMove}
+                wipBins={bins.filter((b) => storeOfLocation(b) === "WIP").map((b) => b.code)} fgBins={fgBins.map((b) => b.code)} />
             ))}
           </ul>
         )}

@@ -4,9 +4,9 @@ import type { ReturnSource } from "@prisma/client";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
 import { DomainError, transferMany, transferStock, type BulkMove } from "@/server/services/inventory";
 import { addBin, removeBin, removeRack, renameBin, renameRack, renameShelf } from "@/server/services/masters";
-import { backToWip, sendForAssembly } from "@/server/services/assembly";
+import { leaveAssembly, sendForAssembly } from "@/server/services/assembly";
 import { saveDayCount } from "@/server/services/consumables";
-import { countAndStore, countAndStoreMany, receiveReturn, sendToFg } from "@/server/services/stores";
+import { countAndStoreMany, receiveReturn, sendToFg } from "@/server/services/stores";
 import { pushAfter } from "@/server/push";
 import { RETURN_SOURCES } from "@/lib/stores";
 
@@ -86,22 +86,31 @@ export async function receiveReturnAction(formData: FormData) {
 export async function sendToFgAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
   return runAction(backOf(formData), `Moved to the FG store (${text(formData, "toCode")}).`, async () => {
-    await sendToFg({ lotNumber: text(formData, "lotNumber"), fromCode: text(formData, "fromCode"), toCode: text(formData, "toCode"), qty: num(formData, "qty"), userId: user.id });
+    await sendToFg({ lotNumbers: formData.getAll("lotNumber").map(String), fromCode: text(formData, "fromCode"), toCode: text(formData, "toCode"), qty: num(formData, "qty"), userId: user.id });
   });
 }
 
 export async function sendForAssemblyAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
   return runAction(backOf(formData), "Sent for assembly. QA checks the parts when they are assembled.", async () => {
-    await sendForAssembly({ lotNumber: text(formData, "lotNumber"), fromCode: text(formData, "fromCode"), qty: num(formData, "qty"), note: text(formData, "note"), userId: user.id });
-    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Parts sent for assembly", body: `${num(formData, "qty")} of ${text(formData, "lotNumber")}. Check them once they are assembled.`, url: "/quality?tab=finalqc", tag: "assembly" });
+    await sendForAssembly({ lotNumbers: formData.getAll("lotNumber").map(String), fromCode: text(formData, "fromCode"), qty: num(formData, "qty"), note: text(formData, "note"), userId: user.id });
+    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Parts sent for assembly", body: `${num(formData, "qty")} of ${text(formData, "lotLabel") || text(formData, "lotNumber")}. Check them once they are assembled.`, url: "/quality?tab=finalqc", tag: "assembly" });
   });
 }
 
-/** Parts sent to assembly by mistake. */
+/** From assembly: back to WIP (sent by mistake, or kept in WIP once QA passed it), or to FG once QA passed it. */
 export async function backToWipAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
-  return runAction(backOf(formData), "Back in the WIP store.", async () => { await backToWip({ lotNumber: text(formData, "lotNumber"), userId: user.id }); });
+  let to = "";
+  return runAction(backOf(formData), () => `${text(formData, "lotLabel") || text(formData, "lotNumber")}: ${to}.`, async () => {
+    const lotNumbers = formData.getAll("lotNumber").map(String);
+    // A passed lot is shared out: `fgQty` to an FG bin, `wipQty` put away in WIP.
+    const split = formData.has("fgQty")
+      ? [{ code: text(formData, "fgCode"), qty: Number(formData.get("fgQty") || 0) }, { code: text(formData, "wipCode"), qty: Number(formData.get("wipQty") || 0) }]
+      : undefined;
+    if (split && split.every((m) => !(m.qty > 0))) throw new DomainError("Enter how many parts go to FG and how many stay in WIP.", ["fgQty", "wipQty"]);
+    to = await leaveAssembly({ lotNumbers, to: split, toCode: text(formData, "toCode") || undefined, userId: user.id });
+  });
 }
 
 export async function dayCountAction(formData: FormData) {

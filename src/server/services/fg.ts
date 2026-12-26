@@ -77,7 +77,7 @@ export async function packLots(input: PackLotsInput, db: Db = defaultDb) {
       if (loc.type === "ASSEMBLY" || storeOfLocation(loc) === "WIP") throw new DomainError(`The parts in ${loc.code} are still in the WIP store or at assembly. They can be packed once they are in the FG store.`);
       if (loc.type === "STAGING") throw new DomainError(`${lot.lotNumber} is still in staging. The store puts it in an FG bin first.`);
       if (lot.pdiStatus === "HOLD") throw new DomainError(`QA has put lot ${lot.lotNumber} on hold, so it can't be packed.`);
-      if (lot.pdiStatus === "PENDING") throw new DomainError(`QA hasn't passed lot ${lot.lotNumber} yet. It can be packed once QA passes it.`);
+      // PDI comes after packing: QA samples the packed boxes and releases the lot (services/quality.ts decidePdiCheck).
       if (part === null) {
         part = lot.itemId;
         if (input.demandLineId) order = await orderFor(tx, input.demandLineId, part);

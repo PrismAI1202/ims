@@ -82,7 +82,7 @@ async function issuable(db: Db, itemIds: string[]): Promise<Map<string, number>>
       where: { qty: { gt: 0 }, location: { type: "STORAGE" }, lot: { itemId: { in: ids }, qcStatus: { in: ["APPROVED", "DEVIATED"] } } },
       select: { qty: true, lot: { select: { itemId: true, grnLine: { select: { grn: { select: { po: { select: { supplierId: true } } } } } } } } },
     }),
-    db.equivalentGrade.findMany({ where: { group: { itemId: { in: ids } } }, select: { supplierId: true, status: true, group: { select: { itemId: true } } } }),
+    db.equivalentGrade.findMany({ where: { itemId: null, group: { itemId: { in: ids } } }, select: { supplierId: true, status: true, group: { select: { itemId: true } } } }),
   ]);
   const out = new Map<string, number>();
   for (const { qty, lot } of balances) {
@@ -172,22 +172,27 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
     const regrindInBom = isRegrind && fgItemId ? { ok: !!jobBom?.alternates.some((b) => b.kind === "REGRIND" && b.itemId === l.itemId), bomFor: jobBom?.fgItem.code ?? "this part" } : null;
     const own = regrindInBom && !regrindInBom.ok ? [] : sortForPicking(await pickableLots(l.itemId, db));
     const reg = rule ? (await Promise.all(rule.regrindItemIds.filter((id) => !ownLines.has(id)).map((id) => pickableLots(id, db)))).flat() : [];
-    const lotIds = [...own, ...reg].map((x) => x.lotId);
+    // Approved grades that are Masters items of their own: their lots may stand in on this line (for a job, only those its BOM lists).
+    const itemGrades = isRegrind ? [] : await db.equivalentGrade.findMany({ where: { group: { itemId: l.itemId }, itemId: { not: null }, status: "APPROVED" }, select: { id: true, itemId: true, gradeName: true, item: { select: { code: true } } } });
+    const altLots = await Promise.all(itemGrades.map(async (g) => ({ g, lots: sortForPicking(await pickableLots(g.itemId!, db)) })));
+    const lotIds = [...own, ...reg, ...altLots.flatMap((a) => a.lots)].map((x) => x.lotId);
     const [info, grades] = await Promise.all([
       db.lot.findMany({ where: { id: { in: lotIds } }, select: { id: true, make: true, returnSource: true, packNo: true, parentLot: { select: { lotNumber: true } }, grnLine: { select: { grn: { select: { po: { select: { supplierId: true, supplier: { select: { name: true } } } } } } } } } }),
-      db.equivalentGrade.findMany({ where: { group: { itemId: l.itemId } }, select: { id: true, supplierId: true, gradeName: true, status: true } }),
+      db.equivalentGrade.findMany({ where: { itemId: null, group: { itemId: l.itemId } }, select: { id: true, supplierId: true, gradeName: true, status: true } }),
     ]);
     const meta = new Map(info.map((x) => [x.id, x]));
     const store = storeOfCategory(l.item.category);
-    const choices = (lots: typeof own, regrind: boolean): LotChoice[] => lots.flatMap((lot) => {
+    const choices = (lots: typeof own, regrind: boolean, alt?: (typeof itemGrades)[number]): LotChoice[] => lots.flatMap((lot) => {
       const m = meta.get(lot.lotId);
       const supplierId = m?.grnLine?.grn.po.supplierId;
-      const mine = regrind ? [] : grades.filter((g) => g.supplierId === supplierId);
+      const mine = regrind || alt ? [] : grades.filter((g) => g.supplierId === supplierId);
       const approved = mine.find((g) => g.status === "APPROVED");
       // A job's BOM lists the grades it may take; a slip with no job takes any grade QA approved.
       const allowed = approved && (!jobBom || mine.some((g) => g.status === "APPROVED" && bomGrades.has(g.id)));
-      const kind: LotKind = regrind ? "regrind" : mine.length === 0 ? "fifo" : allowed ? "alt" : "blocked";
+      const altOk = alt && (!jobBom || bomGrades.has(alt.id));
+      const kind: LotKind = regrind ? "regrind" : alt ? (altOk ? "alt" : "blocked") : mine.length === 0 ? "fifo" : allowed ? "alt" : "blocked";
       const note = regrind || isRegrind ? `Regrind${m?.returnSource ? ` · from ${m.returnSource.replace("_", " ").toLowerCase()}` : ""}`
+        : alt ? (altOk ? `Approved grade ${alt.item?.code ?? alt.gradeName}` : `Grade ${alt.item?.code ?? alt.gradeName} not in the ${jobBom?.fgItem.code} BOM`)
         : allowed ? `Approved grade ${approved.gradeName}` : approved ? `Grade ${approved.gradeName} not in the ${jobBom?.fgItem.code} BOM` : mine.length ? `Grade ${mine[0].gradeName} not approved by QA` : `Received ${lot.receivedAt.toISOString().slice(0, 10)}`;
       return lot.locations.map((loc) => ({
         lotNumber: m?.parentLot?.lotNumber ?? lot.lotNumber, bin: loc.code, available: loc.qty, receivedAt: lot.receivedAt.toISOString(),
@@ -204,7 +209,7 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
     return {
       id: l.id, code: l.item.code, name: l.item.name, category: l.item.category, store, uom: l.item.uom,
       qty: Number(l.qty), issued: Number(l.issuedQty), remaining: Number(l.qty) - Number(l.issuedQty), packSize: l.item.packSize === null ? null : Number(l.item.packSize),
-      lots: [...choices(own, false), ...choices(sortForPicking(reg), true)], regrind: rule && rule.regrindItemIds.some((id) => !ownLines.has(id)) ? { share: rule.share, bomFor: rule.bomFor } : null, regrindInBom,
+      lots: [...choices(own, false), ...altLots.flatMap((a) => choices(a.lots, false, a.g)), ...choices(sortForPicking(reg), true)], regrind: rule && rule.regrindItemIds.some((id) => !ownLines.has(id)) ? { share: rule.share, bomFor: rule.bomFor } : null, regrindInBom,
     };
   }));
   return { id: r.id, number: r.requestNumber, machine, job, raisedAt: r.createdAt.toISOString(), lines };

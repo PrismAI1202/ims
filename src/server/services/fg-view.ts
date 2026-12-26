@@ -1,6 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
-import { fillOrders, type BoxSum, type LooseLot, type OrderFill, type QaParts } from "@/lib/fg-orders";
+import { fillOrders, type BoxSum, type LooseLot, type OrderFill } from "@/lib/fg-orders";
 import { basePo, poKeyOf } from "@/lib/po-key";
 import { storeOfLocation } from "@/lib/stores";
 import { usualCustomer } from "./fg";
@@ -40,7 +40,7 @@ async function looseLots(db: Db, fgItemId?: string) {
   const [balances, boxed] = await Promise.all([
     db.stockBalance.findMany({
       where: { qty: { gt: 0 }, lot: { itemId: fgItemId, item: { category: "FG" }, qcStatus: "APPROVED" } }, orderBy: { lot: { receivedAt: "asc" } },
-      select: { qty: true, lotId: true, locationId: true, location: { select: { code: true, type: true, rack: true, store: true, active: true } }, lot: { select: { lotNumber: true, itemId: true, pdiStatus: true, pdiNote: true, pdiAt: true, receivedAt: true, item: { select: { code: true, name: true } } } } },
+      select: { qty: true, lotId: true, locationId: true, location: { select: { code: true, type: true, rack: true, store: true, active: true } }, lot: { select: { lotNumber: true, itemId: true, pdiStatus: true, pdiNote: true, pdiAt: true, receivedAt: true, item: { select: { code: true, name: true } }, parentLot: { select: { lotNumber: true } } } } },
     }),
     db.fgBox.groupBy({ by: ["lotId", "locationId"], where: { status: "IN_STOCK", lot: { itemId: fgItemId } }, _sum: { qty: true } }),
   ]);
@@ -58,28 +58,29 @@ export async function fgOverview(db: Db = defaultDb, now = new Date()): Promise<
       where: { status: "IN_STOCK" }, orderBy: { producedDate: "asc" },
       select: {
         qty: true, lotId: true, producedDate: true, demandLine: { select: { dueDate: true, customerId: true, customerPoId: true, customerRef: true, customerPo: { select: { poNumber: true } } } }, customer: { select: { name: true } },
-        lot: { select: { lotNumber: true, itemId: true, pdiStatus: true, pdiNote: true, pdiAt: true, receivedAt: true, item: { select: { code: true, name: true } } } },
+        lot: { select: { lotNumber: true, itemId: true, pdiStatus: true, pdiNote: true, pdiAt: true, receivedAt: true, item: { select: { code: true, name: true } }, parentLot: { select: { lotNumber: true } } } },
       },
     }),
     looseLots(db), boxSizes(db),
   ]);
 
-  const usable = new Map<string, number[]>(), withQa = new Map<string, QaParts[]>();
-  for (const l of loose) {
-    if (l.pdi === "ok") usable.set(l.itemId, [...(usable.get(l.itemId) ?? []), l.free]);
-    if (l.pdi === "wait") withQa.set(l.itemId, [...(withQa.get(l.itemId) ?? []), { lot: l.lotId, free: l.free }]);
-  }
-  const { rows, looseLeft, checkFor } = fillOrders(
+  const usable = new Map<string, number[]>();
+  // PDI comes after packing, so loose parts waiting for it can be packed; only held lots can't.
+  for (const l of loose) if (l.pdi !== "hold") usable.set(l.itemId, [...(usable.get(l.itemId) ?? []), l.free]);
+  const { rows, looseLeft } = fillOrders(
     lines.map((l) => ({
       id: l.id, poKey: poKeyOf(l), po: poName(l), customerId: l.customerId, customer: l.customer.name, fgItemId: l.fgItemId, code: l.fgItem.code, name: l.fgItem.name,
       due: iso(l.dueDate), open: l.qty - l.shippedQty, ordered: l.qty, sent: l.shippedQty, boxSize: sizes.get(l.fgItemId) ?? null,
     })),
-    boxes.map((b) => ({ fgItemId: b.lot.itemId, poKey: b.demandLine ? poKeyOf(b.demandLine) : null, pdi: pdiOf(b.lot.pdiStatus), qty: b.qty })), usable, sizes, withQa,
+    boxes.map((b) => ({ fgItemId: b.lot.itemId, poKey: b.demandLine ? poKeyOf(b.demandLine) : null, pdi: pdiOf(b.lot.pdiStatus), qty: b.qty })), usable, sizes,
   );
 
   const qa = new Map<string, QaLot & { hold: boolean }>(), stock = new Map<string, StockPart>();
-  const lotRow = (id: string, lot: (typeof loose)[number]["row"]) => {
-    const r = qa.get(id) ?? { lot: lot.lotNumber, code: lot.item.code, name: lot.item.name, pos: [], customer: "", boxes: 0, qty: 0, loose: 0, due: null, days: Math.floor((now.getTime() - (lot.pdiAt ?? lot.receivedAt).getTime()) / DAY), note: lot.pdiNote, hold: pdiOf(lot.pdiStatus) === "hold" };
+  // Packs Count & label once split a lot into are that lot here, as PDI decides for all of it.
+  const keyOf = (lot: { lotNumber: string; parentLot: { lotNumber: string } | null }) => lot.parentLot?.lotNumber ?? lot.lotNumber;
+  const lotRow = (lot: (typeof loose)[number]["row"]) => {
+    const id = keyOf(lot);
+    const r = qa.get(id) ?? { lot: id, code: lot.item.code, name: lot.item.name, pos: [], customer: "", boxes: 0, qty: 0, loose: 0, due: null, days: Math.floor((now.getTime() - (lot.pdiAt ?? lot.receivedAt).getTime()) / DAY), note: lot.pdiNote, hold: pdiOf(lot.pdiStatus) === "hold" };
     qa.set(id, r);
     return r;
   };
@@ -91,7 +92,7 @@ export async function fgOverview(db: Db = defaultDb, now = new Date()): Promise<
   for (const b of boxes) {
     const { lot } = b, pdi = pdiOf(lot.pdiStatus);
     if (pdi !== "ok") {
-      const r = lotRow(b.lotId, lot);
+      const r = lotRow(lot);
       r.boxes++; r.qty += b.qty;
       isFor(r, b.demandLine ? poName(b.demandLine) : "For stock", b.demandLine ? iso(b.demandLine.dueDate) : null, b.customer.name);
     }
@@ -102,15 +103,21 @@ export async function fgOverview(db: Db = defaultDb, now = new Date()): Promise<
   }
   for (const l of loose) {
     if (l.pdi === "ok") continue;
-    const r = lotRow(l.lotId, l.row);
+    const r = lotRow(l.row);
     r.loose += l.free; r.qty += l.free;
   }
-  for (const [id, orders] of checkFor) for (const o of orders) isFor(qa.get(id)!, o.po, o.due, o.customer);
+  // Loose parts waiting for PDI can be packed, so they are counted as loose for the orders; say which orders they'd go to.
+  for (const l of loose) {
+    if (l.pdi !== "wait") continue;
+    const r = qa.get(keyOf(l.row))!;
+    if (r.pos.length) continue;
+    for (const o of rows) if (o.fgItemId === l.itemId && o.loose > 0) isFor(r, o.po, o.due, o.customer);
+  }
   for (const r of qa.values()) if (r.pos.length === 0) r.pos.push(r.hold ? "No PO" : "For stock"); // loose parts no open order needs
   // Parts no order needs: a full box or more can be packed for stock; less than that is a leftover.
   const left = { parts: 0, lots: 0 };
   for (const l of loose) {
-    if (l.pdi !== "ok") continue;
+    if (l.pdi === "hold") continue;
     const spare = looseLeft.get(l.itemId) ?? 0, size = sizes.get(l.itemId) ?? 1;
     if (l.free < size) { left.parts += l.free; left.lots++; }
     if (spare < size) continue;
@@ -126,12 +133,12 @@ export async function fgOverview(db: Db = defaultDb, now = new Date()): Promise<
 // ───────── Packing one part ─────────
 
 export interface PackPart { fgItemId: string; code: string; name: string; customer: string | null; boxSize: number | null; lots: LooseLot[]; withQa: number }
-/** A part's loose lots QA has passed, and its usual box, for the pack panel. `withQa` counts loose parts that still wait for QA. */
+/** A part's loose lots that can be packed (all but those QA holds; PDI samples the boxes afterwards), and its usual box, for the pack panel. `withQa` counts loose parts on hold. */
 export async function packPart(fgItemId: string, db: Db = defaultDb): Promise<PackPart | null> {
   const [item, lots, sizes, customer] = await Promise.all([
     db.item.findFirst({ where: { id: fgItemId, category: "FG" }, select: { code: true, name: true } }), looseLots(db, fgItemId), boxSizes(db, fgItemId), usualCustomer(fgItemId, db),
   ]);
-  return item && { fgItemId, ...item, customer: customer?.name ?? null, boxSize: sizes.get(fgItemId) ?? null, lots: lots.filter((l) => l.pdi === "ok").map((l) => ({ lot: l.lot, bin: l.bin, free: l.free })), withQa: lots.reduce((a, l) => a + (l.pdi === "wait" ? l.free : 0), 0) };
+  return item && { fgItemId, ...item, customer: customer?.name ?? null, boxSize: sizes.get(fgItemId) ?? null, lots: lots.filter((l) => l.pdi !== "hold").map((l) => ({ lot: l.lot, bin: l.bin, free: l.free })), withQa: lots.reduce((a, l) => a + (l.pdi === "hold" ? l.free : 0), 0) };
 }
 
 /** What is now ready from a lot QA has just passed: loose parts to pack and boxes to send. */
@@ -144,7 +151,7 @@ export async function readyFromLot(lotNumber: string, db: Db = defaultDb) {
 
 // ───────── Every box ─────────
 
-export const BOX_FILTERS = { all: "All", stock: "In the store", nopo: "For stock", qa: "Waiting for QA", hold: "On hold", sent: "Sent" } as const;
+export const BOX_FILTERS = { all: "All", stock: "In the store", nopo: "For stock", qa: "Waiting for PDI", hold: "On hold", sent: "Sent" } as const;
 export type BoxFilter = keyof typeof BOX_FILTERS;
 export const BOXES_PAGE = 50;
 const FILTER: Record<BoxFilter, Prisma.FgBoxWhereInput> = {
@@ -176,6 +183,6 @@ export const boxDetail = (boxCode: string, db: Db = defaultDb): Promise<BoxRow |
 export function boxState(b: Pick<BoxRow, "status" | "dispatch"> & { lot: { pdiStatus: string } }): { label: string; tone: "ok" | "info" | "warn" | "danger" | "neutral" } {
   if (b.status === "DISPATCHED") return { label: "Sent", tone: "neutral" };
   if (b.lot.pdiStatus === "HOLD") return { label: "On hold", tone: "danger" };
-  if (b.lot.pdiStatus === "PENDING") return { label: "Waiting for QA", tone: "warn" };
+  if (b.lot.pdiStatus === "PENDING") return { label: "Waiting for PDI", tone: "warn" };
   return b.dispatch ? { label: "Being loaded", tone: "info" } : { label: "Ready to send", tone: "ok" };
 }

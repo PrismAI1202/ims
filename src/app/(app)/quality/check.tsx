@@ -14,8 +14,10 @@ import { DetailView } from "@/components/detail-view";
 import { Form } from "@/components/form";
 import { FileField } from "@/components/file-field";
 import { PartsCheck, PressSplit } from "@/components/parts-check";
+import { PdiSample } from "@/components/pdi-sample";
 import { Badge, Mono } from "@/components/ui";
-import { checkAssembled, checkBeforeDispatch, checkMoulded, decideInward, decidePressRejects, markForReturn, scrapRejected, sendBack } from "./actions";
+import { checkAssembled, checkBeforeDispatch, checkMoulded, decideInward, decidePressRejects, holdAtPdi, markForReturn, scrapRejected, sendBack } from "./actions";
+import { storeOfLocation } from "@/lib/stores";
 
 const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
@@ -168,19 +170,19 @@ async function Rejected({ row, user, back }: { row: QcRow; user: HomeUser; back:
 
 async function PressRejects({ bookingId, row, back, mayCheck }: { bookingId: string; row: QcRow; back: string; mayCheck: boolean }) {
   const p = (await pendingScrap()).find((x) => x.bookingId === bookingId)!;
-  const [size, booking] = await Promise.all([boxSizeOf(p.itemId), db.productionBooking.findUniqueOrThrow({ where: { id: p.bookingId }, select: { id: true, bookingNumber: true } })]);
+  const booking = await db.productionBooking.findUniqueOrThrow({ where: { id: p.bookingId }, select: { id: true, bookingNumber: true } });
   const regrind = await canRegrind(db, { id: "", supplierLotNo: booking.bookingNumber });
   return (
     <DetailView accent back={back} backLabel="Back to First QC" title={<>Press rejects of <Mono>{p.bookingNumber}</Mono></>} subtitle={p.part} right={<Badge tone="danger">{`${n(p.remaining)} to decide`}</Badge>}>
-      <Facts items={[["Machine", p.machine], ["Booked", day(row.since)], ["Rejected", `${n(p.rejectParts)} parts`], ["Part weight", `${n(p.partWeightG)} g`], ["Box size", boxFact(size, p.remaining)]]} />
-      {mayCheck ? <PressSplit action={decidePressRejects} bookingId={p.bookingId} qty={p.remaining} size={size} noRegrind={regrind.ok ? undefined : regrind.why} /> : <WithQa />}
+      <Facts items={[["Machine", p.machine], ["Booked", day(row.since)], ["Rejected", `${n(p.rejectParts)} parts`], ["Part weight", `${n(p.partWeightG)} g`]]} />
+      {mayCheck ? <PressSplit action={decidePressRejects} bookingId={p.bookingId} qty={p.remaining} noRegrind={regrind.ok ? undefined : regrind.why} /> : <WithQa />}
     </DetailView>
   );
 }
 
 const PARTS = {
   firstqc: { title: "First QC of", back: "Back to First QC", action: checkMoulded, passTo: "go to WIP staging, for the store to count, label and bin" },
-  finalqc: { title: "Final QC of", back: "Back to Final QC", action: checkAssembled, passTo: "go to staging, for the store to put in the FG store" },
+  finalqc: { title: "Final QC of", back: "Back to Final QC", action: checkAssembled, passTo: "stay at assembly, passed, for the store to put away in WIP or move to FG" },
   pdi: { title: "PDI of", back: "Back to PDI", action: checkBeforeDispatch, passTo: "are released where they are, ready to dispatch" },
 } as const;
 
@@ -188,27 +190,33 @@ async function Parts({ row, tab, back, mayCheck }: { row: QcRow; tab: Exclude<Ch
   const t = PARTS[tab];
   const lot = await db.lot.findUniqueOrThrow({
     where: { lotNumber: row.lotNumber! },
-    include: { demandLine: { include: { customer: true } }, boxes: { where: { status: "IN_STOCK" }, orderBy: { boxCode: "asc" }, select: { boxCode: true, qty: true, location: { select: { code: true } } } }, inspections: { orderBy: { inspectedAt: "desc" }, take: 1 } },
+    include: { demandLine: { include: { customer: true } }, inspections: { orderBy: { inspectedAt: "desc" }, take: 1 } },
   });
   const [booking, regrind, size] = await Promise.all([
     db.productionBooking.findFirst({ where: { OR: [{ fgLotId: lot.id }, { bookingNumber: lot.supplierLotNo }] }, include: { machine: true } }), canRegrind(db, lot), boxSizeOf(lot.itemId),
   ]);
   const was = tab === "finalqc" ? null : await earlier(lot.id, TAB_STAGE[tab]);
-  const held = tab === "finalqc" && lot.pdiStatus === "HOLD", boxes = tab === "pdi" ? lot.boxes : [], boxed = boxes.reduce((a, b) => a + b.qty, 0);
+  // PDI covers the lot and any packs Count & label once split it into: every box of theirs in the FG store.
+  const boxes = tab === "pdi" ? (await db.fgBox.findMany({
+    where: { status: "IN_STOCK", dispatchId: null, OR: [{ lotId: lot.id }, { lot: { parentLotId: lot.id, pdiStatus: { in: ["PENDING", "HOLD"] } } }] },
+    orderBy: { boxCode: "asc" }, select: { boxCode: true, qty: true, location: { select: { code: true, type: true, rack: true, store: true } } },
+  })).filter((b) => b.location.type === "STORAGE" && storeOfLocation(b.location) !== "WIP") : [];
+  const held = tab === "finalqc" && lot.pdiStatus === "HOLD", boxed = boxes.reduce((a, b) => a + b.qty, 0);
   return (
     <DetailView accent back={back} backLabel={t.back} title={<>{t.title} <Mono>{lot.lotNumber}</Mono></>} subtitle={`${row.code} ${row.name}`} right={<Badge tone={row.tone}>{row.status}</Badge>}>
       <Facts items={[
         ["Quantity", `${n(row.qty)} ${row.uom}`], ["Booking", booking?.bookingNumber ?? lot.supplierLotNo], ["Machine and shift", booking ? `${booking.machine.code}, shift ${booking.shift}` : null],
         ["Moulded", day(booking?.producedAt ?? lot.receivedAt)], ["Made for", lot.demandLine ? `${lot.demandLine.customer.name}, due ${day(lot.demandLine.dueDate)}` : "No customer order"],
         ...(tab === "pdi" ? [["Bin", row.from], ["In boxes", boxes.length ? <>{n(boxed)} parts <span className="block text-xs font-normal text-ink-3">{boxSizes(boxes)}</span></> : "None yet"], ["Loose", `${n(Math.max(0, row.qty - boxed))} parts`]] as [string, React.ReactNode][] : booking ? [["Rejected at the press", `${n(booking.rejectParts)} parts`]] as [string, React.ReactNode][] : []),
-        ...(boxes.length === 0 ? [["Box size", boxFact(size, row.qty)]] as [string, React.ReactNode][] : []),
+        ...(tab === "pdi" && boxes.length === 0 ? [["Box size", boxFact(size, row.qty)]] as [string, React.ReactNode][] : []),
         ...(lot.pdiNote ? [["Note", lot.pdiNote]] as [string, React.ReactNode][] : []),
       ]} />
       {was && <Editing was={was} />}
       {held ? <p className="text-sm text-danger-ink">This lot is on hold, so it can&apos;t be checked here.</p>
         : !mayCheck ? <WithQa />
-        : <PartsCheck key={lot.id} action={t.action} lotNumber={lot.lotNumber} qty={row.qty} partial={tab === "finalqc"} noRegrind={regrind.ok ? undefined : regrind.why} passTo={t.passTo} size={size}
-          boxes={boxes.map((b) => ({ code: b.boxCode, qty: b.qty, bin: b.location.code }))} />}
+        : tab === "pdi" ? <PdiSample key={lot.id} action={t.action} hold={holdAtPdi} lotNumber={lot.lotNumber} qty={row.qty} noRegrind={regrind.ok ? undefined : regrind.why}
+          boxes={boxes.map((b) => ({ code: b.boxCode, qty: b.qty, bin: b.location.code }))} />
+        : <PartsCheck key={lot.id} action={t.action} lotNumber={lot.lotNumber} qty={row.qty} partial={tab === "finalqc"} noRegrind={regrind.ok ? undefined : regrind.why} passTo={t.passTo} size={size} />}
     </DetailView>
   );
 }

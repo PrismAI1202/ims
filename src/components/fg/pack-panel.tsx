@@ -35,7 +35,7 @@ export function PackPanel({ part, orders, first, choices, today, closeHref, acti
               options={choices} onChange={(v) => router.replace(`/fg?view=pack&panel=pack&${v}`, { scroll: false })} />
           )}
         </Card>
-      ) : part.lots.length === 0 ? <Card><p className="text-sm text-ink-2">{part.withQa > 0 ? `${num(part.withQa)} parts of ${part.code} are waiting for QA. They can be packed once QA passes them.` : `No loose parts of ${part.code} are ready in the finished goods store. Parts can be packed once production has booked them and QA has passed them.`}</p></Card>
+      ) : part.lots.length === 0 ? <Card><p className="text-sm text-ink-2">{part.withQa > 0 ? `${num(part.withQa)} loose parts of ${part.code} are on hold by QA, so they can't be packed.` : `No loose parts of ${part.code} are in the finished goods store. Parts can be packed once they are in an FG bin.`}</p></Card>
         : <PackForm part={part} orders={orders} first={first} today={today} action={action} />}
     </SidePanel>
   );

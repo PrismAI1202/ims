@@ -36,9 +36,9 @@ describe("PackPanel", () => {
     for (const n of ["L-1", "L-2"]) fireEvent.change(screen.getByRole("spinbutton", { name: `Full boxes from ${n}` }), { target: { value: "0" } });
     expect(screen.getByRole("button", { name: "Enter the boxes to pack" })).toBeDisabled();
   });
-  it("says the parts are with QA when none are passed yet", () => {
+  it("says the parts are on hold when QA has stopped all of them", () => {
     render(<PackPanel part={{ ...part, lots: [], withQa: 1200 }} orders={orders} first="a" choices={[]} today="2026-12-20" closeHref="/fg" action={vi.fn()} />);
-    expect(screen.getByText(/1,200 parts of FG-1 are waiting for QA/)).toBeInTheDocument();
+    expect(screen.getByText(/1,200 loose parts of FG-1 are on hold by QA/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Pack/ })).toBeNull();
   });
 });

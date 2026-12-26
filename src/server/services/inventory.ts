@@ -339,7 +339,7 @@ export async function transferStock(input: TransferInput, db: Db = defaultDb) {
 }
 
 /** One move inside the caller's transaction (transferStock, and transferMany for the bulk move board). */
-async function transferIn(tx: Tx, input: TransferInput) {
+export async function transferIn(tx: Tx, input: TransferInput) {
     if (!(input.qty > 0)) throw new DomainError("Quantity must be positive.");
     if (input.fromCode === input.toCode) throw new DomainError("Source and destination bins are the same.");
     if (input.clientUuid) {
@@ -554,7 +554,7 @@ export async function issueOnSlip(lines: Omit<IssueInput, "slipNumber" | "client
       if (slipReg > 0) {
         const rule = await regrindRule(tx, lineId);
         const priorTotal = line.issues.reduce((a, i) => a + Number(i.qty), 0);
-        const priorReg = line.issues.filter((i) => i.lot.itemId !== line.itemId).reduce((a, i) => a + Number(i.qty), 0);
+        const priorReg = line.issues.filter((i) => i.lot.itemId !== line.itemId && i.lot.item.category === "REGRIND").reduce((a, i) => a + Number(i.qty), 0);
         const allowed = rule ? rule.share * (priorTotal + total) : 0;
         if (rule && priorReg + slipReg > allowed + 1e-9) {
           throw new DomainError(`${line.item.code}: regrind would be ${Math.round(((priorReg + slipReg) / (priorTotal + total)) * 100)}% of the blend; the ${rule.bomFor} BOM allows ${Math.round(rule.share * 100)}% (${fmt(allowed - priorReg)} ${line.item.uom} on this slip).`, [`line_${lineId}`]);
@@ -583,7 +583,21 @@ async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boo
   if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
   // Regrind may stand in for part of a resin when the BOM the machine runs blends them (the share is checked per slip).
   const regrind = lot.itemId !== line.itemId && lot.item.category === "REGRIND";
-  if (lot.itemId !== line.itemId) {
+  // An alternate grade picked from Masters is an item of its own: it may go out on its default material's line once QA approved it,
+  // and for a job only when the job's BOM lists it.
+  const altGrade = lot.itemId !== line.itemId && !regrind
+    ? await tx.equivalentGrade.findMany({ where: { itemId: lot.itemId, group: { itemId: line.itemId } }, select: { id: true, gradeName: true, status: true } })
+      .then((gs) => gs.find((g) => g.status === "APPROVED") ?? gs[0] ?? null)
+    : null;
+  if (altGrade) {
+    if (altGrade.status !== "APPROVED") throw new DomainError(`${lot.item.code} is grade ${altGrade.gradeName}, which QA hasn't approved for this material. Issue an approved grade.`);
+    const fgItemId = await jobPart(tx, line.request);
+    if (fgItemId) {
+      const bom = await tx.bom.findUnique({ where: { fgItemId }, select: { fgItem: { select: { code: true } }, alternates: { where: { kind: "GRADE", gradeId: altGrade.id }, select: { id: true } } } });
+      if (bom && bom.alternates.length === 0) throw new DomainError(`${lot.item.code} is grade ${altGrade.gradeName}, which the ${bom.fgItem.code} BOM doesn't allow. Issue the BOM's own material or a grade it lists.`);
+    }
+  }
+  if (lot.itemId !== line.itemId && !altGrade) {
     const rule = regrind ? await regrindRule(tx, line.id) : null;
     if (!regrind) throw new DomainError("Scanned lot is a different item than requested.");
     if (!rule || !rule.regrindItemIds.includes(lot.itemId)) {
@@ -608,8 +622,8 @@ async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boo
   const supplierId = lot.grnLineId
     ? (await tx.grnLine.findUnique({ where: { id: lot.grnLineId }, select: { grn: { select: { po: { select: { supplierId: true } } } } } }))?.grn.po.supplierId
     : undefined;
-  if (supplierId && !regrind) {
-    const grades = await tx.equivalentGrade.findMany({ where: { supplierId, group: { itemId: line.itemId } }, select: { id: true, gradeName: true, status: true } });
+  if (supplierId && !regrind && !altGrade) {
+    const grades = await tx.equivalentGrade.findMany({ where: { supplierId, itemId: null, group: { itemId: line.itemId } }, select: { id: true, gradeName: true, status: true } });
     if (grades.length > 0 && !grades.some((g) => g.status === "APPROVED")) {
       throw new DomainError(`Lot ${lot.lotNumber} is grade ${grades[0].gradeName}, which QA hasn't approved for this material. Issue an approved grade.`);
     }

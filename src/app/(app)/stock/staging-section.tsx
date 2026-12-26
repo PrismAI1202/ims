@@ -73,20 +73,26 @@ export async function StagingSection({ user, store, sp }: {
   });
 
   // The Count & label panel: the lots ticked (only released ones), each with the bins of this store, those holding the item first.
-  const storeBins = bins.filter((b) => storeOfLocation(b) === store.kind || (store.kind === "WIP" && storeOfLocation(b) === "FG"));
+  // The WIP store's lots are either put away in WIP or released to the FG store: two lists, never one mixed list.
+  const storeBins = bins.filter((b) => storeOfLocation(b) === store.kind);
+  const fgBins = store.kind === "WIP" ? bins.filter((b) => storeOfLocation(b) === "FG") : [];
   const binsWith = new Map<string, Set<string>>();
   const used = new Set<string>();
   for (const h of held) { (binsWith.get(h.lot.item.code) ?? binsWith.set(h.lot.item.code, new Set()).get(h.lot.item.code)!).add(h.location.code); used.add(h.location.code); }
   const wanted = (sp.label ?? "").split(",").map((s) => s.trim()).filter(Boolean);
   const toLabel: LabelLot[] = rows.filter((r) => wanted.includes(r.lotNumber) && (r.qc === "APPROVED" || r.qc === "DEVIATED") && r.count !== "SUBMITTED").map((r) => {
     const has = binsWith.get(r.itemCode) ?? new Set<string>();
-    const ordered = [...storeBins].sort((a, b) => Number(has.has(b.code)) - Number(has.has(a.code)) || Number(used.has(a.code)) - Number(used.has(b.code)) || a.code.localeCompare(b.code));
+    const order = (list: typeof bins) => [...list].sort((a, b) => Number(has.has(b.code)) - Number(has.has(a.code)) || Number(used.has(a.code)) - Number(used.has(b.code)) || a.code.localeCompare(b.code));
+    const choices = (list: typeof bins) => order(list).map((b) => ({ code: b.code, label: `${b.code}${has.has(b.code) ? ` · holds ${r.itemCode}` : used.has(b.code) ? "" : " · empty"}` }));
+    const ordered = order(storeBins);
     return {
       lotNumber: r.lotNumber, itemCode: r.itemCode, itemName: r.itemName, category: r.category, uom: r.uom, qty: r.qty,
-      pack: defaultPackSize(r.uom, r.qty, { packSize: r.packSize, regrind: store.kind === "REGRIND" }),
+      // Moulded parts reach WIP and FG staging loose; they are boxed later (Finished goods › Pack), so the lot stays one lot.
+      ...(store.kind === "WIP" || store.kind === "FG" ? { pack: r.qty, whole: true } : { pack: defaultPackSize(r.uom, r.qty, { packSize: r.packSize, regrind: store.kind === "REGRIND" }) }),
       supplier: r.returnSource ? `Return · ${returnSourceLabel(r.returnSource)}` : r.supplier ?? "In-house", make: r.make, receivedAt: r.receivedAt.toISOString(),
       bins: ordered.map((b) => ({ code: b.code, label: `${b.code}${has.has(b.code) ? ` · holds ${r.itemCode}` : used.has(b.code) ? "" : " · empty"}` })),
       suggested: ordered[0]?.code ?? null,
+      ...(store.kind === "WIP" && { release: choices(fgBins) }),
     };
   });
 

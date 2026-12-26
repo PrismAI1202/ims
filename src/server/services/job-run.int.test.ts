@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { DAY, HOUR } from "@/lib/plant-time";
-import { closeJob, editJob, giveMoreTime, jobFeed, jobOutcomes, markSeen, productionPlan, reopenJob, unseenChanges } from "./job-run";
+import { closeJob, editJob, giveMoreTime, jobFeed, jobOutcomes, markSeen, productionPlan, reopenJob, undoBooking, unseenChanges } from "./job-run";
 import { planJobs } from "./planning";
 import { bookProduction } from "./production";
 import { setRule } from "./settings";
@@ -67,6 +67,41 @@ describe("booking against a job", () => {
   it("refuses a job that hasn't started or is for something else", async () => {
     await expect(book(await job(2, 5), 100)).rejects.toThrow(/change its start to now first/);
     await expect(book(await behind(-2, 5), 100)).rejects.toThrow(/planner changed this job/);
+  });
+});
+
+describe("taking back a booking", () => {
+  it("takes back a double entry: its parts leave the stock, and the job opens again once it is short", async () => {
+    const id = await job(-3, 5);
+    const first = await book(id, 3000);
+    expect((await book(id, 2000)).jobDone).toBe(true);
+    await reopenJob(id, undefined, db);
+    const twice = await book(id, 2000); // the same parts booked again by mistake
+    expect(await line(id)).toMatchObject({ made: 7000, status: "done" });
+
+    await expect(undoBooking({ bookingId: twice.booking.id, reason: "" }, db)).rejects.toThrow(/Say why/);
+    expect(await undoBooking({ bookingId: twice.booking.id, reason: "Entered twice" }, db)).toMatchObject({ what: expect.stringMatching(/^Took back PB-.* \(2,000 good, 0 rejected\)$/) });
+    expect(await line(id)).toMatchObject({ made: 5000, status: "done" }); // still all made: stays done
+    const lot = twice.fgLotId!;
+    expect(Number((await db.stockBalance.findFirstOrThrow({ where: { lotId: lot } })).qty)).toBe(0);
+    expect((await db.stockTransaction.findMany({ where: { lotId: lot }, orderBy: { createdAt: "asc" } })).map((t) => [t.type, Number(t.qty), t.refType]))
+      .toEqual([["PRODUCTION_IN", 2000, "PRODUCTION"], ["ADJUST", -2000, "BOOKING_UNDO"]]);
+    await expect(undoBooking({ bookingId: twice.booking.id, reason: "again" }, db)).rejects.toThrow(/already gone/);
+
+    // Taking back one it can't do without: the job is short again, so it opens.
+    await undoBooking({ bookingId: first.booking.id, reason: "Wrong job" }, db);
+    expect(await line(id)).toMatchObject({ made: 2000 });
+    expect((await slot(id)).result).toBeNull();
+    expect((await unseenChanges(db)).map((c) => c.what)).toEqual([expect.stringMatching(/the job is open again$/), expect.stringMatching(/^Took back/)]);
+  });
+
+  it("refuses once the parts have moved on", async () => {
+    const id = await job(-3, 5);
+    const r = await book(id, 1000);
+    const bal = await db.stockBalance.findFirstOrThrow({ where: { lotId: r.fgLotId! } });
+    await db.stockTransaction.create({ data: { type: "TRANSFER", lotId: r.fgLotId!, locationId: bal.locationId, qty: -10, refType: "TRANSFER" } });
+    await expect(undoBooking({ bookingId: r.booking.id, reason: "Entered twice" }, db)).rejects.toThrow(/checked, counted, packed or moved/);
+    expect(await db.productionBooking.count()).toBe(1);
   });
 });
 

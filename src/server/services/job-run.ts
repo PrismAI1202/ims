@@ -5,6 +5,7 @@ import { inRange, jobStatus, madeByRun, rangeOf, STATUS, type JobStatus, type Ma
 import { DAY, fmtMoment } from "@/lib/plant-time";
 import type { JobNeeds } from "@/lib/plan-materials";
 import { DomainError } from "./inventory";
+import { gradeItemsOf } from "./equivalents";
 import { jobLabels, loadPlan } from "./job-materials";
 import { changeIn, checkMaterials, checkMove, checkFit, checkQty, checkTime, lockPlan, runOf } from "./planning";
 import { needsOnPlan } from "./plan-deliveries";
@@ -78,6 +79,53 @@ export async function afterBooking(tx: Tx, id: string, userId?: string, now = ne
   if (!slot.qty || made < slot.qty) return false;
   await closeIn(tx, slot, made, { result: "DONE", userId }, now);
   return true;
+}
+
+/**
+ * Takes back a booking entered by mistake (twice, or on the wrong job), while nothing has happened to what it made: its parts still wait
+ * untouched where they were put (no QC decision, count, pack, box or move) and its runner regrind hasn't been used or moved. Both lots
+ * get reversing ledger rows (ADJUST, refType BOOKING_UNDO) so the ledger keeps the story; the booking itself goes, so made, OEE and
+ * variance no longer count it. A job this booking closed opens again when it now has parts to make. The planner reads it with the reason.
+ */
+export async function undoBooking(input: { bookingId: string; reason: string; userId?: string }, db: Db = defaultDb, now = new Date()): Promise<PlanNews> {
+  const reason = why(input.reason);
+  return db.$transaction(async (tx) => {
+    await lockPlan(tx);
+    const b = await tx.productionBooking.findUnique({
+      where: { id: input.bookingId },
+      select: { id: true, bookingNumber: true, goodParts: true, rejectParts: true, fgLotId: true, regrindLotId: true, planSlotId: true, machine: { select: { code: true } }, bom: { select: { fgItem: { select: { code: true } } } }, _count: { select: { scrap: { where: { reopenedAt: null } } } } },
+    });
+    if (!b) throw new DomainError("That entry is already gone. Refresh the page.");
+    const blocked = (what: string) => new DomainError(`${b.bookingNumber} can't be taken back: ${what}. Undo that first, or add a correction.`);
+    if (b._count.scrap > 0) throw blocked("QA has already decided its rejected parts");
+    for (const [lotId, first] of [[b.fgLotId, "PRODUCTION_IN"], [b.regrindLotId, "REGRIND_IN"]] as const) {
+      if (!lotId) continue;
+      const lot = await tx.lot.findUniqueOrThrow({ where: { id: lotId }, select: { lotNumber: true, _count: { select: { inspections: true, packs: true, boxes: true } } } });
+      const other = await tx.stockTransaction.count({ where: { lotId, NOT: { type: first, refType: "PRODUCTION", refId: b.bookingNumber } } });
+      const issued = await tx.issueLine.count({ where: { lotId } });
+      if (first === "PRODUCTION_IN" && (lot._count.inspections || lot._count.packs || lot._count.boxes || other)) throw blocked(`its parts (lot ${lot.lotNumber}) have been checked, counted, packed or moved`);
+      if (first === "REGRIND_IN" && (other || issued)) throw blocked(`its runner regrind (lot ${lot.lotNumber}) has been used or moved`);
+      for (const bal of await tx.stockBalance.findMany({ where: { lotId, qty: { not: 0 } } })) {
+        await tx.stockTransaction.create({ data: { type: "ADJUST", lotId, locationId: bal.locationId, qty: bal.qty.negated(), refType: "BOOKING_UNDO", refId: b.bookingNumber, userId: input.userId, createdAt: now } });
+        await tx.stockBalance.update({ where: { id: bal.id }, data: { qty: 0 } });
+      }
+    }
+    await tx.productionBooking.delete({ where: { id: b.id } });
+
+    const what = `Took back ${b.bookingNumber} (${n(b.goodParts)} good, ${n(b.rejectParts)} rejected)`;
+    const slot = b.planSlotId ? await tx.planSlot.findUnique({ where: { id: b.planSlotId }, include: slotSelect }) : null;
+    if (slot?.kind === "JOB" && slot.fgItemId) {
+      const job = { ...slot, fgItemId: slot.fgItemId };
+      // Closed by this booking (all parts made), it is short again: open it, as "Open again" would.
+      if (job.result === "DONE" && (await madeFor(tx, job)) < (job.qty ?? 0)) {
+        await tx.planSlot.update({ where: { id: job.id }, data: { result: null, resultNote: null, closedAt: null, closedById: null } });
+        return tell(tx, job, `${what}; the job is open again`, reason, input.userId, now);
+      }
+      return tell(tx, job, what, reason, input.userId, now);
+    }
+    await tx.planChange.create({ data: { machine: b.machine.code, part: b.bom.fgItem.code, what, reason, userId: input.userId, createdAt: now } });
+    return { machine: b.machine.code, part: b.bom.fgItem.code, what };
+  }, { timeout: 30_000 });
 }
 
 // ── Done or not done ──
@@ -249,10 +297,14 @@ export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()):
     ...bom.lines.map((l) => ({ itemId: l.itemId, item: l.item, regrind: false, pct: l.pct === null ? null : Number(l.pct), order: l.kind === "RESIN" ? 0 : 1 })),
     ...bom.alternates.map((a) => ({ itemId: a.itemId!, item: a.item!, regrind: true, pct: a.maxPct === null ? null : Number(a.maxPct), order: 2 })),
   ].sort((a, b) => a.order - b.order);
-  const given = await db.issueLine.findMany({
-    where: { issuedAt: { gte: new Date(now.getTime() - 14 * DAY) }, lot: { itemId: { in: feed.map((l) => l.itemId) } }, requestLine: { request: { OR: [{ planSlotId: id }, { machineId: slot.machineId }] } } },
+  // Lots of an approved grade that is a Masters item of its own are listed under the material they replace.
+  const gradeAlts = await db.bomAlternate.findMany({ where: { bomId: bom.id, kind: "GRADE", gradeId: { not: null } }, select: { gradeId: true } });
+  const gradeItems = await gradeItemsOf(db, gradeAlts.map((a) => a.gradeId!));
+  const asBom = (itemId: string) => gradeItems.get(itemId)?.forItemId ?? itemId;
+  const given = (await db.issueLine.findMany({
+    where: { issuedAt: { gte: new Date(now.getTime() - 14 * DAY) }, lot: { itemId: { in: [...feed.map((l) => l.itemId), ...gradeItems.keys()] } }, requestLine: { request: { OR: [{ planSlotId: id }, { machineId: slot.machineId }] } } },
     orderBy: { issuedAt: "desc" }, select: { lot: { select: { itemId: true, lotNumber: true } } },
-  });
+  })).map((g) => ({ lot: { ...g.lot, itemId: asBom(g.lot.itemId) } }));
   return {
     bomId: bom.id, cavities: bom.mould.cavities, partWeightG: Number(bom.partWeightG), runnerWeightG: Number(bom.mould.runnerWeightG ?? 0),
     feed: feed.map((l) => ({

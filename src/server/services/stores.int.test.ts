@@ -172,6 +172,19 @@ describe("WIP", () => {
     // Still ours: the plan counts all 100, so nothing is made or bought twice.
     expect((await stockByItem(db)).find((r) => r.code === "FG-1")?.onHand).toBe(100);
   });
+
+  it("shows packs of one lot as that lot and sends them together, pack by pack", async () => {
+    const parent = await lotIn("LOT-P", ids.part, ids.wip, 0);
+    for (const [no, qty] of [[1, 50], [2, 50], [3, 30]] as const) await lotIn(`LOT-P-P0${no}`, ids.part, ids.wip, qty, { parentLotId: parent.id, packNo: no });
+    const lots = (await storeHoldings("WIP", db))[0].lots.filter((l) => l.parent === "LOT-P");
+    expect(lots.map((l) => l.atBin["W1-01-01"].qty)).toEqual([50, 50, 30]);
+    await expect(sendToFg({ lotNumbers: ["LOT-P-P01", "LOT-P-P02", "LOT-P-P03"], fromCode: "W1-01-01", toCode: "F1-01-01", qty: 131 }, db)).rejects.toThrow(/Only 130/);
+    await sendToFg({ lotNumbers: ["LOT-P-P01", "LOT-P-P02", "LOT-P-P03"], fromCode: "W1-01-01", toCode: "F1-01-01", qty: 70 }, db);
+    await sendForAssembly({ lotNumbers: ["LOT-P-P01", "LOT-P-P02", "LOT-P-P03"], fromCode: "W1-01-01", qty: 40 }, db);
+    const left = (await storeHoldings("WIP", db))[0].lots.filter((l) => l.parent === "LOT-P").map((l) => [l.lotNumber, l.qty]);
+    expect(left).toEqual([["LOT-P-P03", 20]]);
+    expect((await storeHoldings("FG", db))[0].lots.map((l) => [l.lotNumber, l.qty])).toEqual([["LOT-P-P01", 50], ["LOT-P-P02", 20]]);
+  });
 });
 
 describe("after assembly", () => {
@@ -209,7 +222,7 @@ describe("after assembly", () => {
     await expect(checkAssembly({ lotNumber: "LOT-W", good: 9, bad: 2, reason: "Bent" }, db)).rejects.toThrow(/Only 10/);
     await expect(checkAssembly({ lotNumber: "LOT-W", good: 8, bad: 2 }, db)).rejects.toThrow(/what is wrong/);
     await expect(checkAssembly({ lotNumber: "LOT-W", good: 8, bad: 0, toCode: "R1-01-01" }, db)).rejects.toThrow(/FG store/);
-    expect(await backToWip({ lotNumber: "LOT-W" }, db)).toBe("W1-01-01");
+    expect(await backToWip({ lotNumber: "LOT-W" }, db)).toBe("10 in W1-01-01");
     expect((await storeHoldings("WIP", db))[0].qty).toBe(100);
   });
 

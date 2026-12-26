@@ -15,13 +15,15 @@ import { cn } from "@/components/ui/cn";
 import { BOX_FILTERS, BOXES_PAGE, boxDetail, boxState, fgOverview, findBoxes, packPart, type BoxFilter, type FgOrder, type QaLot } from "@/server/services/fg-view";
 import { changeBoxPo, giveStock, pack } from "./actions";
 import { CratesTab } from "./tabs/crates";
+import { db } from "@/server/db";
+import { dispatchBoard, LINE_STATE, type BoardCustomer } from "@/lib/dispatch-board";
 
 export const instant = false;
 
-const VIEWS = ["pack", "qa", "hold", "ready", "stock", "boxes", "crates"] as const;
+const VIEWS = ["dispatch", "pack", "qa", "hold", "ready", "stock", "boxes", "crates"] as const;
 type View = (typeof VIEWS)[number];
 const SHOWN = 100; // of a long list; search reaches the rest
-const STATES = { now: "Pack now", come: "Waiting for parts", qa: "With QA", all: "All open orders" } as const;
+const STATES = { now: "Pack now", come: "Waiting for parts", qa: "Waiting for PDI", all: "All open orders" } as const;
 type State = keyof typeof STATES;
 
 /**
@@ -33,13 +35,17 @@ export default async function FgPage({ searchParams }: {
 }) {
   const user = await requireView("fg");
   const sp = await searchParams, q = sp.q?.trim() || undefined;
-  const packer = can(user, "fg.pack"), crates = can(user, "crates.manage");
+  const packer = can(user, "fg.pack"), crates = can(user, "crates.manage"), dispatcher = can(user, "dispatch.manage") && canView(user, "orders");
   const asked = sp.tab === "crates" ? "crates" : VIEWS.find((v) => v === sp.view);
-  const view: View = asked === "crates" ? (crates ? "crates" : "pack") : asked ?? (packer ? "pack" : crates ? "crates" : "pack");
+  // Whoever loads trucks opens on Dispatch: customer by customer, what can go now and what still waits.
+  const view: View = asked === "crates" ? (crates ? "crates" : "pack") : asked ?? (dispatcher ? "dispatch" : packer ? "pack" : crates ? "crates" : "pack");
   const state: State = sp.show === "come" || sp.show === "qa" || sp.show === "all" ? sp.show : "now";
   const filter: BoxFilter = (Object.keys(BOX_FILTERS) as BoxFilter[]).find((k) => k === sp.show) ?? "all", pageNo = Math.max(1, Math.floor(Number(sp.page)) || 1);
 
   const data = await fgOverview(), { orders, today } = data;
+  const board = dispatchBoard(orders, today, sp.show === "ready" || sp.show === "pending" ? sp.show : "all");
+  const allBoard = sp.show === "ready" || sp.show === "pending" ? dispatchBoard(orders, today) : board;
+  const loading = view === "dispatch" ? await db.dispatch.findMany({ where: { status: "LOADING" }, orderBy: { createdAt: "asc" }, select: { id: true, dcNumber: true, customerId: true, _count: { select: { boxes: true } } } }) : [];
   const [boxes, box, part] = await Promise.all([
     view === "boxes" ? findBoxes({ q, filter, page: pageNo }) : null, sp.box ? boxDetail(sp.box) : null,
     packer && sp.panel === "pack" && (sp.part || sp.order) ? packPart(sp.part ?? orders.find((o) => o.id === sp.order)?.fgItemId ?? "") : null,
@@ -51,8 +57,10 @@ export default async function FgPage({ searchParams }: {
   const late = (xs: FgOrder[]) => xs.filter((o) => o.due < today).length;
   const lots = (n: number) => plural(n, "lot");
   const lateLots = data.waiting.filter((l) => l.due && l.due < today).length;
+  const readyCustomers = allBoard.filter((c) => c.readyParts > 0), readyParts = readyCustomers.reduce((a, c) => a + c.readyParts, 0);
   const tiles: { key: View; label: string; value: number; sub: string; tone: string }[] = [
-    { key: "qa", label: "Waiting for QA", value: data.waiting.length, sub: data.waiting.length ? lateLots ? `lots, ${num(lateLots)} for late orders` : `lots, ${num(sumQty(data.waiting))} parts` : "Nothing to check", tone: lateLots ? "text-danger-ink" : "text-ink" },
+    { key: "dispatch", label: "Ready to load", value: readyCustomers.length, sub: readyParts ? `customers, ${num(readyParts)} parts packed and passed` : "Nothing is ready yet", tone: readyCustomers.length ? "text-ok-ink" : "text-ink" },
+    { key: "qa", label: "Waiting for PDI", value: data.waiting.length, sub: data.waiting.length ? lateLots ? `lots, ${num(lateLots)} for late orders` : `lots, ${num(sumQty(data.waiting))} parts` : "Nothing for QA to sample", tone: lateLots ? "text-danger-ink" : "text-ink" },
     { key: "pack", label: "Orders to pack now", value: toPack.length, sub: `${num(byState.come.length)} more wait for parts`, tone: toPack.length ? "text-danger-ink" : "text-ok-ink" },
     { key: "ready", label: "Orders ready to send", value: ready.length, sub: late(ready) ? `${num(late(ready))} past their due date` : "Packed and passed by QA", tone: "text-ink" },
     { key: "hold", label: "On hold", value: data.held.length, sub: data.held.length ? `lots, oldest for ${data.held[0].days} days` : "Nothing is on hold", tone: data.held.length ? "text-danger-ink" : "text-ink" },
@@ -65,7 +73,7 @@ export default async function FgPage({ searchParams }: {
 
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="STORE & SHOP FLOOR" title="Finished goods" subtitle="QA passes the parts, then they are packed for each customer PO and sent"
+      <PageHeader eyebrow="STORE & SHOP FLOOR" title="Finished goods" subtitle="Parts are packed for each customer PO, QA samples the boxes (PDI), then they are sent"
         right={<span className="flex flex-wrap gap-2">
           {canView(user, "orders") && can(user, "dispatch.manage") && <Link href="/orders?kind=dispatch" className={headerBtnCls}>Dispatch<ArrowRight size={16} aria-hidden /></Link>}
           {packer && <Link href={href("/fg", { view, show: sp.show, panel: "pack" })} scroll={false} className={buttonClass({ size: "sm" })}><PackagePlus size={16} aria-hidden />Pack parts</Link>}
@@ -74,9 +82,9 @@ export default async function FgPage({ searchParams }: {
       {printable.length > 0 && <p className="flex flex-wrap items-center gap-3 rounded-[10px] border border-line bg-surface px-4 py-3 text-sm">Stick a label on each box.<Link href={`/fg/labels?boxes=${printable.join(",")}`} target="_blank" className={headerBtnCls}><Printer size={16} aria-hidden />Print {plural(printable.length, "label")}</Link></p>}
 
       <nav aria-label="Finished goods" className="space-y-3">
-        <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
+        <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           {tiles.map((t) => (
-            <li key={t.key} className="last:col-span-2 md:last:col-span-1">
+            <li key={t.key}>
               <Link href={`/fg?view=${t.key}`} scroll={false} aria-current={view === t.key ? "page" : undefined} className={cn("flex h-full min-h-24 flex-col justify-between gap-1 rounded-[10px] border bg-surface px-4 py-3 hover:border-primary", view === t.key ? "border-primary bg-primary-soft" : "border-line")}>
                 <span className="text-[13px] font-semibold text-ink-2">{t.label}</span>
                 <span><b className={cn("block font-display text-[26px] font-extrabold leading-none", t.tone)}>{num(t.value)}</b><span className="mt-1 block text-xs text-ink-2">{t.sub}</span></span>
@@ -90,16 +98,19 @@ export default async function FgPage({ searchParams }: {
       {view === "crates" ? <CratesTab q={q} /> : (
         <section className="space-y-3">
           <div>
-            <h2 className="font-display text-lg font-bold">{{ pack: "Orders to pack", qa: "Waiting for QA", hold: "On hold", ready: "Orders ready to send", stock: "For stock", boxes: "All boxes" }[view]}</h2>
+            <h2 className="font-display text-lg font-bold">{{ dispatch: "Dispatch by customer", pack: "Orders to pack", qa: "Waiting for PDI", hold: "On hold", ready: "Orders ready to send", stock: "For stock", boxes: "All boxes" }[view]}</h2>
             <p className="text-sm text-ink-2">{{
-              pack: "Open customer POs, the earliest due first. Only parts QA has passed can be packed.", qa: "Parts can be packed once QA passes their lot. Lots for the orders due first are at the top.", hold: "QA stopped these lots. They don't count towards an order.",
+              dispatch: "Every open customer PO, customer by customer. Ready to load = packed and passed at PDI. The rest says what it waits for: PDI, packing or production.",
+              pack: "Open customer POs, the earliest due first. Pack the parts; QA then samples the packed boxes at PDI.", qa: "Lots QA still has to sample at PDI. Their boxes can go on a truck once the lot passes. Lots for the orders due first are at the top.", hold: "QA stopped these lots. They don't count towards an order.",
               ready: "Every part is boxed and passed by QA.", stock: "Boxes with no PO, kept for a later order. \"Use for a PO\" shows when an open PO needs the part.", boxes: "Every box ever packed, newest first.",
             }[view]}</p>
           </div>
           <SearchBar q={q} scan={{ title: "Scan a box label" }} placeholder={view === "boxes" ? "Search by box, PO, product, customer, batch or lot" : view === "stock" ? "Search by product or customer" : "Search by PO, product or customer"} keep={{ view, show: sp.show }} clearHref={href("/fg", { view, show: sp.show })} />
+          {view === "dispatch" && <Chips chips={([["all", "All open POs"], ["ready", "Ready to load"], ["pending", "Not ready yet"]] as const).map(([k, label]) => ({ href: href("/fg", { view, show: k === "all" ? undefined : k, q }), label, active: (sp.show ?? "all") === k }))} />}
+          {view === "dispatch" && <DispatchBoard customers={board.map((c) => ({ ...c, pos: c.pos.filter((p) => matches(q, c.customer, p.po, ...p.lines.flatMap((l) => [l.code, l.name]))) })).filter((c) => c.pos.length > 0)} loading={loading} dispatcher={dispatcher} packer={packer} />}
           {view === "pack" && <Chips chips={(Object.keys(STATES) as State[]).map((k) => ({ href: href("/fg", { view, show: k, q }), label: STATES[k], n: byState[k].length, active: state === k }))} />}
           {view === "boxes" && <Chips chips={(Object.keys(BOX_FILTERS) as BoxFilter[]).map((k) => ({ href: href("/fg", { view, show: k, q }), label: BOX_FILTERS[k], active: filter === k }))} />}
-          {view === "pack" && <Orders rows={byState[state].filter(hit)} today={today} packer={packer} here={{ view, show: sp.show, q }} empty={q ? "No order matches." : state === "now" ? "Nothing to pack right now. Orders show here when QA passes their parts." : "No orders here."} />}
+          {view === "pack" && <Orders rows={byState[state].filter(hit)} today={today} packer={packer} here={{ view, show: sp.show, q }} empty={q ? "No order matches." : state === "now" ? "Nothing to pack right now. Orders show here when their parts reach the FG store." : "No orders here."} />}
           {view === "ready" && <Orders rows={ready.filter(hit)} today={today} packer={false} here={{ view, q }} empty={q ? "No order matches." : "No order is fully packed and passed yet."} />}
           {(view === "qa" || view === "hold") && <Lots today={today} rows={(view === "qa" ? data.waiting : data.held).filter((l) => matches(q, l.lot, l.code, l.name, l.customer, ...l.pos))} hold={view === "hold"} />}
           {view === "stock" && (
@@ -173,7 +184,7 @@ function Product({ code, name }: { code: string; name: string }) {
 /** How much of an order is packed and passed, with QA, loose, and still to come: a bar with the same figures in words. */
 function Progress({ o }: { o: FgOrder }) {
   const parts = [
-    { n: o.ready, label: "ready", cls: "bg-ok" }, { n: o.waiting + o.checking, label: "with QA", cls: "bg-warn-ink" }, { n: o.stock, label: "in stock boxes", cls: "bg-primary" },
+    { n: o.ready, label: "ready", cls: "bg-ok" }, { n: o.waiting + o.checking, label: "waiting for PDI", cls: "bg-warn-ink" }, { n: o.stock, label: "in stock boxes", cls: "bg-primary" },
     { n: o.loose, label: "loose", cls: "bg-primary/50" }, { n: o.toCome, label: "still to come", cls: "bg-line" },
   ].filter((p) => p.n > 0);
   return (
@@ -223,8 +234,63 @@ function Lots({ rows, hold, today }: { rows: QaLot[]; hold: boolean; today: stri
             <td className="text-right font-semibold" data-sort={l.qty}>{num(l.qty)}<span className="block text-xs font-normal text-ink-3">{l.boxes === 0 ? "Loose" : `${plural(l.boxes, "box", "boxes")}${l.loose > 0 ? `, ${num(l.loose)} loose` : ""}`}</span></td><td className="text-right">{num(l.days)}</td>{hold && <td>{l.note ?? "No reason recorded"}</td>}
           </tr>
         ))}
-        {rows.length === 0 && <tr><td colSpan={7} className="text-ink-3">{hold ? "Nothing is on hold." : "Nothing is waiting for QA."}</td></tr>}
+        {rows.length === 0 && <tr><td colSpan={7} className="text-ink-3">{hold ? "Nothing is on hold." : "Nothing is waiting for PDI."}</td></tr>}
       </tbody>
     </DataTable>
+  );
+}
+
+/** Finished goods › Dispatch: per customer, its POs and parts with what can be loaded now and what each of the rest waits for. */
+function DispatchBoard({ customers, loading, dispatcher, packer }: {
+  customers: BoardCustomer[]; loading: { id: string; dcNumber: string; customerId: string; _count: { boxes: number } }[]; dispatcher: boolean; packer: boolean;
+}) {
+  if (customers.length === 0) return <p className="rounded-[10px] border border-line bg-surface px-4 py-6 text-sm text-ink-3">No open customer PO matches.</p>;
+  return (
+    <div className="space-y-4">
+      {customers.map((c) => {
+        const loads = loading.filter((d) => d.customerId === c.customerId);
+        return (
+          <section key={c.customerId} className="space-y-2 rounded-[14px] border border-line bg-surface p-4">
+            <header className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-bold">{c.customer}</h3>
+                <p className="text-[13px] text-ink-2">
+                  {c.readyParts > 0 ? <><b className="text-ok-ink">{num(c.readyParts)} parts ready to load</b> on {plural(c.readyLines, "delivery", "deliveries")}</> : "Nothing ready to load yet"}
+                  {c.pendingLines > 0 && <>, {num(c.pendingLines)} not ready</>}{c.late > 0 && <span className="font-semibold text-danger-ink">, {num(c.late)} overdue</span>}
+                </p>
+              </div>
+              <span className="flex flex-wrap items-center gap-2">
+                {loads.map((d) => <Link key={d.id} href={`/dispatch/${d.id}`} className={headerBtnCls}>Loading {d.dcNumber} · {plural(d._count.boxes, "box", "boxes")}<ArrowRight size={14} aria-hidden /></Link>)}
+                {dispatcher && c.readyParts > 0 && <Link href={href("/orders", { dir: "sell", view: "dispatches", new: "dispatch", customer: c.customerId })} className={buttonClass({ size: "sm" })}>Make pick list</Link>}
+              </span>
+            </header>
+            <DataTable>
+              <thead><tr><th>PO</th><th>Product</th><th>Due</th><th className="text-right!">To send</th><th className="text-right!">Ready to load</th><th>The rest</th><th>Status</th></tr></thead>
+              <tbody>
+                {c.pos.flatMap((p) => p.lines.map((l, i) => {
+                  const st = LINE_STATE[l.state];
+                  const rest = [
+                    { n: l.waiting + l.checking, t: "waiting for PDI" }, { n: l.stock + l.loose, t: "to pack" }, { n: l.held, t: "on hold" }, { n: l.toCome, t: "still to make" },
+                  ].filter((x) => x.n > 0);
+                  return (
+                    <tr key={l.id}>
+                      <td data-sort={p.po}>{i === 0 ? <span className="flex flex-col"><span className="font-semibold">{p.po}</span><span className="text-xs text-ink-3">{num(p.ready)} of {num(p.open)} ready</span></span> : <span className="sr-only">{p.po}</span>}</td>
+                      <td><Product code={l.code} name={l.name} /></td>
+                      <td data-sort={l.due} className={cn("whitespace-nowrap", l.late && "font-semibold text-danger-ink")}>{fmtDate(l.due)}{l.late && <span className="block text-xs font-normal">Overdue</span>}</td>
+                      <td className="text-right">{num(l.open)}</td>
+                      <td className={cn("text-right font-semibold", l.ready > 0 ? "text-ok-ink" : "text-ink-3")}>{num(Math.min(l.ready, l.open))}</td>
+                      <td className="text-[13px] text-ink-2">{rest.length ? rest.map((x, j) => <span key={x.t}>{j > 0 && ", "}<b className="font-semibold text-ink">{num(x.n)}</b> {x.t}</span>) : "—"}
+                        {packer && l.stock + l.loose > 0 && <> · <Link scroll={false} href={href("/fg", { view: "pack", panel: "pack", order: l.id })} className="font-semibold text-accent">Pack</Link></>}
+                      </td>
+                      <td><Badge tone={st.tone}>{st.label}</Badge></td>
+                    </tr>
+                  );
+                }))}
+              </tbody>
+            </DataTable>
+          </section>
+        );
+      })}
+    </div>
   );
 }

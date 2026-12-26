@@ -18,6 +18,8 @@ export interface QcUndo {
   sourceLotId?: string; fromLocationId?: string; toLocationId?: string | null;
   /** PDI: boxes that failed, and boxes that were opened. */
   rejected?: string[]; opened?: string[];
+  /** PDI: the boxes QA opened for the sample. */
+  sample?: string[];
 }
 
 const sum = (xs: { qty: unknown }[]) => Math.round(xs.reduce((a, x) => a + Number(x.qty), 0) * 1000) / 1000;

@@ -1,7 +1,7 @@
 import type { PrismaClient, ReturnSource } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { storeByKind, storeOfCategory, storeOfLocation, type StoreKind } from "@/lib/stores";
-import { DomainError, moveWithin, nextNumber, transferStock } from "./inventory";
+import { DomainError, moveWithin, nextNumber, transferIn } from "./inventory";
 import { leftOut } from "@/lib/job-materials";
 import { MACHINE_RETURN } from "./returns";
 import { adjust } from "./stockcount";
@@ -185,24 +185,50 @@ export async function receiveReturn(input: ReceiveReturnInput, db: Db = defaultD
 
 // ───────── WIP: send to FG (assembly is in assembly.ts) ─────────
 
-async function wipBalance(db: Db, lotNumber: string, fromCode: string) {
-  const [lot, from] = await Promise.all([
-    db.lot.findUnique({ where: { lotNumber: lotNumber.trim() }, include: { item: true } }),
-    db.location.findFirst({ where: { code: fromCode.trim(), active: true } }),
-  ]);
-  if (!lot) throw new DomainError(`Unknown lot ${lotNumber}.`);
+async function wipBin(db: Db, fromCode: string) {
+  const from = await db.location.findFirst({ where: { code: fromCode.trim(), active: true } });
   if (!from) throw new DomainError(`Unknown bin ${fromCode}.`);
   if (storeOfLocation(from) !== "WIP") throw new DomainError(`${from.code} isn't a WIP bin.`);
-  return { lot, from };
+  return from;
 }
 
-/** Moves moulded parts from a WIP bin to an FG bin (for a pick list or a delivery in the plan). */
-export async function sendToFg(input: { lotNumber: string; fromCode: string; toCode: string; qty: number; userId?: string }, db: Db = defaultDb) {
-  await wipBalance(db, input.lotNumber, input.fromCode);
+/**
+ * Shares `qty` out over lots in one bin, in the order given, each up to what of it is loose there (not boxed). Packs of one lot that
+ * Count & label split are sent as one lot from the Release page, so the store doesn't pick pack by pack.
+ */
+export async function spreadOverLots(db: Db, lotNumbers: string[], fromId: string, qty: number) {
+  const names = [...new Set(lotNumbers.map((l) => l.trim()).filter(Boolean))];
+  if (names.length === 0) throw new DomainError("Pick a lot to send.");
+  const lots = await db.lot.findMany({ where: { lotNumber: { in: names } }, select: { id: true, lotNumber: true } });
+  for (const name of names) if (!lots.some((l) => l.lotNumber === name)) throw new DomainError(`Unknown lot ${name}.`);
+  const [bals, boxes] = await Promise.all([
+    db.stockBalance.findMany({ where: { locationId: fromId, lotId: { in: lots.map((l) => l.id) } }, select: { lotId: true, qty: true } }),
+    db.fgBox.groupBy({ by: ["lotId"], where: { locationId: fromId, status: "IN_STOCK", lotId: { in: lots.map((l) => l.id) } }, _sum: { qty: true } }),
+  ]);
+  let left = qty;
+  const picks: { lotNumber: string; qty: number }[] = [];
+  for (const name of names) {
+    if (left <= 1e-9) break;
+    const lot = lots.find((l) => l.lotNumber === name)!;
+    const free = Number(bals.find((b) => b.lotId === lot.id)?.qty ?? 0) - (boxes.find((b) => b.lotId === lot.id)?._sum.qty ?? 0);
+    const take = Math.min(free, left);
+    if (take > 1e-9) { picks.push({ lotNumber: name, qty: Math.round(take * 1000) / 1000 }); left -= take; }
+  }
+  if (left > 1e-9) throw new DomainError(`Only ${Math.round((qty - left) * 1000) / 1000} of ${names.length === 1 ? names[0] : "these packs"} can go out of this bin.`, ["qty"]);
+  return picks;
+}
+
+/** Moves moulded parts from a WIP bin to an FG bin (for a pick list or a delivery in the plan). `lotNumbers`: the packs of one lot, sent together. */
+export async function sendToFg(input: { lotNumber?: string; lotNumbers?: string[]; fromCode: string; toCode: string; qty: number; userId?: string }, db: Db = defaultDb) {
+  if (!(input.qty > 0)) throw new DomainError("Quantity must be positive.", ["qty"]);
+  const from = await wipBin(db, input.fromCode);
   const to = await db.location.findFirst({ where: { code: input.toCode.trim(), active: true } });
   if (!to) throw new DomainError(`Unknown bin ${input.toCode}.`, ["toCode"]);
   if (storeOfLocation(to) !== "FG") throw new DomainError(`${to.code} isn't an FG bin.`, ["toCode"]);
-  return transferStock({ lotNumber: input.lotNumber.trim(), fromCode: input.fromCode.trim(), toCode: to.code, qty: input.qty, userId: input.userId }, db);
+  const picks = await spreadOverLots(db, input.lotNumbers?.length ? input.lotNumbers : [input.lotNumber ?? ""], from.id, input.qty);
+  return db.$transaction(async (tx) => {
+    for (const p of picks) await transferIn(tx, { lotNumber: p.lotNumber, fromCode: from.code, toCode: to.code, qty: p.qty, userId: input.userId });
+  });
 }
 
 // ───────── What each store holds ─────────
@@ -212,6 +238,10 @@ export interface StoreLot {
   boxed: number; supplier: string | null; make: string | null;
   returnSource: string | null; returnReason: string | null; reportRef: string | null; podRef: string | null;
   returnFor: ReturnFor | null;
+  /** Count & label packs: the lot they were split from, and their order in it. */
+  parent: string | null; packNo: number | null;
+  /** What sits in each bin, and how much of it is boxed. */
+  atBin: Record<string, { qty: number; boxed: number }>;
 }
 /** The customer PO week or forecast a returned lot was made for, enough to show it on click without opening Demand. */
 export interface ReturnFor { id: string; type: string; ref: string; customer: string; part: string; due: string; qty: number; shipped: number; q: string }
@@ -228,6 +258,7 @@ export async function storeHoldings(kind: StoreKind, db: Db = defaultDb): Promis
       lot: {
         include: {
           item: true, grnLine: { select: { grn: { select: { po: { select: { supplier: { select: { name: true } } } } } } } },
+          parentLot: { select: { lotNumber: true } },
           returnFor: { select: { id: true, type: true, dueDate: true, qty: true, shippedQty: true, customerRef: true, customerPo: { select: { poNumber: true } }, customer: { select: { name: true } }, fgItem: { select: { code: true } } } },
         },
       },
@@ -252,11 +283,14 @@ export async function storeHoldings(kind: StoreKind, db: Db = defaultDb): Promis
         supplier: b.lot.grnLine?.grn.po.supplier.name ?? null, make: b.lot.make,
         returnSource: b.lot.returnSource, returnReason: b.lot.returnReason, reportRef: b.lot.reportRef, podRef: b.lot.podRef,
         returnFor: f ? returnForOf(f) : null,
+        parent: b.lot.parentLot?.lotNumber ?? null, packNo: b.lot.packNo, atBin: {},
       };
       row.lots.push(lot);
     }
+    const boxed = boxedAt.get(`${b.lotId}:${b.locationId}`) ?? 0;
     lot.qty += q;
-    lot.boxed += boxedAt.get(`${b.lotId}:${b.locationId}`) ?? 0;
+    lot.boxed += boxed;
+    lot.atBin[b.location.code] = { qty: (lot.atBin[b.location.code]?.qty ?? 0) + q, boxed: (lot.atBin[b.location.code]?.boxed ?? 0) + boxed };
     if (!lot.bins.includes(b.location.code)) lot.bins.push(b.location.code);
   }
   return [...items.values()].sort((a, b) => a.code.localeCompare(b.code));

@@ -313,13 +313,14 @@ export function NewPoForm({ action, suppliers, items, pre, today, needsApproval 
 
 export interface Suggestion { customerId: string; itemId: string; qty: number; due: string }
 
-export function NewPickListForm({ action, customers, parts, ready, suggestions }: {
+export function NewPickListForm({ action, customers, parts, ready, suggestions, first }: {
   action: FormAction;
+  /** The customer to start with (Finished goods › Dispatch, "Make pick list"). */ first?: string;
   customers: { id: string; name: string }[]; parts: LineOption[];
   ready: Record<string, Record<string, number>>; // customer id -> part id -> boxed and released quantity
   suggestions: Suggestion[];
 }) {
-  const [customerId, setCustomerId] = useState(customers[0]?.id ?? "");
+  const [customerId, setCustomerId] = useState((first && customers.some((c) => c.id === first) ? first : customers[0]?.id) ?? "");
   const lines = useLines([{}]);
   const code = new Map(parts.map((p) => [p.id, p.code]));
   const mine = suggestions.filter((s) => s.customerId === customerId && code.has(s.itemId));

@@ -189,6 +189,7 @@ model Supplier {
 
 model Item {
   equivalentGroup  EquivalentGroup?
+  gradeOf          EquivalentGrade[]     @relation("GradeItem")
   id               String                @id @default(cuid())
   code             String                @unique
   name             String
@@ -1147,6 +1148,9 @@ model EquivalentGrade {
   groupId       String
   group         EquivalentGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
   gradeName     String
+  /// The Masters item this grade is, when it is a product of its own (picked from Masters); null = the group's own item from another supplier.
+  itemId        String?
+  item          Item?           @relation("GradeItem", fields: [itemId], references: [id])
   supplierId    String
   supplier      Supplier        @relation(fields: [supplierId], references: [id])
   status        GradeStatus     @default(PENDING_QA)
@@ -1163,6 +1167,7 @@ model EquivalentGrade {
   bomAlternates BomAlternate[]
 
   @@unique([groupId, gradeName, supplierId])
+  @@index([itemId])
 }
 
 enum DowntimeReason {

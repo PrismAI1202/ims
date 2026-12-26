@@ -5,6 +5,7 @@ import {
   type BomAltInput, type BomLineInput,
 } from "./bom-math";
 import { finishDrafts } from "./bom-drafts";
+import { gradeItemsOf } from "./equivalents";
 import { DomainError, nextNumber } from "./inventory";
 import { getRule } from "./settings";
 import { defaultBin } from "./store-bins";
@@ -202,9 +203,12 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
     ? await db.lot.findMany({ where: { lotNumber: { in: cited.map((c) => c.lotNumber.trim()) } }, include: { item: true } })
     : [];
   const lotByNumber = new Map(citedLots.map((l) => [l.lotNumber, l]));
-  // Approved grades are lots of the BOM's own items; regrind the BOM allows is an item of its own.
+  // Approved grades are lots of the BOM's own items, or a Masters item of their own standing in for one; regrind the BOM allows is an item of its own.
   const regrindAlts = bom.alternates.filter((a) => a.kind === "REGRIND" && a.itemId);
-  const bomItemIds = new Set([...bom.lines.map((l) => l.itemId), ...regrindAlts.map((a) => a.itemId!)]);
+  const gradeItems = await gradeItemsOf(db, bom.alternates.flatMap((a) => (a.kind === "GRADE" && a.gradeId ? [a.gradeId] : [])));
+  /** The BOM material a cited item counts as: itself, or the default an alternate-grade item replaces. */
+  const asBom = (itemId: string) => gradeItems.get(itemId)?.forItemId ?? itemId;
+  const bomItemIds = new Set([...bom.lines.map((l) => l.itemId), ...regrindAlts.map((a) => a.itemId!), ...gradeItems.keys()]);
   for (const c of cited) {
     const lot = lotByNumber.get(c.lotNumber.trim());
     if (!lot) throw new DomainError(`Unknown material lot ${c.lotNumber}.`);
@@ -213,7 +217,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
     if (!bomItemIds.has(lot.itemId)) throw new DomainError(`${lot.item.code} (lot ${lot.lotNumber}) is not part of this part's BOM.`);
   }
   if (input.requireMaterialLots) {
-    const covered = new Set(cited.map((c) => lotByNumber.get(c.lotNumber.trim())!.itemId));
+    const covered = new Set(cited.map((c) => asBom(lotByNumber.get(c.lotNumber.trim())!.itemId)));
     for (const l of bom.lines.filter((x) => x.kind === "RESIN" || x.kind === "MASTERBATCH")) {
       if (!covered.has(l.itemId)) throw new DomainError(`Scan the lot of ${l.item.code} used for this run. Traceability needs it.`);
     }
@@ -222,7 +226,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
   const kindOf = new Map<string, BomLineInput["kind"]>([...bom.lines.map((l) => [l.itemId, l.kind] as const), ...regrindAlts.map((a) => [a.itemId!, "REGRIND"] as const)]);
   // As before: what was fed is held to the resin grade's own max-regrind (the BOM's share is checked when the store issues it).
   const limit = regrindLimit(bom.lines.map((l) => ({ kind: l.kind, maxRegrindPct: l.item.maxRegrindPct?.toNumber() })));
-  const share = regrindShare(cited.map((c) => ({ kind: kindOf.get(lotByNumber.get(c.lotNumber.trim())!.itemId)!, qty: c.qty })));
+  const share = regrindShare(cited.map((c) => ({ kind: kindOf.get(asBom(lotByNumber.get(c.lotNumber.trim())!.itemId))!, qty: c.qty })));
   if (limit !== undefined && share !== null && share > limit + 1e-9) {
     throw new DomainError(`The regrind lots fed are ${round(share, 1)}% of the material used, but this grade allows at most ${limit}% regrind. Use less regrind or more virgin resin.`);
   }

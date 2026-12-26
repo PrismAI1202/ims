@@ -94,6 +94,10 @@ export const COUNT_REASONS = ["Short supplied by supplier", "Damaged in transit"
 export interface LabelLot {
   lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; qty: number; pack: number;
   supplier: string; make: string | null; receivedAt: string; bins: { code: string; label: string }[]; suggested: string | null;
+  /** WIP store: the FG store's bins, for "Release to FG" beside "Put away in WIP" (`bins`). */
+  release?: { code: string; label: string }[];
+  /** Moulded parts not boxed yet (WIP store): one label for the whole lot, never split into packs. */
+  whole?: boolean;
 }
 
 const packsOf = (qty: number, size: number) => (!(qty > 0) ? 0 : !(size > 0) || size >= qty - 1e-9 ? 1 : Math.ceil(qty / size - 1e-9));
@@ -103,8 +107,9 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
   const [counted, setCounted] = useState<Record<string, string>>({});
   const [packs, setPacks] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [toFg, setToFg] = useState<Record<string, boolean>>({});
   const views = lots.map((l) => {
-    const c = Number(counted[l.lotNumber] ?? l.qty), size = Number(packs[l.lotNumber] ?? l.pack);
+    const c = Number(counted[l.lotNumber] ?? l.qty), size = l.whole ? c : Number(packs[l.lotNumber] ?? l.pack);
     const diff = Math.round((c - l.qty) * 1000) / 1000;
     const k = packsOf(c, size);
     const full = size > 0 && size < c ? Math.floor((c + 1e-9) / size) : 0;
@@ -130,19 +135,35 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
             </span>
             <Badge tone={diff === 0 ? "ok" : diff < 0 ? "danger" : "warn"}>{diff === 0 ? "Matches" : diff < 0 ? `Short ${n(-diff)} ${l.uom}` : `Excess ${n(diff)} ${l.uom}`}</Badge>
           </div>
+          {l.release && (
+            <div role="radiogroup" aria-label={`Where ${l.lotNumber} goes`} className="grid max-w-md grid-cols-2 gap-1 rounded-xl bg-canvas p-1">
+              {([[false, "Put away in WIP"], [true, "Release to FG"]] as const).map(([fg, text]) => (
+                <button key={text} type="button" role="radio" aria-checked={!!toFg[l.lotNumber] === fg} disabled={fg && !l.release?.length}
+                  onClick={() => setToFg((s) => ({ ...s, [l.lotNumber]: fg }))}
+                  className={`min-h-10 cursor-pointer rounded-lg px-2 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${!!toFg[l.lotNumber] === fg ? "bg-white text-ink shadow-sm" : "text-ink-2 hover:text-ink"}`}>
+                  {text}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="grid gap-3 md:grid-cols-4">
             <div className="text-[13px] font-semibold">Expected<div className="mt-1 flex min-h-11 items-center font-mono font-normal">{n(l.qty)} {l.uom}</div></div>
             <label className="text-[13px] font-semibold">Counted ({l.uom})
               <input name={`counted_${l.lotNumber}`} type="number" step="any" min="0" required value={counted[l.lotNumber] ?? String(l.qty)}
                 onChange={(e) => setCounted((s) => ({ ...s, [l.lotNumber]: e.target.value }))} className={`${inputCls} font-mono`} />
             </label>
-            <label className="text-[13px] font-semibold">Pack size per label
-              <input name={`pack_${l.lotNumber}`} type="number" step="any" min="0.001" required value={packs[l.lotNumber] ?? String(l.pack)}
-                onChange={(e) => setPacks((s) => ({ ...s, [l.lotNumber]: e.target.value }))} className={`${inputCls} font-mono`} />
-            </label>
-            <label className="text-[13px] font-semibold">Put away in
-              <select name={`bin_${l.lotNumber}`} required defaultValue={l.suggested ?? undefined} className={inputCls}>
-                {l.bins.map((b) => <option key={b.code} value={b.code}>{b.label}</option>)}
+            {l.whole ? (
+              <div className="text-[13px] font-semibold">Label<input type="hidden" name={`pack_${l.lotNumber}`} value={c > 0 ? String(c) : "1"} />
+                <div className="mt-1 flex min-h-11 items-center font-normal text-ink-3">One for the lot, not boxed yet</div></div>
+            ) : (
+              <label className="text-[13px] font-semibold">Pack size per label
+                <input name={`pack_${l.lotNumber}`} type="number" step="any" min="0.001" required value={packs[l.lotNumber] ?? String(l.pack)}
+                  onChange={(e) => setPacks((s) => ({ ...s, [l.lotNumber]: e.target.value }))} className={`${inputCls} font-mono`} />
+              </label>
+            )}
+            <label className="text-[13px] font-semibold">{toFg[l.lotNumber] ? "FG bin" : "Put away in"}
+              <select key={toFg[l.lotNumber] ? "fg" : "own"} name={`bin_${l.lotNumber}`} required defaultValue={toFg[l.lotNumber] ? l.release?.[0]?.code : l.suggested ?? undefined} className={inputCls}>
+                {(toFg[l.lotNumber] ? l.release ?? [] : l.bins).map((b) => <option key={b.code} value={b.code}>{b.label}</option>)}
               </select>
             </label>
           </div>
@@ -165,7 +186,7 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
               </label>
             </div>
           )}
-          {l.bins.length === 0 && <p className="text-sm text-danger-ink">This store has no bins yet. Add a rack under Bins · Edit layout.</p>}
+          {(toFg[l.lotNumber] ? l.release ?? [] : l.bins).length === 0 && <p className="text-sm text-danger-ink">{toFg[l.lotNumber] ? "The FG store" : "This store"} has no bins yet. Add a rack under Bins · Edit layout.</p>}
           {size > 0 && size < c && k > 200 && <p className="text-sm text-danger-ink">That is {k} labels; use a bigger pack size.</p>}
         </Card>
       ))}

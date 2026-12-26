@@ -6,7 +6,7 @@ import { requirePermission, runAction } from "@/server/auth/guard";
 import { pushAfter } from "@/server/push";
 import { logDowntime } from "@/server/services/downtime";
 import { DomainError } from "@/server/services/inventory";
-import { closeJob, editJob, giveMoreTime, reopenJob, type PlanNews } from "@/server/services/job-run";
+import { closeJob, editJob, giveMoreTime, reopenJob, undoBooking, type PlanNews } from "@/server/services/job-run";
 import { mouldRows, pmStatus } from "@/server/services/maintenance";
 import { bookProduction, type BookProductionInput } from "@/server/services/production";
 import { fromInput } from "@/lib/plant-time";
@@ -122,5 +122,16 @@ export async function logStopAction(f: FormData) {
       machineId: text(f, "machineId"), mouldId: text(f, "mouldId") || undefined, day: text(f, "day"), shift: text(f, "shift") as "A" | "B" | "C",
       reason: text(f, "reason") as DowntimeReason, minutes: Number(f.get("minutes")), note: text(f, "note") || undefined, userId: user.id,
     });
+  });
+}
+
+/** Takes back a booking made by mistake, from the job panel (back to the same job) or from History. */
+export async function undoBookingAction(f: FormData) {
+  const user = await requirePermission("production.book");
+  const r = text(f, "range");
+  const to = text(f, "from") === "history" ? "/production?view=history"
+    : href("/production", { range: r in RANGES && r !== "today" ? r : undefined, job: text(f, "job") || undefined });
+  return runAction(to, "Entry taken back. Its parts and regrind are off the stock.", async () => {
+    tellPlanner(await undoBooking({ bookingId: text(f, "bookingId"), reason: text(f, "reason"), userId: user.id }), user.id);
   });
 }

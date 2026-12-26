@@ -6,6 +6,7 @@ import { DomainError, nextNumber } from "./inventory";
 import { storeOfLocation } from "@/lib/stores";
 import { actionOf, rejectParts } from "./rejects";
 import { pendingScrap } from "./scrap";
+import { joinPacksIn } from "./packs";
 
 type Db = PrismaClient;
 
@@ -89,9 +90,16 @@ export async function firstQcQueue(db: Db = defaultDb): Promise<QcRow[]> {
 }
 
 export async function finalQcQueue(db: Db = defaultDb): Promise<QcRow[]> {
-  return (await atAssembly(db)).map((r) => ({
+  // Parts QA passed wait at assembly for the store (WIP Release section), not for QA. Packs of one lot are one row, checked as that lot.
+  const lots = new Map<string, { lotNumber: string; code: string; name: string; qty: number; since: Date; hold: boolean; packs: number }>();
+  for (const r of (await atAssembly(db)).filter((x) => !x.passed)) {
+    const name = r.parent ?? r.lotNumber;
+    const l = lots.get(name) ?? lots.set(name, { lotNumber: name, code: r.code, name: r.name, qty: 0, since: r.since, hold: false, packs: 0 }).get(name)!;
+    l.qty += r.qty; l.hold ||= r.hold; if (r.since < l.since) l.since = r.since; if (r.parent) l.packs++;
+  }
+  return [...lots.values()].map((r) => ({
     key: r.lotNumber, kind: "assembly", lotNumber: r.lotNumber, code: r.code, name: r.name, uom: "NOS", qty: r.qty,
-    from: "Assembly", ref: null, since: r.since, status: r.hold ? "On hold" : "Back from assembly", tone: r.hold ? "danger" : "warn",
+    from: "Assembly", ref: null, since: r.since, status: r.hold ? "On hold" : `Back from assembly${r.packs > 1 ? `, ${r.packs} packs` : ""}`, tone: r.hold ? "danger" : "warn",
   }));
 }
 
@@ -101,16 +109,32 @@ const atPdi = (l: { type: string; rack: string; store?: string | null }) => l.ty
 export async function pdiCheckQueue(db: Db = defaultDb): Promise<QcRow[]> {
   const lots = await db.lot.findMany({
     where: { pdiStatus: { in: ["PENDING", "HOLD"] }, qcStatus: { in: ["APPROVED", "DEVIATED"] }, balances: { some: { qty: { gt: 0 }, location: { type: "STORAGE" } } } },
-    orderBy: { receivedAt: "asc" }, include: { item: true, balances: { where: { qty: { gt: 0 } }, include: { location: true } }, boxes: { where: { status: "IN_STOCK" } } },
+    orderBy: { receivedAt: "asc" },
+    include: { item: true, parentLot: { select: { lotNumber: true, supplierLotNo: true } }, balances: { where: { qty: { gt: 0 } }, include: { location: true } }, boxes: { where: { status: "IN_STOCK" }, select: { qty: true, locationId: true } } },
   });
-  return lots.flatMap((l): QcRow[] => {
+  // One row per lot: packs Count & label once split it into are the lot, and PDI decides for all of it.
+  const rows = new Map<string, QcRow & { boxes: number; boxed: number; bins: Set<string> }>();
+  for (const l of lots) {
     const here = l.balances.filter((b) => atPdi(b.location));
-    if (here.length === 0) return [];
-    const hold = l.pdiStatus === "HOLD";
-    return [{
-      key: l.lotNumber, kind: "pdi", lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: sum(here),
-      from: here.map((b) => b.location.code).join(", "), ref: l.supplierLotNo, since: l.pdiAt ?? l.receivedAt, status: hold ? "On hold" : "Before dispatch", tone: hold ? "danger" : "warn",
-    }];
+    if (here.length === 0) continue;
+    const name = l.parentLot?.lotNumber ?? l.lotNumber, hold = l.pdiStatus === "HOLD";
+    const r = rows.get(name) ?? rows.set(name, {
+      key: name, kind: "pdi", lotNumber: name, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: 0, from: "", ref: l.parentLot?.supplierLotNo ?? l.supplierLotNo,
+      since: l.pdiAt ?? l.receivedAt, status: "", tone: "warn", boxes: 0, boxed: 0, bins: new Set(),
+    }).get(name)!;
+    const mine = l.boxes.filter((b) => here.some((h) => h.locationId === b.locationId));
+    r.qty += sum(here); r.boxes += mine.length; r.boxed += mine.reduce((a, b) => a + b.qty, 0);
+    for (const h of here) r.bins.add(h.location.code);
+    if (hold) r.tone = "danger";
+    const at = l.pdiAt ?? l.receivedAt;
+    if (at < r.since) r.since = at;
+  }
+  return [...rows.values()].map(({ boxes, boxed, bins, ...r }) => {
+    const loose = r.qty - boxed;
+    return {
+      ...r, from: [...bins].join(", "),
+      status: r.tone === "danger" ? "On hold" : boxes === 0 ? "Not packed yet" : `${boxes} box${boxes === 1 ? "" : "es"} to sample${loose > 0 ? `, ${loose.toLocaleString("en-IN")} loose` : ""}`,
+    };
   });
 }
 
@@ -124,7 +148,7 @@ export async function pendingCounts(db: Db = defaultDb): Promise<Record<QcStageK
     db.lot.count({ where: { qcStatus: "REJECTED", parentLotId: null, grnLineId: { not: null }, balances: { some: { qty: { gt: 0 } } }, inspections: { none: { rejectAction: "RETURN", reopenedAt: null } } } }),
     db.lot.count({ where: { ...firstQcWhere, balances: { some: { qty: { gt: 0 } } } } }),
     pendingScrap(db).then((r) => r.length),
-    db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "ASSEMBLY" } } }),
+    finalQcQueue(db).then((r) => r.length),
     pdiCheckQueue(db).then((r) => r.length),
   ]);
   return { IQC: iqc + rejected, FIRST_QC: first + press, FINAL_QC: assembly, PDI: pdi };
@@ -176,8 +200,30 @@ export async function decideFirstQc(input: PartsCheck, db: Db = defaultDb) {
  * PDI: what passes is released where it is, ready to dispatch. A packed box fails whole, or is opened so that only its bad parts fail;
  * the other failed parts come out of loose stock.
  */
-export async function decidePdiCheck(input: PartsCheck & { boxes?: BoxDecision[] }, db: Db = defaultDb) {
+/**
+ * PDI: QA samples the packed boxes of a lot and decides for the whole lot. `sample` is the boxes QA opened; any of them can fail whole or be
+ * opened so some of its parts fail (`boxes`). Passing releases every box of the lot, sampled or not; `hold` stops the lot instead, with the
+ * reason. Packs Count & label once split the lot into are folded back into it first, so the lot is one decision and one report.
+ */
+export async function decidePdiCheck(input: PartsCheck & { boxes?: BoxDecision[]; sample?: string[]; hold?: boolean }, db: Db = defaultDb) {
+  const name = input.lotNumber.trim();
+  const packs = await db.lot.findMany({
+    where: { parentLot: { lotNumber: name }, pdiStatus: { in: ["PENDING", "HOLD"] }, balances: { some: { qty: { gt: 0 } } } },
+    select: { id: true, balances: { where: { qty: { gt: 0 } }, select: { location: true } } },
+  });
+  const packIds = packs.map((p) => p.id), packBins = [...new Set(packs.flatMap((p) => p.balances.filter((b) => atPdi(b.location)).map((b) => b.location.id)))];
   return db.$transaction(async (tx) => {
+    if (packBins.length) {
+      const parent = await tx.lot.findUnique({ where: { lotNumber: name }, select: { id: true } });
+      if (parent) await joinPacksIn(tx, parent.id, packIds, { id: { in: packBins } }, input.userId);
+    }
+    if (input.hold) {
+      const reason = input.reason?.trim() ?? "";
+      if (reason.length < 3) throw new DomainError("Say why the lot is held.", ["reason"]);
+      const held = await tx.lot.updateMany({ where: { lotNumber: name, pdiStatus: { in: ["PENDING", "HOLD"] } }, data: { pdiStatus: "HOLD", pdiNote: `Held at PDI: ${reason}`, pdiById: input.userId, pdiAt: new Date() } });
+      if (held.count !== 1) throw new DomainError(`Lot ${name} isn't waiting for PDI.`);
+      return { report: null, pass: 0, fail: 0, regrind: 0, scrap: 0, held: true, boxes: 0, sampled: 0 };
+    }
     const lot = await tx.lot.findUnique({
       where: { lotNumber: input.lotNumber.trim() },
       include: { item: true, balances: { where: { qty: { gt: 0 } }, include: { location: true } }, boxes: { where: { status: "IN_STOCK" } } },
@@ -188,6 +234,12 @@ export async function decidePdiCheck(input: PartsCheck & { boxes?: BoxDecision[]
     const here = lot.balances.filter((b) => atPdi(b.location));
     const held = sum(here);
     if (held <= 0) throw new DomainError(`Nothing of ${lot.lotNumber} is in the FG store.`);
+    const boxesHere = lot.boxes.filter((x) => here.some((b) => b.locationId === x.locationId));
+    const sample = [...new Set((input.sample ?? []).map((c) => c.trim()).filter(Boolean))];
+    for (const code of sample) if (!boxesHere.some((x) => x.boxCode === code)) throw new DomainError(`Box ${code} isn't a box of ${lot.lotNumber} in the FG store. Refresh the page.`);
+    // Callers that don't sample (older ones, fixtures) check every box, as before.
+    if (input.sample && boxesHere.length > 0 && sample.length === 0) throw new DomainError("Tick the boxes you opened for the sample.", ["sample"]);
+    for (const d of input.boxes ?? []) if (input.sample && !sample.includes(d.boxCode)) throw new DomainError(`Box ${d.boxCode} isn't in the sample. Only a box you opened can fail.`);
     const picked = (input.boxes ?? []).map((d) => {
       const box = lot.boxes.find((x) => x.boxCode === d.boxCode && here.some((b) => b.locationId === x.locationId));
       if (!box) throw new DomainError(`Box ${d.boxCode} isn't in stock any more. Refresh the page.`);
@@ -214,15 +266,16 @@ export async function decidePdiCheck(input: PartsCheck & { boxes?: BoxDecision[]
     }
     const report = await nextNumber(tx, "QR", "qcInspection");
     const rejectLotId = fail > 0 ? await rejectParts(tx, { lot, from: free, stage: "PDI", reason, report, userId: input.userId }) : null;
-    const undo: QcUndo = { pdiStatus: lot.pdiStatus, rejected: picked.filter((p) => p.to !== "OPEN").map((p) => p.box.id), opened: picked.filter((p) => p.to === "OPEN").map((p) => p.box.id) };
+    const undo: QcUndo = { pdiStatus: lot.pdiStatus, rejected: picked.filter((p) => p.to !== "OPEN").map((p) => p.box.id), opened: picked.filter((p) => p.to === "OPEN").map((p) => p.box.id), sample };
     const pass = held - fail;
-    const done = await tx.lot.updateMany({ where: { id: lot.id, pdiStatus: lot.pdiStatus }, data: { pdiStatus: "RELEASED", pdiNote: reason || null, pdiById: input.userId, pdiAt: new Date() } });
+    const sampled = sample.length ? `Sampled ${sample.length} of ${boxesHere.length} box${boxesHere.length === 1 ? "" : "es"}` : "";
+    const done = await tx.lot.updateMany({ where: { id: lot.id, pdiStatus: lot.pdiStatus }, data: { pdiStatus: "RELEASED", pdiNote: [sampled, reason].filter(Boolean).join(". ") || null, pdiById: input.userId, pdiAt: new Date() } });
     if (done.count !== 1) throw new DomainError("This lot was just checked by someone else. Refresh the page.");
     await tx.qcInspection.create({ data: {
       lotId: lot.id, decision: pass > 0 ? "APPROVED" : "REJECTED", stage: "PDI", reportNumber: report, undo: { ...undo }, passQty: pass, failQty: fail,
       regrindQty: regrind, scrapQty: scrap, rejectAction: actionOf(regrind, scrap), rejectLotId, remarks: reason || null, inspectedById: input.userId,
     } });
-    return { report, pass, fail, regrind, scrap };
+    return { report, pass, fail, regrind, scrap, held: false, boxes: boxesHere.length - picked.filter((p) => p.to !== "OPEN").length, sampled: sample.length };
   });
 }
 

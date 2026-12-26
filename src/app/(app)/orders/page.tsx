@@ -86,7 +86,7 @@ async function importCustomerFile(formData: FormData) {
 
 type Search = {
   dir?: string; view?: string; kind?: string; state?: string; party?: string; seg?: string; from?: string; to?: string; q?: string; sort?: string; by?: string; page?: string;
-  po?: string; new?: string; item?: string; qty?: string; error?: string; ok?: string;
+  po?: string; new?: string; item?: string; qty?: string; error?: string; ok?: string; customer?: string;
 };
 
 const STATES: OrderStateFilter[] = ["active", "overdue", "closed"];
@@ -437,7 +437,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <SidePanel title="New pick list" subtitle="Choose the customer, then the parts to load" closeHref={closeHref}>
           <Flash error={sp.error} />
           <Card className="space-y-3">
-            <NewPickListForm action={createPickList} customers={dcData[0].map((c) => ({ id: c.id, name: c.name }))} parts={dcParts} ready={ready} suggestions={[...wants.values()]} />
+            <NewPickListForm action={createPickList} first={sp.customer} customers={dcData[0].map((c) => ({ id: c.id, name: c.name }))} parts={dcParts} ready={ready} suggestions={[...wants.values()]} />
           </Card>
         </SidePanel>
       )}

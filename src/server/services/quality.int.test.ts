@@ -1,9 +1,9 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { checkAssembly, sendForAssembly } from "./assembly";
+import { atAssembly, checkAssembly, leaveAssembly, sendForAssembly } from "./assembly";
 import { recordQc } from "./inventory";
 import { bookProduction, saveBom } from "./production";
-import { decideFirstQc, decidePdiCheck, firstQcQueue, iqcQueue, latestReports, pdiCheckQueue, pendingCounts, qcReports, returnRejectedLot, scrapRejectedLot } from "./quality";
+import { decideFirstQc, decidePdiCheck, finalQcQueue, firstQcQueue, iqcQueue, latestReports, pdiCheckQueue, pendingCounts, qcReports, returnRejectedLot, scrapRejectedLot } from "./quality";
 import { reopenQc, whyNotReopen } from "./qc-edit";
 import { customerDefects, productDefects, qualityKpis, supplierDefects, supplierIssues } from "./quality-home";
 import { returnToVendor } from "./rtv";
@@ -127,6 +127,7 @@ describe("First QC", () => {
 });
 
 /** Only lots QA has passed can be packed, so boxes reach PDI when a released lot is stopped again: pack while released, then back to waiting. */
+/** Boxes packed before PDI. Packing used to need PDI first; it no longer does, so this only packs (kept for the tests that use it). */
 async function packedThenStopped<T>(lotId: string, pack: () => Promise<T>): Promise<T> {
   await db.lot.update({ where: { id: lotId }, data: { pdiStatus: "RELEASED" } });
   const boxes = await pack();
@@ -135,16 +136,44 @@ async function packedThenStopped<T>(lotId: string, pack: () => Promise<T>): Prom
 }
 
 describe("Final QC and PDI", () => {
-  it("sends parts that pass after assembly to staging, released, and regrinds the rest", async () => {
+  it("keeps parts that pass after assembly there, released, for the store to put in WIP or FG, and regrinds the rest", async () => {
     await setRule("requireFirstQc", false, db);
     const { lot } = await book();
     await sendForAssembly({ lotNumber: lot.lotNumber, fromCode: "W1-01-01", qty: 1000 }, db);
-    const r = await checkAssembly({ lotNumber: lot.lotNumber, good: 590, bad: 10, reason: "Cracked", badRegrind: 10, toStaging: true }, db);
-    expect(r).toMatchObject({ bin: "STG", left: 400 });
-    expect((await stagingFor("WIP", db)).map((x) => [x.lotNumber, x.qty])).toEqual([[r.lotNumber, 590]]);
+    const r = await checkAssembly({ lotNumber: lot.lotNumber, good: 590, bad: 10, reason: "Cracked", badRegrind: 10, finalQc: true }, db);
+    expect(r).toMatchObject({ bin: "ASSEMBLY", left: 400 });
+    expect(r.lotNumber).not.toBe(lot.lotNumber);
+    expect(await stagingFor("WIP", db)).toEqual([]);
+    expect((await atAssembly(db)).map((x) => [x.lotNumber, x.qty, x.passed]).sort()).toEqual([[lot.lotNumber, 400, false], [r.lotNumber, 590, true]].sort());
+    expect((await finalQcQueue(db)).map((x) => x.lotNumber)).toEqual([lot.lotNumber]);
     expect(await stagingFor("REGRIND", db)).toMatchObject([{ qty: 0.1, returnSource: "FINAL_QC", reportRef: r.report }]);
     expect(await qcReports("FINAL_QC", {}, db)).toMatchObject([{ lotNumber: r.lotNumber, pass: 590, fail: 10 }]);
-    await expect(packBoxes({ lotNumber: r.lotNumber, binCode: "STG", customerId: ids.customer, qtyPerBox: 10, boxCount: 1 }, db)).rejects.toThrow(/still in staging/);
+    await expect(leaveAssembly({ lotNumbers: [lot.lotNumber], toCode: "F1-01-01" }, db)).rejects.toThrow(/hasn't checked/);
+    await expect(leaveAssembly({ lotNumbers: [r.lotNumber], to: [{ code: "F1-01-01", qty: 400 }, { code: "W1-01-01", qty: 191 }] }, db)).rejects.toThrow(/Only 590/);
+    expect(await leaveAssembly({ lotNumbers: [r.lotNumber], to: [{ code: "F1-01-01", qty: 400 }, { code: "W1-01-01", qty: 190 }] }, db)).toBe("400 in F1-01-01 and 190 in W1-01-01");
+    expect(await leaveAssembly({ lotNumbers: [lot.lotNumber], toCode: "W1-01-01" }, db)).toBe("400 in W1-01-01");
+    expect(await at((await db.lot.findUniqueOrThrow({ where: { lotNumber: r.lotNumber } })).id, ids.fgBin)).toBe(400);
+    expect(await atAssembly(db)).toEqual([]);
+  });
+
+  it("lists packs of one lot at assembly as that lot, and checks them as one", async () => {
+    await setRule("requireFirstQc", false, db);
+    const { lot } = await book();
+    // Packs as Count & label used to split moulded parts: 400 + 400 + 200, the lot itself left empty.
+    await db.stockBalance.updateMany({ where: { lotId: lot.id }, data: { qty: 0 } });
+    const packs: string[] = [];
+    for (const [no, qty] of [[1, 400], [2, 400], [3, 200]] as const) {
+      const p = await db.lot.create({ data: { lotNumber: `${lot.lotNumber}-P0${no}`, itemId: lot.itemId, parentLotId: lot.id, packNo: no, supplierLotNo: lot.supplierLotNo, receivedQty: qty, qcStatus: lot.qcStatus, pdiStatus: lot.pdiStatus } });
+      await db.stockBalance.create({ data: { lotId: p.id, locationId: ids.wip, qty } });
+      packs.push(p.lotNumber);
+    }
+    await sendForAssembly({ lotNumbers: packs, fromCode: "W1-01-01", qty: 1000 }, db);
+    expect((await finalQcQueue(db)).map((r) => [r.lotNumber, r.qty, r.status])).toEqual([[lot.lotNumber, 1000, "Back from assembly, 3 packs"]]);
+    expect((await pendingCounts(db)).FINAL_QC).toBe(1);
+    const r = await checkAssembly({ lotNumber: lot.lotNumber, good: 995, bad: 5, reason: "Cracked", finalQc: true }, db);
+    expect(r).toMatchObject({ lotNumber: lot.lotNumber, left: 0 });
+    expect((await atAssembly(db)).map((x) => [x.lotNumber, x.qty, x.passed])).toEqual([[lot.lotNumber, 995, true]]);
+    expect(await finalQcQueue(db)).toEqual([]);
   });
 
   it("releases finished goods where they are, and takes failed parts only from loose ones", async () => {
@@ -154,7 +183,6 @@ describe("Final QC and PDI", () => {
     await db.stockBalance.updateMany({ where: { lotId: lot.id }, data: { locationId: ids.fgBin } });
     expect(await pdiCheckQueue(db)).toMatchObject([{ key: lot.lotNumber, qty: 1000, from: "F1-01-01" }]);
     const pack = () => packBoxes({ lotNumber: lot.lotNumber, binCode: "F1-01-01", customerId: ids.customer, qtyPerBox: 100, boxCount: 9 }, db);
-    await expect(pack()).rejects.toThrow(/hasn't passed/); // PDI comes before packing
     await packedThenStopped(lot.id, pack);
     await expect(decidePdiCheck({ lotNumber: lot.lotNumber, scrap: 101, reason: "Scratched" }, db)).rejects.toThrow(/Only 100 parts/);
     const r = await decidePdiCheck({ lotNumber: lot.lotNumber, scrap: 20, reason: "Scratched" }, db);
@@ -166,6 +194,37 @@ describe("Final QC and PDI", () => {
 });
 
 describe("Boxes at PDI", () => {
+  it("passes a whole lot on a sample of its boxes, packs and all, or holds it", async () => {
+    await setRule("requireFirstQc", false, db);
+    const { lot } = await book();
+    // Two packs of the lot in the FG store, the lot itself empty, all packed before PDI.
+    await db.stockBalance.updateMany({ where: { lotId: lot.id }, data: { qty: 0 } });
+    const packs = [];
+    for (const no of [1, 2]) {
+      const p = await db.lot.create({ data: { lotNumber: `${lot.lotNumber}-P0${no}`, itemId: lot.itemId, parentLotId: lot.id, packNo: no, supplierLotNo: lot.supplierLotNo, receivedQty: 500, qcStatus: "APPROVED", pdiStatus: "PENDING" } });
+      await db.stockBalance.create({ data: { lotId: p.id, locationId: ids.fgBin, qty: 500 } });
+      packs.push(p);
+    }
+    const boxes = [];
+    for (const p of packs) boxes.push(...await packBoxes({ lotNumber: p.lotNumber, binCode: "F1-01-01", customerId: ids.customer, qtyPerBox: 100, boxCount: 5 }, db));
+    expect((await pdiCheckQueue(db)).map((r) => [r.lotNumber, r.qty, r.status])).toEqual([[lot.lotNumber, 1000, "10 boxes to sample"]]);
+
+    await expect(decidePdiCheck({ lotNumber: lot.lotNumber, hold: true, reason: "" }, db)).rejects.toThrow(/why the lot is held/);
+    await decidePdiCheck({ lotNumber: lot.lotNumber, hold: true, reason: "Flash on the clip" }, db);
+    expect(await db.lot.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ pdiStatus: "HOLD", pdiNote: "Held at PDI: Flash on the clip" });
+    expect(await db.fgBox.count({ where: { lotId: lot.id, status: "IN_STOCK" } })).toBe(10); // the packs joined the lot, boxes and all
+    expect(await pdiCheckQueue(db)).toMatchObject([{ lotNumber: lot.lotNumber, status: "On hold" }]);
+
+    const sample = [boxes[0].boxCode, boxes[5].boxCode, boxes[9].boxCode];
+    await expect(decidePdiCheck({ lotNumber: lot.lotNumber, sample: [] }, db)).rejects.toThrow(/Tick the boxes/);
+    await expect(decidePdiCheck({ lotNumber: lot.lotNumber, sample, boxes: [{ boxCode: boxes[2].boxCode, to: "SCRAP" }], reason: "Bent" }, db)).rejects.toThrow(/isn't in the sample/);
+    const r = await decidePdiCheck({ lotNumber: lot.lotNumber, sample, boxes: [{ boxCode: boxes[9].boxCode, to: "SCRAP" }], reason: "Bent" }, db);
+    expect(r).toMatchObject({ pass: 900, fail: 100, sampled: 3, boxes: 9 });
+    expect(await db.lot.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ pdiStatus: "RELEASED", pdiNote: "Sampled 3 of 10 boxes. Bent" });
+    expect(await pdiCheckQueue(db)).toEqual([]);
+  });
+
+
   it("fails whole boxes, and opens one to fail some of its parts", async () => {
     await setRule("requireFirstQc", false, db);
     const { lot } = await book();
@@ -306,7 +365,7 @@ describe("Editing a QC", () => {
     await sendForAssembly({ lotNumber: lot.lotNumber, fromCode: "W1-01-01", qty: 1000 }, db);
     const place = (await db.location.findFirstOrThrow({ where: { type: "ASSEMBLY" } })).id;
     for (const good of [590, 990]) { // part of the lot, then all of it
-      const r = await checkAssembly({ lotNumber: lot.lotNumber, good, bad: 10, reason: "Cracked", badRegrind: 4, toStaging: true }, db);
+      const r = await checkAssembly({ lotNumber: lot.lotNumber, good, bad: 10, reason: "Cracked", badRegrind: 4, finalQc: true }, db);
       expect(r.lotNumber === lot.lotNumber).toBe(good === 990);
       expect(await edit("FINAL_QC")).toBe(lot.lotNumber);
       expect([await at(lot.id, place), await at(lot.id, ids.stg), await ledger(lot.id)]).toEqual([1000, 0, 1000]);

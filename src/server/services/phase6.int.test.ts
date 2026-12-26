@@ -1,8 +1,8 @@
 import { PrismaClient } from "@prisma/client";
 import { coverPart, ordersOf } from "@/lib/plan-orders";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { createGrn, createPurchaseOrder, recordQc } from "./inventory";
-import { addGrade, createGroup, decideGrade, listGroups, moveGradeUp } from "./equivalents";
+import { createGrn, createMaterialRequest, createPurchaseOrder, issueStock, recordQc } from "./inventory";
+import { addGrade, addItemGrades, createGroup, decideGrade, listGroups, moveGradeUp } from "./equivalents";
 import { completePm, logRepair, machineReliability, mouldRows, PM_CHECKS } from "./maintenance";
 import { blockMachine, closePlanGaps, importPlan, machineHours, moveJob, parseDay, placeJobs, planBoard, planContext, planJobs, removeJob, setMouldChange, updateJob } from "./planning";
 import { BLANK_ROW, readPlanRows } from "@/lib/plan-sheet";
@@ -16,7 +16,7 @@ import { askExtra, askForJob, askForJobs, cancelRequest, jobLabels, jobMaterials
 import { logDowntime } from "./downtime";
 import { computeMetrics } from "./metrics";
 import { getShiftMinutes, setShiftMinutes } from "./settings";
-import { plannedPoWeek, saveBom } from "./production";
+import { bookProduction, plannedPoWeek, saveBom } from "./production";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
@@ -102,6 +102,47 @@ describe("equivalent groups", () => {
     const [view] = await listGroups(db);
     expect(view.onHand).toBe(1430);
     expect(Object.fromEntries(view.grades.map((x) => [x.gradeName, x.stock]))).toEqual({ H110: 880, "PH-12N": 550 });
+  });
+});
+
+describe("alternate grades picked from Masters", () => {
+  it("makes each item a grade from its cheapest supplier, and lets it stand in for the material once QA approves it", async () => {
+    const alt = await db.item.create({ data: { code: "RM-PP2", name: "PP Homo H-200", category: "RM_RESIN", polymerGrade: "PP" } });
+    const bare = await db.item.create({ data: { code: "RM-PP3", name: "PP with no supplier", category: "RM_RESIN" } });
+    const mb = await db.item.findUniqueOrThrow({ where: { code: "MB-BLK" } });
+    await db.priceMaster.createMany({ data: [{ itemId: alt.id, supplierId: ids.sA, price: 120 }, { itemId: alt.id, supplierId: ids.sB, price: 110 }] });
+    await expect(createGroup({ name: "PP", itemId: ids.pp, gradeItemIds: [bare.id] }, db)).rejects.toThrow(/no supplier on file/);
+    await expect(createGroup({ name: "PP", itemId: ids.pp, gradeItemIds: [mb.id] }, db)).rejects.toThrow(/same kind of material/);
+    expect(await db.equivalentGroup.count()).toBe(0); // all or nothing
+
+    const g = await createGroup({ name: "PP", itemId: ids.pp, gradeItemIds: [alt.id] }, db);
+    const grade = await db.equivalentGrade.findFirstOrThrow({ where: { groupId: g.id } });
+    expect(grade).toMatchObject({ itemId: alt.id, supplierId: ids.sB, status: "PENDING_QA", gradeName: "PP Homo H-200" });
+    await expect(addItemGrades({ groupId: g.id, itemIds: [alt.id] }, db)).rejects.toThrow(/already a grade/);
+    await expect(addItemGrades({ groupId: g.id, itemIds: [ids.pp] }, db)).rejects.toThrow(/own material/);
+
+    // Its stock is the item's own.
+    await db.lot.create({ data: { lotNumber: "T-ALT", itemId: alt.id, supplierLotNo: "T", receivedQty: 40, qcStatus: "APPROVED", balances: { create: { locationId: ids.bin, qty: 40 } } } });
+    expect((await listGroups(db))[0].grades[0]).toMatchObject({ itemCode: "RM-PP2", stock: 40, price: 110 });
+
+    // Issued on a PP line only once QA approved it.
+    const req = await createMaterialRequest({ lines: [{ itemId: ids.pp, qty: 30 }] }, db);
+    const line = await db.materialRequestLine.findFirstOrThrow({ where: { requestId: req.id } });
+    const issue = { requestLineId: line.id, lotNumber: "T-ALT", locationCode: "A-01-01", qty: 10 };
+    await expect(issueStock(issue, db)).rejects.toThrow(/hasn't approved/);
+    await decideGrade({ gradeId: grade.id, decision: "APPROVE_ALL" }, db);
+    await issueStock(issue, db);
+    expect(Number((await db.stockBalance.findFirstOrThrow({ where: { lot: { lotNumber: "T-ALT" } } })).qty)).toBe(30);
+
+    // A run fed with it counts it as the BOM's PP once the BOM lists the grade.
+    await stockUp("MB-BLK", 100);
+    const bom = await db.bom.findUniqueOrThrow({ where: { fgItemId: ids.fgA } });
+    const fed = { bomId: bom.id, machineId: ids.big, shift: "A" as const, shots: 10, goodParts: 40, rejectParts: 0, requireMaterialLots: true,
+      materialLots: [{ lotNumber: "T-ALT", qty: 0.2 }, { lotNumber: "T-MB-BLK", qty: 0.01 }] };
+    await expect(bookProduction(fed, db)).rejects.toThrow(/not part of this part's BOM/);
+    await saveBom({ fgItemId: ids.fgA, mouldId: ids.mouldA, partWeightG: 6, lines: [{ itemId: ids.pp, kind: "RESIN", pct: 97 }, { itemId: mb.id, kind: "MASTERBATCH", pct: 3 }],
+      alternates: [{ kind: "GRADE", forItemId: ids.pp, gradeId: grade.id }] }, db);
+    await expect(bookProduction(fed, db)).resolves.toBeTruthy();
   });
 });
 

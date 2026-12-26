@@ -16,7 +16,7 @@ import { placeJobs } from "../src/server/services/planning";
 import { askForJobs } from "../src/server/services/job-materials";
 import { decideFirstQc, decidePdiCheck } from "../src/server/services/quality";
 import { countAndStore, receiveReturn, sendToFg } from "../src/server/services/stores";
-import { sendForAssembly, checkAssembly } from "../src/server/services/assembly";
+import { sendForAssembly, checkAssembly, leaveAssembly } from "../src/server/services/assembly";
 import { packBoxes } from "../src/server/services/fg";
 import { createDispatch, scanBox, completeDispatch } from "../src/server/services/dispatch";
 import { requestPdir, decidePdir } from "../src/server/services/pdir";
@@ -152,8 +152,8 @@ async function load() {
     await countAndStore({ lotNumber, countedQty: QTY, toCode: wip, userId: store });
     if (fg === "FG-2") {
       await sendForAssembly({ lotNumber, fromCode: wip, qty: QTY, userId: store });
-      await checkAssembly({ lotNumber, good: QTY, bad: 0, toStaging: true, userId: qa });
-      await countAndStore({ lotNumber, countedQty: QTY, toCode: fgBin, userId: store });
+      await checkAssembly({ lotNumber, good: QTY, bad: 0, finalQc: true, userId: qa });
+      await leaveAssembly({ lotNumbers: [lotNumber], toCode: fgBin, userId: store });
     } else await sendToFg({ lotNumber, fromCode: wip, toCode: fgBin, qty: QTY, userId: store });
     if ((await prisma.lot.findUniqueOrThrow({ where: { lotNumber } })).pdiStatus === "PENDING") await decidePdiCheck({ lotNumber, userId: qa });
     const boxes = await packBoxes({ lotNumber, binCode: fgBin, demandLineId: order.id, qtyPerBox: PER_BOX, boxCount: QTY / PER_BOX, userId: disp });

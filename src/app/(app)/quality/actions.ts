@@ -146,12 +146,12 @@ export async function checkAssembled(formData: FormData) {
     if (!Number.isInteger(checked) || checked <= 0) throw new DomainError("Enter how many parts you checked.", ["checked"]);
     if (fail > checked) throw new DomainError("More parts failed than were checked.", ["regrindLoose", "scrapLoose"]);
     const good = checked - fail;
-    const r = await checkAssembly({ lotNumber: from, good, bad: fail, badRegrind: f.regrind, reason: f.reason, toStaging: true, userId: user.id });
+    const r = await checkAssembly({ lotNumber: from, good, bad: fail, badRegrind: f.regrind, reason: f.reason, finalQc: true, userId: user.id });
     message = [
-      good > 0 && `${n(good)} passed and are in staging for the store${r.lotNumber === from ? "" : ` as lot ${r.lotNumber}`}.`,
+      good > 0 && `${n(good)} passed${r.lotNumber === from ? "" : ` as lot ${r.lotNumber}`}; the store puts them away in WIP or moves them to FG.`,
       went(f.regrind, f.scrap), r.left > 0 && `${n(r.left)} still at assembly.`, `Report ${r.report} saved.`,
     ].filter(Boolean).join(" ");
-    if (good > 0) tellStore(user.id, r.lotNumber, "wip");
+    if (good > 0) pushAfter({ view: "stock", perm: "stock.transfer", exceptUserId: user.id }, { title: "Assembled parts passed", body: `${r.lotNumber} passed QA after assembly. Put it away in WIP or move it to FG.`, url: "/stock?store=wip&view=send#assembly", tag: "putaway" });
   });
 }
 
@@ -160,14 +160,27 @@ export async function checkBeforeDispatch(formData: FormData) {
   let message = "";
   return runAction(qualityHref("pdi"), () => message, async () => {
     const lotNumber = text(formData, "lot"), f = failedParts(formData);
-    const r = await decidePdiCheck({ lotNumber, ...f, boxes: boxDecisions(formData), userId: user.id });
-    message = [r.pass > 0 && `${n(r.pass)} released, ready to pack and send.`, went(r.regrind, r.scrap), `Report ${r.report} saved.`].filter(Boolean).join(" ");
+    const r = await decidePdiCheck({ lotNumber, ...f, boxes: boxDecisions(formData), sample: formData.getAll("sample").map(String), userId: user.id });
+    message = [
+      r.pass > 0 && (r.boxes > 0 ? `Lot ${lotNumber} passed on a sample of ${r.sampled}: ${r.boxes} box${r.boxes === 1 ? "" : "es"} released, ready to send.` : `${n(r.pass)} released.`),
+      went(r.regrind, r.scrap), `Report ${r.report} saved.`,
+    ].filter(Boolean).join(" ");
     const ready = r.pass > 0 ? await readyFromLot(lotNumber) : null;
     if (ready && ready.loose > 0) {
       pushAfter({ view: "fg", perm: "fg.pack", exceptUserId: user.id }, { title: "Ready to pack", body: `QA passed ${n(ready.loose)} of ${ready.name}, lot ${ready.lotNumber}.`, url: "/fg?view=pack", tag: "pack" });
     } else if (ready && ready.boxes > 0) {
       pushAfter({ view: "orders", perm: "dispatch.manage", exceptUserId: user.id }, { title: "Ready to send", body: `QA passed ${ready.boxes} packed box${ready.boxes === 1 ? "" : "es"} of ${ready.name}, lot ${ready.lotNumber}.`, url: "/fg?view=ready", tag: "pack" });
     }
+  });
+}
+
+/** PDI: the sample was bad, so the whole lot stops until QA checks it again. */
+export async function holdAtPdi(formData: FormData) {
+  const user = await requirePermission("pdi.release");
+  const lotNumber = text(formData, "lot");
+  return runAction(qualityHref("pdi"), `Lot ${lotNumber} is on hold. Its boxes can't be loaded until QA passes it.`, async () => {
+    await decidePdiCheck({ lotNumber, hold: true, reason: text(formData, "reason"), userId: user.id });
+    pushAfter({ view: "fg", perm: "fg.pack", exceptUserId: user.id }, { title: "Lot held at PDI", body: `${lotNumber}: ${text(formData, "reason")}`, url: "/fg?view=hold", tag: "pdi-hold" });
   });
 }
 

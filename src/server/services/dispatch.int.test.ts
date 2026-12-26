@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { cancelDispatch, challanData, completeDispatch, createDispatch, dispatchProgress, recordReturnable, returnableBalances, scanBox, unscanBox, updateTransport } from "./dispatch";
 import { boxLabel, linkLoadedBoxes, moveBox, packBoxes, packLots, takeStockBoxes, unboxedQty } from "./fg";
-import { fgOverview, findBoxes, packPart, readyFromLot } from "./fg-view";
+import { fgOverview, findBoxes, packPart } from "./fg-view";
 import { transferStock } from "./inventory";
 import { bookProduction, saveBom } from "./production";
 import { decidePdi, pdiQueue } from "./pdi";
@@ -378,19 +378,23 @@ describe("boxes belong to a customer PO", () => {
     expect((await Promise.all(boxes.map((b) => of(b.boxCode)))).sort()).toEqual([early.id, late.id, null].sort());
   });
 
-  it("packs only what QA has passed, and shows the rest as with QA for the order due first", async () => {
+  it("packs before PDI, and the boxes wait for PDI before they count as ready; a held lot can't be packed", async () => {
     await line({ customerRef: "PO-A", dueDate: new Date("2026-12-21") }); await line();
     await db.lot.update({ where: { id: fgLotId }, data: { pdiStatus: "PENDING" } });
-    await expect(pack()).rejects.toThrow(/QA hasn't passed lot/);
-    const v = await fgOverview(db);
-    expect(v.orders.map((o) => [o.po, o.loose, o.checking, o.state])).toEqual([["PO-A", 0, 1000, "qa"], ["PO-B", 0, 1000, "qa"]]);
+    let v = await fgOverview(db);
+    expect(v.orders.map((o) => [o.po, o.loose, o.checking, o.state])).toEqual([["PO-A", 1000, 0, "pack"], ["PO-B", 1000, 0, "pack"]]);
     expect(v.waiting).toMatchObject([{ lot: lotNumber, boxes: 0, loose: 3000, qty: 3000, due: "2026-12-21", pos: ["PO-A", "PO-B"], customer: "Apex Motors" }]);
-    expect(await packPart(ids.fg, db)).toMatchObject({ lots: [], withQa: 3000 });
+    expect(await packPart(ids.fg, db)).toMatchObject({ lots: [{ lot: lotNumber, free: 3000 }], withQa: 0 });
     await decidePdi({ lotNumber, release: false, remarks: "Flash" }, db);
     await expect(pack()).rejects.toThrow(/on hold, so it can't be packed/);
+    await db.lot.update({ where: { id: fgLotId }, data: { pdiStatus: "PENDING" } });
+    const a = (await db.demandLine.findFirstOrThrow({ where: { customerRef: "PO-A" } })).id;
+    expect(await pack({ demandLineId: a, boxCount: 2 })).toHaveLength(2);
+    v = await fgOverview(db);
+    expect(v.orders.map((o) => [o.po, o.ready, o.waiting, o.state])).toEqual([["PO-A", 0, 1000, "qa"], ["PO-B", 0, 0, "pack"]]);
     await decidePdi({ lotNumber, release: true }, db);
-    expect(await readyFromLot(lotNumber, db)).toMatchObject({ loose: 3000, boxes: 0 });
-    expect(await pack()).toHaveLength(2);
+    v = await fgOverview(db);
+    expect(v.orders.map((o) => [o.po, o.ready, o.state])).toEqual([["PO-A", 1000, "ready"], ["PO-B", 0, "pack"]]);
   });
 
   it("shows the orders, QA lots and stock, and finds a box by its PO", async () => {

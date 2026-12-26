@@ -17,7 +17,8 @@ import { WeightInput } from "@/components/weight-input";
 import { RANGES, shiftAt, type Range } from "@/lib/production-day";
 import { fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { href, matches } from "@/lib/url";
-import { extraWorkAction, logStopAction } from "./actions";
+import { extraWorkAction, logStopAction, undoBookingAction } from "./actions";
+import { TakeBack } from "@/components/production/take-back";
 import { JobPanel } from "./job-panel";
 
 export const instant = false;
@@ -54,7 +55,7 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
         {canLog && <CreatePanel id="downtime"><StopForm machines={machines} moulds={moulds} today={plantDay(now.getTime())} shift={shiftAt(now.getTime())} /></CreatePanel>}
         </div>
         <Tabs variant="segmented" label="Production" items={[{ href: "/production", label: "Plan", active: !history }, { href: "/production?view=history", label: "History", active: history }]} />
-        {history ? <History q={q} /> : <Plan range={range} open={sp.job} now={now} />}
+        {history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} now={now} />}
       </div>
     </CreateProvider>
   );
@@ -84,7 +85,7 @@ async function Plan({ range, open, now }: { range: Range; open?: string; now: Da
 
 const moment = (d: Date) => `${fmtDay(d.getTime())}, ${fmtTime(d.getTime())}`;
 
-async function History({ q }: { q?: string }) {
+async function History({ q, canBook }: { q?: string; canBook: boolean }) {
   const [booked, stops] = await Promise.all([
     db.productionBooking.findMany({ orderBy: { producedAt: "desc" }, take: 200, include: { bom: { include: { fgItem: true } }, machine: true } }),
     db.downtime.findMany({ orderBy: { createdAt: "desc" }, take: 30, include: { machine: true } }),
@@ -96,7 +97,7 @@ async function History({ q }: { q?: string }) {
       <h2 className="font-semibold">Parts made</h2>
       {rows.length === 0 ? <Card><p className="text-sm text-ink-3">{q ? "Nothing matches that search." : "No parts added yet."}</p></Card> : (
         <DataTable scroll>
-          <thead><tr><th>Entry</th><th>When</th><th>Machine</th><th>Part</th><th>Shift</th><th className="text-right">Good</th><th className="text-right">Rejected</th><th className="text-right">Shots</th><th className="text-right">Runner (kg)</th><th>Note</th></tr></thead>
+          <thead><tr><th>Entry</th><th>When</th><th>Machine</th><th>Part</th><th>Shift</th><th className="text-right">Good</th><th className="text-right">Rejected</th><th className="text-right">Shots</th><th className="text-right">Runner (kg)</th><th>Note</th>{canBook && <th><span className="sr-only">Take back</span></th>}</tr></thead>
           <tbody>
             {rows.map((b) => {
               const all = b.goodParts + b.rejectParts, rej = all ? (b.rejectParts / all) * 100 : 0;
@@ -106,6 +107,7 @@ async function History({ q }: { q?: string }) {
                   <td className="text-right" data-sort={b.goodParts}>{n(b.goodParts)}</td>
                   <td className={`text-right ${rej > 5 ? "font-semibold text-danger" : ""}`} data-sort={b.rejectParts}>{n(b.rejectParts)} ({rej.toFixed(1)}%)</td>
                   <td className="text-right" data-sort={b.shots}>{n(b.shots)}</td><td className="text-right" data-sort={Number(b.runnerKg)}>{Number(b.runnerKg)}</td><td>{b.note ?? "—"}</td>
+                  {canBook && <td data-sort=""><TakeBack action={undoBookingAction} bookingId={b.id} number={b.bookingNumber} fields={{ from: "history" }} /></td>}
                 </tr>
               );
             })}

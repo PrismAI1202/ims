@@ -6,8 +6,9 @@ import { Form } from "@/components/form";
 import { cn } from "@/components/ui/cn";
 import type { FormAction } from "@/lib/action-result";
 
-// Failed parts at First QC, Final QC and PDI, and the press rejects: how many go to regrind and how many to scrap, each entered as full
-// boxes plus loose parts. Where the lot is already packed (PDI), the real boxes are listed instead, and each one passes, fails or is opened.
+// Failed parts at First QC, Final QC and PDI, and the press rejects: how many go to regrind and how many to scrap. Straight off the press
+// and after assembly parts aren't boxed, so they are counted as parts. PDI checks packed stock: its real boxes are listed, each one passes,
+// fails or is opened, and parts not in a box are entered as full boxes plus loose parts (`byBox`).
 
 const n = (x: number) => x.toLocaleString("en-IN");
 const num = (v: string) => Math.max(0, Number(v) || 0);
@@ -29,8 +30,8 @@ function useSplit(size: BoxSize | null) {
 }
 
 /** Regrind and scrap rows, each as boxes x parts per box + loose parts. `loose` hides the boxes, where real ones are listed. */
-function SplitFields({ split, size, max, noRegrind, loose = false }: {
-  split: ReturnType<typeof useSplit>; size: BoxSize | null; max: number; noRegrind?: string; loose?: boolean;
+function SplitFields({ split, size, max, noRegrind, loose = false, partsLabel = "Loose parts" }: {
+  split: ReturnType<typeof useSplit>; size: BoxSize | null; max: number; noRegrind?: string; loose?: boolean; partsLabel?: string;
 }) {
   const { per, setPer, perBox, v, setV } = split;
   const set = (k: keyof typeof none) => (e: React.ChangeEvent<HTMLInputElement>) => setV({ ...v, [k]: e.target.value });
@@ -47,7 +48,7 @@ function SplitFields({ split, size, max, noRegrind, loose = false }: {
       )}
       <div className="space-y-2">
         <div className={cn("grid items-end gap-2 text-xs text-ink-3", cols)} aria-hidden>
-          <span />{!loose && <span>Full boxes</span>}<span>Loose parts</span>{!loose && <span className="text-right">Parts</span>}
+          <span />{!loose && <span>Full boxes</span>}<span>{partsLabel}</span>{!loose && <span className="text-right">Parts</span>}
         </div>
         {KINDS.map(([k, label]) => {
           const off = k === "regrind" && !!noRegrind;
@@ -115,8 +116,9 @@ const Total = ({ label, value, bad }: { label: string; value: number; bad?: bool
  * The form of First QC, Final QC and PDI. What isn't entered as failed passes, and the line by the button says what saving will do.
  * `partial` lets the inspector check part of a lot now (after assembly).
  */
-export function PartsCheck({ action, lotNumber, qty, partial = false, noRegrind, passTo, size, boxes = [] }: {
+export function PartsCheck({ action, lotNumber, qty, partial = false, noRegrind, passTo, size, boxes = [], byBox = false }: {
   action: FormAction; lotNumber: string; qty: number; partial?: boolean;
+  /** PDI: loose stock may be entered as full boxes plus loose parts. Elsewhere parts aren't boxed yet. */ byBox?: boolean;
   noRegrind?: string; // why these parts can't be reground
   passTo: string; // "go to WIP staging for the store"
   size: BoxSize | null; boxes?: PackedBox[];
@@ -127,7 +129,8 @@ export function PartsCheck({ action, lotNumber, qty, partial = false, noRegrind,
   const inBoxes = (to: BoxChoice) => boxes.filter((b) => choice[b.code] === to).reduce((a, b) => a + b.qty, 0);
   const packed = boxes.length > 0, loose = qty - boxes.reduce((a, b) => a + b.qty, 0) + inBoxes("OPEN");
   const c = partial ? num(checked) : qty;
-  const regrind = (packed ? num(split.v.regrindLoose) : split.regrind) + inBoxes("REGRIND"), scrap = (packed ? num(split.v.scrapLoose) : split.scrap) + inBoxes("SCRAP");
+  const partsOnly = packed || !byBox;
+  const regrind = (partsOnly ? num(split.v.regrindLoose) : split.regrind) + inBoxes("REGRIND"), scrap = (partsOnly ? num(split.v.scrapLoose) : split.scrap) + inBoxes("SCRAP");
   const f = regrind + scrap, pass = Math.max(0, c - f);
   return (
     <Form action={action} className="space-y-4">
@@ -140,7 +143,7 @@ export function PartsCheck({ action, lotNumber, qty, partial = false, noRegrind,
       {packed && <PackedBoxes boxes={boxes} choice={choice} setChoice={setChoice} noRegrind={noRegrind} />}
       <fieldset className="space-y-2">
         <legend className="text-sm font-semibold">{packed ? `Failed loose parts (${n(Math.max(0, loose))} loose)` : "Failed parts"}</legend>
-        <SplitFields split={split} size={size} max={packed ? Math.max(0, loose) : c} noRegrind={noRegrind} loose={packed} />
+        <SplitFields split={split} size={size} max={packed ? Math.max(0, loose) : c} noRegrind={noRegrind} loose={partsOnly} partsLabel={packed ? "Loose parts" : "Parts"} />
       </fieldset>
       <div className="flex flex-wrap gap-3"><Total label="Parts that failed" value={f} bad={f > c} /><Total label="Parts that passed" value={pass} /></div>
       {f > c && <p className="text-sm text-danger-ink">That is more than the {n(c)} parts {partial ? "you checked" : "waiting"}.</p>}
@@ -160,8 +163,8 @@ export function PartsCheck({ action, lotNumber, qty, partial = false, noRegrind,
 }
 
 /** Parts rejected at the press: split between regrind and scrap. What isn't entered keeps waiting. */
-export function PressSplit({ action, bookingId, qty, noRegrind, size }: { action: FormAction; bookingId: string; qty: number; noRegrind?: string; size: BoxSize | null }) {
-  const split = useSplit(size);
+export function PressSplit({ action, bookingId, qty, noRegrind }: { action: FormAction; bookingId: string; qty: number; noRegrind?: string }) {
+  const split = useSplit(null);
   const all = (k: Kind) => split.setV({ ...none, [`${k}Loose`]: String(qty) });
   const total = split.regrind + split.scrap, small = "rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-surface-sunken disabled:opacity-50";
   return (
@@ -171,7 +174,7 @@ export function PressSplit({ action, bookingId, qty, noRegrind, size }: { action
         <button type="button" className={small} disabled={!!noRegrind} onClick={() => all("regrind")}>All {n(qty)} to regrind</button>
         <button type="button" className={small} onClick={() => all("scrap")}>All {n(qty)} to scrap</button>
       </div>
-      <SplitFields split={split} size={size} max={qty} noRegrind={noRegrind} />
+      <SplitFields split={split} size={null} max={qty} noRegrind={noRegrind} loose partsLabel="Parts" />
       {total > qty && <p className="text-sm text-danger-ink">That is more than the {n(qty)} parts waiting.</p>}
       <label className="block text-[13px]">What is wrong<input name="note" maxLength={200} placeholder="e.g. short shots, flash" className={inputCls} /></label>
       <div className="flex flex-wrap items-center gap-3">
