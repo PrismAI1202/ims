@@ -179,6 +179,28 @@ describe("bookProduction", () => {
     await expect(bookProduction({ ...booking(), bomId: bom.id, machineId: ids.machine, materialLots: fed(36, 12) }, db)).resolves.toBeTruthy(); // 24%
   });
 
+  it("links bought-out parts to the lots the store gave the machine, and says when they were too few", async () => {
+    const bom = await saveBom(goodBom(), db); // 2 inserts in each part
+    const lots = [];
+    for (const [no, qty] of [["INS-A", 300], ["INS-B", 300]] as const) {
+      const lot = await db.lot.create({ data: { lotNumber: no, itemId: ids.insert, supplierLotNo: `H-${no}`, receivedQty: qty, qcStatus: "APPROVED" } });
+      await db.stockBalance.create({ data: { lotId: lot.id, locationId: ids.bin, qty } });
+      lots.push(lot);
+    }
+    const req = await createMaterialRequest({ machineId: ids.machine, lines: [{ itemId: ids.insert, qty: 600 }] }, db);
+    const line = await db.materialRequestLine.findFirstOrThrow({ where: { requestId: req.id } });
+    for (const l of lots) await issueStock({ requestLineId: line.id, lotNumber: l.lotNumber, locationCode: "A-01-01", qty: 300 } as never, db);
+
+    const run = (goodParts: number) => bookProduction({ bomId: bom.id, machineId: ids.machine, shift: "A", shots: 100, goodParts, rejectParts: 10 }, db);
+    const used = async (id: string) => (await db.productionLotUse.findMany({ where: { bookingId: id }, include: { lot: true }, orderBy: { lot: { lotNumber: "asc" } } })).map((u) => [u.lot.lotNumber, Number(u.qty)]);
+    const first = await run(190); // 200 parts with the rejects
+    expect(first.partsShort).toEqual([]);
+    expect(await used(first.booking.id)).toEqual([["INS-A", 300], ["INS-B", 100]]);
+    const second = await run(190); // 400 needed, 200 left
+    expect(await used(second.booking.id)).toEqual([["INS-B", 200]]);
+    expect(second.partsShort).toEqual([{ code: "BOP-INS", uom: "NOS", short: 200 }]);
+  });
+
   it("rejects more parts than shots × cavities and unknown machines", async () => {
     const bom = await saveBom(goodBom(), db);
     await expect(

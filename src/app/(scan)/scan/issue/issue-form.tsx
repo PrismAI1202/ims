@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ScanInput } from "@/components/scan-input";
 import { cacheGet, cachePut, enqueue, newUuid } from "@/lib/offline-queue";
+import { toast } from "@/lib/toast";
 import { QueueBar, useQueue } from "@/lib/use-queue";
 
 type Line = {
@@ -63,10 +64,11 @@ export function IssueForm() {
     });
     // Reflect it locally right away so the next scan sees the reduced remaining qty even offline.
     setLines((prev) => prev.map((l) => (l.requestLineId === line.requestLineId ? { ...l, remaining: l.remaining - n } : l)));
+    toast(`Saved: issue ${n.toLocaleString("en-IN")} ${line.uom} of ${line.itemCode} for ${line.requestNumber}.`);
     setLot(""); setBin(""); setQty(""); setOverride("");
-    setMsg("Saved. Sending…");
+    setMsg("Sending…");
     await queue.sync();
-    setMsg("Saved.");
+    setMsg("");
   }
 
   return (

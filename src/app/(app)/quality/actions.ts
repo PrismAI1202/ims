@@ -114,7 +114,7 @@ export async function markForReturn(formData: FormData) {
 
 export async function scrapRejected(formData: FormData) {
   const user = await requirePermission("qc.inspect");
-  return runAction(qualityHref("inward"), "Lot scrapped. It has left stock.", async () => {
+  return runAction(qualityHref("inward"), `Lot ${text(formData, "lot")} scrapped. It has left stock.`, async () => {
     await scrapRejectedLot({ lotNumber: text(formData, "lot"), reason: text(formData, "scrapReason"), userId: user.id });
   });
 }

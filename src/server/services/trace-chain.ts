@@ -274,7 +274,9 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
   const machine = request?.machineId ? await db.machine.findUnique({ where: { id: request.machineId } }) : null;
   if (!po) po = await poOf(db, s, itemId, main?.demandLineId ?? slot?.demandLineId ?? null, boxes);
   if (po && siblings.length === 0 && !s.choices && !s.po) siblings = await lotsOfPo(db, po);
-  const materials = await materialCards(db, rows, run ? new Map(Array.from(Map.groupBy(run.lotUses, (u) => u.lotId), ([id, us]) => [id, us.reduce((a, u) => a + n(u.qty), 0)])) : new Map());
+  const usedOf = run ? new Map(Array.from(Map.groupBy(run.lotUses, (u) => u.lotId), ([id, us]) => [id, us.reduce((a, u) => a + n(u.qty), 0)])) : new Map<string, number>();
+  const whole = packsAsLots(rows, usedOf);
+  const materials = await materialCards(db, whole.lots, whole.used);
 
   // ── quantities ──
   const live = boxes.filter((b) => b.status === "IN_STOCK" || b.status === "DISPATCHED"), inStock = live.filter((b) => b.status === "IN_STOCK"), gone = live.filter((b) => b.status === "DISPATCHED");
@@ -474,6 +476,18 @@ const materialInclude = {
   grnLine: { include: { grn: { include: { gateEntry: true, po: { include: { supplier: true } } } } } },
 } satisfies Prisma.LotInclude;
 type MaterialLot = Prisma.LotGetPayload<{ include: typeof materialInclude }>;
+
+/** Bought-out parts and packing go out in dozens of small packs: the packs of one lot are shown as that lot, with what they add up to. */
+function packsAsLots(rows: MaterialLot[], used: Map<string, number>): { lots: MaterialLot[]; used: Map<string, number> } {
+  const packs = (l: MaterialLot) => (l.item.category === "BOP" || l.item.category === "PACKAGING") && l.parentLot;
+  const groups = Map.groupBy(rows, (l) => (packs(l) ? l.parentLot!.id : l.id)), total = new Map<string, number>();
+  const lots = [...groups.values()].map((ls) => {
+    const first = ls[0], sum = ls.reduce((a, l) => a + (used.get(l.id) ?? 0), 0);
+    if (ls.some((l) => used.has(l.id))) total.set(first.id, r3(sum));
+    return packs(first) ? { ...first, lotNumber: first.parentLot!.lotNumber, balances: ls.flatMap((l) => l.balances) } : first;
+  });
+  return { lots, used: total };
+}
 
 async function materialCards(db: Db, lots: MaterialLot[], used: Map<string, number>): Promise<MaterialCard[]> {
   const sources = lots.filter((l) => l.item.category === "REGRIND");

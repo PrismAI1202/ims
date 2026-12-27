@@ -44,7 +44,7 @@ describe("leadKpis", () => {
     expect(leadKpis({ ...base, moulds: { overdue: 2, soon: 3 } })[0]).toMatchObject({ key: "moulds", value: "2", sub: "By shot count, 3 more due soon" });
   });
   it("names the machines that are behind, and shows today's rejects", () => {
-    expect(tile("behind", { machines: rows([run("b", "M-03", -10, 10)]) })).toMatchObject({ value: "1", sub: "M-03: book parts or log a stop" });
+    expect(tile("behind", { machines: rows([run("b", "M-03", -10, 10)]) })).toMatchObject({ value: "1", sub: "M-03: book production or log a stop" });
     expect(tile("made", { today: { good: 1960, reject: 40 } })).toMatchObject({ value: "1,960", sub: "40 rejected (2.0%)" });
   });
 });

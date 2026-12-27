@@ -24,18 +24,15 @@ export function CreateOrdersPanel<R extends OrderRow>({ rows, today, needsApprov
 }) {
   const [dates, setDates] = useState<Record<string, string>>({});
   const [fast, setFast] = useState(false);
-  // The price starts at what was paid last time and can be changed to what was agreed with the supplier.
+  // The price starts at this supplier's price on file and can be changed to what was agreed with them, with a reason.
   const [prices, setPrices] = useState<Record<string, string>>({});
-  const [reason, setReason] = useState<string | null>(null);
-  const startPrice = (r: R, s: SupplierOption) => String(r.lastPaid?.price ?? s.price);
+  const [reason, setReason] = useState("");
   const ready = rows.flatMap((r) => { const s = supplierOf(r); return s ? [{ itemId: r.itemId, supplierId: s.id, policy: r.policy, row: r, supplier: s }] : []; });
   const missing = rows.filter((r) => !supplierOf(r));
   const groups = groupForPos(ready);
-  const priceOf = (l: (typeof ready)[number]) => prices[l.itemId] ?? startPrice(l.row, l.supplier);
+  const priceOf = (l: (typeof ready)[number]) => prices[l.itemId] ?? String(l.supplier.price);
   const value = (l: (typeof ready)[number]) => (Number(qtyOf(l.row)) || 0) * (Number(priceOf(l)) || 0);
   const offFile = ready.filter((l) => Math.round((Number(priceOf(l)) || 0) * 1e4) !== Math.round(l.supplier.price * 1e4));
-  const onlyLastPaid = offFile.length > 0 && offFile.every((l) => prices[l.itemId] === undefined && l.row.lastPaid);
-  const reasonText = reason ?? (onlyLastPaid ? "Same as the price we last paid" : "");
   const total = ready.reduce((a, l) => a + value(l), 0);
   // When the goods are wanted: the first need, or the soonest this supplier delivers when that is later.
   const wantedOf = (g: (typeof groups)[number]) => dates[g.key] ?? g.lines.map((l) => { const soonest = addDays(today, l.supplier.leadTimeDays); return l.row.needBy && l.row.needBy > soonest ? l.row.needBy : soonest; }).sort()[0];
@@ -111,7 +108,7 @@ export function CreateOrdersPanel<R extends OrderRow>({ rows, today, needsApprov
               {offFile.length > 0 && (
                 <label className="block border-t border-line pt-3 text-[13px] font-semibold">Why the price differs from the price on file
                   <span className="block text-xs font-normal text-ink-3">{offFile.map((l) => l.row.code).join(", ")}. The admin sees this; the price on file doesn&apos;t change.</span>
-                  <input name="priceReason" required minLength={5} maxLength={200} value={reasonText} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Agreed with the supplier on 23 Dec" className={`${inputCls} font-normal`} />
+                  <input name="priceReason" required minLength={5} maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Agreed with the supplier on 23 Dec" className={`${inputCls} font-normal`} />
                 </label>
               )}
             </Card>

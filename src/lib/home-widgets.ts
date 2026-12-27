@@ -39,7 +39,7 @@ export const HOME_WIDGETS: HomeWidgetDef[] = [
   { key: "approvals", name: "Approvals", what: "Price changes and stock counts waiting for a decision" },
   { key: "qc-queue", name: "QC queue", what: "What waits at IQC, First QC, Final QC and PDI", view: "quality" },
   { key: "my-machines", name: "My machines", what: "Each machine's mould, plan, last booking, open downtime and material", view: "production" },
-  { key: "todays-shipments", name: "Today's shipments", what: "Demand due and FG ready to ship, per customer", view: "orders", perm: "dispatch.manage" },
+  { key: "todays-shipments", name: "Shipments, next 7 days", what: "What is due to customers in 7 days, and how much of it is packed", view: "orders", perm: "dispatch.manage" },
   { key: "stock-health", name: "Stock health", what: "Red / yellow / green items, with PO and QC status on each", perm: "reorder.view" },
   { key: "quick-actions", name: "Quick actions", what: "Shortcuts to the role's main screens" },
 ];

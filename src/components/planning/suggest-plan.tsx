@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Truck, X } from "lucide-react";
 import { Flash } from "@/components/flash";
@@ -8,7 +9,7 @@ import { Badge } from "@/components/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { removeRuns, suggestPlan, type PlanContext, type PlanRun, type ReadyAt, type Suggestion } from "@/lib/machine-plan";
-import { carried, freeStock, mostParts, newShorts, planNeeds, runReadyAt, shortText, stopped, waitText } from "@/lib/plan-materials";
+import { carried, freeStock, mostParts, newShorts, planNeeds, runReadyAt, stopped, waitText, type Short } from "@/lib/plan-materials";
 import { deliveryFates, type DeliveryFate } from "@/lib/plan-orders";
 import { DAY, dayStart, dueEnd, fmtDate, fmtDay, fmtDuration, fmtTime, HOUR, MIN, plantDay } from "@/lib/plant-time";
 import type { NewJob, PlanBoardData, PlanJob, PlanPoWeek } from "@/server/services/planning";
@@ -20,7 +21,7 @@ import type { Send } from "./panels";
  * sees what it adds before adding it. Nothing is saved until "Add … to the plan".
  */
 type Kind = "ok" | "late" | "overdue";
-type Show = Kind | "all";
+type Show = Kind | "all" | "unplanned";
 type Placed = Suggestion & { id: string; spot: NonNullable<Suggestion["spot"]> };
 const WORST: Kind[] = ["overdue", "late", "ok"];
 
@@ -50,12 +51,22 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
     const runs = want.map((j): PlanRun => ({ id: `want:${j.fgItemId}`, machineId: "", kind: "JOB", start: EVER, end: EVER + 1, setupMin: 0, qty: j.qty, fgItemId: j.fgItemId, mouldId: null, demandLineId: null, note: "" }));
     const left = new Set(base.runs.map((r) => r.id)), mat = carried(data.materials, ctx.runs.filter((r) => !left.has(r.id)), runs);
     const shorts = newShorts([...base.runs, ...runs], runs.map((r) => r.id), mat, ctx.now), of = (j: PlanJob) => shorts.get(`want:${j.fgItemId}`);
-    const able = want.filter((j) => !stopped(of(j)));
-    const free = freeStock([...base.runs, ...runs.filter((r) => !stopped(shorts.get(r.id)))], mat, ctx.now);
+    const runOf = new Map(runs.map((r) => [r.fgItemId, r])), using = [...base.runs, ...runs.filter((r) => !stopped(shorts.get(r.id)))];
+    // A part short of material is still planned for what the material covers, earliest deliveries first; only the rest is left out.
+    // Each one takes its share before the next is looked at, so two parts can't count the same stock twice.
+    const able = want.filter((j) => !stopped(of(j))), noMaterial: { j: PlanJob; short: Short[]; most: number }[] = [];
+    for (const j of want.filter((x) => stopped(of(x)))) {
+      const most = mostParts(j.fgItemId, j.qty, freeStock(using, mat, ctx.now), mat);
+      noMaterial.push({ j, short: of(j)!.filter((x) => x.stops), most });
+      if (most <= 0) continue;
+      const run = { ...runOf.get(j.fgItemId)!, qty: most };
+      runOf.set(j.fgItemId, run); using.push(run); able.push({ ...j, qty: most });
+    }
+    able.sort((a, b) => a.due.localeCompare(b.due) || a.fgItemId.localeCompare(b.fgItemId));
     // When a part's material is in, once the jobs placed before it have theirs. Its earlier requests count under the name `want:`.
-    const alias = new Map<PlanRun, PlanRun>(), named = (r: PlanRun) => (r.id.startsWith("new:s") ? alias.get(r) ?? alias.set(r, { ...r, id: `want:${r.fgItemId}` }).get(r)! : r), runOf = new Map(runs.map((r) => [r.fgItemId, r]));
+    const alias = new Map<PlanRun, PlanRun>(), named = (r: PlanRun) => (r.id.startsWith("new:s") ? alias.get(r) ?? alias.set(r, { ...r, id: `want:${r.fgItemId}` }).get(r)! : r);
     const readyOf: ReadyAt = (j, placed) => runReadyAt(runOf.get(j.fgItemId)!, freeStock(placed.map(named), mat, ctx.now), mat, ctx.now);
-    return { able, readyOf, noMaterial: want.filter((j) => stopped(of(j))).map((j) => ({ j, short: of(j)!.filter((x) => x.stops), most: mostParts(j.fgItemId, j.qty, free, mat) })) };
+    return { able, readyOf, noMaterial };
   }, [base, key, data.materials]);
   const { suggestions, ctx: after } = useMemo(() => suggestPlan(base, able, readyOf), [base, able, readyOf]);
   const needs = useMemo(() => planNeeds(after.runs, data.materials, after.now), [after, data.materials]);
@@ -83,6 +94,15 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
   const kept = base.runs.filter((x) => x.kind === "JOB" && x.fgItemId && x.end > ctx.now);
   const when = (ms: number) => `${plantDay(ms) === today ? "Today" : plantDay(ms) === tomorrow ? "Tomorrow" : fmtDay(ms)} ${fmtTime(ms)}`;
   const span = (s: Placed) => `${when(s.spot.start)} to ${plantDay(s.spot.end) === plantDay(s.spot.start) ? fmtTime(s.spot.end) : when(s.spot.end)}`;
+  // Why a delivery still has parts no job makes: the first reason that applies to its part.
+  const whyNot = (partId: string) => {
+    const nm = noMaterial.find((x) => x.j.fgItemId === partId), cant = not.find((s) => s.fgItemId === partId);
+    if (skip.has(partId)) return "You left it out";
+    if (nm) return `Not enough ${nm.short.map((x) => x.code).join(" and ")}`;
+    if (cant) return cant.reason;
+    if (!jobs.some((j) => j.fgItemId === partId)) return within === "all" ? "Not in this plan" : "Due after the days chosen above";
+    return "Not enough planned";
+  };
   const leaveOut = (id: string) => { setSkip(new Set([...skip, id])); if (sel === id) setSel(null); };
 
   // A part whose mould is busy elsewhere has to wait for it: there is one of each mould, so another machine doesn't help.
@@ -101,6 +121,8 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
   };
   const forWhom = (s: Placed) => { const o = order.get(s.fgItemId); return o ? `for ${o.customer}${o.po ? `, PO ${o.po}` : ""}${o.orders > 1 ? ` and ${o.orders - 1} more ${o.orders > 2 ? "deliveries" : "delivery"}` : ""}` : ""; };
 
+  // Days from today to this part's last delivery, so Materials to buy counts every order this plan looks at.
+  const lookAhead = (partId: string) => Math.min(365, Math.max(7, ...(data.poWeeks[partId] ?? []).map((w) => Math.ceil((Date.parse(w.due) - Date.parse(today)) / DAY) + 1)));
   const save = () => send(() => savePlanAction(placed.map((s): NewJob => ({ machineId: s.spot.machineId, fgItemId: s.fgItemId, qty: s.qty, start: s.spot.start, demandLineId: s.demandLineId })), over), onClose);
   const picked = placed.find((s) => s.fgItemId === sel);
   const W = waiting.length;
@@ -162,7 +184,12 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
                   <span className={cn("text-xl font-semibold tabular-nums", tone)}>{count[k]}</span><span className="text-[13px] font-semibold">{name}</span>
                 </button>
               ))}
-              {count.unplanned > 0 && <p className="flex min-h-11 items-baseline gap-2 rounded-xl border border-dashed border-line px-3.5 py-2"><span className="text-xl font-semibold tabular-nums">{count.unplanned}</span><span className="text-[13px] font-semibold">Not planned</span></p>}
+              {count.unplanned > 0 && (
+                <button type="button" aria-pressed={showing === "unplanned"} onClick={() => setShow(showing === "unplanned" ? "all" : "unplanned")}
+                  className={cn("flex min-h-11 cursor-pointer items-baseline gap-2 rounded-xl border border-dashed bg-surface px-3.5 py-2 text-left", showing === "unplanned" ? "border-primary ring-2 ring-primary/30" : "border-border-strong hover:border-ink-3")}>
+                  <span className="text-xl font-semibold tabular-nums">{count.unplanned}</span><span className="text-[13px] font-semibold">Not planned</span>
+                </button>
+              )}
             </div>
             </div>
             <nav aria-label="View" className="flex gap-1 rounded-[10px] bg-surface-sunken p-1">
@@ -171,6 +198,7 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
               ))}
             </nav>
           </div>
+          {showing === "unplanned" && <NotPlanned fates={fates.filter((f) => f.fate === "unplanned")} ctx={ctx} why={whyNot} />}
           <p className="text-sm text-ink-2">{showing === "overdue" ? "No plan can make these on time; the plan makes them as early as it can. " : ""}One job can make parts for several deliveries. Earliest due first, each on the machine that finishes it soonest. {fmtDuration(change)} of mould changes in all.</p>
 
           {view === "timeline" ? (
@@ -232,14 +260,48 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
       )}
       {noMaterial.length > 0 && (
         <div className="space-y-2 rounded-xl border border-danger-ink/40 bg-danger-bg p-4 text-sm text-danger-ink">
-          <h3 className="font-semibold">{noMaterial.length} left out: not enough material</h3>
-          <ul className="space-y-1.5">{noMaterial.map(({ j, short, most }) => (
-            <li key={j.fgItemId}><b className="font-semibold">{ctx.parts[j.fgItemId]?.code}</b> {n(j.qty)} pcs. {short.map(shortText).join(". ")}.{most > 0 && ` Enough for ${n(most)}: plan those from the list on the board.`}</li>
+          <h3 className="font-semibold">Not enough material for {noMaterial.length === 1 ? "1 part" : `${noMaterial.length} parts`}</h3>
+          <ul className="space-y-3">{noMaterial.map(({ j, short, most }) => (
+            <li key={j.fgItemId} className="space-y-1">
+              <p><b className="font-semibold">{ctx.parts[j.fgItemId]?.code}</b> {n(j.qty)} pcs ordered. {most > 0
+                ? skip.has(j.fgItemId) ? `There is material for ${n(most)}.` : <>This plan makes <b className="font-semibold">{n(most)}</b>, the earliest deliveries first. The other <b className="font-semibold">{n(j.qty - most)}</b> wait for material.</>
+                : "None of it can be planned until the material comes in."}</p>
+              {short.map((s) => (
+                <p key={s.itemId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span>{s.code} {s.name}: needs {n(Math.ceil(s.need))} {s.uom}, {n(Math.floor(s.have))} free. <b className="font-semibold">{n(Math.ceil(s.need - s.have))} {s.uom} more</b> is needed.</span>
+                  <Link href={`/mrp?horizon=${lookAhead(j.fgItemId)}&open=${s.itemId}`} className="font-semibold text-primary-ink underline underline-offset-2">Order {s.code}</Link>
+                </p>
+              ))}
+            </li>
           ))}</ul>
         </div>
       )}
       {not.length > 0 && <div className="space-y-1 rounded-xl border border-line bg-surface p-4 text-sm"><h3 className="font-semibold">{not.length} can’t be planned</h3><ul className="space-y-1">{not.map((s) => <li key={s.fgItemId}><b className="font-semibold">{ctx.parts[s.fgItemId]?.code}</b>: {s.reason}</li>)}</ul></div>}
     </SidePanel>
+  );
+}
+
+/** The deliveries this plan doesn't make all the parts for, with how many and why. */
+function NotPlanned({ fates, ctx, why }: { fates: DeliveryFate<PlanPoWeek>[]; ctx: PlanContext; why: (partId: string) => string }) {
+  const rows = [...fates].sort((a, b) => a.delivery.due.localeCompare(b.delivery.due) || (ctx.parts[a.partId]?.code ?? "").localeCompare(ctx.parts[b.partId]?.code ?? ""));
+  return (
+    <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
+      <table className="w-full min-w-[40rem] text-sm">
+        <caption className="sr-only">Deliveries not planned</caption>
+        <thead className="bg-surface-sunken text-left text-[13px] text-ink-3"><tr><th className="px-3 py-2 font-medium">Due</th><th className="px-3 py-2 font-medium">Part</th><th className="px-3 py-2 font-medium">Customer and PO</th><th className="px-3 py-2 text-right font-medium">Not planned</th><th className="px-3 py-2 font-medium">Why</th></tr></thead>
+        <tbody className="divide-y divide-line">
+          {rows.map((f) => (
+            <tr key={f.delivery.id}>
+              <td className="whitespace-nowrap px-3 py-2">{fmtDate(f.delivery.due)}</td>
+              <td className="px-3 py-2"><b className="font-semibold">{ctx.parts[f.partId]?.code}</b><span className="block max-w-48 truncate text-xs text-ink-3">{ctx.parts[f.partId]?.name}</span></td>
+              <td className="px-3 py-2">{f.delivery.customer}<span className="block text-xs text-ink-3">{f.delivery.poNo ? `PO ${f.delivery.poNo}` : "No PO number"}{f.delivery.of > 1 ? `, delivery ${f.delivery.nth} of ${f.delivery.of}` : ""}</span></td>
+              <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{n(f.left)}{f.left < f.delivery.open && <span className="block text-xs text-ink-3">of {n(f.delivery.open)}</span>}</td>
+              <td className="px-3 py-2 text-ink-2">{why(f.partId)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

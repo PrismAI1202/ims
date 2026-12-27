@@ -110,9 +110,11 @@ export interface GivenForJob {
   needed: number;
 }
 /** What the job takes of a material. `need` is the BOM's for the parts, null when the BOM can't say, and then it is what was asked for. */
-export function neededFor({ later = 0, ...x }: { need: number | null; /** For assembly and packing, never booked as used. */ later?: number; asked: number; askedExtra: number; used: number; closed: boolean; made: number }): number {
-  if (x.closed && x.used > 0) return x.need || !later ? x.used + later : Math.max(x.used, later); // the job is over and what it used is booked
-  if (x.closed && x.made <= 0) return 0;
+export function neededFor({ later = 0, ...x }: { need: number | null; /** For assembly and packing. */ later?: number; asked: number; askedExtra: number; used: number; closed: boolean; made: number; /** Bought-out parts and packing. */ counted?: boolean }): number {
+  // Packing goes on being used after the job closes, so for counted materials what is booked so far is not the whole need. For the rest,
+  // the job is over and what moulding used is booked; assembly and packing are not.
+  if (x.closed && x.used > 0 && !x.counted) return x.need || !later ? x.used + later : Math.max(x.used, later);
+  if (x.closed && x.made <= 0) return x.used;
   return Math.max(x.used, (x.need ?? x.asked) + later + x.askedExtra); // material for an extra request (spillage, start-up) is needed too
 }
 /** What is to come back on each issue: issued, less what the job needs, less what already came back. It comes off the last issue first. */

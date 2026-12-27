@@ -25,7 +25,7 @@ const sortBy: SortBy<Row> = {
   parts: { of: (r) => r.parts, first: "desc" }, made: { of: (r) => r.job.made, first: "desc" }, status: { of: (r) => STATUS[r.job.status].rank, first: "asc" },
 };
 
-/** The plan under each machine, then under each day when more than one is shown. A job opens to add parts, close it or change it. */
+/** The plan under each machine, then under each day when more than one is shown. A job opens to book production, close it or change it. */
 export function MachinePlan({ jobs, range, now, base, idle, asks, canRequest = false }: { jobs: JobLine[]; range: Range; now: number; base: string; idle: string[]; /** How far each job's material is, for someone who asks for it; empty for anyone else. */ asks: Record<string, JobState>; /** Whether this person asks the stores for material. */ canRequest?: boolean }) {
   const machines = useMemo(() => byMachine(jobs, range, now), [jobs, range, now]);
   const many = range === "week" || range === "past";
@@ -109,7 +109,7 @@ function Material({ j }: { j: JobLine }) {
 function JobRow({ r, day, base, now, ask, canRequest }: { r: Row; day: string; base: string; now: number; ask?: JobState; canRequest: boolean }) {
   const j = r.job, started = j.start <= now, open = (key: string) => `${base}${base.includes("?") ? "&" : "?"}${key}=${j.id}`;
   const on = (t: number) => (plantDay(t) === day ? fmtTime(t) : t === dayStart(day) + DAY ? "24:00" : `${fmtDay(t)}, ${fmtTime(t)}`);
-  const action = j.closedAt ? "View" : started ? "Add parts" : "Change";
+  const action = j.closedAt ? "View" : started ? "Book production" : "Change";
   return (
     <li className={cn("grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm", GRID)}>
       <span className="tabular-nums max-md:order-2 max-md:col-span-2 max-md:text-ink-2">{j.never ? "Never started" : `${on(r.from)} to ${on(r.to)}`}</span>
@@ -124,7 +124,7 @@ function JobRow({ r, day, base, now, ask, canRequest }: { r: Row; day: string; b
           : <Link href={open("mr")} scroll={false} aria-label={`MR slip, ${j.machine} ${j.part}: ${JOB_STATE[ask].label}`} className={cn("inline-flex min-h-9 items-center text-[13px] font-semibold hover:underline", ask === "given" ? "text-ok-ink" : "text-info-ink")}>{MR_TEXT[ask]}</Link>)}
         {/* Its moulding is over; assembly and packing still take material. */}
         {!r.later && !ask && canRequest && j.end <= now && (j.made > 0 || !j.closedAt) && <Link href={open("mr")} scroll={false} aria-label={`Request material, ${j.machine} ${j.part}`} className="inline-flex min-h-9 items-center text-[13px] font-semibold text-info-ink hover:underline">Request material</Link>}
-        {!r.later && <Link href={open("job")} scroll={false} aria-label={`${action}, ${j.machine} ${j.part}`} className={buttonClass({ variant: action === "Add parts" ? "primary" : "secondary", size: "sm" })}>{action}</Link>}</span>
+        {!r.later && <Link href={open("job")} scroll={false} aria-label={`${action}, ${j.machine} ${j.part}`} className={buttonClass({ variant: action === "Book production" ? "primary" : "secondary", size: "sm" })}>{action}</Link>}</span>
     </li>
   );
 }

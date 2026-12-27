@@ -5,8 +5,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
 import { useTheme } from "next-themes";
-import { Bell, Check, ChevronDown, Factory, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { Check, ChevronDown, Factory, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { Breadcrumbs, CrumbProvider } from "@/components/breadcrumbs";
+import { NotificationBell } from "@/components/notification-bell";
 import { ScanButton } from "@/components/scan-button";
 import { TraceSearch } from "@/components/trace-search";
 import { litPath, type NavGroup, type Tab } from "@/components/nav-data";
@@ -15,6 +16,7 @@ import { traceHref } from "@/lib/trace";
 import { cn } from "./cn";
 import { iconFor } from "./nav-icons";
 import { isThemedRoute } from "./themed-routes";
+import { Toaster } from "./toaster";
 
 export type ShellLabels = {
   plant: string; home: string; search: string; scanTitle: string; scanHint: string; scanLabel: string;
@@ -65,9 +67,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
           suggest={groups.some((g) => g.items.some((i) => i.view === "trace"))} />
         </div>
         <div className="flex flex-none items-center gap-1">
-          <Link href="/dashboard" aria-label={labels.notifications} className="flex size-11 items-center justify-center rounded-full text-ink-2 hover:bg-surface-sunken">
-            <Bell size={20} aria-hidden />
-          </Link>
+          <NotificationBell label={labels.notifications} />
           <DropdownMenu.Root>
             <DropdownMenu.Trigger aria-label={labels.account} className="flex items-center gap-1 rounded-full p-1 hover:bg-surface-sunken">
               <span className="flex size-9 items-center justify-center rounded-full bg-info-bg text-sm font-semibold text-info-ink">{initials(user.name)}</span>
@@ -124,6 +124,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
           ];
         })}
       </nav>
+      <Toaster />
     </div>
     </CrumbProvider>
   );

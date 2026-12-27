@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { Breadcrumbs, CrumbProvider } from "@/components/breadcrumbs";
 import { SignOutButton } from "@/components/sign-out";
+import { Toaster } from "@/components/ui/toaster";
 import { RegisterSw } from "./register-sw";
 
 export const instant = false;
@@ -29,6 +30,7 @@ export default async function ScanLayout({ children }: { children: React.ReactNo
         <Breadcrumbs menu={[{ href: "/scan", name: "Scanner" }]} home="My work" className="sticky top-0 z-20 border-b" />
         <div className="p-4">{children}</div>
       </CrumbProvider>
+      <Toaster />
     </div>
   );
 }

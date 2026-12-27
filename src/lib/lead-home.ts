@@ -59,7 +59,7 @@ export function leadKpis(inp: {
     },
     {
       key: "behind", label: "Behind the plan", value: n(behind.length), href: "/production", tone: behind.length ? "danger" : "ok", needsYou: behind.length > 0,
-      sub: behind.length ? `${behind.map((m) => m.code).slice(0, 4).join(", ")}${behind.length > 4 ? ` and ${behind.length - 4} more` : ""}: book parts or log a stop` : running ? `${n(running)} running, bookings up to date` : "No job is running",
+      sub: behind.length ? `${behind.map((m) => m.code).slice(0, 4).join(", ")}${behind.length > 4 ? ` and ${behind.length - 4} more` : ""}: book production or log a stop` : running ? `${n(running)} running, bookings up to date` : "No job is running",
     },
     {
       key: "moulds", label: inp.moulds.overdue ? "Moulds overdue for service" : "Moulds due for service", value: n(inp.moulds.overdue || inp.moulds.soon), href: "/maintenance",

@@ -2,6 +2,7 @@ import { getApiUser } from "@/server/auth/api-auth";
 import { can, type Permission } from "@/server/auth/permissions";
 import { db } from "@/server/db";
 import { boxLabel } from "@/server/services/fg";
+import { lotQty, lotQtySelect } from "@/lib/lot-qty";
 import { zplBinLabel, zplBoxLabel, zplLotTag } from "@/server/services/zpl";
 
 // GET /api/v1/zpl?boxes=BX-1,BX-2 | ?lot=<lot number> | ?bins=A-01-01,A-01-02 — ZPL II label jobs as a text file.
@@ -25,11 +26,11 @@ export async function GET(req: Request) {
     name = "box-labels";
   } else if (q.get("lot")) {
     if (!need("stock.view")) return Response.json({ error: "Forbidden" }, { status: 403 });
-    const lot = await db.lot.findUnique({ where: { lotNumber: q.get("lot")!.trim() }, include: { item: true } });
+    const lot = await db.lot.findUnique({ where: { lotNumber: q.get("lot")!.trim() }, include: { item: true, ...lotQtySelect } });
     if (!lot || lot.qcStatus === "PENDING_QC" || lot.qcStatus === "REJECTED") return Response.json({ error: "Not found" }, { status: 404 });
     zpl = zplLotTag({
       itemCode: lot.item.code, itemName: lot.item.name, lotNumber: lot.lotNumber, supplierLotNo: lot.supplierLotNo,
-      qty: `${Number(lot.receivedQty)} ${lot.item.uom}`, status: lot.qcStatus === "DEVIATED" ? "ACCEPTED (DEVIATION)" : "APPROVED",
+      qty: `${lotQty(lot)} ${lot.item.uom}`, status: lot.qcStatus === "DEVIATED" ? "ACCEPTED (DEVIATION)" : "APPROVED",
     });
     name = `lot-${lot.lotNumber}`;
   } else if (q.get("bins")) {

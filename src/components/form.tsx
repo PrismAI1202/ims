@@ -51,6 +51,7 @@ function focusFirst(els: HTMLElement[]) {
   if (!first) return;
   first.scrollIntoView({ block: "center", behavior: "smooth" });
   first.focus({ preventScroll: true });
+  if (first instanceof HTMLInputElement && first.dataset.rescan !== undefined) first.select(); // the next scan replaces the refused one
 }
 
 const setInline = (on: boolean) => { document.cookie = `${INLINE_COOKIE}=${on ? "1" : ""}; path=/; max-age=${on ? 30 : 0}; samesite=lax`; };

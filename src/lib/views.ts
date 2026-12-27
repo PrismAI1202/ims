@@ -93,7 +93,7 @@ export const VIEWS: ViewDef[] = [
     { label: "Edit layout", permissions: ["stock.transfer", "bins.manage"] },
   ] },
   { key: "scan", href: "/scan", name: "Offline scanner", what: "Scan to issue, transfer or load with no signal; reached from the steps that scan, never from the menu", group: "STORE & SHOP FLOOR", bar: "#15171A" },
-  { key: "production", href: "/production", name: "Production", what: "The planned jobs: ask for their material, book parts, log stops", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", requires: "production.book", actions: ["downtime.log"] },
+  { key: "production", href: "/production", name: "Production", what: "The planned jobs: ask for their material, book production, log stops", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", requires: "production.book", actions: ["downtime.log"] },
   { key: "fg", href: "/fg", name: "Finished goods", what: "Which customer POs to pack next, what waits for QA, and every box with its label; the returnable crate ledger", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", tabs: [
     { tab: "pack", label: "Pack & label", what: "Pack good parts into customer boxes and print the labels", permission: "fg.pack" },
     { tab: "crates", label: "Crates", what: "Returnable crates and trolleys issued to and returned by customers", permission: "crates.manage" },

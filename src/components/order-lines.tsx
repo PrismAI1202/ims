@@ -7,9 +7,10 @@ import { ReasonButton } from "@/components/notice";
 import { Minus, Plus } from "lucide-react";
 import { ScanButton } from "@/components/scan-button";
 import { normalizeCode } from "@/lib/scan-parse";
-import { btnCls, inputCls } from "@/components/flash";
+import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { addDays, daysBetween, longDate } from "@/lib/lead-time";
 import { Combobox } from "@/components/ui/combobox";
+import { startLines, type PickSuggestion } from "@/lib/pick-suggest";
 
 // The line items of an order form (supplier PO, PO edit, pick list): as many rows as the order needs, each its own numbered card
 // with a red minus to drop it and a dotted "+ Add line" to grow the list. Rows post as repeated fields (itemId, qty, price, date).
@@ -43,6 +44,7 @@ export function useLines(initial: LineSeed[] = [{}]) {
       return { next: st.next + 1, rows: [...st.rows, rowOf(st.next, seed)] };
     }),
     remove: (key: number) => change((st) => (st.rows.length > 1 ? { ...st, rows: st.rows.filter((x) => x.key !== key) } : st)),
+    reset: (seeds: LineSeed[]) => change((st) => { const s = seeds.length ? seeds : [{}]; return { next: st.next + s.length, rows: s.map((x, i) => rowOf(st.next + i, x)) }; }),
     keep: (ok: (itemId: string) => boolean) => change((st) => { // another supplier: drop what they don't supply, and prices typed for the last one
       const rows = st.rows.filter((x) => !x.itemId || ok(x.itemId)).map((x) => ({ ...x, price: "" }));
       return rows.length ? { ...st, rows } : { next: st.next + 1, rows: [rowOf(st.next)] };
@@ -311,37 +313,41 @@ export function NewPoForm({ action, suppliers, items, pre, today, needsApproval 
 
 // ───────── New pick list ─────────
 
-export interface Suggestion { customerId: string; itemId: string; qty: number; due: string }
-
 export function NewPickListForm({ action, customers, parts, ready, suggestions, first }: {
   action: FormAction;
   /** The customer to start with (Finished goods › Dispatch, "Make pick list"). */ first?: string;
   customers: { id: string; name: string }[]; parts: LineOption[];
   ready: Record<string, Record<string, number>>; // customer id -> part id -> boxed and released quantity
-  suggestions: Suggestion[];
+  suggestions: PickSuggestion[];
 }) {
   const [customerId, setCustomerId] = useState((first && customers.some((c) => c.id === first) ? first : customers[0]?.id) ?? "");
-  const lines = useLines([{}]);
   const code = new Map(parts.map((p) => [p.id, p.code]));
-  const mine = suggestions.filter((s) => s.customerId === customerId && code.has(s.itemId));
+  const known = suggestions.filter((s) => code.has(s.itemId));
+  const seeds = (id: string): LineSeed[] => startLines(known, id).map((s) => ({ itemId: s.itemId, qty: String(s.load) }));
+  const lines = useLines(seeds(customerId));
+  const mine = known.filter((s) => s.customerId === customerId), canLoad = mine.filter((s) => s.load > 0), notYet = mine.filter((s) => s.load <= 0);
+  const filled = canLoad.some((s) => s.due);
   return (
     <Form action={action} className="space-y-4">
       <label className="block max-w-xl text-[13px]">Customer
-        <select name="customerId" required value={customerId} onChange={(e) => setCustomerId(e.target.value)} className={inputCls}>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+        <select name="customerId" required value={customerId} onChange={(e) => { setCustomerId(e.target.value); lines.reset(seeds(e.target.value)); }} className={inputCls}>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
       </label>
-      {mine.length > 0 && (
+      {filled && <p role="note" className="max-w-xl rounded-[10px] bg-info-bg p-2.5 text-[13px] text-info-ink"><b>Filled in with what is boxed and ready.</b> Change the quantities or take a line off if it is not going on this truck.</p>}
+      {canLoad.length === 0 && <p role="note" className="max-w-xl rounded-[10px] bg-warn-bg p-2.5 text-[13px] text-warn-ink">No boxes are ready for this customer yet. Parts have to be packed, and released by QA where that applies, before they can be loaded.</p>}
+      {canLoad.length > 0 && (
         <div className="space-y-1.5">
-          <p className="text-xs font-semibold text-ink-3">Due soon from this customer: tap to add</p>
+          <p className="text-xs font-semibold text-ink-3">Boxed and ready: tap to add</p>
           <div className="flex flex-wrap gap-1.5">
-            {mine.map((s) => (
-              <button key={`${s.itemId}-${s.due}`} type="button" onClick={() => lines.put({ itemId: s.itemId, qty: String(s.qty) })}
+            {canLoad.map((s) => (
+              <button key={s.itemId} type="button" onClick={() => lines.put({ itemId: s.itemId, qty: String(s.load) })}
                 className="flex min-h-9 cursor-pointer items-center gap-1.5 rounded-full border-[1.5px] border-border bg-white px-3 text-[13px] font-semibold hover:border-accent hover:text-accent">
-                <Plus size={14} aria-hidden /> {code.get(s.itemId)} · {s.qty.toLocaleString()} <span className="font-normal text-ink-3">due {s.due}</span>
+                <Plus size={14} aria-hidden /> {code.get(s.itemId)} · {s.load.toLocaleString("en-IN")} <span className="font-normal text-ink-3">{s.due ? `of ${s.qty.toLocaleString("en-IN")} due ${s.due}` : "no open order"}</span>
               </button>
             ))}
           </div>
         </div>
       )}
+      {notYet.length > 0 && <p className="text-[13px] text-ink-3">Due, but no boxes ready: {notYet.map((s) => `${code.get(s.itemId)} (${s.qty.toLocaleString("en-IN")}, due ${s.due})`).join(", ")}.</p>}
       <LinesEditor lines={lines} options={parts} mode="dispatch" ready={ready[customerId] ?? {}} itemLabel="Part" />
       <button className={`${btnCls} w-full md:w-auto`}>Create &amp; start loading</button>
     </Form>
@@ -417,7 +423,7 @@ export function EditPoLines({ action, poId, supplierId, items, initial, locked, 
           <span className="mt-1 block text-xs font-normal text-ink-3">Saved with the change as the next revision. Admins are told.</span>
         </label>
       )}
-      <button className={`${btnCls} w-full disabled:opacity-50 md:w-auto`} disabled={locked}>{amend ? "Save amendment" : "Save changes"}</button>
+      <button className={`${amend ? btnCls : btnSecondaryCls} w-full disabled:opacity-50 md:w-auto`} disabled={locked}>{amend ? "Save amendment" : "Save changes"}</button>
     </Form>
   );
 }

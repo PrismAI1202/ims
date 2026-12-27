@@ -58,7 +58,7 @@ export async function machineCards(db: Db = defaultDb, now = new Date()): Promis
       last: last ? { number: last.bookingNumber, part: last.bom.fgItem.code, shots: last.shots, good: last.goodParts, reject: last.rejectParts, when: ago(last.producedAt, now) } : null,
       downtimeMin: stops.filter((d) => iso(d.day) === iso(today)).reduce((s, d) => s + d.minutes, 0),
       lastStop: stop ? { reason: DOWNTIME_LABEL[stop.reason] ?? stop.reason, minutes: stop.minutes, when: ago(stop.createdAt, now) } : null,
-      lots: last ? last.lotUses.map((u) => ({ lotNumber: u.lot.lotNumber, item: u.lot.item.code })) : [],
+      lots: last ? last.lotUses.filter((u) => u.lot.item.category !== "BOP" && u.lot.item.category !== "PACKAGING").map((u) => ({ lotNumber: u.lot.lotNumber, item: u.lot.item.code })) : [],
     };
   });
 }

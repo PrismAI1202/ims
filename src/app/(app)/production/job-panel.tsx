@@ -1,5 +1,6 @@
 import { db } from "@/server/db";
 import { jobFeed, type JobLine } from "@/server/services/job-run";
+import { boughtParts, type BoughtPart } from "@/server/services/lot-use";
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
@@ -21,16 +22,16 @@ const REASONS = ["Machine down", "No material", "Mould problem", "No operator", 
 /** One planned job: add what was made, say if it is done, or change it. */
 export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; range: string; closeHref: string; now: number }) {
   const started = job.start <= now, over = job.status === "over", left = Math.max(0, job.qty - job.made);
-  const [feed, machines, mould] = job.closedAt ? [null, [], null] : await Promise.all([
+  const [feed, machines, mould, bought] = job.closedAt ? [null, [], null, []] : await Promise.all([
     started ? jobFeed(job.id) : null, db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findFirst({ where: { code: job.mould }, select: { minTonnage: true } }),
+    started ? boughtParts(job.id) : [],
   ]);
-  // Once the planned time is over, the plan says what the job should have made: offer it ready filled, to check and correct.
-  const sug = feed && job.end <= now && left > 0 && !job.never
-    ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: feed.feed }) : null;
-  // Otherwise (still running, or opened again with every part booked) the job's last booking is the best guess: same lots, same numbers.
-  const last = feed && !sug ? await lastBooking(job.id, feed.feed.map((m) => m.itemId)) : null;
-  const fill = sug ? { good: sug.good, rejects: 0, shots: sug.shots, shift: shiftAt(job.end - 1), lots: sug.lots, extra: [] as { lot: string; qty: number }[] }
-    : last ? { ...last, shift: shiftAt(now) } : null;
+  // Once the planned time is over, or some parts are booked already, offer the parts still to book, ready filled, to check and correct.
+  // The lots are the ones the last booking used, while they are still at the machine. What was booked before is never offered again.
+  const last = feed ? await lastBooking(job.id) : null, ended = job.end <= now;
+  const sug = feed && (ended || last) && left > 0 && !job.never
+    ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: feed.feed.map((m) => ({ ...m, lots: lastFirst(m.lots, last?.lots.get(m.itemId)) })) }) : null;
+  const fill = sug && { ...sug, shift: shiftAt(ended ? job.end - 1 : now) };
   const entries = await db.productionBooking.findMany({ where: { planSlotId: job.id }, orderBy: { producedAt: "desc" }, select: { id: true, bookingNumber: true, producedAt: true, shift: true, goodParts: true, rejectParts: true } });
   const hidden = <><input type="hidden" name="job" value={job.id} /><input type="hidden" name="range" value={range} /></>;
   return (
@@ -78,28 +79,29 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
         <Card>
           <Form action={addPartsAction} className="space-y-3">
             {hidden}<input type="hidden" name="bomId" value={feed.bomId} /><input type="hidden" name="machineId" value={job.machineId} />
-            <h3 className="font-semibold">Add parts made</h3>
+            <h3 className="font-semibold">Book production</h3>
             {sug && (
               <p role="note" className="rounded-[10px] bg-info-bg p-2.5 text-[13px] text-info-ink">
                 <b>Filled in from the plan.</b> The job was planned for {n(job.qty)} parts{job.made > 0 ? ` and ${n(job.made)} are booked, so this is the other ${n(left)}` : ""}. The material is what the store gave this machine.
-                {" "}If rejects, a stop or a different lot made it go otherwise, change the numbers before you save.
+                {" "}{ended ? "If rejects, a stop or a different lot made it go otherwise, change the numbers before you save." : "If fewer were made since the last booking, change the numbers before you save."}
               </p>
             )}
-            {last && (
+            {last && left <= 0 && (
               <p role="note" className="rounded-[10px] bg-info-bg p-2.5 text-[13px] text-info-ink">
-                <b>Filled in from the last booking</b> of this job ({n(last.good)} good, shift {last.shift0}, {last.at}). Saving adds these parts{left <= 0 ? `, and all ${n(job.qty)} planned are already booked` : ""}: change the numbers to what was made since.
+                <b>All {n(job.qty)} planned parts are booked</b>, the last {n(last.good)} in shift {last.shift}, {last.at}. Book here only if more were made since.
               </p>
             )}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <label className={label}>Good parts<input name="goodParts" type="number" inputMode="numeric" min="0" step="1" required defaultValue={fill?.good} className={inputCls} /></label>
-              <label className={label}>Rejected<input name="rejectParts" type="number" inputMode="numeric" min="0" step="1" defaultValue={fill?.rejects ?? 0} className={inputCls} /></label>
+              <label className={label}>Rejected<input name="rejectParts" type="number" inputMode="numeric" min="0" step="1" defaultValue={0} className={inputCls} /></label>
               <label className={label}>Shots<input name="shots" type="number" inputMode="numeric" min="1" step="1" required defaultValue={fill?.shots} className={inputCls} /></label>
               <label className={label}>Shift<select name="shift" defaultValue={fill?.shift ?? shiftAt(now)} className={inputCls}><option>A</option><option>B</option><option>C</option></select></label>
             </div>
             <div className="space-y-2">
               <p className="text-[13px] font-semibold">Material used <span className="font-normal text-ink-3">(scan or pick the lot)</span></p>
               {feed.feed.map((m, i) => <LotRow key={m.itemId} i={i} name={m.name} code={m.code} lots={m.lots} uom={m.uom} note={m.regrind ? "only if used" : undefined} initial={fill?.lots[m.itemId]} />)}
-              <details open={!!fill?.extra.length}><summary className="cursor-pointer text-[13px] font-semibold text-accent">Used more than one lot?</summary><div className="space-y-2 pt-2">{[0, 1, 2].map((k) => <LotRow key={k} i={feed.feed.length + k} name="Another lot" lots={feed.feed.flatMap((m) => m.lots)} uom="Qty" initial={fill?.extra[k]} />)}</div></details>
+              <details><summary className="cursor-pointer text-[13px] font-semibold text-accent">Used more than one lot?</summary><div className="space-y-2 pt-2">{[0, 1, 2].map((k) => <LotRow key={k} i={feed.feed.length + k} name="Another lot" lots={feed.feed.flatMap((m) => m.lots)} uom="Qty" />)}</div></details>
+              {bought.length > 0 && <BoughtParts parts={bought} left={left} />}
             </div>
             <details><summary className="cursor-pointer text-[13px] font-semibold text-accent">Runner weight and note</summary>
               <div className="grid gap-3 pt-2 sm:grid-cols-2">
@@ -107,10 +109,10 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
                 <label className={label}>Note<input name="note" className={inputCls} /></label>
               </div>
             </details>
-            <button className={btnCls}>Save parts</button>
+            <button className={btnCls}>Book production</button>
           </Form>
         </Card>
-      ) : <Card><p className="text-sm text-ink-2">This part has no BOM, so parts can&apos;t be added. Ask an admin to add one.</p></Card>)}
+      ) : <Card><p className="text-sm text-ink-2">This part has no BOM, so production can&apos;t be booked. Ask an admin to add one.</p></Card>)}
 
       {/* A started job: Done, Needs more time and Not done are one question. One that hasn't started is changed or called off below, by its reason. */}
       {!job.closedAt && started && (
@@ -129,20 +131,36 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
   );
 }
 
-/** The job's last booking as form defaults: parts, shots and the lots used, the first lot of each BOM material on its own row and the rest below. */
-async function lastBooking(jobId: string, feedItems: string[]) {
+const lastFirst = (lots: string[], last: string | undefined) => (last && lots.includes(last) ? [last, ...lots.filter((l) => l !== last)] : lots);
+
+/** The job's last booking, and the first lot it used of each material. */
+async function lastBooking(jobId: string) {
   const b = await db.productionBooking.findFirst({
     where: { planSlotId: jobId }, orderBy: { producedAt: "desc" },
-    select: { goodParts: true, rejectParts: true, shots: true, shift: true, producedAt: true, lotUses: { select: { qty: true, lot: { select: { lotNumber: true, itemId: true } } } } },
+    select: { goodParts: true, shift: true, producedAt: true, lotUses: { select: { lot: { select: { lotNumber: true, itemId: true } } } } },
   });
   if (!b) return null;
-  const lots: Record<string, { lot: string; qty: number }> = {};
-  const extra: { lot: string; qty: number }[] = [];
-  for (const u of b.lotUses) {
-    const row = { lot: u.lot.lotNumber, qty: Number(u.qty) };
-    if (feedItems.includes(u.lot.itemId) && !lots[u.lot.itemId]) lots[u.lot.itemId] = row; else extra.push(row);
-  }
-  return { good: b.goodParts, rejects: b.rejectParts, shots: b.shots, shift0: b.shift, at: fmtMoment(b.producedAt.getTime()), lots, extra: extra.slice(0, 3) };
+  const lots = new Map<string, string>();
+  for (const u of b.lotUses) if (!lots.has(u.lot.itemId)) lots.set(u.lot.itemId, u.lot.lotNumber);
+  return { good: b.goodParts, shift: b.shift, at: fmtMoment(b.producedAt.getTime()), lots };
+}
+
+/** Bought-out parts moulded in: nobody scans their packs, so this says what will be booked and warns when the store gave too few. */
+function BoughtParts({ parts, left }: { parts: BoughtPart[]; left: number }) {
+  return (
+    <div className="space-y-1 border-t border-line pt-2">
+      <p className="text-[13px] font-semibold">Bought-out parts <span className="font-normal text-ink-3">(booked for you from the lots the store gave this job)</span></p>
+      {parts.map((p) => {
+        const need = p.perPart * left, short = Math.round((need - p.atMachine) * 1000) / 1000;
+        return (
+          <p key={p.itemId} className="text-[13px] text-ink-2">
+            {p.name} ({p.code}): {n(p.perPart)} in each part, {n(p.atMachine)} at the machine
+            {short > 0 && <span className="block font-semibold text-warn-ink">{n(short)} too few for the {n(left)} parts left to make. Ask the store for them.</span>}
+          </p>
+        );
+      })}
+    </div>
+  );
 }
 
 function LotRow({ i, name, code, lots, uom, note, initial }: { i: number; name: string; code?: string; lots: string[]; uom: string; note?: string; initial?: { lot: string; qty: number } }) {

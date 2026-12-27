@@ -42,9 +42,9 @@ describe("the demo data", () => {
     const n = (s: string) => pos.find((p) => p.status === s)?._count ?? 0;
     expect(n("PARTIAL")).toBe(1);
     expect(n("CANCELLED")).toBe(1);
-    expect(n("APPROVED")).toBe(4);
+    expect(n("APPROVED")).toBe(5); // one of them had all its goods sent back, so they are still to come
     const { listOrders } = await import("../src/server/services/orders");
-    expect((await listOrders(db)).filter((o) => o.type === "PO" && o.state === "overdue")).toHaveLength(2);
+    expect((await listOrders(db)).filter((o) => o.type === "PO" && o.state === "overdue")).toHaveLength(3);
     expect((await listOrders(db)).filter((o) => o.type === "PO" && o.expedite)).toHaveLength(1); // one late PO has the supplier asked to expedite
   });
 

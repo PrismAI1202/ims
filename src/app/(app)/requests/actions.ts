@@ -4,6 +4,7 @@ import { requirePermission, runAction } from "@/server/auth/guard";
 import { askForJob, askForJobs, cancelRequest, editRequest, type AskLine } from "@/server/services/job-materials";
 import { returnMaterial } from "@/server/services/returns";
 import { pushAfter } from "@/server/push";
+import { nameOf, num } from "@/server/names";
 
 // Production's side of the flow: ask the store for material (request.create) and give back what is left (material.return). The store
 // issues the slips on the Issue desk (issue-desk/actions.ts). Each action re-checks its own permission.
@@ -57,12 +58,13 @@ export async function askStoreForAll(formData: FormData) {
 
 export async function cancelAsk(formData: FormData) {
   await requirePermission("request.create");
-  return runAction(backTo(formData), "Request cancelled.", () => cancelRequest(String(formData.get("id"))));
+  const what = await nameOf.request(formData.get("id"));
+  return runAction(backTo(formData), `Request ${what} cancelled.`, () => cancelRequest(String(formData.get("id"))));
 }
 
 export async function giveBack(formData: FormData) {
   const user = await requirePermission("material.return");
-  return runAction(BACK, "Material returned to stores.", async () => {
+  return runAction(BACK, `${num(Number(formData.get("qty") || 0))} of ${String(formData.get("lot") || "")} returned to the store.`, async () => {
     await returnMaterial({
       lotNumber: String(formData.get("lot") || ""), locationCode: String(formData.get("bin") || ""),
       qty: Number(formData.get("qty") || 0), note: String(formData.get("note") || ""), slip: String(formData.get("slip") || "") || undefined, userId: user.id,

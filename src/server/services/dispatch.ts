@@ -8,6 +8,7 @@ import { company } from "@/lib/company";
 import { buildEwayData } from "./eway";
 import { parseBoxCode } from "./label";
 import { pdirBlock } from "./pdir";
+import { poName } from "./fg-view";
 
 type Db = PrismaClient;
 
@@ -297,7 +298,7 @@ export async function challanData(dispatchId: string, db: Db = defaultDb) {
     include: {
       customer: true,
       lines: { include: { item: true } },
-      boxes: { include: { lot: { include: { item: true } } }, orderBy: { boxCode: "asc" } },
+      boxes: { include: { lot: { include: { item: true } }, demandLine: { select: { customerRef: true, customerPo: { select: { poNumber: true } } } } }, orderBy: { boxCode: "asc" } },
       returnables: { include: { item: true } },
     },
   });
@@ -311,5 +312,8 @@ export async function challanData(dispatchId: string, db: Db = defaultDb) {
     dcNumber: d.dcNumber, date, vehicleNumber: d.vehicleNumber, company, items,
     customer: { name: d.customer.name, gstin: d.customer.gstin, address: d.customer.address },
   });
-  return { dispatch: d, date, items, eway, company };
+  // The customer's own PO number, box by box: what their goods-in checks the challan against. A box packed for stock has none until the load leaves.
+  const poOf = (b: (typeof d.boxes)[number]) => (b.demandLine && (b.demandLine.customerPo || b.demandLine.customerRef) ? poName(b.demandLine) : null);
+  const pos = [...new Set(d.boxes.flatMap((b) => poOf(b) ?? []))].sort();
+  return { dispatch: d, date, items, eway, company, pos, poOf };
 }

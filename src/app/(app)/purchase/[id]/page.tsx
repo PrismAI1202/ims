@@ -1,10 +1,12 @@
 import { CrumbTail } from "@/components/breadcrumbs";
+import Link from "next/link";
+import { statusWord } from "@/lib/status-words";
 import { notFound } from "next/navigation";
 import { Check } from "lucide-react";
 import { db } from "@/server/db";
 import { applyDuePrices } from "@/server/services/prices";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
-import { can, seesCosts } from "@/server/auth/permissions";
+import { can, canView, seesCosts } from "@/server/auth/permissions";
 import {
   amendPurchaseOrder, cancelPurchaseOrder, closePurchaseOrderShort, markPoAccepted, markPoSent, reviewAmendment,
   setPoExpedite, supplierStage, updatePurchaseOrder, type AmendChange, type LineSnap,
@@ -21,6 +23,7 @@ import { jobsAtRisk } from "@/server/services/plan-deliveries";
 import { dateField, readLines } from "@/server/line-form";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
 import { SortTable } from "@/components/data-table";
+import { nameOf } from "@/server/names";
 
 export const instant = false;
 
@@ -37,13 +40,14 @@ async function save(formData: FormData) {
   "use server";
   const user = await requirePermission("po.manage");
   const id = String(formData.get("id"));
-  let msg = "Purchase order updated.";
+  const no = await nameOf.po(id);
+  let msg = `${no} updated.`;
   return runAction(back(id), () => msg, async () => {
     const was = await db.purchaseOrder.findUnique({ where: { id }, select: { sentAt: true } });
     const po = await updatePurchaseOrder(id, await postedLines(id, formData), db, can(user, "po.approve") ? undefined : { name: user.name }, { reason: String(formData.get("priceReason") ?? ""), by: { id: user.id, name: user.name } });
-    if (po.priceNoted) { tellPriceOnPo(po, String(formData.get("priceReason")), user); msg = "Purchase order updated. Admins have been told about the price."; }
+    if (po.priceNoted) { tellPriceOnPo(po, String(formData.get("priceReason")), user); msg = `${no} updated. Admins have been told about the price.`; }
     if (po.status !== "PENDING_APPROVAL") return;
-    msg = `Changed, and sent to the store incharge for approval.${was?.sentAt ? " The supplier has the old version, so ask them to wait." : ""}`;
+    msg = `${no} changed, and sent to the store incharge for approval.${was?.sentAt ? " The supplier has the old version, so ask them to wait." : ""}`;
     tellApprovers([po], user);
   }, back(id));
 }
@@ -69,7 +73,8 @@ async function approve(formData: FormData) {
   "use server";
   const user = await requirePermission("po.approve");
   const id = String(formData.get("id"));
-  return runAction(back(id), "Approved. It can go to the supplier now.", async () => {
+  const no = await nameOf.po(id);
+  return runAction(back(id), `${no} approved. It can go to the supplier now.`, async () => {
     await approvePoRequest(id, { id: user.id, name: user.name });
     const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, select: { poNumber: true } });
     tellPlanner(po, {}, user);
@@ -80,7 +85,8 @@ async function reject(formData: FormData) {
   "use server";
   const user = await requirePermission("po.approve");
   const id = String(formData.get("id"));
-  return runAction(back(id), "Rejected. The planner has been told why.", async () => {
+  const no = await nameOf.po(id);
+  return runAction(back(id), `${no} rejected. The planner has been told why.`, async () => {
     const reason = String(formData.get("reason") ?? "");
     await rejectPoRequest(id, reason, { id: user.id, name: user.name });
     const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id }, select: { poNumber: true } });
@@ -92,7 +98,8 @@ async function sent(formData: FormData) {
   "use server";
   await requirePermission("po.manage");
   const id = String(formData.get("id"));
-  return runAction(back(id), "Marked as sent to the supplier.", async () => { await markPoSent(id); }, back(id));
+  const no = await nameOf.po(id);
+  return runAction(back(id), `${no} marked as sent to the supplier.`, async () => { await markPoSent(id); }, back(id));
 }
 
 async function accepted(formData: FormData) {
@@ -117,12 +124,13 @@ async function cancel(formData: FormData) {
   "use server";
   const user = await requirePermission("po.manage");
   const id = String(formData.get("id"));
-  let msg = "Purchase order cancelled.";
+  const no = await nameOf.po(id);
+  let msg = `${no} cancelled.`;
   return runAction(back(id), () => msg, async () => {
     const reason = String(formData.get("reason") ?? "");
     const po = await cancelPurchaseOrder(id, undefined, { reason, by: { id: user.id, name: user.name } });
     if (po.revision > 0 && po.acceptedAt) {
-      msg = "Purchase order cancelled. Admins have been told.";
+      msg = `${no} cancelled. Admins have been told.`;
       pushAfter({ view: "settings", perm: "users.manage", exceptUserId: user.id }, {
         title: `${po.poNumber} cancelled after acceptance`, body: reason.trim(), url: back(id), tag: "po-amendment",
       });
@@ -134,21 +142,24 @@ async function closeShort(formData: FormData) {
   "use server";
   await requirePermission("po.manage");
   const id = String(formData.get("id"));
-  return runAction(back(id), "Purchase order closed. The balance is no longer expected.", async () => { await closePurchaseOrderShort(id); }, back(id));
+  const no = await nameOf.po(id);
+  return runAction(back(id), `${no} closed. The balance is no longer expected.`, async () => { await closePurchaseOrderShort(id); }, back(id));
 }
 
 async function seen(formData: FormData) {
   "use server";
   const user = await requirePermission("users.manage");
   const id = String(formData.get("poId"));
-  return runAction(back(id), "Amendment marked as seen.", async () => { await reviewAmendment(String(formData.get("id")), { id: user.id, name: user.name }); }, back(id));
+  const no = await nameOf.po(id);
+  return runAction(back(id), `Change to ${no} marked as seen.`, async () => { await reviewAmendment(String(formData.get("id")), { id: user.id, name: user.name }); }, back(id));
 }
 
 async function expedite(formData: FormData) {
   "use server";
   await requirePermission("po.manage");
   const id = String(formData.get("id")), on = formData.get("on") === "1";
-  return runAction(back(id), on ? "The supplier is now marked as asked to expedite." : "The expedite request was taken back.", async () => {
+  const no = await nameOf.po(id);
+  return runAction(back(id), on ? `${no}: the supplier is marked as asked to hurry.` : `${no}: the request to hurry was taken back.`, async () => {
     await setPoExpedite(id, on, String(formData.get("note") || ""));
   }, back(id));
 }
@@ -184,6 +195,8 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const isAdmin = can(user, "users.manage");
   const open = po.status === "APPROVED" || po.status === "PARTIAL";
   const anyReceived = po.lines.some((l) => Number(l.receivedQty) > 0);
+  // One main button at a time, for the next step with the supplier: send it, note what they promised, then receive the goods.
+  const next = !open ? null : po.acceptedAt || anyReceived ? "receive" : po.sentAt ? "accept" : "send", canReceive = open && can(user, "grn.create") && canView(user, "grn");
   await applyDuePrices();
   const [items, prices] = canPo && open ? await Promise.all([
     db.item.findMany({ where: { active: true, category: { notIn: ["FG", "REGRIND"] } }, orderBy: { code: "asc" } }),
@@ -208,7 +221,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
       <CrumbTail items={[{ label: "Supplier POs", href: "/orders?dir=buy" }, { label: po.poNumber }]} />
       <PageHeader eyebrow={po.supplier.name} title={po.poNumber}
         subtitle={`Raised ${day(po.createdAt)}${po.revision ? ` · revision R${po.revision}` : ""}${po.externalRef ? ` · ref ${po.externalRef}` : ""}`}
-        right={<span className="flex flex-wrap gap-1.5">{stage && <Badge tone={po.acceptedAt ? "ok" : "neutral"}>{stage}</Badge>}<Badge tone={tone}>{po.status === "PENDING_APPROVAL" ? "WAITING FOR APPROVAL" : po.status}</Badge></span>}>
+        right={<span className="flex flex-wrap gap-1.5">{stage && <Badge tone={po.acceptedAt ? "ok" : "neutral"}>{stage}</Badge>}<Badge tone={tone}>{statusWord(po.status)}</Badge></span>}>
       </PageHeader>
       <Flash error={error} ok={ok} />
 
@@ -258,13 +271,17 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
             <Step n={2} title="Sent to supplier" done={!!po.sentAt}>
               {po.sentAt ? <span className="text-ink-3">{when(po.sentAt)}</span>
                 : canPo && open ? (
-                  <Form action={sent}><input type="hidden" name="id" value={po.id} /><button className={btnSecondaryCls}>Mark as sent</button></Form>
+                  <Form action={sent}><input type="hidden" name="id" value={po.id} /><button className={next === "send" ? btnCls : btnSecondaryCls}>Mark as sent</button></Form>
                 ) : <span className="text-ink-3">Not yet</span>}
             </Step>
             <Step n={3} title="Accepted by supplier" done={!!po.acceptedAt}>
               {po.acceptedAt ? <span className="text-ink-3">{when(po.acceptedAt)}{po.supplierAck && <> , their number <Mono className="text-ink">{po.supplierAck}</Mono></>}</span>
                 : <span className="text-ink-3">{canPo && open ? "Fill in what they promised below" : "Not yet"}</span>}
               {po.supplierNote && <span className="block">&ldquo;{po.supplierNote}&rdquo;</span>}
+            </Step>
+            <Step n={4} title="Goods received" done={po.status === "CLOSED"}>
+              <span className="block text-ink-3">{po.status === "CLOSED" ? "Nothing more to come" : anyReceived ? "Part received" : "Not yet"}</span>
+              {canReceive && next === "receive" && <Link href={`/grn?po=${po.id}`} className={btnCls}>Receive goods</Link>}
             </Step>
           </ol>
           {canPo && open && !po.acceptedAt && (
@@ -292,7 +309,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
                   <input name="ack" maxLength={60} className={inputCls} />
                 </label>
               </div>
-              <button className={btnCls}>Mark as accepted</button>
+              <button className={next === "accept" ? btnCls : btnSecondaryCls}>Mark as accepted</button>
             </Form>
           )}
           {!po.acceptedAt && open && <p className="text-xs text-ink-3">Until the supplier accepts, the lines can be edited. After that they are locked, and a change is an amendment with a reason that admins are told about.</p>}
@@ -312,7 +329,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
             <label className="min-w-56 flex-1 text-[13px]">Need it sooner? Ask {po.supplier.name} to expedite <span className="text-ink-3">(lead time {po.supplier.leadTimeDays} days)</span>
               <input name="note" maxLength={200} placeholder="Reason for the supplier, e.g. line stops on the 30th" className={inputCls} />
             </label>
-            <button className={btnCls}>Ask to expedite</button>
+            <button className={btnSecondaryCls}>Ask to expedite</button>
           </Form>
         )
       )}

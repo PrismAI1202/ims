@@ -1,3 +1,4 @@
+import { nextMonthDays } from "@/lib/horizon";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createCustomerOrder, importDemand, removeOrderLine, undoImport } from "./demand";
@@ -167,7 +168,7 @@ describe("planMrp: what is behind each row", () => {
     const fg = by("FG-CLIP");
     expect(fg.demandLines.map((d) => [d.customer, d.type, d.qty])).toEqual([["Ind Co", "FIRM", 5000], ["Ind Co", "FIRM", 3000]]);
     // 5000 is due inside the first week, 3000 only inside the quarter
-    expect([fg.needBy[7], fg.needBy[30], fg.needBy[90]]).toEqual([5000, 5000, 8000]);
+    expect([fg.needBy[7], fg.needBy[nextMonthDays(TODAY)], fg.needBy[90]]).toEqual([5000, 5000, 8000]);
 
     const ins = by("INS");
     expect(ins.partDrivers).toHaveLength(1);
@@ -206,7 +207,7 @@ describe("planMrp: what is behind each row", () => {
       ["overdue", 1, 100], ["week", 1, 5000], ["month", 1, 2000], ["quarter", 1, 3000], ["later", 1, 700],
     ]);
     const fg = rows.find((r) => r.code === "FG-CLIP")!;
-    expect([fg.needBy[7], fg.needBy[30], fg.needBy[90]]).toEqual([5100, 7100, 10100]); // the overdue 100 counts in all three
+    expect([fg.needBy[7], fg.needBy[nextMonthDays(TODAY)], fg.needBy[90]]).toEqual([5100, 7100, 10100]); // the overdue 100 counts in all three
     expect(fg.gross).toBe(7100);
   });
 

@@ -3,6 +3,7 @@ import { db as defaultDb } from "@/server/db";
 import { PDIR_CHECKS, pdirResult, type PdirChecks } from "@/lib/pdir";
 import { DomainError, nextNumber } from "./inventory";
 import { parseBoxCode } from "./label";
+import { pickBoxes } from "@/lib/pick-boxes";
 
 type Db = PrismaClient;
 
@@ -42,6 +43,25 @@ async function lineCover(db: Pick<Db, "dispatch" | "fgBox" | "pdirLot">, dispatc
     return { itemId: l.itemId, code: l.item.code, name: l.item.name, qty: l.qty, need: Math.max(0, l.qty - covered) };
   });
   return { d, boxes, rows, lines };
+}
+
+export interface BoxesToLoad { rows: { code: string; bin: string; lotNumber: string; boxes: string[]; qty: number }[]; short: { code: string; qty: number }[] }
+/** Which boxes to fetch for a load and from which bin: the oldest that may go on it and make up what is still to load, bin by bin. */
+export async function boxesToLoad(dispatchId: string, db: Db = defaultDb): Promise<BoxesToLoad> {
+  const { d, boxes, rows: checks } = await lineCover(db, dispatchId);
+  const rows = new Map<string, BoxesToLoad["rows"][number]>(), short: BoxesToLoad["short"] = [];
+  for (const l of d.lines) {
+    const mine = boxes.filter((b) => b.lot.itemId === l.itemId);
+    const want = l.qty - mine.reduce((a, b) => a + (b.dispatchId ? b.qty : 0), 0);
+    if (want <= 0) continue;
+    const { picks, left } = pickBoxes(mine.filter((b) => !b.dispatchId && (!d.pdirRequired || checks.get(b.lotId)?.status === "PASSED")), want);
+    for (const b of picks) {
+      const key = `${l.itemId}|${b.location.code}|${b.lotId}`, r = rows.get(key) ?? { code: l.item.code, bin: b.location.code, lotNumber: b.lot.lotNumber, boxes: [], qty: 0 };
+      r.boxes.push(b.boxCode); r.qty += b.qty; rows.set(key, r);
+    }
+    if (left > 0) short.push({ code: l.item.code, qty: left });
+  }
+  return { rows: [...rows.values()].sort((a, b) => a.bin.localeCompare(b.bin) || a.code.localeCompare(b.code)), short };
 }
 
 export interface PdirRequest { number: string; dcNumber: string; customer: string; lots: { lotNumber: string; qty: number }[]; short: { code: string; qty: number }[] }

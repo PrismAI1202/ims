@@ -98,6 +98,15 @@ export async function returnToVendor(input: ReturnToVendorInput, db: Db = defaul
       });
       left -= take;
     }
+    // What went back is still to come: the PO is open again for it, unless the order had been closed short.
+    const { poId, id: poLineId } = lot.grnLine!.poLine;
+    await tx.$queryRaw`SELECT "id" FROM "PurchaseOrderLine" WHERE "poId" = ${poId} ORDER BY "id" FOR UPDATE`;
+    const before = await tx.purchaseOrderLine.findMany({ where: { poId } }), line = before.find((l) => l.id === poLineId)!;
+    const wasFull = before.every((l) => Number(l.receivedQty) >= Number(l.qty)), received = Math.max(0, Number(line.receivedQty) - input.qty);
+    await tx.purchaseOrderLine.update({ where: { id: poLineId }, data: { receivedQty: received } });
+    const full = before.every((l) => (l.id === poLineId ? received : Number(l.receivedQty)) >= Number(l.qty));
+    const nothing = before.every((l) => (l.id === poLineId ? received : Number(l.receivedQty)) <= 0);
+    if (!full) await tx.purchaseOrder.updateMany({ where: { id: poId, status: { in: wasFull ? ["CLOSED", "PARTIAL"] : ["PARTIAL"] } }, data: { status: nothing ? "APPROVED" : "PARTIAL" } });
     return rtv;
   });
 }

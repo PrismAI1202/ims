@@ -122,7 +122,7 @@ interface Close { result: "DONE" | "NOT_DONE"; reason?: string; userId?: string 
 async function closeIn(tx: Tx, slot: Slot, made: number, input: Close, now: Date): Promise<PlanNews | null> {
   const short = made < (slot.qty ?? 0), notDone = input.result === "NOT_DONE";
   if (!notDone && slot.startAt > now) throw new DomainError("This job hasn't started yet, so it can't be done.");
-  if (!notDone && made === 0) throw new DomainError("No parts are booked for this job yet. Add the parts made, or mark it not done.");
+  if (!notDone && made === 0) throw new DomainError("No parts are booked for this job yet. Book the production, or mark it not done.");
   const note = notDone || short ? why(input.reason) : input.reason?.trim().slice(0, 300) || null;
   if (slot.endAt > now) await changeIn(tx, now, (ctx) => endRun(ctx, slot.id));
   await tx.planSlot.update({ where: { id: slot.id }, data: { result: input.result, resultNote: note, closedAt: now, closedById: input.userId } });

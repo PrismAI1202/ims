@@ -111,16 +111,17 @@ function MoneyTiles({ rows, money: m, period, priceOf, qtyOf }: { rows: MatRow[]
   );
 }
 
-export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, money: onOrder, horizonDays, scrapPct, presets, can, today, initialTab, initialType, action, headline, download, notice, folded }: {
+export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, money: onOrder, horizonDays, scrapPct, presets, can, today, initialTab, initialType, initialOpen, action, headline, download, notice, folded }: {
   rows: MatRow[]; requests: RequestRow[]; consumables: ConsumableRow[]; money: Money; horizonDays: number; scrapPct: number; presets: readonly { days: number; label: string }[]; can: MatCan; today: string;
-  asks: AskedRow[]; takeBack: FormAction; initialTab: MatTab; initialType: string; action: FormAction;
+  asks: AskedRow[]; takeBack: FormAction; initialTab: MatTab; initialType: string; initialOpen?: string; action: FormAction;
   headline: string; download: React.ReactNode; notice: React.ReactNode; /** The left panel starts folded. */ folded: boolean;
 }) {
   const [tab, setTab] = useState<MatTab>(initialTab);
   const [type, setType] = useState(initialType);
   const [q, setQ] = useState("");
   const [limit, setLimit] = useState(PAGE);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(initialOpen ?? null);
+  const [fromId, setFromId] = useState<string | null>(null); // the product a material was opened from
   const [ordering, setOrdering] = useState<string[] | null>(null);
   const [qty, setQty] = useState<Record<string, string>>({});       // the planner's own quantity, per item
   const [pick, setPick] = useState<Record<string, string>>({});     // the chosen supplier, per item; the cheapest until changed
@@ -134,7 +135,7 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
     if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url);
   }, [tab, type]);
 
-  const closePanels = useCallback(() => { setOpenId(null); setOrdering(null); }, []);
+  const closePanels = useCallback(() => { setOpenId(null); setFromId(null); setOrdering(null); }, []);
   const panelOpen = openId !== null || ordering !== null;
   useEffect(() => {
     if (!panelOpen) return;
@@ -185,7 +186,7 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
   };
   const why: Column<MatRow> = {
     key: "why", header: "Why", card: "meta",
-    cell: (r) => <WhyCell uses={r.why} today={today} onMore={() => setOpenId(r.itemId)} none={r.left < r.safeLevel ? `Below the safe level of ${num(r.safeLevel)} ${r.uom}. No order needs it.` : "Down to the reorder level. No order needs it."} />,
+    cell: (r) => <WhyCell uses={r.why} today={today} onMore={() => { setFromId(null); setOpenId(r.itemId); }} none={r.left < r.safeLevel ? `Below the safe level of ${num(r.safeLevel)} ${r.uom}. No order needs it.` : "Down to the reorder level. No order needs it."} />,
   };
   const deliveries: Column<MatRow> = {
     key: "next", header: "Next deliveries", card: "meta",
@@ -265,7 +266,7 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
           {found.length > 1 && picker}
           <DataTable
             key={tab} rows={sorted.slice(0, limit)} rowId={(r) => r.itemId} columns={cols} sort={sort} caption={{ buy: "Materials to buy", stock: "Raw material stock", make: "Products to make", covered: "Products covered by stock and the plan" }[tab]}
-            onOpen={(r) => setOpenId(r.itemId)} selectable={tab === "buy" && found.length > 0}
+            onOpen={(r) => { setFromId(null); setOpenId(r.itemId); }} selectable={tab === "buy" && found.length > 0}
             bulk={[{ label: can.order ? "Create orders" : "Ask the store to order", primary: true, onRun: (ids) => setOrdering(ids) }]}
             labels={{ selected: (n) => `${n} item${n === 1 ? "" : "s"} selected`, clear: "Clear", selectAll: "Select every item shown", selectRow: (id) => `Select ${byId.get(id)?.code ?? "item"}` }}
             empty={<p className="p-6 text-center text-sm text-ink-3">{inTab.length === 0 ? EMPTY[tab] : "No items match your search."}</p>}
@@ -284,6 +285,8 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
           key={opened.itemId} row={opened} components={byId} horizonDays={horizonDays} scrapPct={scrapPct} today={today} can={can} supplierId={supplierOf(opened)?.id ?? null} qty={qtyOf(opened)}
           onSupplier={(id) => setPick((p) => ({ ...p, [opened.itemId]: id }))} onQty={(v) => setQty((s) => ({ ...s, [opened.itemId]: v }))}
           onClose={closePanels} onOrder={() => { setOpenId(null); setOrdering([opened.itemId]); }}
+          onOpenItem={(id) => { setFromId(opened.itemId); setOpenId(id); }} onOrderItems={(ids) => { setOpenId(null); setOrdering(ids); }}
+          back={fromId && fromId !== opened.itemId && byId.get(fromId) ? { code: byId.get(fromId)!.code, go: () => { setOpenId(fromId); setFromId(null); } } : undefined}
         />
       )}
       {ordering && !can.order && (

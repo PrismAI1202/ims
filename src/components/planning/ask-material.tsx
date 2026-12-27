@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ShoppingCart } from "lucide-react";
 import { AskStorePanel } from "@/components/ask-store-panel";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/lib/toast";
 import type { Ask } from "@/lib/buy-ask";
 import { askMaterialAction } from "@/app/(app)/planning/actions";
 
@@ -25,7 +26,7 @@ export function AskMaterial({ asks, part, parts, poNumbers, neededBy, today }: {
             itemId: a.itemId, code: a.code, name: a.name, uom: a.uom, qty: String(a.ask), neededBy,
             figures: [{ label: "Needs", value: n(a.need) }, { label: "Free", value: n(a.free) }, { label: "Ordered or asked for", value: n(a.coming) }, ...(a.others > 0 ? [{ label: "Kept for other parts", value: n(a.others) }] : [])],
           }))}
-          action={async (data) => { const r = await askMaterialAction(data); if (r) return r; setOpen(false); }} />
+          action={async (data) => { const r = await askMaterialAction(data); if (r) return r; toast(`Asked the store to buy ${missing.map((a) => a.code).join(", ")} for ${part.code}.`); setOpen(false); }} />
       )}
     </>
   );

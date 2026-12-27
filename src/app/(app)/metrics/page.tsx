@@ -12,7 +12,7 @@ export const instant = false;
 async function saveShift(formData: FormData) {
   "use server";
   await requirePermission("masters.manage");
-  return runAction("/metrics", "Shift length saved.", async () => { await setShiftMinutes(Number(formData.get("minutes"))); });
+  return runAction("/metrics", `Shift length saved: ${Number(formData.get("minutes"))} minutes.`, async () => { await setShiftMinutes(Number(formData.get("minutes"))); });
 }
 
 export default async function MetricsPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string }> }) {

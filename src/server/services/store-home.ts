@@ -48,7 +48,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     }),
     planNeeds(db, now),
     db.demandLine.findMany({
-      where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { lt: end } },
+      where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { lte: end } },
       include: { customer: { select: { name: true } }, customerPo: { select: { poNumber: true } }, fgItem: { select: { code: true } } },
     }),
     mrSlips(db, now),

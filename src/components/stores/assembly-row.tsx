@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { FormAction } from "@/lib/action-result";
+import type { BinChoice } from "@/lib/bin-order";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { Badge, Mono } from "@/components/ui";
@@ -19,7 +20,7 @@ const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 })
  * the store shares it out: parts to FG, the rest kept in WIP.
  */
 export function AssemblyRow({ lot, back, action, wipBins, fgBins, canMove }: {
-  lot: AssemblyLot; back: string; action: FormAction; wipBins: string[]; fgBins: string[]; canMove: boolean;
+  lot: AssemblyLot; back: string; action: FormAction; wipBins: BinChoice[]; fgBins: BinChoice[]; canMove: boolean;
 }) {
   const ready = lot.passed && !lot.hold;
   const [fg, setFg] = useState(ready && fgBins.length > 0 ? String(lot.qty) : "0");
@@ -48,14 +49,14 @@ export function AssemblyRow({ lot, back, action, wipBins, fgBins, canMove }: {
                   <input name="fgQty" type="number" min="0" max={lot.qty} step="1" value={fg} onChange={(e) => setFg(e.target.value)} disabled={fgBins.length === 0} className={`${inputCls} font-mono`} />
                 </label>
                 <label className="text-[13px]">FG bin
-                  <select name="fgCode" className={inputCls} disabled={fgBins.length === 0}>{fgBins.map((b) => <option key={b} value={b}>{b}</option>)}</select>
+                  <select name="fgCode" className={inputCls} disabled={fgBins.length === 0}>{fgBins.map((b) => <option key={b.code} value={b.code}>{b.label}</option>)}</select>
                 </label>
               </div>
               <div className="grid items-end gap-2 sm:grid-cols-[6rem_8rem_1fr]">
                 <span className="pb-2.5 text-[13px] font-semibold">Keep in WIP</span>
                 <div className="text-[13px]">Parts<input type="hidden" name="wipQty" value={toWip} /><div className="flex min-h-11 items-center font-mono">{n(toWip)}</div></div>
                 <label className="text-[13px]">WIP bin
-                  <select name="wipCode" className={inputCls} disabled={toWip === 0}>{wipBins.map((b) => <option key={b} value={b}>{b}</option>)}</select>
+                  <select name="wipCode" className={inputCls} disabled={toWip === 0}>{wipBins.map((b) => <option key={b.code} value={b.code}>{b.label}</option>)}</select>
                 </label>
               </div>
               {bad && <p className="text-xs text-danger-ink">Only {n(lot.qty)} parts are at assembly.</p>}
@@ -66,7 +67,7 @@ export function AssemblyRow({ lot, back, action, wipBins, fgBins, canMove }: {
           ) : (
             <div className="flex flex-wrap items-end gap-2">
               <label className="text-[13px]">WIP bin
-                <select name="toCode" required className={inputCls}>{wipBins.map((b) => <option key={b} value={b}>{b}</option>)}</select>
+                <select name="toCode" required className={inputCls}>{wipBins.map((b) => <option key={b.code} value={b.code}>{b.label}</option>)}</select>
               </label>
               <button className={btnSecondaryCls} disabled={wipBins.length === 0}>Back to WIP</button>
               {!lot.hold && <span className="text-xs text-ink-3">QA checks it after assembly (Quality › Final QC); then it can go to FG.</span>}

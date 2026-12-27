@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Bell, BellOff } from "lucide-react";
+import { toast } from "@/lib/toast";
 import { btnCls, btnSecondaryCls } from "@/components/flash";
 
 type State =
@@ -50,6 +51,7 @@ export function PushToggle() {
       const res = await fetch("/api/v1/push", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "Couldn't save this device.");
       setState({ kind: "on" });
+      toast("Notifications are on for this device.");
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Couldn't turn notifications on.");
     } finally { setBusy(false); }
@@ -65,6 +67,7 @@ export function PushToggle() {
         await sub.unsubscribe();
       }
       setState({ kind: "off" });
+      toast("Notifications are off for this device.");
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Couldn't turn notifications off.");
     } finally { setBusy(false); }

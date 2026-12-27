@@ -1,12 +1,12 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { cancelDispatch, challanData, completeDispatch, createDispatch, dispatchProgress, recordReturnable, returnableBalances, scanBox, unscanBox, updateTransport } from "./dispatch";
-import { boxLabel, linkLoadedBoxes, moveBox, packBoxes, packLots, takeStockBoxes, unboxedQty } from "./fg";
+import { boxLabel, linkLoadedBoxes, moveBox, packAndUse, packBoxes, packForOrders, packLots, takeStockBoxes, unboxedQty } from "./fg";
 import { fgOverview, findBoxes, packPart } from "./fg-view";
 import { transferStock } from "./inventory";
 import { bookProduction, saveBom } from "./production";
 import { decidePdi, pdiQueue } from "./pdi";
-import { decidePdir, loadCheck, pdirReport, pdirWaiting, requestPdir } from "./pdir";
+import { boxesToLoad, decidePdir, loadCheck, pdirReport, pdirWaiting, requestPdir } from "./pdir";
 import { setRule } from "./settings";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
@@ -108,6 +108,42 @@ describe("packBoxes and labels", () => {
       transferStock({ lotNumber, fromCode: "A-01-01", toCode: "A-01-02", qty: 1500 }, db),
     ).rejects.toThrow(/already in labelled boxes; only 1000/);
     await expect(transferStock({ lotNumber, fromCode: "A-01-01", toCode: "A-01-02", qty: 1000 }, db)).resolves.toBeTruthy();
+  });
+});
+
+describe("packing takes cartons and bags out of stock", () => {
+  it("uses a whole carton per box and a bag per part, oldest lot first, and says when stock runs out", async () => {
+    const mk = async (code: string, lots: [string, number][]) => {
+      const item = await db.item.create({ data: { code, name: code, category: "PACKAGING", uom: "NOS" } });
+      for (const [i, [lotNumber, qty]] of lots.entries()) {
+        const lot = await db.lot.create({ data: { lotNumber, itemId: item.id, supplierLotNo: lotNumber, receivedQty: qty, qcStatus: "APPROVED", receivedAt: new Date(2026, 0, i + 1) } });
+        await db.stockBalance.create({ data: { lotId: lot.id, locationId: ids.binB, qty } });
+      }
+      return item.id;
+    };
+    const ctn = await mk("CTN", [["C-OLD", 2], ["C-NEW", 10]]), bag = await mk("BAG", [["B-1", 1000]]);
+    await saveBom({ fgItemId: ids.fg, mouldId: ids.mould, partWeightG: 10, lines: [
+      { itemId: ids.pp, kind: "RESIN", pct: 100 }, { itemId: ctn, kind: "PACKAGING", qtyPerPart: 0.002 }, { itemId: bag, kind: "PACKAGING", qtyPerPart: 1 },
+    ] }, db);
+    const { boxes, packing } = await packAndUse({ customerId: ids.apex, qtyPerBox: 500, lots: [{ lotNumber, binCode: "A-01-01", boxes: 2, partBox: 200 }] }, db);
+    expect(boxes).toHaveLength(3);
+    expect(packing.used).toEqual(expect.arrayContaining([{ code: "CTN", uom: "NOS", qty: 3 }, { code: "BAG", uom: "NOS", qty: 1000 }]));
+    expect(packing.short).toEqual([{ code: "BAG", uom: "NOS", short: 200 }]);
+    const left = await db.stockBalance.findMany({ where: { lot: { itemId: { in: [ctn, bag] } } }, include: { lot: true }, orderBy: { lot: { lotNumber: "asc" } } });
+    expect(left.map((b) => [b.lot.lotNumber, Number(b.qty)])).toEqual([["B-1", 0], ["C-NEW", 9], ["C-OLD", 0]]);
+    const moved = await db.stockTransaction.aggregate({ _sum: { qty: true }, where: { refType: "PACKING" } });
+    expect(Number(moved._sum.qty)).toBe(-1003);
+  });
+
+  it("uses what was already issued to the job before touching the store", async () => {
+    const item = await db.item.create({ data: { code: "CTN", name: "CTN", category: "PACKAGING", uom: "NOS" } });
+    const lot = await db.lot.create({ data: { lotNumber: "C-1", itemId: item.id, supplierLotNo: "C-1", receivedQty: 10, qcStatus: "APPROVED" } });
+    await db.stockBalance.create({ data: { lotId: lot.id, locationId: ids.binB, qty: 9 } });
+    await saveBom({ fgItemId: ids.fg, mouldId: ids.mould, partWeightG: 10, lines: [{ itemId: ids.pp, kind: "RESIN", pct: 100 }, { itemId: item.id, kind: "PACKAGING", qtyPerPart: 0.002 }] }, db);
+    await db.materialRequest.create({ data: { requestNumber: "MR-T", machineId: ids.machine, fgItemId: ids.fg, lines: { create: { itemId: item.id, qty: 1, issuedQty: 1, issues: { create: { lotId: lot.id, qty: 1 } } } } } });
+    await pack(); // two boxes: one carton is at the machine, one comes from the store
+    expect(Number((await db.stockBalance.findFirstOrThrow({ where: { lotId: lot.id } })).qty)).toBe(8);
+    expect(Number((await db.productionLotUse.findFirstOrThrow({ where: { lotId: lot.id } })).qty)).toBe(1);
   });
 });
 
@@ -495,5 +531,62 @@ describe("QA checks a load before it goes on the truck (PDIR)", () => {
     expect((await db.dispatch.findUniqueOrThrow({ where: { id: d.id } })).pdirRequired).toBe(true);
     await cancelDispatch(d.id, db);
     expect(await pdirWaiting(db)).toBe(0); // a cancelled load leaves QA's list
+  });
+});
+
+describe("packing several deliveries together", () => {
+  const line = (over: Record<string, unknown> = {}) => db.demandLine.create({ data: { customerId: ids.apex, fgItemId: ids.fg, type: "FIRM", dueDate: new Date("2027-01-10"), qty: 700, customerRef: "PO-A", ...over } as never });
+
+  it("makes each delivery its own boxes, all or nothing, for each PO's own customer", async () => {
+    const a = await line(), b = await line({ customerId: ids.bright, customerRef: "PO-B", qty: 500 });
+    const lots = (boxes: number, partBox = 0) => [{ lotNumber, binCode: "A-01-01", boxes, partBox }];
+    const { boxes } = await packForOrders({ qtyPerBox: 500, packs: [{ demandLineId: a.id, lots: lots(1, 200) }, { demandLineId: b.id, lots: lots(1) }, { demandLineId: null, lots: lots(1) }] }, db);
+    expect(boxes.map((x) => [x.demandLineId, x.customerId, x.qty])).toEqual([[a.id, ids.apex, 500], [a.id, ids.apex, 200], [b.id, ids.bright, 500], [null, expect.any(String), 500]]);
+    expect(await unboxedQty(db, fgLotId, ids.binA)).toBe(1300);
+    // Together they ask for more than is loose, so nothing is packed.
+    await expect(packForOrders({ qtyPerBox: 500, packs: [{ demandLineId: a.id, lots: lots(2) }, { demandLineId: b.id, lots: lots(1) }] }, db)).rejects.toThrow(/Only 300 unboxed/);
+    expect(await db.fgBox.count()).toBe(4);
+  });
+
+  it("offers the box the BOM's carton holds until the part has been boxed", async () => {
+    const carton = await db.item.create({ data: { code: "CTN", name: "Carton", category: "PACKAGING", uom: "NOS" } }), bag = await db.item.create({ data: { code: "PB", name: "Bag", category: "PACKAGING", uom: "NOS" } });
+    const bom = await db.bom.findUniqueOrThrow({ where: { fgItemId: ids.fg } });
+    await db.bomLine.createMany({ data: [{ bomId: bom.id, itemId: bag.id, kind: "PACKAGING", qtyPerPart: 1, stage: "PACKING" }, { bomId: bom.id, itemId: carton.id, kind: "PACKAGING", qtyPerPart: 0.002, stage: "PACKING" }] });
+    expect(await packPart(ids.fg, db)).toMatchObject({ boxSize: 500, sizeFromBom: true });
+    await pack({ qtyPerBox: 250, boxCount: 1 });
+    expect(await packPart(ids.fg, db)).toMatchObject({ boxSize: 250, sizeFromBom: false });
+  });
+});
+
+describe("boxes to fetch, and the customer's PO on the challan", () => {
+  it("names the bins and boxes that make up what is still to load", async () => {
+    const [x] = await pack({ qtyPerBox: 200, boxCount: 1 }), two = await pack({ qtyPerBox: 500, boxCount: 2 });
+    const d = await openDispatch(1000);
+    expect(await boxesToLoad(d.id, db)).toEqual({ rows: [{ code: "FG-CLIP", bin: "A-01-01", lotNumber, boxes: two.map((b) => b.boxCode), qty: 1000 }], short: [] });
+    await scanBox({ dispatchId: d.id, scan: two[0].boxCode }, db);
+    expect((await boxesToLoad(d.id, db)).rows[0]).toMatchObject({ boxes: [two[1].boxCode], qty: 500 });
+    const big = await openDispatch(5000);
+    expect((await boxesToLoad(big.id, db)).short).toEqual([{ code: "FG-CLIP", qty: 4300 }]); // 200 + 500 are free
+    expect(x.qty).toBe(200);
+  });
+
+  it("offers only boxes QA has passed when the load needs its check", async () => {
+    await db.customer.update({ where: { id: ids.apex }, data: { pdirRequired: true } });
+    await pack();
+    const d = await openDispatch(1000);
+    expect(await boxesToLoad(d.id, db)).toEqual({ rows: [], short: [{ code: "FG-CLIP", qty: 1000 }] });
+    await requestPdir({ dispatchId: d.id }, db);
+    await db.pdirLot.updateMany({ data: { status: "PASSED" } });
+    expect((await boxesToLoad(d.id, db)).rows).toMatchObject([{ qty: 1000 }]);
+  });
+
+  it("prints each box's customer PO number, and none for a box without one", async () => {
+    const l = await db.demandLine.create({ data: { customerId: ids.apex, fgItemId: ids.fg, type: "FIRM", dueDate: new Date("2027-01-10"), qty: 500, customerRef: "CPO-77" } });
+    const boxes = [...await pack({ boxCount: 1, demandLineId: l.id }), ...await pack({ boxCount: 1 })];
+    const d = await openDispatch(1000);
+    for (const b of boxes) await scanBox({ dispatchId: d.id, scan: b.boxCode }, db);
+    const c = await challanData(d.id, db);
+    expect(c.pos).toEqual(["CPO-77"]);
+    expect(c.dispatch.boxes.map((b) => c.poOf(b))).toEqual(["CPO-77", null]);
   });
 });

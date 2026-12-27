@@ -39,9 +39,11 @@ const BOM_CATEGORIES = ["RM_RESIN", "RM_MASTERBATCH", "REGRIND", "BOP", "PACKAGI
 async function refuse(formData: FormData) {
   "use server";
   const user = await requirePermission("bom.manage");
-  return runAction("/bom", "The planner was told.", async () => {
+  let code = "";
+  return runAction("/bom", () => `Request for ${code} refused. The planner was told.`, async () => {
     const reason = String(formData.get("reason") ?? "");
     const r = await rejectPartRequest(String(formData.get("id")), reason, user.name);
+    code = r.code;
     tellPoPlanner(r.code, { rejected: reason }, user);
   });
 }

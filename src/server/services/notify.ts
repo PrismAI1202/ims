@@ -5,8 +5,8 @@ import type { ViewKey } from "@/lib/views";
 
 type Db = PrismaClient;
 
-// Web Push for new inbox tasks. The next person in a hand-over gets a notification on their phone; tapping it opens the
-// screen where the work is done. No email or WhatsApp. Without VAPID keys in the environment nothing is sent.
+// New inbox tasks. The next person in a hand-over finds it under the bell in the header, and gets a push on their phone when they turned
+// that on; opening either goes to the screen where the work is done. No email or WhatsApp. Without VAPID keys only the bell has it.
 
 export interface PushPayload { title: string; body: string; url: string; tag?: string }
 export interface PushTarget { endpoint: string; p256dh: string; auth: string }
@@ -43,7 +43,7 @@ export interface Audience {
 /** Active users whose role has the screen (and permission) the task is done on. */
 export async function audience(a: Audience, db: Db = defaultDb): Promise<string[]> {
   const users = await db.user.findMany({
-    where: { active: true, ...(a.exceptUserId ? { id: { not: a.exceptUserId } } : {}), pushes: { some: {} } },
+    where: { active: true, ...(a.exceptUserId ? { id: { not: a.exceptUserId } } : {}) },
     select: { id: true, access: true },
   });
   return users
@@ -55,14 +55,16 @@ export async function audience(a: Audience, db: Db = defaultDb): Promise<string[
 }
 
 /**
- * Notifies everyone who has the screen. Never throws: a failed push must not fail the action that caused it.
- * Returns how many notifications were delivered.
+ * Notifies everyone who has the screen: under the bell, and as a push on their devices. Never throws: a failed push must not fail the
+ * action that caused it. Returns how many pushes were delivered.
  */
 export async function notifyView(a: Audience, payload: PushPayload, db: Db = defaultDb, send: PushSender = webPushSender): Promise<number> {
   try {
-    if (send === webPushSender && !pushConfigured()) return 0;
     const ids = await audience(a, db);
     if (ids.length === 0) return 0;
+    await db.notification.createMany({ data: ids.map((userId) => ({ userId, title: payload.title, body: payload.body, url: payload.url })) });
+    await db.notification.deleteMany({ where: { userId: { in: ids }, createdAt: { lt: new Date(Date.now() - KEEP_DAYS * 86_400_000) } } });
+    if (send === webPushSender && !pushConfigured()) return 0;
     const subs = await db.pushSubscription.findMany({ where: { userId: { in: ids } } });
     let delivered = 0;
     const dead: string[] = [];
@@ -80,6 +82,22 @@ export async function notifyView(a: Audience, payload: PushPayload, db: Db = def
     console.error("notify failed", e instanceof Error ? e.message : e);
     return 0;
   }
+}
+
+const KEEP_DAYS = 30, LIST = 30;
+
+/** What the bell shows a user: the newest first, and how many they haven't seen. */
+export async function notificationsOf(userId: string, db: Db = defaultDb) {
+  const [items, unread] = await Promise.all([
+    db.notification.findMany({ where: { userId }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: LIST, select: { id: true, title: true, body: true, url: true, createdAt: true, readAt: true } }),
+    db.notification.count({ where: { userId, readAt: null } }),
+  ]);
+  return { items, unread };
+}
+
+/** The user opened the bell. Only what was there then counts as seen: `upTo` is the newest one shown. */
+export async function markNotificationsRead(userId: string, upTo: Date, db: Db = defaultDb) {
+  await db.notification.updateMany({ where: { userId, readAt: null, createdAt: { lte: upTo } }, data: { readAt: new Date() } });
 }
 
 export interface SubscriptionInput { endpoint: string; p256dh: string; auth: string; userAgent?: string }

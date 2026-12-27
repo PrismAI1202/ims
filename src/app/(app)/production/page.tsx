@@ -39,7 +39,7 @@ function blendOf(lines: { kind: BomLineKind; pct: { toNumber(): number } | null;
 
 type Search = { error?: string; ok?: string; q?: string; open?: string; view?: string; range?: string; job?: string; /** The job whose MR slip is open. */ mr?: string };
 
-/** Production: the Planner's jobs for today, to add parts to and mark done or not done. What was made before is under History. */
+/** Production: the Planner's jobs for today, to book production on and mark done or not done. What was made before is under History. */
 export default async function ProductionPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireView("production");
   const sp = await searchParams, q = sp.q?.trim() || undefined, now = new Date();
@@ -54,7 +54,7 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
     <CreateProvider defaultOpen={(sp.open === "extra" && "extra") || (sp.open === "stop" && "downtime")}>
       <ProductionFrame user={user} open={history ? "history" : "plan"} jobs={material?.jobs ?? []}>
         <CrumbTail items={[{ label: history ? "History" : "Plan", tab: true }]} />
-        <PageHeader title={history ? "Production history" : "Scheduled Production"} subtitle={history ? "What was made, and when machines stopped" : "Add the parts made, and say if each job is done"}
+        <PageHeader title={history ? "Production history" : "Scheduled Production"} subtitle={history ? "What was made, and when machines stopped" : "Book production, and say if each job is done"}
           right={<div className="flex flex-wrap justify-end gap-2">{canLog && <CreateButton id="downtime" label="Log a stop" />}<CreateButton id="extra" label="Work not on the plan" /></div>} />
         <Flash error={sp.error} ok={sp.ok} />
         <div className="empty:hidden">
@@ -83,7 +83,7 @@ async function Plan({ range, open, mr, now, plan, material, demandLink }: {
       </div>
       <Chips label="Days shown" items={(Object.keys(RANGES) as Range[]).map((r) => ({ href: href("/production", { range: r === "today" ? undefined : r }), label: RANGES[r], active: r === range }))} />
       {unanswered > 0 && (range === "past"
-        ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "is" : "are"} marked Time over. Add the parts made, then say if each one is done.</p>
+        ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "is" : "are"} marked Time over. Book the production, then say if each one is done.</p>
         : <p className="text-sm text-ink-2">{n(unanswered)} past job{unanswered === 1 ? " is" : "s are"} not marked done or not done. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See them</Link></p>)}
       <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} canRequest={!!material} />
       {slip && <JobRequestPanel job={slip} today={material!.today} back={base} demandLink={demandLink} />}
@@ -105,7 +105,7 @@ async function History({ q, canBook }: { q?: string; canBook: boolean }) {
     <div className="space-y-4">
       <SearchBar q={q} keep={{ view: "history" }} placeholder="Search entry, part or machine" clearHref="/production?view=history" />
       <h2 className="font-semibold">Parts made</h2>
-      {rows.length === 0 ? <Card><p className="text-sm text-ink-3">{q ? "Nothing matches that search." : "No parts added yet."}</p></Card> : (
+      {rows.length === 0 ? <Card><p className="text-sm text-ink-3">{q ? "Nothing matches that search." : "No production booked yet."}</p></Card> : (
         <DataTable scroll>
           <thead><tr><th>Entry</th><th>When</th><th>Machine</th><th>Part</th><th>Shift</th><th className="text-right">Good</th><th className="text-right">Rejected</th><th className="text-right">Shots</th><th className="text-right">Runner (kg)</th><th>Note</th>{canBook && <th><span className="sr-only">Take back</span></th>}</tr></thead>
           <tbody>
@@ -170,7 +170,7 @@ async function ExtraWork({ machines, shift }: { machines: { id: string; code: st
         </div>
         <label className={label}>Regrind bin<select name="regrindBin" className={inputCls}><option value="">First storage bin</option>{bins.map((b) => <option key={b.id} value={b.code}>{b.code}</option>)}</select></label>
         <label className={`${label} md:col-span-3`}>Why is it not on the plan?<input name="note" required maxLength={300} className={inputCls} /></label>
-        <div className="md:col-span-4"><button className={`${btnCls} w-full md:w-auto`}>Save parts</button></div>
+        <div className="md:col-span-4"><button className={`${btnCls} w-full md:w-auto`}>Book production</button></div>
       </Form>
     </Card>
   );

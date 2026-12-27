@@ -142,6 +142,8 @@ export interface CreateGrnInput {
   invoiceNumber: string;
   coaUrl?: string;
   lines: { poLineId: string; qty: number; supplierLotNo: string; make?: string; bags?: number; expiryDate?: Date }[];
+  /** Why more came than the PO still had open. Without it, more than ordered is refused. */
+  overReason?: string;
   userId?: string;
 }
 
@@ -165,6 +167,7 @@ export async function createGrn(input: CreateGrnInput, db: Db = defaultDb) {
   const staging = await db.location.findFirst({ where: { type: "STAGING" } });
   if (!staging) throw new DomainError("No staging location configured.");
 
+  const overReason = input.overReason?.trim() || undefined;
   return db.$transaction(async (tx) => {
     const gate = await tx.gateEntry.create({
       data: {
@@ -204,9 +207,16 @@ export async function createGrn(input: CreateGrnInput, db: Db = defaultDb) {
           refType: "GRN", refId: grn.id, userId: input.userId,
         },
       });
-      await tx.purchaseOrderLine.update({
+      // Checked on the updated line, so two people receiving the same PO at once can't slip past it.
+      const now = await tx.purchaseOrderLine.update({
         where: { id: poLine.id }, data: { receivedQty: { increment: l.qty } },
       });
+      const over = Math.round((Number(now.receivedQty) - Number(now.qty)) * 1000) / 1000;
+      if (over > 0) {
+        const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 }), open = Math.max(0, Math.round((l.qty - over) * 1000) / 1000);
+        if (!overReason) throw new DomainError(`${poLine.item.code}: ${n(l.qty)} ${poLine.item.uom} entered, but only ${n(open)} is still to come on ${po.poNumber}. Correct the quantity, or say why more came.`, ["overReason", `qty_${poLine.id}`]);
+        await tx.stockTransaction.updateMany({ where: { lotId: lot.id, type: "GRN_IN" }, data: { note: `${n(Math.min(over, l.qty))} more than ordered: ${overReason}` } });
+      }
     }
 
     const fresh = await tx.purchaseOrderLine.findMany({ where: { poId: po.id } });

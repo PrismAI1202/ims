@@ -1,3 +1,4 @@
+import { PrintButton } from "@/components/print-button";
 import { CrumbTail } from "@/components/breadcrumbs";
 import { notFound } from "next/navigation";
 import { requireAnyPermission } from "@/server/auth/guard";
@@ -19,6 +20,7 @@ export default async function PdirPage({ params }: { params: Promise<{ id: strin
   return (
     <div className="max-w-4xl space-y-5 rounded-lg border bg-white p-6 text-sm text-black print:border-0 print:p-0">
       <CrumbTail items={[{ label: "Dispatches", href: "/orders?kind=dispatch" }, { label: d.dcNumber, href: `/dispatch/${d.id}` }, { label: "Inspection report" }]} />
+      <div className="flex justify-end print:hidden"><PrintButton>Print report</PrintButton></div>
       <div className="flex flex-wrap justify-between gap-4 border-b pb-3">
         <div><div className="text-lg font-bold">{company.name}</div><div className="text-slate-600">{company.address || "Address not set"}</div></div>
         <div className="sm:text-right">

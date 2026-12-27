@@ -179,7 +179,7 @@ function Progress({ o }: { o: FgOrder }) {
   return (
     <span className="flex min-w-44 flex-col gap-1.5">
       <span aria-hidden className="flex h-2 gap-0.5 overflow-hidden rounded-full">{parts.map((p) => <span key={p.label} className={p.cls} style={{ width: `${(p.n / o.open) * 100}%` }} />)}</span>
-      <span className="text-[13px] text-ink-2">{parts.map((p, i) => <span key={p.label}>{i > 0 && ", "}<b className="font-semibold text-ink">{num(p.n)}</b> {p.label}</span>)}{o.held > 0 && <span className="text-danger-ink">, {num(o.held)} on hold</span>}</span>
+      <span className="text-[13px] text-ink-2">{parts.map((p, i) => <span key={p.label}>{i > 0 && ", "}<b className="font-semibold text-ink">{num(p.n)}</b> {p.label}</span>)}{o.held > 0 && <span className="block text-danger-ink">{num(o.held)} more on hold, not counted above</span>}</span>
     </span>
   );
 }
@@ -259,7 +259,7 @@ function DispatchBoard({ customers, loading, dispatcher, packer }: {
                 {c.pos.flatMap((p) => p.lines.map((l, i) => {
                   const st = LINE_STATE[l.state];
                   const rest = [
-                    { n: l.waiting + l.checking, t: "waiting for PDI" }, { n: l.stock + l.loose, t: "to pack" }, { n: l.held, t: "on hold" }, { n: l.toCome, t: "still to make" },
+                    { n: l.waiting + l.checking, t: "waiting for PDI" }, { n: l.stock + l.loose, t: "to pack" }, { n: l.toCome, t: "still to make" },
                   ].filter((x) => x.n > 0);
                   return (
                     <tr key={l.id}>
@@ -268,7 +268,7 @@ function DispatchBoard({ customers, loading, dispatcher, packer }: {
                       <td data-sort={l.due} className={cn("whitespace-nowrap", l.late && "font-semibold text-danger-ink")}>{fmtDate(l.due)}{l.late && <span className="block text-xs font-normal">Overdue</span>}</td>
                       <td className="text-right">{num(l.open)}</td>
                       <td className={cn("text-right font-semibold", l.ready > 0 ? "text-ok-ink" : "text-ink-3")}>{num(Math.min(l.ready, l.open))}</td>
-                      <td className="text-[13px] text-ink-2">{rest.length ? rest.map((x, j) => <span key={x.t}>{j > 0 && ", "}<b className="font-semibold text-ink">{num(x.n)}</b> {x.t}</span>) : "—"}
+                      <td className="text-[13px] text-ink-2">{rest.length ? rest.map((x, j) => <span key={x.t}>{j > 0 && ", "}<b className="font-semibold text-ink">{num(x.n)}</b> {x.t}</span>) : l.held > 0 ? "" : "—"}{l.held > 0 && <span className="block text-danger-ink">{num(l.held)} more on hold, not counted</span>}
                         {packer && l.stock + l.loose > 0 && <> · <Link scroll={false} href={href("/fg", { view: "pack", panel: "pack", order: l.id })} className="font-semibold text-accent">Pack</Link></>}
                       </td>
                       <td><Badge tone={st.tone}>{st.label}</Badge></td>

@@ -65,7 +65,7 @@ export function StoreStock({ store: storeKey, items, can, flag, start }: {
       cell: (r) => (
         <><span className="font-normal text-ink-3 md:hidden">In store </span><b className="font-semibold">{amount(r.have)}</b> <span className="text-[13px] text-ink-3">{r.uom}</span>
           {r.atQc > 0 && <span className="block text-[13px] font-normal text-ink-3">+{amount(r.atQc)} with QA</span>}
-          {r.pdi > 0 && <span className="block text-[13px] font-normal text-warn-ink">{amount(r.pdi)} waiting for PDI</span>}</>
+          {r.pdi > 0 && store.kind !== "WIP" && <span className="block text-[13px] font-normal text-warn-ink">{amount(r.pdi)} waiting for PDI</span>}</>
       ),
     },
     { key: "need", header: `Orders need, ${SHELF_DAYS} days`, align: "right", card: "meta", cell: (r) => <><span className="font-normal text-ink-3 md:hidden">Orders need </span>{amount(r.need)}</> },

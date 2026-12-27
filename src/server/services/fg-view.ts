@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { fillOrders, type BoxSum, type LooseLot, type OrderFill } from "@/lib/fg-orders";
 import { basePo, poKeyOf } from "@/lib/po-key";
@@ -27,12 +27,22 @@ const lineSelect = {
 export const poName = (l: { customerRef: string | null; customerPo: { poNumber: string } | null }) => l.customerPo?.poNumber ?? basePo(l.customerRef) ?? "No PO number";
 const pdiOf = (s: string): BoxSum["pdi"] => (s === "HOLD" ? "hold" : s === "PENDING" ? "wait" : "ok");
 
-/** How many of each part usually go in a box: the size most of its boxes have had. */
+/**
+ * How many of each part go in a box: the size most of its boxes have had. A part never boxed yet goes by its BOM: 0.002 of a carton per part
+ * is 500 to a carton. A bag for each part (1 per part) is not a box.
+ */
 export async function boxSizes(db: Db = defaultDb, fgItemId?: string): Promise<Map<string, number>> {
-  const rows = fgItemId
-    ? await db.$queryRaw<{ itemId: string; qty: number }[]>`SELECT l."itemId", b."qty" FROM "FgBox" b JOIN "Lot" l ON l."id" = b."lotId" WHERE l."itemId" = ${fgItemId} GROUP BY 1, 2 ORDER BY COUNT(*) DESC, 2 DESC LIMIT 1`
-    : await db.$queryRaw<{ itemId: string; qty: number }[]>`SELECT DISTINCT ON (l."itemId") l."itemId", b."qty" FROM "FgBox" b JOIN "Lot" l ON l."id" = b."lotId" GROUP BY 1, 2 ORDER BY 1, COUNT(*) DESC, 2 DESC`;
-  return new Map(rows.map((r) => [r.itemId, r.qty]));
+  const one = fgItemId ? Prisma.sql`AND l."itemId" = ${fgItemId}` : Prisma.empty;
+  const carton = { item: { category: "PACKAGING", uom: { in: ["NOS", "PCS", "EA"] } } } satisfies Prisma.BomLineWhereInput;
+  const [rows, lines, master] = await Promise.all([
+    db.$queryRaw<{ itemId: string; qty: number }[]>`SELECT DISTINCT ON (l."itemId") l."itemId", b."qty" FROM "FgBox" b JOIN "Lot" l ON l."id" = b."lotId" WHERE TRUE ${one} GROUP BY 1, 2 ORDER BY 1, COUNT(*) DESC, 2 DESC`,
+    db.bomLine.findMany({ where: { ...carton, bom: { fgItemId }, qtyPerPart: { gt: 0, lt: 1 } }, select: { qtyPerPart: true, bom: { select: { fgItemId: true } } } }),
+    db.masterBomLine.findMany({ where: { ...carton, masterBom: { fgItemId }, qty: { gt: 0, lt: 1 } }, select: { qty: true, masterBom: { select: { fgItemId: true } } } }),
+  ]);
+  const sizes = new Map<string, number>();
+  for (const l of [...lines.map((l) => ({ id: l.bom.fgItemId, per: Number(l.qtyPerPart) })), ...master.map((l) => ({ id: l.masterBom.fgItemId, per: Number(l.qty) }))]) sizes.set(l.id, Math.max(sizes.get(l.id) ?? 0, Math.round(1 / l.per)));
+  for (const r of rows) sizes.set(r.itemId, r.qty);
+  return sizes;
 }
 
 /** Parts in the FG store that aren't in a box yet, lot by lot, oldest first. Staging, WIP and assembly aren't ready to pack. */
@@ -132,13 +142,13 @@ export async function fgOverview(db: Db = defaultDb, now = new Date()): Promise<
 
 // ───────── Packing one part ─────────
 
-export interface PackPart { fgItemId: string; code: string; name: string; customer: string | null; boxSize: number | null; lots: LooseLot[]; withQa: number }
+export interface PackPart { fgItemId: string; code: string; name: string; customer: string | null; boxSize: number | null; /** Never boxed yet: the size is the BOM's, not what was packed before. */ sizeFromBom?: boolean; lots: LooseLot[]; withQa: number }
 /** A part's loose lots that can be packed (all but those QA holds; PDI samples the boxes afterwards), and its usual box, for the pack panel. `withQa` counts loose parts on hold. */
 export async function packPart(fgItemId: string, db: Db = defaultDb): Promise<PackPart | null> {
-  const [item, lots, sizes, customer] = await Promise.all([
-    db.item.findFirst({ where: { id: fgItemId, category: "FG" }, select: { code: true, name: true } }), looseLots(db, fgItemId), boxSizes(db, fgItemId), usualCustomer(fgItemId, db),
+  const [item, lots, sizes, customer, boxed] = await Promise.all([
+    db.item.findFirst({ where: { id: fgItemId, category: "FG" }, select: { code: true, name: true } }), looseLots(db, fgItemId), boxSizes(db, fgItemId), usualCustomer(fgItemId, db), db.fgBox.findFirst({ where: { lot: { itemId: fgItemId } }, select: { id: true } }),
   ]);
-  return item && { fgItemId, ...item, customer: customer?.name ?? null, boxSize: sizes.get(fgItemId) ?? null, lots: lots.filter((l) => l.pdi !== "hold").map((l) => ({ lot: l.lot, bin: l.bin, free: l.free })), withQa: lots.reduce((a, l) => a + (l.pdi === "hold" ? l.free : 0), 0) };
+  return item && { fgItemId, ...item, customer: customer?.name ?? null, boxSize: sizes.get(fgItemId) ?? null, sizeFromBom: !boxed, lots: lots.filter((l) => l.pdi !== "hold").map((l) => ({ lot: l.lot, bin: l.bin, free: l.free })), withQa: lots.reduce((a, l) => a + (l.pdi === "hold" ? l.free : 0), 0) };
 }
 
 /** What is now ready from a lot QA has just passed: loose parts to pack and boxes to send. */

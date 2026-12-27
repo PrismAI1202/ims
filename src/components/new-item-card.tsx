@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
+import { toast } from "@/lib/toast";
 import type { BomItem } from "@/components/bom-form";
 
 // "Not in the list?": adds a new part or material from inside the BOM editor. It is deliberately not a <form> (it sits inside the
@@ -47,6 +48,7 @@ export function NewItemCard({ cat: startCat, lockType, suppliers, onCreated, onC
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error ?? "Couldn't create it.");
+      toast(`${body.item.code} ${body.item.name} added to the item master.`);
       onCreated({ ...body.item, polymerGrade: body.item.polymerGrade ?? null }, !!body.setupNeeded);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't create it.");

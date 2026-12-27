@@ -92,5 +92,10 @@ describe("neededFor", () => {
     expect(neededFor({ ...x, closed: true, used: 20, made: 30 })).toBe(20);
     expect(neededFor({ ...x, closed: true, made: 30 })).toBe(35);
     expect(neededFor({ ...x, closed: true })).toBe(0);
+    // Packing is still being used after the job closes: a first box packed doesn't mean the rest is to come back.
+    expect(neededFor({ ...x, closed: true, used: 20, made: 30, counted: true })).toBe(35);
+    // Used while packing counts towards the packing need, not on top of it.
+    expect(neededFor({ ...x, need: 0, later: 10, closed: true, used: 4, made: 30, counted: true })).toBe(10);
+    expect(neededFor({ ...x, need: 0, later: 10, closed: true, used: 12, made: 30, counted: true })).toBe(12);
   });
 });

@@ -102,29 +102,30 @@ export interface LabelLot {
 
 const packsOf = (qty: number, size: number) => (!(qty > 0) ? 0 : !(size > 0) || size >= qty - 1e-9 ? 1 : Math.ceil(qty / size - 1e-9));
 
-/** Count & label: per lot, the count against the GRN, one label per pack and the bin; a count that differs changes the stock once the person counting ticks that it is right. */
+/** Count & label: per lot, the count (left empty until it is counted, so nobody confirms the expected figure unread) against the GRN, one label per pack and the bin; a count that differs changes the stock once the person counting ticks that it is right. */
 export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back: string; action: FormAction }) {
   const [counted, setCounted] = useState<Record<string, string>>({});
   const [packs, setPacks] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [toFg, setToFg] = useState<Record<string, boolean>>({});
   const views = lots.map((l) => {
-    const c = Number(counted[l.lotNumber] ?? l.qty), size = l.whole ? c : Number(packs[l.lotNumber] ?? l.pack);
-    const diff = Math.round((c - l.qty) * 1000) / 1000;
+    const blank = !(counted[l.lotNumber] ?? "").trim(), c = blank ? 0 : Number(counted[l.lotNumber]), size = l.whole ? c : Number(packs[l.lotNumber] ?? l.pack);
+    const diff = blank ? 0 : Math.round((c - l.qty) * 1000) / 1000;
     const k = packsOf(c, size);
     const full = size > 0 && size < c ? Math.floor((c + 1e-9) / size) : 0;
     const rest = Math.round((c - full * size) * 1000) / 1000;
     const split = k <= 1 ? `1 label of ${n(c)} ${l.uom}` : `${full} × ${n(size)}${rest > 1e-9 ? ` + 1 × ${n(rest)}` : ""} ${l.uom}`;
-    return { l, c, size, diff, k, split };
+    return { l, c, size, diff, k, split, blank };
   });
   const labels = views.reduce((a, v) => a + v.k, 0);
+  const toCount = views.filter((v) => v.blank).length;
   const changes = views.filter((v) => v.diff !== 0).length;
   const first = views.find((v) => v.k > 0);
 
   return (
     <Form action={action} className="space-y-4">
       <input type="hidden" name="back" value={back} />
-      {views.map(({ l, c, size, diff, k, split }) => (
+      {views.map(({ l, c, size, diff, k, split, blank }) => (
         <Card key={l.lotNumber} className="space-y-3">
           <input type="hidden" name="lotNumber" value={l.lotNumber} />
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -133,7 +134,7 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
               <span className="flex flex-col"><span className="font-semibold">{l.itemCode} <span className="font-normal text-ink-3">{l.itemName}</span></span>
                 <span className="text-xs text-ink-3"><Mono>{l.lotNumber}</Mono> · {l.supplier}{l.make ? ` · make ${l.make}` : ""}</span></span>
             </span>
-            <Badge tone={diff === 0 ? "ok" : diff < 0 ? "danger" : "warn"}>{diff === 0 ? "Matches" : diff < 0 ? `Short ${n(-diff)} ${l.uom}` : `Excess ${n(diff)} ${l.uom}`}</Badge>
+            <Badge tone={blank ? "neutral" : diff === 0 ? "ok" : diff < 0 ? "danger" : "warn"}>{blank ? "Not counted yet" : diff === 0 ? "Matches" : diff < 0 ? `Short ${n(-diff)} ${l.uom}` : `Excess ${n(diff)} ${l.uom}`}</Badge>
           </div>
           {l.release && (
             <div role="radiogroup" aria-label={`Where ${l.lotNumber} goes`} className="grid max-w-md grid-cols-2 gap-1 rounded-xl bg-canvas p-1">
@@ -149,7 +150,7 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
           <div className="grid gap-3 md:grid-cols-4">
             <div className="text-[13px] font-semibold">Expected<div className="mt-1 flex min-h-11 items-center font-mono font-normal">{n(l.qty)} {l.uom}</div></div>
             <label className="text-[13px] font-semibold">Counted ({l.uom})
-              <input name={`counted_${l.lotNumber}`} type="number" step="any" min="0" required value={counted[l.lotNumber] ?? String(l.qty)}
+              <input name={`counted_${l.lotNumber}`} type="number" step="any" min="0" required inputMode="decimal" value={counted[l.lotNumber] ?? ""}
                 onChange={(e) => setCounted((s) => ({ ...s, [l.lotNumber]: e.target.value }))} className={`${inputCls} font-mono`} />
             </label>
             {l.whole ? (
@@ -205,7 +206,7 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
 
       <div className="sticky -bottom-4 -mx-4 -mb-4 flex flex-wrap items-center justify-end gap-3 border-t border-line bg-surface p-4 md:-bottom-6 md:-mx-6 md:-mb-6 md:px-6">
         <span className="mr-auto text-sm">{lots.length} lot{lots.length === 1 ? "" : "s"}{changes > 0 && `, stock changes for ${changes}`}</span>
-        <button className={btnCls}>{labels > 0 ? `Generate ${labels} label${labels === 1 ? "" : "s"} & put away` : "Take out of stock"}</button>
+        <button className={`${btnCls} disabled:opacity-50`} disabled={toCount > 0}>{toCount > 0 ? (lots.length === 1 ? "Enter your count first" : `${toCount} lot${toCount === 1 ? "" : "s"} still to count`) : labels > 0 ? `Generate ${labels} label${labels === 1 ? "" : "s"} & put away` : "Take out of stock"}</button>
       </div>
     </Form>
   );

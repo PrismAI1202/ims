@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { storeOfLocation } from "@/lib/stores";
 import { DomainError, nextNumber } from "./inventory";
+import { usePacking, type PackedLot } from "./lot-use";
 import { buildLabel, type Label, type LabelFormat } from "./label";
 
 type Db = PrismaClient;
@@ -52,17 +53,25 @@ export async function usualCustomer(fgItemId: string, db: Pick<Db, "demandLine" 
  * Only lots QA has passed can be packed. The boxes are for a customer PO, or with none, for stock. Stock stays on the lot; the boxes reserve it, and it only leaves when the
  * box is scanned onto a completed dispatch.
  */
-export async function packLots(input: PackLotsInput, db: Db = defaultDb) {
+export const packLots = async (input: PackLotsInput, db: Db = defaultDb) => (await packAndUse(input, db)).boxes;
+
+/** The same, and what packing the boxes took out of the packing store. */
+export const packAndUse = async ({ demandLineId, lots, ...rest }: PackLotsInput, db: Db = defaultDb) => packForOrders({ ...rest, packs: [{ demandLineId, lots }] }, db);
+
+export interface PackForOrdersInput extends Omit<PackLotsInput, "lots" | "demandLineId"> { packs: Pick<PackLotsInput, "lots" | "demandLineId">[] }
+/** Packs one part for several deliveries at once, all or nothing. Each box is for one of them, so a load can always be made up exactly. */
+export async function packForOrders(input: PackForOrdersInput, db: Db = defaultDb) {
   if (!Number.isInteger(input.qtyPerBox) || input.qtyPerBox <= 0) throw new DomainError("Quantity per box must be a whole number above 0.", ["qtyPerBox"]);
-  const picks = input.lots.map((l) => ({ ...l, partBox: l.partBox ?? 0 })).filter((l) => l.boxes !== 0 || l.partBox !== 0);
+  const picks = input.packs.flatMap((p) => p.lots.map((l) => ({ ...l, demandLineId: p.demandLineId || null }))).map((l) => ({ ...l, partBox: l.partBox ?? 0 })).filter((l) => l.boxes !== 0 || l.partBox !== 0);
   if (picks.some((l) => !Number.isInteger(l.boxes) || l.boxes < 0 || !Number.isInteger(l.partBox) || l.partBox < 0)) throw new DomainError("Boxes and parts must be whole numbers.");
   const count = picks.reduce((a, l) => a + l.boxes + (l.partBox > 0 ? 1 : 0), 0);
   if (count < 1 || count > 200) throw new DomainError("Number of boxes must be between 1 and 200.");
   if (picks.some((l) => l.partBox >= input.qtyPerBox)) throw new DomainError("A part-filled box holds fewer parts than a full one.");
 
   return db.$transaction(async (tx) => {
-    const boxes = [];
-    let part: string | null = null, order: Awaited<ReturnType<typeof orderFor>> | null = null, customerId = input.customerId;
+    const boxes = [], packed: PackedLot[] = [];
+    const orders = new Map<string, Awaited<ReturnType<typeof orderFor>>>();
+    let part: string | null = null, stockFor: string | undefined;
     for (const pick of picks) {
       // Held until the boxes are made, so QA can't stop the lot halfway through.
       await tx.$queryRaw`SELECT "id" FROM "Lot" WHERE "lotNumber" = ${pick.lotNumber.trim()} FOR SHARE`;
@@ -78,13 +87,17 @@ export async function packLots(input: PackLotsInput, db: Db = defaultDb) {
       if (loc.type === "STAGING") throw new DomainError(`${lot.lotNumber} is still in staging. The store puts it in an FG bin first.`);
       if (lot.pdiStatus === "HOLD") throw new DomainError(`QA has put lot ${lot.lotNumber} on hold, so it can't be packed.`);
       // PDI comes after packing: QA samples the packed boxes and releases the lot (services/quality.ts decidePdiCheck).
-      if (part === null) {
-        part = lot.itemId;
-        if (input.demandLineId) order = await orderFor(tx, input.demandLineId, part);
-        customerId = order?.customerId ?? customerId ?? (await usualCustomer(part, tx))?.id;
-        const customer = customerId ? await tx.customer.findUnique({ where: { id: customerId } }) : null;
+      if (part !== null && part !== lot.itemId) throw new DomainError("Pack one part at a time.");
+      part = lot.itemId;
+      let order = pick.demandLineId ? orders.get(pick.demandLineId) ?? null : null;
+      if ((pick.demandLineId && !order) || (!pick.demandLineId && !stockFor)) {
+        if (pick.demandLineId) orders.set(pick.demandLineId, order = await orderFor(tx, pick.demandLineId, part));
+        const id = order?.customerId ?? input.customerId ?? (await usualCustomer(part, tx))?.id;
+        const customer = id ? await tx.customer.findUnique({ where: { id } }) : null;
         if (!customer || !customer.active) throw new DomainError("Choose an active customer.", ["customerId"]);
-      } else if (part !== lot.itemId) throw new DomainError("Pack one part at a time.");
+        if (!order) stockFor = customer.id;
+      }
+      const customerId = order?.customerId ?? stockFor!;
 
       // Two people packing the same lot take turns, so the same parts can't go into two boxes.
       await tx.$queryRaw`SELECT "id" FROM "StockBalance" WHERE "lotId" = ${lot.id} AND "locationId" = ${loc.id} FOR UPDATE`;
@@ -93,11 +106,13 @@ export async function packLots(input: PackLotsInput, db: Db = defaultDb) {
 
       // Label data comes from the production run that made the lot.
       const booking = await tx.productionBooking.findFirst({ where: bookingOf(lot), include: { machine: true } });
-      for (const qty of [...Array<number>(pick.boxes).fill(input.qtyPerBox), ...(pick.partBox > 0 ? [pick.partBox] : [])]) {
+      const sizes = [...Array<number>(pick.boxes).fill(input.qtyPerBox), ...(pick.partBox > 0 ? [pick.partBox] : [])];
+      packed.push({ fgItemId: lot.itemId, boxes: sizes, booking, ref: lot.lotNumber });
+      for (const qty of sizes) {
         boxes.push(await tx.fgBox.create({
           data: {
             boxCode: await nextNumber(tx, "BX", "fgBox"),
-            lotId: lot.id, customerId: customerId!, locationId: loc.id, qty, demandLineId: order?.id,
+            lotId: lot.id, customerId, locationId: loc.id, qty, demandLineId: order?.id,
             shift: booking?.shift, machineCode: booking?.machine.code,
             batchCode: booking?.bookingNumber ?? lot.supplierLotNo,
             producedDate: booking?.producedAt ?? lot.receivedAt,
@@ -105,7 +120,7 @@ export async function packLots(input: PackLotsInput, db: Db = defaultDb) {
         }));
       }
     }
-    return boxes;
+    return { boxes, packing: await usePacking(tx, packed, input.userId) };
   }, { timeout: 30_000 });
 }
 

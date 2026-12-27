@@ -1,7 +1,8 @@
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
 import { DownloadLink } from "@/components/download-link";
 import { DomainError } from "@/server/services/inventory";
-import { createPosFromPlan, HORIZON_PRESETS, planMrp, type PlanRow } from "@/server/services/mrp";
+import { createPosFromPlan, planMrp, type PlanRow } from "@/server/services/mrp";
+import { horizonPresets, nextMonthDays } from "@/lib/horizon";
 import { roundUp } from "@/server/services/mrp-engine";
 import { consumableRows } from "@/server/services/consumables";
 import { onOrderValue, stockPrices } from "@/server/services/stock-price";
@@ -15,6 +16,8 @@ import { TYPE_GROUPS } from "@/lib/item-types";
 import { Flash } from "@/components/flash";
 import { railFolded } from "@/components/rail-frame";
 import { headerBtnCls } from "@/components/ui";
+import { db } from "@/server/db";
+import { count } from "@/server/names";
 
 export const instant = false;
 
@@ -29,14 +32,14 @@ async function order(formData: FormData) {
   "use server";
   const user = await requirePermission("mrp.plan");
   const waits = !may(user, "po.approve"); // the Store Incharge approves what anyone else asks for
-  const horizonDays = clamp(String(formData.get("horizon")), 30, 7, 365);
+  const horizonDays = clamp(String(formData.get("horizon")), nextMonthDays(new Date()), 7, 365);
   const scrapPct = clamp(String(formData.get("scrap")), 2, 0, 50);
   const type = typeOf(formData.get("type"));
   const back = `/mrp?horizon=${horizonDays}&scrap=${scrapPct}${type === "all" ? "" : `&type=${type}`}`;
   const by = { id: user.id, name: user.name };
   // Without the right to buy, it is a request: items, quantities and dates. The store incharge chooses the supplier.
   if (!may(user, "po.manage")) {
-    return runAction(`${back}&tab=requests`, "Asked for. The store incharge chooses the supplier and raises the order.", async () => { tellBuyers(await askToBuy({ lines: askLines(formData) }, by), user); }, back);
+    return runAction(`${back}&tab=requests`, `Asked the store to buy ${count(askLines(formData).length, "item")}. The store incharge chooses the supplier.`, async () => { tellBuyers(await askToBuy({ lines: askLines(formData) }, by), user); }, back);
   }
   let made: { id: string; poNumber: string }[] = [];
   return runAction(() => `${back}${waits ? "&tab=requests" : ""}`, () => {
@@ -61,7 +64,8 @@ async function order(formData: FormData) {
 async function takeBack(formData: FormData) {
   "use server";
   const user = await requirePermission("mrp.plan");
-  return runAction("/mrp?tab=requests", "Taken back.", () => takeBackAsked([String(formData.get("line"))], { id: user.id, name: user.name }));
+  const line = await db.buyRequestLine.findUnique({ where: { id: String(formData.get("line")) }, select: { item: { select: { code: true } } } });
+  return runAction("/mrp?tab=requests", `Request to buy ${line?.item.code ?? "this item"} taken back.`, () => takeBackAsked([String(formData.get("line"))], { id: user.id, name: user.name }));
 }
 
 const iso = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
@@ -70,10 +74,10 @@ const listOf = (r: PlanRow): MatRow["list"] => (r.suggested <= 0 ? "enough" : r.
 
 export default async function MrpPage({
   searchParams,
-}: { searchParams: Promise<{ horizon?: string; scrap?: string; type?: string; tab?: string; error?: string; ok?: string }> }) {
+}: { searchParams: Promise<{ horizon?: string; scrap?: string; type?: string; tab?: string; open?: string; error?: string; ok?: string }> }) {
   const user = await requireView("mrp");
   const sp = await searchParams;
-  const horizonDays = clamp(sp.horizon, 30, 7, 365);
+  const horizonDays = clamp(sp.horizon, nextMonthDays(new Date()), 7, 365);
   const scrapPct = clamp(sp.scrap, 2, 0, 50);
   const costs = seesCosts(user), none = { value: 0, items: 0, orders: 0 };
   const [{ rows, idle }, requests, asks, paid, money, consumables] = await Promise.all([planMrp({ horizonDays, scrapPct }), poRequests(), askedRequests(), stockPrices(), onOrderValue(), consumableRows()]);
@@ -105,8 +109,8 @@ export default async function MrpPage({
         headline={headline} notice={<Flash error={sp.error} ok={sp.ok} />} folded={await railFolded()}
         download={<span className={headerBtnCls}><DownloadLink href={`/api/v1/export/mrp?format=xlsx&horizon=${horizonDays}&scrap=${scrapPct}`}>Download Excel</DownloadLink></span>}
         rows={list} money={costs ? money : { sent: none, waiting: none }} takeBack={takeBack}
-        asks={asks.map((a) => ({ ...a, at: a.at.toISOString(), lines: a.lines.map((l) => ({ ...l, neededBy: iso(l.neededBy), po: l.po && { ...l.po, due: iso(l.po.due) } })) }))} consumables={consumables} horizonDays={horizonDays} scrapPct={scrapPct} presets={HORIZON_PRESETS} today={new Date().toISOString().slice(0, 10)}
-        initialTab={sp.tab === "enough" ? "stock" : TABS.find((t) => t === sp.tab) ?? "buy"} initialType={typeOf(sp.type)} action={order}
+        asks={asks.map((a) => ({ ...a, at: a.at.toISOString(), lines: a.lines.map((l) => ({ ...l, neededBy: iso(l.neededBy), po: l.po && { ...l.po, due: iso(l.po.due) } })) }))} consumables={consumables} horizonDays={horizonDays} scrapPct={scrapPct} presets={horizonPresets(new Date())} today={new Date().toISOString().slice(0, 10)}
+        initialTab={sp.tab === "enough" ? "stock" : TABS.find((t) => t === sp.tab) ?? "buy"} initialType={typeOf(sp.type)} initialOpen={rows.some((r) => r.itemId === sp.open) ? sp.open : undefined} action={order}
         requests={requests.map((r) => ({ ...r, value: costs ? r.value : 0, askedAt: r.askedAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null }))}
         can={{
           orders: canView(user, "orders"), planning: canView(user, "planning"), quality: canView(user, "quality"), bom: canView(user, "bom"),

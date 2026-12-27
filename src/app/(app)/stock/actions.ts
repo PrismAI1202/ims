@@ -9,6 +9,7 @@ import { saveDayCount } from "@/server/services/consumables";
 import { countAndStoreMany, receiveReturn, sendToFg } from "@/server/services/stores";
 import { pushAfter } from "@/server/push";
 import { RETURN_SOURCES } from "@/lib/stores";
+import { count, nameOf, num as qtyText } from "@/server/names";
 
 // Stores page actions. Each re-checks its own permission and comes back to the store and section it was sent from (`back`).
 
@@ -22,7 +23,7 @@ const num = (f: FormData, k: string) => (text(f, k) === "" ? NaN : Number(text(f
 
 export async function transfer(formData: FormData) {
   const user = await requirePermission("stock.transfer");
-  return runAction(backOf(formData), "Stock moved.", async () => {
+  return runAction(backOf(formData), `Moved ${qtyText(num(formData, "qty"))} of ${text(formData, "lotNumber")} from ${text(formData, "fromCode")} to ${text(formData, "toCode")}.`, async () => {
     await transferStock({ lotNumber: text(formData, "lotNumber"), fromCode: text(formData, "fromCode"), toCode: text(formData, "toCode"), qty: num(formData, "qty"), userId: user.id });
   });
 }
@@ -73,7 +74,8 @@ export async function countAndLabelAction(formData: FormData) {
 export async function receiveReturnAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
   const source = text(formData, "source");
-  return runAction(backOf(formData), "Return received into staging. Count and store it from Staging.", async () => {
+  const what = await nameOf.item(text(formData, "itemId"));
+  return runAction(backOf(formData), `Return of ${qtyText(num(formData, "qty"))} ${what} is in staging. Count and store it from there.`, async () => {
     if (!RETURN_SOURCES.some((r) => r.key === source)) throw new DomainError("Say where it came back from.", ["source"]);
     await receiveReturn({
       itemId: text(formData, "itemId"), qty: num(formData, "qty"), source: source as ReturnSource, reason: text(formData, "reason"),
@@ -85,14 +87,14 @@ export async function receiveReturnAction(formData: FormData) {
 
 export async function sendToFgAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
-  return runAction(backOf(formData), `Moved to the FG store (${text(formData, "toCode")}).`, async () => {
+  return runAction(backOf(formData), `Moved ${qtyText(num(formData, "qty"))} to the FG store, bin ${text(formData, "toCode")}.`, async () => {
     await sendToFg({ lotNumbers: formData.getAll("lotNumber").map(String), fromCode: text(formData, "fromCode"), toCode: text(formData, "toCode"), qty: num(formData, "qty"), userId: user.id });
   });
 }
 
 export async function sendForAssemblyAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
-  return runAction(backOf(formData), "Sent for assembly. QA checks the parts when they are assembled.", async () => {
+  return runAction(backOf(formData), `Sent ${qtyText(num(formData, "qty"))} of ${text(formData, "lotLabel") || text(formData, "lotNumber")} for assembly. QA checks them when they are assembled.`, async () => {
     await sendForAssembly({ lotNumbers: formData.getAll("lotNumber").map(String), fromCode: text(formData, "fromCode"), qty: num(formData, "qty"), note: text(formData, "note"), userId: user.id });
     pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Parts sent for assembly", body: `${num(formData, "qty")} of ${text(formData, "lotLabel") || text(formData, "lotNumber")}. Check them once they are assembled.`, url: "/quality?tab=finalqc", tag: "assembly" });
   });
@@ -115,7 +117,8 @@ export async function backToWipAction(formData: FormData) {
 
 export async function dayCountAction(formData: FormData) {
   const user = await requirePermission("stock.count");
-  return runAction("/stock?store=consumables&view=count", "Count saved. Anything missing was taken as used.", async () => {
+  const counted = formData.getAll("item").filter((id) => text(formData, `count_${String(id)}`) !== "").length;
+  return runAction("/stock?store=consumables&view=count", `Count of ${count(counted, "item")} saved. Anything missing was taken as used.`, async () => {
     const lines = formData.getAll("item").map(String).filter((id) => text(formData, `count_${id}`) !== "");
     await saveDayCount(lines.map((itemId) => ({ itemId, counted: num(formData, `count_${itemId}`), seen: num(formData, `seen_${itemId}`) })), user.id);
   });
@@ -128,14 +131,16 @@ const RELABEL = " Labels already printed for the renamed bins are out of date: p
 /** Adds a shelf/bin to an existing rack, or starts a new rack (in the store whose tab it was added from) with its first bin. */
 export async function addBinAction(formData: FormData) {
   await requirePermission("bins.manage");
-  return runAction(backOf(formData), "Bin added. Print its label from Print bin labels.", async () => {
-    await addBin({ rack: formData.get("rack"), shelf: formData.get("shelf"), bin: formData.get("bin"), store: formData.get("store") });
+  let made = "";
+  return runAction(backOf(formData), () => `Bin ${made} added. Print its label from Print bin labels.`, async () => {
+    made = (await addBin({ rack: formData.get("rack"), shelf: formData.get("shelf"), bin: formData.get("bin"), store: formData.get("store") })).code;
   });
 }
 
 export async function removeBinAction(formData: FormData) {
   await requirePermission("bins.manage");
-  return runAction(backOf(formData), "Bin removed.", async () => { await removeBin(text(formData, "id")); });
+  const bin = await nameOf.bin(text(formData, "id"));
+  return runAction(backOf(formData), `Bin ${bin} removed.`, async () => { await removeBin(text(formData, "id")); });
 }
 
 export async function removeRackAction(formData: FormData) {
@@ -146,17 +151,18 @@ export async function removeRackAction(formData: FormData) {
 
 export async function renameBinAction(formData: FormData) {
   await requirePermission("bins.manage");
-  return runAction(backOf(formData), "Bin renamed." + RELABEL, async () => { await renameBin(text(formData, "id"), text(formData, "to")); });
+  const was = await nameOf.bin(text(formData, "id"));
+  return runAction(backOf(formData), `Bin ${was} renamed.` + RELABEL, async () => { await renameBin(text(formData, "id"), text(formData, "to")); });
 }
 
 export async function renameShelfAction(formData: FormData) {
   await requirePermission("bins.manage");
-  return runAction(backOf(formData), "Shelf renamed." + RELABEL, async () => { await renameShelf(text(formData, "rack"), text(formData, "shelf"), text(formData, "to")); });
+  return runAction(backOf(formData), `Shelf ${text(formData, "shelf")} of rack ${text(formData, "rack")} renamed to ${text(formData, "to")}.` + RELABEL, async () => { await renameShelf(text(formData, "rack"), text(formData, "shelf"), text(formData, "to")); });
 }
 
 export async function renameRackAction(formData: FormData) {
   await requirePermission("bins.manage");
-  return runAction(backOf(formData), "Rack renamed." + RELABEL, async () => { await renameRack(text(formData, "rack"), text(formData, "to")); });
+  return runAction(backOf(formData), `Rack ${text(formData, "rack")} renamed to ${text(formData, "to")}.` + RELABEL, async () => { await renameRack(text(formData, "rack"), text(formData, "to")); });
 }
 
 /** Tells the planner (Materials to buy) that a part or material will run short, from a Stores or Home stock row. Nothing changes in stock. */

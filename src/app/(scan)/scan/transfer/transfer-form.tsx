@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ScanInput } from "@/components/scan-input";
 import { enqueue, newUuid } from "@/lib/offline-queue";
+import { toast } from "@/lib/toast";
 import { QueueBar, useQueue } from "@/lib/use-queue";
 
 export function TransferForm() {
@@ -18,10 +19,11 @@ export function TransferForm() {
     const n = Number(qty);
     if (!lot.trim() || !from.trim() || !to.trim() || !(n > 0)) { setMsg("Scan lot, both bins and enter a quantity."); return; }
     await enqueue({ type: "TRANSFER", clientUuid: newUuid(), lotNumber: lot.trim(), fromCode: from.trim(), toCode: to.trim(), qty: n });
+    toast(`Saved: move ${n.toLocaleString("en-IN")} of ${lot.trim()} from ${from.trim()} to ${to.trim()}.`);
     setLot(""); setFrom(""); setTo(""); setQty("");
-    setMsg("Saved. Sending…");
+    setMsg("Sending…");
     await queue.sync();
-    setMsg("Saved.");
+    setMsg("");
   }
 
   return (

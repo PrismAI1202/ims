@@ -104,16 +104,17 @@ enum RequestStatus {
 // ───────── Users & API tokens ─────────
 
 model User {
-  id           String             @id @default(cuid())
-  email        String             @unique
-  name         String
-  passwordHash String
-  role         String // AccessRole.key
-  access       AccessRole         @relation(fields: [role], references: [key])
-  active       Boolean            @default(true)
-  createdAt    DateTime           @default(now())
-  tokens       ApiToken[]
-  pushes       PushSubscription[]
+  id            String             @id @default(cuid())
+  email         String             @unique
+  name          String
+  passwordHash  String
+  role          String // AccessRole.key
+  access        AccessRole         @relation(fields: [role], references: [key])
+  active        Boolean            @default(true)
+  createdAt     DateTime           @default(now())
+  tokens        ApiToken[]
+  pushes        PushSubscription[]
+  notifications Notification[]
 }
 
 // A role is a named set of screens (views) and actions (permissions); see src/lib/views.ts and
@@ -311,17 +312,17 @@ model Location {
 }
 
 model Machine {
-  id        String              @id @default(cuid())
-  code      String              @unique
-  name      String
-  tonnage   Int?
-  active    Boolean             @default(true) // false: retired, but kept because bookings, stops and plans point at it
-  moulds    Mould[]
-  bookings  ProductionBooking[]
-  downtimes Downtime[]
-  planSlots PlanSlot[]
-  firstOffs FirstOff[]
-  runTimes  MouldMachine[]
+  id           String              @id @default(cuid())
+  code         String              @unique
+  name         String
+  tonnage      Int?
+  active       Boolean             @default(true) // false: retired, but kept because bookings, stops and plans point at it
+  moulds       Mould[]
+  bookings     ProductionBooking[]
+  downtimes    Downtime[]
+  planSlots    PlanSlot[]
+  firstOffs    FirstOff[]
+  runTimes     MouldMachine[]
   // Preventive maintenance of the press: due every pmEveryDays and/or every pmEveryHours of running (jobs on the plan), counted from
   // the last MachinePm, else from pmSince (when the plan was set). pmChecks: the checklist, one step per line.
   pmEveryDays  Int?
@@ -1474,4 +1475,18 @@ model PushSubscription {
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+/// What the bell in the header lists: one row per person told (services/notify.ts), kept for 30 days.
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  url       String
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+
+  @@index([userId, createdAt])
 }

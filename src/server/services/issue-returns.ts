@@ -45,7 +45,7 @@ export async function issueStates(issueIds: string[], db: Db = defaultDb): Promi
   const [lines, slots] = await Promise.all([
     db.materialRequestLine.findMany({
       where: { request: { OR: [{ planSlotId: { in: jobs } }, { id: { in: loose } }] }, issues: { some: {} } },
-      select: { itemId: true, qty: true, extraQty: true, stage: true, request: { select: { id: true, planSlotId: true, fgItemId: true } }, issues: { select: { id: true, qty: true, lotId: true, issuedAt: true } } },
+      select: { itemId: true, qty: true, extraQty: true, stage: true, item: { select: { category: true } }, request: { select: { id: true, planSlotId: true, fgItemId: true } }, issues: { select: { id: true, qty: true, lotId: true, issuedAt: true } } },
     }),
     db.planSlot.findMany({ where: { id: { in: jobs } }, select: { id: true, machineId: true, fgItemId: true, startAt: true, endAt: true, qty: true, result: true } }),
   ]);
@@ -82,6 +82,7 @@ export async function issueStates(issueIds: string[], db: Db = defaultDb): Promi
     const needed = neededFor({
       need: need?.mould ?? null, later: r3((need?.later ?? 0) + extra(true)), asked: group.reduce((a, l) => a + Number(l.qty), 0) - extra(true) - extra(false), askedExtra: extra(false), used: r3(issues.reduce((a, i) => a + i.qty - i.left - i.returned, 0)),
       closed: offPlan || !!slot?.result, made: offPlan ? 0 : job?.parts ?? 0,
+      counted: ["BOP", "PACKAGING"].includes(group[0].item.category),
     });
     const back = toReturn({ issues, needed });
     for (const i of issues) out.set(i.id, { left: i.left, returned: i.returned, toReturn: back.get(i.id)! });

@@ -13,6 +13,7 @@ import { SearchBar } from "@/components/search-bar";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
 import { matches } from "@/lib/url";
 import { GradeItemsField, type PickItem } from "@/components/equivalents/grade-items-field";
+import { count, nameOf } from "@/server/names";
 
 export const instant = false;
 
@@ -32,7 +33,8 @@ async function addFromMasters(formData: FormData) {
   "use server";
   const user = await requirePermission("equivalents.manage");
   const groupId = String(formData.get("groupId"));
-  return runAction(`/bom/groups?id=${groupId}`, "Grades sent to QA for approval. They can be used once QA approves them.", async () => {
+  const n = gradeItemIds(formData).length;
+  return runAction(`/bom/groups?id=${groupId}`, `${count(n, "grade")} sent to QA. ${n === 1 ? "It" : "They"} can be used once QA approves.`, async () => {
     await addItemGrades({ groupId, itemIds: gradeItemIds(formData), userId: user.id });
   });
 }
@@ -50,7 +52,7 @@ async function add(formData: FormData) {
   "use server";
   const user = await requirePermission("equivalents.manage");
   const groupId = String(formData.get("groupId"));
-  return runAction(`/bom/groups?id=${groupId}`, "Grade sent to QA for approval. It can be used once QA approves it.", async () => {
+  return runAction(`/bom/groups?id=${groupId}`, `Grade ${String(formData.get("gradeName") || "")} sent to QA. It can be used once QA approves it.`, async () => {
     const days = String(formData.get("leadTimeDays") || "");
     await addGrade({
       groupId, gradeName: String(formData.get("gradeName") || ""), supplierId: String(formData.get("supplierId") || ""),
@@ -65,7 +67,8 @@ async function decide(formData: FormData) {
   const user = await requirePermission("qc.inspect");
   const groupId = String(formData.get("groupId"));
   const decision = String(formData.get("decision")) as "APPROVE_ALL" | "APPROVE_NON_AUTO" | "REJECT";
-  return runAction(`/bom/groups?id=${groupId}`, decision === "REJECT" ? "Grade rejected." : "Grade approved.", async () => {
+  const what = await nameOf.grade(formData.get("gradeId"));
+  return runAction(`/bom/groups?id=${groupId}`, `Grade ${what} ${decision === "REJECT" ? "rejected" : decision === "APPROVE_NON_AUTO" ? "approved, not for automotive parts" : "approved"}.`, async () => {
     await decideGrade({ gradeId: String(formData.get("gradeId")), decision, userId: user.id });
   });
 }
@@ -74,7 +77,8 @@ async function moveUp(formData: FormData) {
   "use server";
   await requirePermission("equivalents.manage");
   const groupId = String(formData.get("groupId"));
-  return runAction(`/bom/groups?id=${groupId}`, "Priority updated.", async () => { await moveGradeUp(String(formData.get("gradeId"))); });
+  const what = await nameOf.grade(formData.get("gradeId"));
+  return runAction(`/bom/groups?id=${groupId}`, `Grade ${what} moved up.`, async () => { await moveGradeUp(String(formData.get("gradeId"))); });
 }
 
 const COLORS = ["#1D4ED8", "#6E95E8", "#E98A3E", "#1E7A46"];
