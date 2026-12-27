@@ -26,7 +26,7 @@ const sortBy: SortBy<Row> = {
 };
 
 /** The plan under each machine, then under each day when more than one is shown. A job opens to add parts, close it or change it. */
-export function MachinePlan({ jobs, range, now, base, idle, asks }: { jobs: JobLine[]; range: Range; now: number; base: string; idle: string[]; /** How far each job's material is, for someone who asks for it; empty for anyone else. */ asks: Record<string, JobState> }) {
+export function MachinePlan({ jobs, range, now, base, idle, asks, canRequest = false }: { jobs: JobLine[]; range: Range; now: number; base: string; idle: string[]; /** How far each job's material is, for someone who asks for it; empty for anyone else. */ asks: Record<string, JobState>; /** Whether this person asks the stores for material. */ canRequest?: boolean }) {
   const machines = useMemo(() => byMachine(jobs, range, now), [jobs, range, now]);
   const many = range === "week" || range === "past";
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set()), [all, setAll] = useState(!many);
@@ -64,7 +64,7 @@ export function MachinePlan({ jobs, range, now, base, idle, asks }: { jobs: JobL
             {isOpen(m.id) && m.days.map((d) => (
               <div key={d.day}>
                 {many && <h3 className="border-t border-line bg-surface-sunken/60 px-4 py-1.5 text-[13px] font-semibold text-ink-2">{dayName(d.day, now)} <span className="font-normal text-ink-3">{d.rows.length} job{d.rows.length === 1 ? "" : "s"}</span></h3>}
-                <ul>{sortRows(d.rows, sortBy[sort.key].of, sort.dir).map((r) => <JobRow key={r.job.id} r={r} day={d.day} base={base} now={now} ask={asks[r.job.id]} />)}</ul>
+                <ul>{sortRows(d.rows, sortBy[sort.key].of, sort.dir).map((r) => <JobRow key={r.job.id} r={r} day={d.day} base={base} now={now} ask={asks[r.job.id]} canRequest={canRequest} />)}</ul>
               </div>
             ))}
           </section>
@@ -106,14 +106,14 @@ function Material({ j }: { j: JobLine }) {
   return j.needs.waits.length ? <span className="block text-xs font-medium text-warn-ink">Waits for {[...new Set(j.needs.waits.map(waitText))].join("; ")}</span> : null;
 }
 
-function JobRow({ r, day, base, now, ask }: { r: Row; day: string; base: string; now: number; ask?: JobState }) {
+function JobRow({ r, day, base, now, ask, canRequest }: { r: Row; day: string; base: string; now: number; ask?: JobState; canRequest: boolean }) {
   const j = r.job, started = j.start <= now, open = (key: string) => `${base}${base.includes("?") ? "&" : "?"}${key}=${j.id}`;
   const on = (t: number) => (plantDay(t) === day ? fmtTime(t) : t === dayStart(day) + DAY ? "24:00" : `${fmtDay(t)}, ${fmtTime(t)}`);
   const action = j.closedAt ? "View" : started ? "Add parts" : "Change";
   return (
     <li className={cn("grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm", GRID)}>
       <span className="tabular-nums max-md:order-2 max-md:col-span-2 max-md:text-ink-2">{j.never ? "Never started" : `${on(r.from)} to ${on(r.to)}`}</span>
-      <span className="min-w-0 max-md:order-1"><span className="block font-semibold">{j.part}</span><span className="block truncate text-xs text-ink-3">{j.name}</span>{!r.later && <Material j={j} />}</span>
+      <span className="min-w-0 max-md:order-1"><span className="block font-semibold">{j.part}</span><span className="block truncate text-xs text-ink-3">{j.run} · {j.name}</span>{!r.later && <Material j={j} />}</span>
       <span className="max-md:order-4"><span className="text-ink-3 md:hidden">For </span>{j.po === "stock" ? <span className="text-ink-3">Stock</span> : j.po}</span>
       <span className="tabular-nums max-md:order-5 md:text-right">{n(r.parts)}<span className="text-ink-3 md:hidden"> parts</span></span>
       <span className="tabular-nums max-md:order-6 md:text-right">{r.later || !started ? <span className="text-ink-3 max-md:hidden">—</span> : <><b className="font-semibold">{n(j.made)}</b> <span className="text-ink-3">of {n(j.qty)}<span className="md:hidden"> made</span></span></>}</span>
@@ -122,6 +122,8 @@ function JobRow({ r, day, base, now, ask }: { r: Row; day: string; base: string;
         {!r.later && ask && !j.closedAt && (canAsk({ state: ask })
           ? <Link href={open("mr")} scroll={false} aria-label={`Generate MR, ${j.machine} ${j.part}`} title={ask === "more" ? "The planner added parts: ask for the difference" : undefined} className={buttonClass({ variant: "secondary", size: "sm" })}>Generate MR</Link>
           : <Link href={open("mr")} scroll={false} aria-label={`MR slip, ${j.machine} ${j.part}: ${JOB_STATE[ask].label}`} className={cn("inline-flex min-h-9 items-center text-[13px] font-semibold hover:underline", ask === "given" ? "text-ok-ink" : "text-info-ink")}>{MR_TEXT[ask]}</Link>)}
+        {/* Its moulding is over; assembly and packing still take material. */}
+        {!r.later && !ask && canRequest && j.end <= now && (j.made > 0 || !j.closedAt) && <Link href={open("mr")} scroll={false} aria-label={`Request material, ${j.machine} ${j.part}`} className="inline-flex min-h-9 items-center text-[13px] font-semibold text-info-ink hover:underline">Request material</Link>}
         {!r.later && <Link href={open("job")} scroll={false} aria-label={`${action}, ${j.machine} ${j.part}`} className={buttonClass({ variant: action === "Add parts" ? "primary" : "secondary", size: "sm" })}>{action}</Link>}</span>
     </li>
   );

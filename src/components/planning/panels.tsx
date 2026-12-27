@@ -11,6 +11,7 @@ import { ordersOf, type Cover } from "@/lib/plan-orders";
 import type { JobOutcome } from "@/server/services/job-run";
 import type { PlanPoWeek } from "@/server/services/planning";
 import { blockAction, changeTimeAction, moveAction, planOeeAction, removeAction, updateAction, type PlanResult } from "@/app/(app)/planning/actions";
+import { runLabel } from "@/lib/job-materials";
 import type { JobNeeds } from "@/lib/plan-materials";
 import { ShortList, WaitList } from "./short-list";
 import { ALL, deliveryOption, OrdersFor, pickedFor, STOCK } from "./orders-for";
@@ -33,7 +34,7 @@ export function RunPanel({ run, needs, outcome, poWeeks, cover, late, clash, man
   const [oee, setOee] = useState(String(jobPct));
   const sec = part ? secOn(part, run.machineId) : null;
   const oeeNum = Number(oee), oeeOk = Number.isInteger(oeeNum) && oeeNum >= MIN_OEE && oeeNum <= 100;
-  const title = run.kind === "JOB" ? part?.code ?? "Job" : run.kind === "PM" ? "Maintenance" : "Trial";
+  const title = (run.kind === "JOB" && run.runNo ? `${runLabel(run.runNo)}: ` : "") + (run.kind === "JOB" ? part?.code ?? "Job" : run.kind === "PM" ? "Maintenance" : "Trial");
   const at = fromInput(start), count = Number(qty);
   const left = partsLeft(run, ctx.now), orders = cover ? ordersOf(cover, run.id) : [];
   return (

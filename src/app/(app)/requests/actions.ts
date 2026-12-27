@@ -1,7 +1,7 @@
 "use server";
 
 import { requirePermission, runAction } from "@/server/auth/guard";
-import { askExtra, askForJob, askForJobs, cancelRequest } from "@/server/services/job-materials";
+import { askForJob, askForJobs, cancelRequest, editRequest, type AskLine } from "@/server/services/job-materials";
 import { returnMaterial } from "@/server/services/returns";
 import { pushAfter } from "@/server/push";
 
@@ -11,35 +11,35 @@ const BACK = "/requests";
 /** A job's request can be made from the Production plan too; it goes back there. */
 const backTo = (f: FormData) => { const s = String(f.get("from") ?? ""); return /^\/(production|requests)(\?|$)/.test(s) ? s : BACK; };
 
-export async function raiseRequest(formData: FormData) {
+const tellStore = (number: string, userId: string, count = 1) =>
+  pushAfter({ view: "requests", perm: "stock.issue", exceptUserId: userId }, { title: "Material requested", body: count > 1 ? `${count} requests are waiting to be issued.` : `${number} is waiting to be issued.`, url: "/issue-desk", tag: "issue" });
+
+/** The ticked materials of a slip: what, for which stage (NONE: not in the BOM), how much. */
+function linesOf(f: FormData): AskLine[] {
+  const stage = f.getAll("stage").map(String), qty = f.getAll("qty").map(Number);
+  return f.getAll("itemId").map((id, i) => ({ itemId: String(id), stage: stage[i] === "MOULDING" || stage[i] === "ASSEMBLY" || stage[i] === "PACKING" ? stage[i] : null, qty: qty[i] }));
+}
+
+/** Sends one slip for a run to the store, with the materials and quantities as the lead left them. */
+export async function askStore(formData: FormData) {
   const user = await requirePermission("request.create");
   let number = "";
-  return runAction(BACK, () => `Extra request ${number} sent to the store.`, async () => {
-    const ids = formData.getAll("itemId").map(String), qty = formData.getAll("qty").map(Number);
-    const req = await askExtra({
-      planSlotId: String(formData.get("planSlotId") ?? ""), lines: ids.flatMap((itemId, i) => (itemId ? [{ itemId, qty: qty[i] }] : [])),
-      reason: String(formData.get("reason") ?? ""), userId: user.id,
+  return runAction(backTo(formData), () => `${number} sent to the store.`, async () => {
+    const req = await askForJob({
+      planSlotId: String(formData.get("planSlotId")), seen: { requests: Number(formData.get("seenRequests")), jobQty: Number(formData.get("seenQty")) },
+      lines: linesOf(formData), reason: String(formData.get("reason") ?? ""), userId: user.id,
     });
     number = req.requestNumber;
     tellStore(number, user.id);
   });
 }
 
-const tellStore = (number: string, userId: string, count = 1) =>
-  pushAfter({ view: "requests", perm: "stock.issue", exceptUserId: userId }, { title: "Material requested", body: count > 1 ? `${count} requests are waiting to be issued.` : `${number} is waiting to be issued.`, url: "/issue-desk", tag: "issue" });
-
-/** Sends a planned job's materials to the store, with the quantities as the lead left them. */
-export async function askStore(formData: FormData) {
-  const user = await requirePermission("request.create");
+/** Changes a slip the store hasn't finished giving. */
+export async function changeAsk(formData: FormData) {
+  await requirePermission("request.create");
   let number = "";
-  return runAction(backTo(formData), () => `${number} sent to the store.`, async () => {
-    const ids = formData.getAll("itemId").map(String), qty = formData.getAll("qty").map(Number);
-    const req = await askForJob({
-      planSlotId: String(formData.get("planSlotId")), seen: { requests: Number(formData.get("seenRequests")), jobQty: Number(formData.get("seenQty")) },
-      lines: ids.map((itemId, i) => ({ itemId, qty: qty[i] })), reason: String(formData.get("reason") ?? ""), userId: user.id,
-    });
-    number = req.requestNumber;
-    tellStore(number, user.id);
+  return runAction(backTo(formData), () => `${number} changed. The store sees the new quantities.`, async () => {
+    number = (await editRequest({ id: String(formData.get("id")), lines: linesOf(formData), reason: String(formData.get("reason") ?? "") })).requestNumber;
   });
 }
 

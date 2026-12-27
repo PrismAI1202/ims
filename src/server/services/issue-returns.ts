@@ -1,8 +1,8 @@
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { needsFor } from "@/lib/bom-need";
-import { leftOut, neededFor, toReturn } from "@/lib/job-materials";
-import { partsMade } from "./job-run";
+import { leftOut, lineStage, neededFor, toReturn } from "@/lib/job-materials";
+import { partsMade } from "./parts-made";
 import { MACHINE_RETURN } from "./returns";
 
 type Db = PrismaClient;
@@ -45,7 +45,7 @@ export async function issueStates(issueIds: string[], db: Db = defaultDb): Promi
   const [lines, slots] = await Promise.all([
     db.materialRequestLine.findMany({
       where: { request: { OR: [{ planSlotId: { in: jobs } }, { id: { in: loose } }] }, issues: { some: {} } },
-      select: { itemId: true, qty: true, request: { select: { id: true, planSlotId: true, fgItemId: true, parts: true } }, issues: { select: { id: true, qty: true, lotId: true, issuedAt: true } } },
+      select: { itemId: true, qty: true, extraQty: true, stage: true, request: { select: { id: true, planSlotId: true, fgItemId: true } }, issues: { select: { id: true, qty: true, lotId: true, issuedAt: true } } },
     }),
     db.planSlot.findMany({ where: { id: { in: jobs } }, select: { id: true, machineId: true, fgItemId: true, startAt: true, endAt: true, qty: true, result: true } }),
   ]);
@@ -58,14 +58,17 @@ export async function issueStates(issueIds: string[], db: Db = defaultDb): Promi
 
   // What each job needs of each material. An item can be on a BOM once per stage, so its lines are added up.
   const needs = new Map(slots.map((s) => {
-    const bom = bomOf.get(s.fgItemId ?? ""), parts = s.result ? made.get(s.id) ?? 0 : s.qty ?? 0, of = new Map<string, number>();
+    const bom = bomOf.get(s.fgItemId ?? ""), parts = s.result ? made.get(s.id) ?? 0 : s.qty ?? 0, of = new Map<string, { mould: number; later: number }>();
     if (bom) for (const x of needsFor({
       cavities: bom.mould.cavities, partWeightG: Number(bom.partWeightG), runnerWeightG: Number(bom.mould.runnerWeightG ?? 0),
       lines: bom.lines.map((l) => ({
-        itemId: l.itemId, code: l.item.code, name: l.item.name, category: l.item.category, kind: l.kind, uom: l.item.uom, packSize: null,
+        itemId: l.itemId, code: l.item.code, name: l.item.name, category: l.item.category, kind: l.kind, stage: l.stage, uom: l.item.uom, packSize: null,
         pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart),
       })),
-    }, parts)) of.set(x.line.itemId, r3((of.get(x.line.itemId) ?? 0) + x.qty));
+    }, parts)) {
+      const was = of.get(x.line.itemId) ?? { mould: 0, later: 0 }, key = lineStage(x.line) === "MOULDING" ? "mould" as const : "later" as const;
+      of.set(x.line.itemId, { ...was, [key]: r3(was[key] + x.qty) });
+    }
     return [s.id, { of, parts }];
   }));
 
@@ -74,11 +77,10 @@ export async function issueStates(issueIds: string[], db: Db = defaultDb): Promi
     const { request, itemId } = group[0], slot = slotOf.get(request.planSlotId ?? ""), job = needs.get(slot?.id ?? "");
     const issues = group.flatMap((l) => l.issues).sort((a, b) => a.issuedAt.getTime() - b.issuedAt.getTime())
       .map((i) => ({ id: i.id, qty: Number(i.qty), ...left.get(i.id)! }));
-    const sum = (rows: typeof group) => rows.reduce((a, l) => a + Number(l.qty), 0);
-    const extra = slot ? group.filter((l) => l.request.parts === null) : [];
+    const extra = (late: boolean) => group.reduce((a, l) => a + (slot && (l.stage === "ASSEMBLY" || l.stage === "PACKING") === late ? Number(l.extraQty) : 0), 0), need = job?.of.get(itemId);
     const offPlan = !slot && !!request.fgItemId;
     const needed = neededFor({
-      need: job?.of.get(itemId) ?? null, asked: sum(group) - sum(extra), askedExtra: sum(extra), used: r3(issues.reduce((a, i) => a + i.qty - i.left - i.returned, 0)),
+      need: need?.mould ?? null, later: r3((need?.later ?? 0) + extra(true)), asked: group.reduce((a, l) => a + Number(l.qty), 0) - extra(true) - extra(false), askedExtra: extra(false), used: r3(issues.reduce((a, i) => a + i.qty - i.left - i.returned, 0)),
       closed: offPlan || !!slot?.result, made: offPlan ? 0 : job?.parts ?? 0,
     });
     const back = toReturn({ issues, needed });

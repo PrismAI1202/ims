@@ -12,7 +12,7 @@ import { SearchBar } from "@/components/search-bar";
 import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
 import { asksForMaterial, ProductionFrame } from "@/components/production/production-frame";
 import { JobRequestPanel } from "@/components/requests/job-request-panel";
-import { jobMaterials, loadPlan } from "@/server/services/job-materials";
+import { findRun, jobMaterials, loadPlan } from "@/server/services/job-materials";
 import { MachinePlan } from "@/components/production/machine-plan";
 import { Card, DataTable, PageHeader, StatTile } from "@/components/ui";
 import { TONE_CLASS } from "@/components/ui/tones";
@@ -72,7 +72,7 @@ async function Plan({ range, open, mr, now, plan, material, demandLink }: {
 }) {
   const { jobs, today, unanswered, idle } = await productionPlan(range, db, now, plan);
   const base = href("/production", { range: range === "today" ? undefined : range }), job = jobs.find((j) => j.id === open);
-  const asks = Object.fromEntries((material?.jobs ?? []).map((j) => [j.id, j.state])), slip = material?.jobs.find((j) => j.id === mr);
+  const asks = Object.fromEntries((material?.jobs ?? []).map((j) => [j.id, j.state])), slip = material ? await findRun(plan, material.jobs, mr) : undefined;
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -85,8 +85,8 @@ async function Plan({ range, open, mr, now, plan, material, demandLink }: {
       {unanswered > 0 && (range === "past"
         ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "is" : "are"} marked Time over. Add the parts made, then say if each one is done.</p>
         : <p className="text-sm text-ink-2">{n(unanswered)} past job{unanswered === 1 ? " is" : "s are"} not marked done or not done. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See them</Link></p>)}
-      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} />
-      {slip && <JobRequestPanel job={slip} today={material!.today} back={base} extraHref={href("/requests", { panel: "extra", for: slip.id })} demandLink={demandLink} />}
+      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} canRequest={!!material} />
+      {slip && <JobRequestPanel job={slip} today={material!.today} back={base} demandLink={demandLink} />}
       {job && <JobPanel key={job.id} job={job} range={range} closeHref={base} now={now.getTime()} />}
       {((open && !job) || (mr && !slip)) && <p role="status" className="text-sm text-ink-3">That job is not in this list any more. <Link href={base} scroll={false} className="font-semibold text-accent">Close</Link></p>}
     </div>

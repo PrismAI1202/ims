@@ -1,12 +1,14 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { endRun, extendRun, changeQty, insertRun, moveRun, type PlanContext } from "@/lib/machine-plan";
-import { inRange, jobStatus, madeByRun, rangeOf, STATUS, type JobStatus, type MadeBooking, type PlannedJob, type Range } from "@/lib/production-day";
+import { inRange, jobStatus, rangeOf, STATUS, type JobStatus, type PlannedJob, type Range } from "@/lib/production-day";
 import { DAY, fmtMoment } from "@/lib/plant-time";
+import { runLabel } from "@/lib/job-materials";
 import type { JobNeeds } from "@/lib/plan-materials";
 import { DomainError } from "./inventory";
 import { gradeItemsOf } from "./equivalents";
 import { jobLabels, loadPlan } from "./job-materials";
+import { partsMade } from "./parts-made";
 import { changeIn, checkMaterials, checkMove, checkFit, checkQty, checkTime, lockPlan, runOf } from "./planning";
 import { needsOnPlan } from "./plan-deliveries";
 import { getShiftMinutes } from "./settings";
@@ -35,22 +37,6 @@ async function openSlot(db: Db | Tx, id: string): Promise<Slot> {
   return slot;
 }
 
-const bookingSelect = { planSlotId: true, machineId: true, producedAt: true, goodParts: true, bom: { select: { fgItemId: true } } } satisfies Prisma.ProductionBookingSelect;
-const toMade = (b: Prisma.ProductionBookingGetPayload<{ select: typeof bookingSelect }>): MadeBooking => ({ planSlotId: b.planSlotId, machineId: b.machineId, fgItemId: b.bom.fgItemId, at: b.producedAt.getTime(), good: b.goodParts });
-
-/** Good parts booked for these jobs. Bookings without a job count for the one that was running (madeByRun). */
-export async function partsMade(slots: { id: string; machineId: string; fgItemId: string | null; startAt: Date; endAt: Date }[], db: Db | Tx = defaultDb): Promise<Map<string, number>> {
-  if (slots.length === 0) return new Map();
-  const machines = [...new Set(slots.map((s) => s.machineId))], parts = [...new Set(slots.flatMap((s) => s.fgItemId ?? []))];
-  const from = new Date(Math.min(...slots.map((s) => s.startAt.getTime()))), to = new Date(Math.max(...slots.map((s) => s.endAt.getTime())) + DAY);
-  const [bookings, near] = await Promise.all([
-    db.productionBooking.findMany({ where: { OR: [{ planSlotId: { in: slots.map((s) => s.id) } }, { planSlotId: null, machineId: { in: machines }, bom: { fgItemId: { in: parts } }, producedAt: { gte: from, lt: to } }] }, select: bookingSelect }),
-    // the other jobs for these parts, so a booking isn't counted for the wrong one
-    db.planSlot.findMany({ where: { kind: "JOB", machineId: { in: machines }, fgItemId: { in: parts }, startAt: { lt: to }, endAt: { gte: from } }, select: { id: true, machineId: true, fgItemId: true, startAt: true, endAt: true } }),
-  ]);
-  const all = new Map([...slots, ...near].map((s) => [s.id, { id: s.id, machineId: s.machineId, fgItemId: s.fgItemId, start: s.startAt.getTime(), end: s.endAt.getTime() }]));
-  return madeByRun([...all.values()], bookings.map(toMade));
-}
 const madeFor = async (tx: Db | Tx, slot: Slot) => (await partsMade([slot], tx)).get(slot.id) ?? 0;
 
 async function tell(tx: Tx, slot: Slot, what: string, reason: string, userId: string | undefined, now: Date): Promise<PlanNews> {
@@ -251,6 +237,7 @@ export async function giveMoreTime(input: { id: string; end: number; reason: str
 // ── Reading it ──
 
 export interface JobLine extends PlannedJob {
+  run: string; // RUN-42
   part: string; name: string; mould: string; po: string; made: number; note: string | null; closedAt: number | null; never: boolean;
   needs: JobNeeds | null; // what it is short of, and the deliveries it waits for
 }
@@ -275,7 +262,7 @@ export async function productionPlan(range: Range, db: Db = defaultDb, now = new
   const all = slots.map((s) => {
     const run = runOf(s), got = made.get(s.id) ?? 0, closedAt = s.closedAt?.getTime() ?? null;
     const line: JobLine = {
-      id: s.id, machineId: s.machineId, machine: s.machine.code, part: part.get(s.fgItemId!)?.code ?? "?", name: part.get(s.fgItemId!)?.name ?? "", mould: s.mould?.code ?? plan.ctx.parts[s.fgItemId!]?.mould ?? "—",
+      id: s.id, run: runLabel(s.runNo), machineId: s.machineId, machine: s.machine.code, part: part.get(s.fgItemId!)?.code ?? "?", name: part.get(s.fgItemId!)?.name ?? "", mould: s.mould?.code ?? plan.ctx.parts[s.fgItemId!]?.mould ?? "—",
       po: labels.get(s.id)?.po ?? "stock", start: run.start, end: run.end, setupMin: run.setupMin, qty: s.qty ?? 0, made: got, status: jobStatus(run, s.result, got, t, shiftMin), note: s.resultNote, closedAt, never: run.start === run.end, needs: s.closedAt ? null : needs.get(s.id) ?? null,
     };
     return { line, in: (r: Range) => inRange({ start: run.start, end: run.end, closedAt }, r, t) };

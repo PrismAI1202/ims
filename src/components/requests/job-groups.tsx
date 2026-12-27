@@ -61,7 +61,7 @@ function Row({ job: j, now, ticked, onTick, href }: { job: JobRow; now: number; 
           <span className="text-[13px] text-ink-3">{j.running ? `Until ${fmtMoment(j.end)}` : fmtMoment(j.start)}</span>
         </span>
         <span className="flex min-w-0 flex-col">
-          <span className="font-semibold">{j.part.name}</span>
+          <span className="font-semibold">{j.part.name} <span className="font-normal text-ink-3">{j.run}</span></span>
           <span className="text-[13px] text-ink-2">{num(j.qty)} parts, {j.orders.length ? j.po : "for stock"}{due && <>, <span className={cn("whitespace-nowrap", j.end > dueEnd(due) && "font-semibold text-danger-ink")}>due {fmtDate(due)}</span></>}</span>
         </span>
         <span className="text-[13px] text-ink-2">

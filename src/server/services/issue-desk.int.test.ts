@@ -185,7 +185,7 @@ describe("the Issue desk lists", () => {
     const old = await request(5, false);
     await db.materialRequest.update({ where: { id: old.id }, data: { createdAt: new Date(Date.now() - 90 * 86_400_000) } });
     expect((await mrSlips(db)).map((r) => [r.id, r.late])).toEqual([[asked.id, false], [old.id, true]]); // planned jobs first, not late before they start
-    expect(rows[0].job).toMatch(/^Cap · PO-9, starts /);
+    expect(rows[0].job).toMatch(/^RUN-\d+ · Cap · PO-9, starts /);
     expect((await slipToIssue(asked.id, db))!.lines[0].regrind).toMatchObject({ bomFor: "FG-1" }); // the job starts tomorrow; nothing runs now
     expect(await slipToIssue(dropped.id, db)).toBeNull();
   });

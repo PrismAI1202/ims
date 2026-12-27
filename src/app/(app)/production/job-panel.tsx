@@ -6,6 +6,7 @@ import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, ProgressBar } from "@/components/ui";
 import { ShortList, WaitList } from "@/components/planning/short-list";
 import { WeightInput } from "@/components/weight-input";
+import { JobChange } from "@/components/production/job-change";
 import { JobOutcome } from "@/components/production/job-outcome";
 import { suggestBooking } from "@/lib/booking-suggestion";
 import { shiftAt, STATUS } from "@/lib/production-day";
@@ -15,11 +16,7 @@ import { TakeBack } from "@/components/production/take-back";
 
 const n = (x: number) => x.toLocaleString("en-IN");
 const label = "block text-[13px] font-semibold [&_input]:font-normal [&_select]:font-normal";
-const fold = "cursor-pointer font-semibold";
 const REASONS = ["Machine down", "No material", "Mould problem", "No operator", "Quality problem", "Power cut", "Slow cycle"];
-const Reason = ({ children }: { children: React.ReactNode }) => (
-  <label className={label}>{children}<input name="reason" list="why" maxLength={300} autoComplete="off" placeholder="Pick one or type" className={inputCls} /></label>
-);
 
 /** One planned job: add what was made, say if it is done, or change it. */
 export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; range: string; closeHref: string; now: number }) {
@@ -37,7 +34,7 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
   const entries = await db.productionBooking.findMany({ where: { planSlotId: job.id }, orderBy: { producedAt: "desc" }, select: { id: true, bookingNumber: true, producedAt: true, shift: true, goodParts: true, rejectParts: true } });
   const hidden = <><input type="hidden" name="job" value={job.id} /><input type="hidden" name="range" value={range} /></>;
   return (
-    <SidePanel narrow title={`${job.machine}: ${job.part}`} subtitle={job.name} closeHref={closeHref}>
+    <SidePanel narrow title={`${job.machine}: ${job.part}`} subtitle={`${job.run}, ${job.name}`} closeHref={closeHref}>
       <datalist id="why">{REASONS.map((r) => <option key={r} value={r} />)}</datalist>
       <Card className="space-y-3">
         <div className="flex items-center justify-between gap-2">
@@ -115,43 +112,18 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
         </Card>
       ) : <Card><p className="text-sm text-ink-2">This part has no BOM, so parts can&apos;t be added. Ask an admin to add one.</p></Card>)}
 
-      {/* A started job: Done, Needs more time and Not done are one question. One that hasn't started can only be called off. */}
+      {/* A started job: Done, Needs more time and Not done are one question. One that hasn't started is changed or called off below, by its reason. */}
       {!job.closedAt && started && (
         <Card>
           <JobOutcome job={job.id} range={range} left={left} over={over} defaultEnd={toInput(Math.max(job.end, now) + 2 * HOUR)}
             done={doneAction} notDone={notDoneAction} moreTime={moreTimeAction} />
         </Card>
       )}
-      {!job.closedAt && !started && (
-        <Card>
-          <Form action={notDoneAction} className="space-y-3">
-            {hidden}
-            <h3 className="font-semibold">Can&apos;t run this job?</h3>
-            <Reason>Reason</Reason>
-            <button className={btnSecondaryCls}>Not done</button>
-          </Form>
-        </Card>
-      )}
-
       {!job.closedAt && !over && (
-        <Card><details open={!started}><summary className={fold}>Change machine, {job.made === 0 ? "start or quantity" : "or quantity"}</summary>
-          <Form action={editJobAction} className="space-y-3 pt-3">
-            {hidden}
-            {job.made > 0 && <p className="text-[13px] text-ink-3">If you pick another machine, the {n(job.made)} parts made stay here and the rest moves.</p>}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className={label}>Machine
-                <select name="machineId" defaultValue={job.machineId} className={inputCls}>
-                  {machines.map((m) => { const small = !!mould?.minTonnage && (m.tonnage ?? 0) < mould.minTonnage; return <option key={m.id} value={m.id} disabled={small}>{m.code}, {m.tonnage ?? "?"} T{small ? " (too small)" : ""}</option>; })}
-                </select>
-              </label>
-              <label className={label}>Quantity<input name="qty" type="number" inputMode="numeric" min="1" step="1" required defaultValue={job.qty} className={inputCls} /></label>
-              {job.made === 0 && <label className={label}>Start<input type="datetime-local" name="start" required defaultValue={toInput(job.start)} className={inputCls} /></label>}
-              <Reason>Reason</Reason>
-            </div>
-            <button className={btnSecondaryCls}>Save change</button>
-            <p className="text-[13px] text-ink-3">The plan changes at once, and the planner sees it with your reason.</p>
-          </Form>
-        </details></Card>
+        <Card>
+          <JobChange job={job.id} range={range} machineId={job.machineId} start={job.made === 0 ? toInput(job.start) : null} qty={job.qty} made={job.made} canDrop={!started} change={editJobAction} notDone={notDoneAction}
+            machines={machines.map((m) => { const small = !!mould?.minTonnage && (m.tonnage ?? 0) < mould.minTonnage; return { id: m.id, small, label: `${m.code}, ${m.tonnage ?? "?"} T${small ? " (too small)" : ""}` }; })} />
+        </Card>
       )}
     </SidePanel>
   );

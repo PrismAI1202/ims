@@ -8,7 +8,7 @@ import { AskBoard } from "./ask-board";
 const NOW = Date.parse("2026-12-20T17:00:00Z");
 const job = (id: string, startsIn: number, o: Partial<JobRow> = {}): JobRow => ({
   id, machine: `M-${id}`, start: NOW + startsIn * HOUR, end: NOW + (startsIn + 24) * HOUR, running: startsIn <= 0, qty: 1000, parts: 1000, change: 0, state: "ask",
-  part: { code: `P-${id}`, name: `Part ${id}`, mould: "MD-1" }, orders: [], spare: 0, pos: [], po: "stock", stock: { pp: 500 }, before: {}, short: [], requests: [], extras: [], sentTo: null,
+  part: { code: `P-${id}`, name: `Part ${id}`, mould: "MD-1" }, orders: [], spare: 0, pos: [], po: "stock", stock: { pp: 500 }, before: {}, short: [], requests: [], run: `RUN-${id}`, ended: false, later: [], sentTo: null,
   lines: [{ line: { itemId: "pp", code: "RM-PP", name: "PP", category: "RM_RESIN", kind: "RESIN", uom: "KG", pct: 100, qtyPerPart: null, packSize: 25 }, need: 50, asked: 0, given: 0, ask: 50, packs: 2 }], ...o,
 });
 const show = (jobs: JobRow[], action = vi.fn()) => { render(<AskBoard jobs={jobs} idle={["M-9"]} now={NOW} action={action} />); return action; };

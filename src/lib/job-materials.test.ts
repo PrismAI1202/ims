@@ -36,7 +36,7 @@ describe("jobNeed", () => {
   it("doesn't put back what was left out on purpose", () => {
     const n = jobNeed(bom, 1200, 1200, [req({ pp: 25, clip: 0 })]);
     expect(n.state).toBe("waiting");
-    expect(n.lines.map(askLimit)).toEqual([50, 1200]);
+    expect(n.lines.map((l) => askLimit(l))).toEqual([50, 1200]);
   });
   it("says so when the planner takes parts off", () => {
     expect(jobNeed(bom, 1000, 1000, [req({})])).toMatchObject({ state: "waiting", change: -200, parts: 1000 });
@@ -81,6 +81,11 @@ describe("neededFor", () => {
     expect(neededFor(x)).toBe(35);
     expect(neededFor({ ...x, askedExtra: 4 })).toBe(39);
     expect(neededFor({ ...x, used: 38 })).toBe(38);
+  });
+  it("adds assembly and packing, which are never booked as used", () => {
+    expect(neededFor({ ...x, later: 10 })).toBe(45);
+    expect(neededFor({ ...x, later: 10, closed: true, used: 33, made: 30 })).toBe(43); // on the BOM for moulding too
+    expect(neededFor({ ...x, need: 0, later: 10, closed: true, used: 4, made: 30 })).toBe(10);
   });
   it("is what was asked for when the BOM can't say", () => expect(neededFor({ ...x, need: null })).toBe(40));
   it("is what was used once the job is closed, else the need of the parts made", () => {

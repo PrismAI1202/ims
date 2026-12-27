@@ -93,13 +93,14 @@ async function issuable(db: Db, itemIds: string[]): Promise<Map<string, number>>
 }
 
 /** The job each slip was asked for, when production asked from the machine plan: "CAP-38 · CPO-77, starts 22 Dec, 14:00". */
-async function plannedJobs(db: Db, reqs: { id: string; planSlotId: string | null; machineId: string | null; poNumbers: string[]; reason: string | null }[], now: Date): Promise<Map<string, { text: string; start: number | null }>> {
+async function plannedJobs(db: Db, reqs: { id: string; planSlotId: string | null; machineId: string | null; poNumbers: string[]; reason: string | null; lines: { stage: string | null }[] }[], now: Date): Promise<Map<string, { text: string; start: number | null }>> {
   const asked = reqs.filter((r) => r.planSlotId || r.poNumbers.length > 0);
   if (asked.length === 0) return new Map();
   const labels = await jobLabels(await loadPlan(db, now), asked, db);
   return new Map(asked.flatMap((r) => {
     const job = r.planSlotId ? labels.get(r.planSlotId) : undefined;
-    const what = job ? `${job.part} · ${job.po === "stock" ? "For stock" : job.po}, ${job.start <= now.getTime() ? "running" : `starts ${fmtMoment(job.start)}`}` : r.poNumbers.join(", ");
+    const stages = r.lines.map((l) => l.stage), after = stages.includes("MOULDING") ? "" : stages.includes("ASSEMBLY") ? ", for assembly" : stages.includes("PACKING") ? ", for packing" : "";
+    const what = job ? `${job.run} · ${job.part} · ${job.po === "stock" ? "For stock" : job.po}, ${job.end <= now.getTime() ? "ended" : job.start <= now.getTime() ? "running" : `starts ${fmtMoment(job.start)}`}${after}` : r.poNumbers.join(", ");
     return what ? [[r.id, { text: r.reason ? `${what} (${r.reason})` : what, start: job?.start ?? null }] as const] : [];
   }));
 }

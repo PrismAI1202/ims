@@ -864,7 +864,7 @@ model MaterialRequest {
   planSlotId    String? // the planned job the material is for; null = the job was taken off the plan, or a request from before jobs
   planSlot      PlanSlot?             @relation(fields: [planSlotId], references: [id], onDelete: SetNull)
   fgItemId      String? // the part that job makes, kept if the job goes
-  parts         Int? // parts covered once this request and the job's earlier ones are met; null = an extra request
+  parts         Int? // parts covered once this request and the job's earlier ones are met; null = nothing on it is the job's own need, all is extra
   jobQty        Int? // the job's planned quantity when this was asked: a different quantity now means the plan changed
   poNumbers     String[]              @default([]) // the customer POs the job was for when this was asked; empty = made for stock
   reason        String? // why, for material beyond what a planned job needs
@@ -882,6 +882,8 @@ model MaterialRequestLine {
   item      Item            @relation(fields: [itemId], references: [id])
   qty       Decimal         @db.Decimal(14, 3)
   issuedQty Decimal         @default(0) @db.Decimal(14, 3)
+  stage     BomStage? // what it is for on the job's BOM; null = not in the BOM (purge), or a request with no job
+  extraQty  Decimal         @default(0) @db.Decimal(14, 3) // the part of qty beyond what the BOM needs (spillage, start-up scrap); the request has a reason
   issues    IssueLine[]
 }
 
@@ -1296,6 +1298,7 @@ enum PlanKind {
 // One run on a machine: from startAt to endAt, with the mould change inside it (lib/machine-plan.ts works the times out).
 model PlanSlot {
   id           String      @id @default(cuid())
+  runNo        Int         @unique @default(autoincrement()) // the run's number, shown as RUN-42
   machineId    String
   machine      Machine     @relation(fields: [machineId], references: [id])
   startAt      DateTime
