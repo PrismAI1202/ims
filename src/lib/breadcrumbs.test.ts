@@ -15,6 +15,10 @@ describe("trailFor", () => {
     expect(text(at("/grn?store=rm"))).toBe("My work > Stores > Raw material store > Receive (GRN)");
     expect(text(at("/grn?store=rm", [{ href: "/grn", name: "Gate entry & GRN" }]))).toBe("My work > Gate entry & GRN");
   });
+  it("Material requests sit under Production, and stand alone for a role without it", () => {
+    expect(text(at("/requests"))).toBe("My work > Production > Material requests");
+    expect(text(at("/requests", [{ href: "/requests", name: "Material requests" }]))).toBe("My work > Material requests");
+  });
   it("a record shows by its kind until the page names it", () => {
     expect(text(at("/purchase/abc"))).toBe("My work > Orders > Supplier POs > Supplier PO");
     expect(text(at("/purchase/abc", all, [{ label: "Supplier POs", href: "/orders?dir=buy" }, { label: "PO-1" }]))).toBe("My work > Orders > Supplier POs > PO-1");

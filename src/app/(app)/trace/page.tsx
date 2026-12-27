@@ -1,31 +1,36 @@
 import Link from "next/link";
 import { Search } from "lucide-react";
 import { CoaRef } from "@/components/coa-ref";
+import { DetailView } from "@/components/detail-view";
 import { Flash } from "@/components/flash";
 import { ExportPdf, Fold, HoldButton, PartPicker } from "@/components/trace-parts";
 import { Kpis } from "@/components/trace-kpis";
 import { RecallList } from "@/components/trace-recall";
 import { TraceSearch } from "@/components/trace-search";
 import { StagePanels, StagePick, StageStrip } from "@/components/trace-stages";
-import { Badge, Card, PageHeader } from "@/components/ui";
+import { Badge, Card, DataTable, PageHeader } from "@/components/ui";
 import { buttonClass } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { TONE_CLASS } from "@/components/ui/tones";
 import { traceHref, type StageState } from "@/lib/trace";
+import { checkHref, qualityTabs } from "@/lib/quality-tabs";
 import { requireView } from "@/server/auth/guard";
 import { can, canView } from "@/server/auth/permissions";
-import { trace, type ChainView, type Fact, type ListView, type MaterialCard, type StageView } from "@/server/services/trace-chain";
+import { trace, type ChainView, type Fact, type FactQa, type ListView, type MaterialCard, type StageView } from "@/server/services/trace-chain";
 import { exampleCodes } from "@/server/services/trace-find";
 import type { RecallView, Tone } from "@/server/services/trace-recall";
+import { ReportDetail } from "../quality/report";
 import { holdAction } from "./actions";
 
 export const instant = false;
 
-type Params = { q?: string; lot?: string; part?: string; po?: string; view?: string; ok?: string; error?: string };
-interface Who { hold: boolean; materials: boolean; opens: (href: string) => boolean }
+type Params = { q?: string; lot?: string; part?: string; po?: string; view?: string; qa?: string; stage?: string; ok?: string; error?: string };
+interface Who { hold: boolean; materials: boolean; opens: (href: string) => boolean; /** May decide at First QC. */ firstQc: boolean; /** QA's answer opened in its stage, on this screen. */ qaHref: (id: string) => string }
 
 const linkCls = "font-semibold text-primary-ink hover:underline";
 const CHIP: Record<StageState, Tone> = { done: "ok", active: "info", next: "warn", todo: "neutral", gap: "neutral" };
+
+const qtyText = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
 /** A code that can be traced next. */
 function Code({ q, children, className }: { q?: string | null; children: React.ReactNode; className?: string }) {
@@ -33,6 +38,7 @@ function Code({ q, children, className }: { q?: string | null; children: React.R
 }
 
 function FactValue({ f, who }: { f: Fact; who: Who }) {
+  if (f.qa) return <span className="text-sm font-medium [overflow-wrap:anywhere]"><Link href={who.qaHref(f.qa.id)} scroll={false} className={linkCls}>{f.value}</Link></span>;
   const href = f.q ? traceHref(f.q) : f.href && who.opens(f.href) ? f.href : null;
   return <span className="text-sm font-medium [overflow-wrap:anywhere]">{href ? <Link href={href} className={linkCls}>{f.value}</Link> : f.value}</span>;
 }
@@ -91,6 +97,41 @@ function Stage({ s, i, who }: { s: StageView; i: number; who: Who }) {
           {s.facts.map((f, k) => <div key={`${f.label}${k}`} className="flex min-w-0 flex-col gap-0.5"><span className="text-xs text-ink-3">{f.label}</span><FactValue f={f} who={who} /></div>)}
         </div>
       )}
+      {!!s.binned?.length && (
+        <div className="flex flex-col gap-1.5">
+          <DataTable>
+            <thead><tr><th>Part code</th><th>Bin</th><th className="text-right!">Put away</th><th className="text-right!">In the bin now</th></tr></thead>
+            <tbody>{s.binned.map((x) => (
+              <tr key={`${x.code}|${x.bin}`}>
+                <td><span className="flex flex-col"><Code q={x.code}>{x.code}</Code><span className="text-xs text-ink-3">{x.name}</span></span></td>
+                <td className="font-mono whitespace-nowrap">{x.bin}</td>
+                <td data-sort={x.putIn} className="text-right font-mono">{qtyText(x.putIn)} {x.uom}</td>
+                <td data-sort={x.now} className="text-right">{x.now > 0 ? <Badge tone="ok">{qtyText(x.now)} {x.uom}</Badge> : <span className="text-sm text-ink-3">None left</span>}</td>
+              </tr>
+            ))}</tbody>
+          </DataTable>
+          <p className="text-xs text-ink-3">Only the material lots of this trace. Material moved from one bin to another shows as put away in both.</p>
+        </div>
+      )}
+      {!!s.issued?.length && (
+        <div className="flex flex-col gap-1.5">
+          <DataTable>
+            <thead><tr><th>Item code</th><th className="text-right!">Issued</th><th className="text-right!">To be returned</th></tr></thead>
+            <tbody>{s.issued.map((x) => (
+              <tr key={x.code}>
+                <td><span className="flex flex-col"><Code q={x.code}>{x.code}</Code><span className="text-xs text-ink-3">{x.name}</span></span></td>
+                <td data-sort={x.issued} className="text-right font-mono">{qtyText(x.issued)} {x.uom}</td>
+                <td data-sort={x.toReturn ?? -1} className="text-right"><span className="inline-flex flex-wrap justify-end gap-1.5">
+                  {!!x.toReturn && <Badge tone="warn">{qtyText(x.toReturn)} {x.uom} with production</Badge>}
+                  {x.returned > 0 && <Badge tone="ok">{qtyText(x.returned)} {x.uom} returned to store</Badge>}
+                  {!x.toReturn && !x.returned && <span className="text-sm text-ink-3">{x.toReturn === null ? "—" : "Nothing, all used"}</span>}
+                </span></td>
+              </tr>
+            ))}</tbody>
+          </DataTable>
+          <p className="text-xs text-ink-3">With production: still at the machine (issued, less what was used and what came back). Returned to store: already back in a bin.</p>
+        </div>
+      )}
       {s.notes.map((x) => <p key={x.text} className={cn("rounded-md px-3 py-2.5 text-sm", TONE_CLASS[x.tone])}>{x.text}</p>)}
       {s.materials.length > 0 && (
         <Fold defaultOpen show={`Show ${s.materials.length} material lot${s.materials.length === 1 ? "" : "s"}`} hide={`Hide ${s.materials.length} material lot${s.materials.length === 1 ? "" : "s"}`}>
@@ -98,6 +139,19 @@ function Stage({ s, i, who }: { s: StageView; i: number; who: Who }) {
         </Fold>
       )}
     </article>
+  );
+}
+
+/** QA's answer in the stage's place, as in Stores staging: the report, or what the lot still waits for. The strip above stays. */
+function QaAnswer({ qa, back, who }: { qa: FactQa; back: string; who: Who }) {
+  if (!qa.waits) return <ReportDetail stage={qa.stage} id={qa.id} back={back} backLabel="Back to the stage" canReturn={false} canEdit={false} />;
+  return (
+    <DetailView back={back} backLabel="Back to the stage" title={<>First QC · <span className="font-mono">{qa.id}</span></>} right={<Badge tone="warn">With QA</Badge>}>
+      <div className="flex flex-wrap items-center justify-end gap-3">
+        <p className="mr-auto text-sm text-ink-2">QA hasn&apos;t decided on this lot yet. Its report shows here once they have.</p>
+        {who.firstQc && <Link href={`${checkHref("firstqc", qa.id)}&from=${encodeURIComponent(back)}`} className={buttonClass({ variant: "primary" })}>Do the check in Quality →</Link>}
+      </div>
+    </DetailView>
   );
 }
 
@@ -111,8 +165,13 @@ const ChoiceLinks = ({ rows }: { rows: ChainView["lots"]["rows"] }) => (
 function Chain({ t, who, p }: { t: ChainView; who: Who; p: Params }) {
   const at = t.lots.rows.findIndex((l) => l.on), first = at >= 8 ? [t.lots.rows[at], ...t.lots.rows.slice(0, 7)] : t.lots.rows.slice(0, 8), rest = t.lots.rows.filter((l) => !first.includes(l));
   const strip = t.stages.map((s) => ({ name: s.name, short: s.short, doc: s.doc, state: s.state, chip: s.chip, here: s.here }));
+  // Only a report this trace lists can be opened; its stage is the one shown.
+  const qaAt = p.qa ? t.stages.findIndex((s) => s.facts.some((f) => f.qa?.id === p.qa)) : -1, qa = t.stages[qaAt]?.facts.find((f) => f.qa?.id === p.qa)?.qa;
+  const asked = /^\d+$/.test(p.stage ?? "") && t.stages[Number(p.stage)] ? Number(p.stage) : -1;
+  const start = qa ? qaAt : asked >= 0 ? asked : Math.max(t.stages.findIndex((s) => s.here), 0);
+  const back = traceHref(p.q ?? t.code, { lot: p.lot, part: p.part, po: p.po, view: p.view, stage: String(qaAt) });
   return (
-    <StagePick key={`${t.code}|${t.lots.rows[at]?.code ?? ""}|${t.parts.find((x) => x.on)?.code ?? ""}`} start={Math.max(t.stages.findIndex((s) => s.here), 0)}>
+    <StagePick key={`${t.code}|${t.lots.rows[at]?.code ?? ""}|${t.parts.find((x) => x.on)?.code ?? ""}`} start={start}>
       <Card className="flex flex-col gap-4 md:p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex min-w-0 flex-col gap-1">
@@ -155,7 +214,9 @@ function Chain({ t, who, p }: { t: ChainView; who: Who; p: Params }) {
           </div>
         )}
       </Card>
-      <StagePanels names={t.stages.map((s) => s.name)}>{t.stages.map((s, i) => <Stage key={s.name} s={s} i={i} who={who} />)}</StagePanels>
+      <StagePanels names={t.stages.map((s) => s.name)}>{t.stages.map((s, i) => qa && i === qaAt
+        ? <div key={s.name}><div className="print:hidden"><QaAnswer qa={qa} back={back} who={who} /></div><div className="hidden print:block"><Stage s={s} i={i} who={who} /></div></div>
+        : <Stage key={s.name} s={s} i={i} who={who} />)}</StagePanels>
     </StagePick>
   );
 }
@@ -227,7 +288,9 @@ export default async function TracePage({ searchParams }: { searchParams: Promis
   ]);
   const who: Who = {
     hold: can(user, "pdi.release"), materials: can(user, "qc.inspect"),
-    opens: (href) => (href.startsWith("/quality") ? canView(user, "quality") : href.startsWith("/bom") ? canView(user, "bom") : href.startsWith("/issue-desk") ? canView(user, "requests") : true),
+    firstQc: canView(user, "quality") && qualityTabs(user.permissions).includes("firstqc"),
+    qaHref: (id) => traceHref(q, { lot: p.lot, part: p.part, po: p.po, view: p.view, qa: id }),
+    opens: (href) => (href.startsWith("/bom") ? canView(user, "bom") : href.startsWith("/issue-desk") ? canView(user, "requests") : true),
   };
   const on = t && t.kind !== "NONE" ? t.code : null;
 

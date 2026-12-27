@@ -11,20 +11,19 @@ import { SearchBar } from "@/components/search-bar";
 import { fmtMoment } from "@/lib/plant-time";
 import { href, matches } from "@/lib/url";
 import { jobLabels, jobMaterials, loadPlan, type JobLabel } from "@/server/services/job-materials";
-import { AskPanel } from "@/components/requests/ask-panel";
+import { ProductionFrame } from "@/components/production/production-frame";
+import { JobRequestPanel } from "@/components/requests/job-request-panel";
+import { REQUEST_STATUS } from "@/components/requests/wording";
 import { AskBoard } from "@/components/requests/ask-board";
-import { OrdersFor } from "@/components/planning/orders-for";
-import { num, plural } from "@/components/partners/format";
-import { SidePanel } from "@/components/side-panel";
+import { plural } from "@/components/partners/format";
 import { PackagePlus, Undo2 } from "lucide-react";
 import { ExtraPanel } from "@/components/requests/extra-panel";
 import { ReturnPanel } from "@/components/requests/return-panel";
-import { Badge, Card, DataTable, headerBtnCls, Mono, PageHeader } from "@/components/ui";
-import { askStore, askStoreForAll, cancelAsk, giveBack, raiseRequest } from "./actions";
+import { Badge, DataTable, headerBtnCls, Mono, PageHeader } from "@/components/ui";
+import { askStoreForAll, cancelAsk, giveBack, raiseRequest } from "./actions";
 
 export const instant = false;
 
-const STATUS = { OPEN: ["warn", "Waiting"], PARTIAL: ["info", "Partly given"], ISSUED: ["ok", "Given"], CANCELLED: ["neutral", "Cancelled"] } as const;
 
 /** The planned job a request is for. `asked` is false where the request never had one. */
 function JobLine({ job, asked, reason, pos = [], extra = false }: { job?: JobLabel; asked: boolean; reason?: string | null; pos?: string[]; extra?: boolean }) {
@@ -43,7 +42,7 @@ function JobLine({ job, asked, reason, pos = [], extra = false }: { job?: JobLab
 const day = (d: Date) => d.toISOString().slice(0, 10);
 
 /**
- * Material requests: production's side of the flow. The production lead asks the store for what the jobs on the planner's machine plan
+ * Material requests, a part of Production (its first entry in the left panel): production's side of the flow. The production lead asks the store for what the jobs on the planner's machine plan
  * need (services/job-materials.ts) and gives back what is left. The store issues the slips on the Issue desk (/issue-desk).
  */
 export default async function RequestsPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; q?: string; show?: string; job?: string; panel?: string; for?: string }> }) {
@@ -83,7 +82,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   });
 
   return (
-    <div className="space-y-5">
+    <ProductionFrame user={user} open="requests" jobs={jobs}>
         <PageHeader
           title="Material requests" subtitle="Ask the store for what the planned jobs need, and give back what is left."
           right={<span className="flex flex-wrap gap-2">
@@ -103,40 +102,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
           </>
         )}
         {job && (
-          <SidePanel narrow title={job.part.name} subtitle={`${job.part.code}, mould ${job.part.mould}`} closeHref={href("/requests", { show: view })}>
-            <Card className="space-y-1.5 text-sm">
-              <p><b className="font-semibold">{job.machine}</b>, {job.running ? `running now, until ${fmtMoment(job.end)}` : `${fmtMoment(job.start)} to ${fmtMoment(job.end)}`}</p>
-              <p>{num(job.qty)} parts planned, for {job.po}</p>
-              {job.extras.length > 0 && (
-                <ul className="divide-y divide-line border-t border-line pt-1" aria-label="Extra requests">
-                  {job.extras.map((r) => (
-                    <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                      <span className="flex flex-wrap items-center gap-2"><Mono className="font-semibold">{r.number}</Mono><Badge tone="info">Extra</Badge><Badge tone={STATUS[r.status][0]}>{STATUS[r.status][1]}</Badge><span className="text-[13px] text-ink-2">{r.reason}</span></span>
-                      {r.status === "OPEN" && <Form action={cancelAsk}><input type="hidden" name="id" value={r.id} /><button className={btnSecondaryCls}>Cancel request</button></Form>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {job.sentTo && <p className="font-semibold text-warn-ink">The planner moved this job. Its material was asked for at {job.sentTo}.</p>}
-              {job.change !== 0 && <p className="font-semibold text-warn-ink">The planner {job.change > 0 ? `added ${num(job.change)} parts` : `took off ${num(-job.change)} parts`} since you asked. {job.change < 0 ? "Give back what is left over." : job.state === "more" ? "Ask for the difference below." : "What you asked for covers it."}</p>}
-              {job.requests.length > 0 && (
-                <ul className="divide-y divide-line border-t border-line pt-1">
-                  {job.requests.map((r, i) => (
-                    <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
-                      <span className="flex items-center gap-2"><Mono className="font-semibold">{r.number}</Mono><Badge tone={STATUS[r.status][0]}>{STATUS[r.status][1]}</Badge></span>
-                      {r.status === "OPEN" && i === job.requests.length - 1 && <Form action={cancelAsk}><input type="hidden" name="id" value={r.id} /><button className={btnSecondaryCls}>Cancel request</button></Form>}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-            {job.requests.length > 0 && <p className="text-sm text-ink-2">Lost some, or need more than planned? <Link href={href("/requests", { show: view, panel: "extra", for: job.id })} scroll={false} className="font-semibold text-accent">Make an extra request</Link></p>}
-            <AskPanel key={`${job.id}:${job.requests.length}:${job.qty}`} job={job} action={askStore} />
-            <Card className="space-y-3">
-              <h3 className="font-semibold">Customer orders it is for</h3>
-              <OrdersFor orders={job.orders} spare={job.spare} today={today} demandLink={canView(user, "demand")} />
-            </Card>
-          </SidePanel>
+          <JobRequestPanel job={job} today={today} back={closePanel} extraHref={href("/requests", { show: view, panel: "extra", for: job.id })} demandLink={canView(user, "demand")} />
         )}
 
         <section id="all-requests" className="scroll-mt-4 space-y-2">
@@ -145,18 +111,18 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
           <DataTable scroll>
             <thead><tr><th>Request</th><th>For</th><th>Given / asked for</th><th>Status</th></tr></thead>
             <tbody>
-              {requests.filter((r) => matches(q, r.requestNumber, STATUS[r.status][1], machineCode.get(r.machineId ?? ""), r.reason, labels.get(r.planSlotId ?? "")?.part, labels.get(r.planSlotId ?? "")?.po, ...r.poNumbers, ...r.lines.flatMap((l) => [l.item.code, l.item.name]))).map((r) => (
+              {requests.filter((r) => matches(q, r.requestNumber, REQUEST_STATUS[r.status][1], machineCode.get(r.machineId ?? ""), r.reason, labels.get(r.planSlotId ?? "")?.part, labels.get(r.planSlotId ?? "")?.po, ...r.poNumbers, ...r.lines.flatMap((l) => [l.item.code, l.item.name]))).map((r) => (
                 <tr key={r.id}>
                   <td className="whitespace-nowrap font-semibold"><Mono>{r.requestNumber}</Mono></td>
                   <td><span className="flex flex-col gap-0.5">{r.machineId && <span className="whitespace-nowrap font-semibold">{machineCode.get(r.machineId)}</span>}<JobLine job={labels.get(r.planSlotId ?? "")} asked={!!r.fgItemId} reason={r.reason} pos={r.poNumbers} extra={!!r.fgItemId && r.parts === null} /></span></td>
                   <td><Mono className="text-xs">{r.lines.map((l) => `${l.item.code}: ${Number(l.issuedQty)}/${Number(l.qty)} ${l.item.uom}`).join(", ")}</Mono></td>
-                  <td><span className="flex flex-wrap items-center gap-2"><Badge tone={STATUS[r.status][0]}>{STATUS[r.status][1]}</Badge>{raise && r.status === "OPEN" && <Form action={cancelAsk}><input type="hidden" name="id" value={r.id} /><button className={btnSecondaryCls}>Cancel</button></Form>}</span></td>
+                  <td><span className="flex flex-wrap items-center gap-2"><Badge tone={REQUEST_STATUS[r.status][0]}>{REQUEST_STATUS[r.status][1]}</Badge>{raise && r.status === "OPEN" && <Form action={cancelAsk}><input type="hidden" name="id" value={r.id} /><button className={btnSecondaryCls}>Cancel</button></Form>}</span></td>
                 </tr>
               ))}
               {requests.length === 0 && <tr><td className="text-ink-3" colSpan={4}>No requests yet.</td></tr>}
             </tbody>
           </DataTable>
         </section>
-    </div>
+    </ProductionFrame>
   );
 }

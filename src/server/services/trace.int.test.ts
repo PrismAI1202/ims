@@ -234,6 +234,40 @@ describe("the sequence from PO to POD", () => {
     }
   });
 
+  it("gives each QC report, and a lot still waiting for First QC, as an answer to open in its stage", async () => {
+    const { lot } = await story();
+    const report = await db.qcInspection.create({ data: { lotId: lot.id, stage: "FIRST_QC", decision: "APPROVED", reportNumber: "QR-T-1", passQty: 1500, failQty: 0 } });
+    const qa = (t: ChainView) => t.stages.find((x) => x.name === "First QC")!.facts.flatMap((f) => (f.qa ? [f.qa] : []));
+    expect(qa(await chain(lot.lotNumber))).toEqual([{ stage: "FIRST_QC", id: report.id }]);
+    await db.lot.update({ where: { id: lot.id }, data: { qcStatus: "PENDING_QC" } });
+    expect(qa(await chain(lot.lotNumber))).toEqual([{ stage: "FIRST_QC", id: lot.lotNumber, waits: true }]);
+  });
+
+  it("lists the bins the material was put in, and what is there now", async () => {
+    const { pp } = await story(), item = await db.item.findUniqueOrThrow({ where: { id: pp.itemId } }), wh = await db.warehouse.findFirstOrThrow();
+    const mine = async () => (await chain("MR-5521")).stages[3].binned?.filter((b) => b.code === item.code);
+    const before = await mine(), other = await db.location.create({ data: { warehouseId: wh.id, code: "Z-09-09", rack: "Z", shelf: "09", bin: "09", type: "STORAGE" } });
+    await db.stockTransaction.create({ data: { type: "TRANSFER", lotId: pp.id, locationId: other.id, qty: 25 } });
+    await db.stockTransaction.create({ data: { type: "ADJUST", refType: "STOCK_COUNT", lotId: pp.id, locationId: other.id, qty: 3 } }); // found in a count, not put away
+    await db.stockBalance.create({ data: { lotId: pp.id, locationId: other.id, qty: 28 } });
+    expect(await mine()).toEqual([...(before ?? []), { code: item.code, name: item.name, uom: item.uom, bin: "Z-09-09", putIn: 25, now: 28 }]);
+  });
+
+  it("lists what the slip issued and what is still to come back", async () => {
+    const { pp } = await story();
+    const issued = async () => (await chain("MR-5521")).stages[4].issued;
+    expect(await issued()).toMatchObject([{ issued: 30, returned: 0, toReturn: 0 }]); // the run used all 30
+    const line = await db.issueLine.findFirstOrThrow({ where: { lotId: pp.id } });
+    await db.issueLine.update({ where: { id: line.id }, data: { qty: 50 } });
+    expect(await issued()).toMatchObject([{ issued: 50, returned: 0, toReturn: 20 }]);
+    await db.stockTransaction.create({ data: { type: "RETURN", refType: "MACHINE_RETURN", refId: "IS-1", lotId: pp.id, qty: 15 } });
+    expect(await issued()).toMatchObject([{ issued: 50, returned: 15, toReturn: 5 }]);
+    // Something on the same slip that the run never recorded is listed too, all of it still out.
+    const extra = await receivedLot(ids.mb, "HEAT-MB-9");
+    await db.issueLine.create({ data: { requestLineId: line.requestLineId, lotId: extra.id, qty: 4, slipNumber: "IS-1" } });
+    expect(await issued()).toMatchObject([{ issued: 50, toReturn: 5 }, { issued: 4, returned: 0, toReturn: 4 }]);
+  });
+
   it("works out the PO by shipping order, and says so", async () => {
     const { lot } = await story();
     const t = await chain(lot.lotNumber);

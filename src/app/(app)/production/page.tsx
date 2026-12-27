@@ -1,16 +1,18 @@
 import { CrumbTail } from "@/components/breadcrumbs";
-import { RailFrame } from "@/components/rail-frame";
 import Link from "next/link";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { isBlend, type BomLineKind } from "@/server/services/bom-math";
-import { can } from "@/server/auth/permissions";
+import { can, canView } from "@/server/auth/permissions";
 import { productionPlan } from "@/server/services/job-run";
 import { DOWNTIME_LABEL } from "@/server/services/oee";
 import { btnCls, Flash, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { SearchBar } from "@/components/search-bar";
 import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
+import { asksForMaterial, ProductionFrame } from "@/components/production/production-frame";
+import { JobRequestPanel } from "@/components/requests/job-request-panel";
+import { jobMaterials, loadPlan } from "@/server/services/job-materials";
 import { MachinePlan } from "@/components/production/machine-plan";
 import { Card, DataTable, PageHeader, StatTile } from "@/components/ui";
 import { TONE_CLASS } from "@/components/ui/tones";
@@ -35,7 +37,7 @@ function blendOf(lines: { kind: BomLineKind; pct: { toNumber(): number } | null;
   return regrind > 0 ? `${blend} · regrind up to ${regrind}%` : blend;
 }
 
-type Search = { error?: string; ok?: string; q?: string; open?: string; view?: string; range?: string; job?: string };
+type Search = { error?: string; ok?: string; q?: string; open?: string; view?: string; range?: string; job?: string; /** The job whose MR slip is open. */ mr?: string };
 
 /** Production: the Planner's jobs for today, to add parts to and mark done or not done. What was made before is under History. */
 export default async function ProductionPage({ searchParams }: { searchParams: Promise<Search> }) {
@@ -43,15 +45,14 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
   const sp = await searchParams, q = sp.q?.trim() || undefined, now = new Date();
   const history = sp.view === "history" || (!!q && !sp.view), range: Range = sp.range && sp.range in RANGES ? (sp.range as Range) : "today";
   const canLog = can(user, "downtime.log");
-  const [machines, moulds] = await Promise.all([
+  const plan = await loadPlan(db, now);
+  const [machines, moulds, material] = await Promise.all([
     db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" } }),
+    asksForMaterial(user) ? jobMaterials(plan) : null,
   ]);
   return (
     <CreateProvider defaultOpen={(sp.open === "extra" && "extra") || (sp.open === "stop" && "downtime")}>
-      <RailFrame name="Production" open={history ? "history" : "plan"} items={[
-        { key: "plan", label: "Plan", title: "Plan", href: "/production", note: "Jobs to run and mark done" },
-        { key: "history", label: "History", title: "History", href: "/production?view=history", note: "What was made, and stops" },
-      ]}>
+      <ProductionFrame user={user} open={history ? "history" : "plan"} jobs={material?.jobs ?? []}>
         <CrumbTail items={[{ label: history ? "History" : "Plan", tab: true }]} />
         <PageHeader title={history ? "Production history" : "Production plan"} subtitle={history ? "What was made, and when machines stopped" : "Add the parts made, and say if each job is done"}
           right={<div className="flex flex-wrap justify-end gap-2">{canLog && <CreateButton id="downtime" label="Log a stop" />}<CreateButton id="extra" label="Work not on the plan" /></div>} />
@@ -60,15 +61,18 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
         <CreatePanel id="extra"><ExtraWork machines={machines} shift={shiftAt(now.getTime())} /></CreatePanel>
         {canLog && <CreatePanel id="downtime"><StopForm machines={machines} moulds={moulds} today={plantDay(now.getTime())} shift={shiftAt(now.getTime())} /></CreatePanel>}
         </div>
-        {history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} now={now} />}
-      </RailFrame>
+        {history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} mr={sp.mr} now={now} plan={plan} material={material} demandLink={canView(user, "demand")} />}
+      </ProductionFrame>
     </CreateProvider>
   );
 }
 
-async function Plan({ range, open, now }: { range: Range; open?: string; now: Date }) {
-  const { jobs, today, unanswered, idle } = await productionPlan(range, db, now);
+async function Plan({ range, open, mr, now, plan, material, demandLink }: {
+  range: Range; open?: string; mr?: string; now: Date; plan: Awaited<ReturnType<typeof loadPlan>>; /** Null for someone who doesn't ask for material. */ material: Awaited<ReturnType<typeof jobMaterials>> | null; demandLink: boolean;
+}) {
+  const { jobs, today, unanswered, idle } = await productionPlan(range, db, now, plan);
   const base = href("/production", { range: range === "today" ? undefined : range }), job = jobs.find((j) => j.id === open);
+  const asks = Object.fromEntries((material?.jobs ?? []).map((j) => [j.id, j.state])), slip = material?.jobs.find((j) => j.id === mr);
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -81,9 +85,10 @@ async function Plan({ range, open, now }: { range: Range; open?: string; now: Da
       {unanswered > 0 && (range === "past"
         ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "is" : "are"} marked Time over. Add the parts made, then say if each one is done.</p>
         : <p className="text-sm text-ink-2">{n(unanswered)} past job{unanswered === 1 ? " is" : "s are"} not marked done or not done. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See them</Link></p>)}
-      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} />
+      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} />
+      {slip && <JobRequestPanel job={slip} today={material!.today} back={base} extraHref={href("/requests", { panel: "extra", for: slip.id })} demandLink={demandLink} />}
       {job && <JobPanel key={job.id} job={job} range={range} closeHref={base} now={now.getTime()} />}
-      {open && !job && <p role="status" className="text-sm text-ink-3">That job is not in this list any more. <Link href={base} scroll={false} className="font-semibold text-accent">Close</Link></p>}
+      {((open && !job) || (mr && !slip)) && <p role="status" className="text-sm text-ink-3">That job is not in this list any more. <Link href={base} scroll={false} className="font-semibold text-accent">Close</Link></p>}
     </div>
   );
 }

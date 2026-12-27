@@ -30,3 +30,6 @@ export function suggestionText(key: SuggestionKey, list: JobRow[], now: number):
   if (key === "changed") return { title: `The planner added parts to ${jobs(n)}`, why: "This asks only for the difference." };
   return { title: `Get ahead: ${jobs(n)} for the day after`, why: `${one ? "It starts" : `The first is ${list[0].machine}, which starts`} ${inTime(list[0].start, now)}. Not urgent yet.` };
 }
+
+/** How a request reads to whoever asked for it. */
+export const REQUEST_STATUS = { OPEN: ["warn", "Waiting"], PARTIAL: ["info", "Partly given"], ISSUED: ["ok", "Given"], CANCELLED: ["neutral", "Cancelled"] } as const;

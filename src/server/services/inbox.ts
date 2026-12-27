@@ -188,11 +188,7 @@ const TASKS: TaskDef[] = [
     count: (db) => db.fgBox.count({ where: { status: "IN_STOCK", lot: { pdiStatus: { notIn: ["PENDING", "HOLD"] } } } }),
   },
   {
-    key: "fifo-overrides", view: "process", kind: "watch", href: "/process", title: "FIFO overrides this week", sub: "Lots issued out of order, with a reason",
-    count: (db, { now }) => db.issueLine.count({ where: { fifoOverrideReason: { not: null }, issuedAt: { gte: new Date(now.getTime() - WEEK) } } }),
-  },
-  {
-    key: "deviations", view: "process", kind: "watch", href: "/process", title: "QC deviations this week", sub: "Lots accepted on deviation",
+    key: "deviations", view: "quality", kind: "watch", href: "/quality?tab=inward&show=log", title: "QC deviations this week", sub: "Lots accepted on deviation",
     count: (db, { now }) => db.qcInspection.count({ where: { decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   },
 ];

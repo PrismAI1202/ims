@@ -2,7 +2,7 @@ import { CrumbTail } from "@/components/breadcrumbs";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { pendingCounts, QUEUES, qcReports } from "@/server/services/quality";
-import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
+import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, returnTo, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 import { matches } from "@/lib/url";
 import { Flash } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
@@ -29,8 +29,8 @@ export default async function Quality({ searchParams }: {
 }) {
   const user = await requireView("quality");
   const { tab, show, q, lot, report, check, error, ok, from: rawFrom } = await searchParams;
-  // A check opened from Stores staging goes back there (its back link, and the save). Only a Stores address is taken.
-  const from = rawFrom?.startsWith("/stock?") ? rawFrom : undefined;
+  // A check opened from Stores staging or Traceability goes back there (its back link, and the save).
+  const from = returnTo(rawFrom);
   const allowed = qualityTabs(user.permissions);
   const asked = readTab(tab);
   // Every tab shows, with or without data. Someone who doesn't decide at a check sees what waits and its QC log, and nothing to press.

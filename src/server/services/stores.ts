@@ -359,6 +359,26 @@ export interface OpenSlip {
   lines: { lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; issued: number; out: number; bags: string[] }[];
 }
 
+/** Issues from before slips had numbers are followed on their request. */
+const slipOf = (l: { slipNumber: string | null; requestLine: { request: { requestNumber: string } } }) => l.slipNumber ?? l.requestLine.request.requestNumber;
+
+/** Every issue of these lots, by issue id: what is still out (`left`: what it gave, less what was used and what came back) and what came back (`returned`). */
+export async function leftOnIssues(lots: string[], db: Db = defaultDb): Promise<Map<string, { left: number; returned: number }>> {
+  const lotIds = [...new Set(lots)];
+  const [issued, used, returned] = await Promise.all([
+    db.issueLine.findMany({ where: { lotId: { in: lotIds } }, orderBy: { issuedAt: "asc" }, select: { id: true, lotId: true, qty: true, slipNumber: true, requestLine: { select: { request: { select: { machineId: true, requestNumber: true } } } } } }),
+    db.productionLotUse.findMany({ where: { lotId: { in: lotIds } }, select: { lotId: true, qty: true, booking: { select: { machineId: true } } } }),
+    db.stockTransaction.findMany({ where: { lotId: { in: lotIds }, type: "RETURN", refType: MACHINE_RETURN }, select: { lotId: true, qty: true, refId: true } }),
+  ]);
+  const iss = Map.groupBy(issued, (r) => r.lotId), use = Map.groupBy(used, (r) => r.lotId), ret = Map.groupBy(returned, (r) => r.lotId);
+  return new Map([...iss].flatMap(([id, rows]) => {
+    const gave = rows.map((l) => ({ id: l.id, slip: slipOf(l), machineId: l.requestLine.request.machineId, qty: Number(l.qty) }));
+    const back = (ret.get(id) ?? []).map((r) => ({ slip: r.refId, qty: Number(r.qty) }));
+    const left = leftOut(gave, (use.get(id) ?? []).map((u) => ({ machineId: u.booking.machineId, qty: Number(u.qty) })), back), unreturned = leftOut(gave, [], back);
+    return gave.map((g) => [g.id, { left: left.get(g.id)!, returned: r3(g.qty - unreturned.get(g.id)!) }] as const);
+  }));
+}
+
 /**
  * Issue slips of the last two weeks with material still at the machines: what the slip gave, less what was used and what came back
  * (`leftOut` shares a lot's use over the slips it went out on). These are the slips to check for returns (the rest of a 25 kg sack, say).
@@ -370,26 +390,7 @@ export async function openIssueSlips(db: Db = defaultDb, now = new Date()): Prom
     include: { lot: { include: { item: true } }, requestLine: { select: { request: { select: { requestNumber: true, machineId: true, planSlotId: true, poNumbers: true } } } } },
   });
   if (recent.length === 0) return [];
-  const lotIds = [...new Set(recent.map((l) => l.lotId))];
-  const [issued, used, returned, machines] = await Promise.all([
-    db.issueLine.findMany({ where: { lotId: { in: lotIds } }, orderBy: { issuedAt: "asc" }, select: { id: true, lotId: true, qty: true, slipNumber: true, requestLine: { select: { request: { select: { machineId: true, requestNumber: true } } } } } }),
-    db.productionLotUse.findMany({ where: { lotId: { in: lotIds } }, select: { lotId: true, qty: true, booking: { select: { machineId: true } } } }),
-    db.stockTransaction.findMany({ where: { lotId: { in: lotIds }, type: "RETURN", refType: MACHINE_RETURN }, select: { lotId: true, qty: true, refId: true } }),
-    db.machine.findMany({ select: { id: true, code: true } }),
-  ]);
-  // Issues from before slips had numbers are followed on their request.
-  const slipOf = (l: { slipNumber: string | null; requestLine: { request: { requestNumber: string } } }) => l.slipNumber ?? l.requestLine.request.requestNumber;
-  const byLot = <T extends { lotId: string }>(rows: T[]) => { const m = new Map<string, T[]>(); for (const r of rows) m.set(r.lotId, [...(m.get(r.lotId) ?? []), r]); return m; };
-  const iss = byLot(issued), use = byLot(used), ret = byLot(returned);
-  const left = new Map<string, number>();
-  for (const id of lotIds) {
-    const mine = leftOut(
-      iss.get(id)!.map((l) => ({ id: l.id, slip: slipOf(l), machineId: l.requestLine.request.machineId, qty: Number(l.qty) })),
-      (use.get(id) ?? []).map((u) => ({ machineId: u.booking.machineId, qty: Number(u.qty) })),
-      (ret.get(id) ?? []).map((r) => ({ slip: r.refId, qty: Number(r.qty) })),
-    );
-    for (const [k, v] of mine) left.set(k, v);
-  }
+  const [left, machines] = await Promise.all([leftOnIssues(recent.map((l) => l.lotId), db), db.machine.findMany({ select: { id: true, code: true } })]);
   const machineCode = new Map(machines.map((m) => [m.id, m.code]));
 
   const slips = new Map<string, OpenSlip>();
@@ -399,7 +400,7 @@ export async function openIssueSlips(db: Db = defaultDb, now = new Date()): Prom
       slipNumber: key, issuedAt: l.issuedAt, requestNumber: request.requestNumber, planSlotId: request.planSlotId, poNumbers: request.poNumbers,
       machine: request.machineId ? machineCode.get(request.machineId) ?? null : null, lines: [],
     }).get(key)!;
-    const same = slip.lines.find((x) => x.lotNumber === l.lot.lotNumber), out = left.get(l.id) ?? 0;
+    const same = slip.lines.find((x) => x.lotNumber === l.lot.lotNumber), out = left.get(l.id)?.left ?? 0;
     const bags = l.bagTag ? l.bagTag.split(", ") : [];
     if (same) { same.issued = r3(same.issued + Number(l.qty)); same.out = r3(same.out + out); same.bags.push(...bags.filter((b) => !same.bags.includes(b))); }
     else slip.lines.push({ lotNumber: l.lot.lotNumber, itemCode: l.lot.item.code, itemName: l.lot.item.name, category: l.lot.item.category, uom: l.lot.item.uom, issued: Number(l.qty), out, bags });

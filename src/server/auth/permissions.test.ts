@@ -33,7 +33,7 @@ describe("default roles", () => {
     for (const r of ["STORE_INCHARGE", "QA_INSPECTOR", "PRODUCTION_LEAD", "DISPATCH_OFFICER", "PLANNER"]) expect(can(role(r), "bom.manage")).toBe(false);
   });
   it("trims menus: dispatch no longer sees planning, maintenance or equivalents, and QA no longer sees planning", () => {
-    for (const v of ["planning", "maintenance", "equivalents", "process"]) expect(canView(role("DISPATCH_OFFICER"), v)).toBe(false);
+    for (const v of ["planning", "maintenance", "equivalents"]) expect(canView(role("DISPATCH_OFFICER"), v)).toBe(false);
     expect(canView(role("QA_INSPECTOR"), "planning")).toBe(false);
     for (const r of SYSTEM_ROLES.filter((x) => !x.allAccess)) expect(resolveAccess(r).views.length).toBeLessThanOrEqual(14);
   });
@@ -293,10 +293,13 @@ describe("Issue desk in the menus", () => {
 describe("one requests view, two screens", () => {
   const entry = (r: string) => navFor(role(r).views, {}, ownScreens(role(r))).flatMap((g) => g.items).find((i) => i.view === "requests");
   it("gives production its Material requests screen, and whoever issues the Issue desk", () => {
-    expect(entry("PRODUCTION_LEAD")).toMatchObject({ href: "/requests", name: "Material requests" });
+    expect(entry("PRODUCTION_LEAD")).toBeUndefined(); // it is a part of Production, in that screen's left panel
+    const asks = { views: ["requests"] as const, permissions: ["request.create"] as const };
+    expect(navFor(asks.views, {}, ownScreens(asks)).flatMap((g) => g.items).find((i) => i.view === "requests")).toMatchObject({ href: "/requests", name: "Material requests" }); // a role without Production
     expect(entry("STORE_INCHARGE")).toMatchObject({ href: "/issue-desk", name: "Issue desk" });
     expect(entry("DEMO")?.href).toBe("/issue-desk");
-    expect(tabsFor(role("PRODUCTION_LEAD").views, ownScreens(role("PRODUCTION_LEAD"))).map((t) => t.href)).toContain("/requests");
+    expect(tabsFor(role("PRODUCTION_LEAD").views, ownScreens(role("PRODUCTION_LEAD"))).map((t) => t.href)).toEqual(["/dashboard", "/production", "/fg", "/planning", "/more"]);
+    expect(litPath("/requests", ["/issue-desk", "/production"])).toBe("/production");
     expect(litPath("/requests", ["/issue-desk", "/stock"])).toBe("/issue-desk");
   });
 });

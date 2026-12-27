@@ -8,6 +8,8 @@ import { bookingOf } from "./fg";
 import { whereKey } from "./po-tracker";
 import { recallView, type RecallView, type Tone } from "./trace-recall";
 import { findCode, type Found } from "./trace-find";
+import type { QcStageKey } from "./quality";
+import { leftOnIssues } from "./stores";
 
 type Db = PrismaClient;
 
@@ -15,7 +17,8 @@ type Db = PrismaClient;
 // the parts, up to the delivery. Any code of any stage lands on it, with its own stage marked. A code that many runs share (a GRN, an
 // order, a dispatch) opens one of them and offers the others; a material lot, heat number or supplier PO opens the recall check.
 
-export interface Fact { label: string; value: string; /** A code to trace next. */ q?: string; href?: string }
+export interface Fact { label: string; value: string; /** A code to trace next. */ q?: string; href?: string; /** QA's answer, opened inside the stage: a report by its id, or a lot still waiting. */ qa?: FactQa }
+export interface FactQa { stage: QcStageKey; id: string; waits?: boolean }
 export interface Note { tone: Tone; text: string }
 export interface MaterialCard {
   code: string; name: string; used: string | null; lot: string; sourceLabel: string; source: string; sourceQ: string; supplier: string; receipt: string; receiptQ: string | null; bins: string;
@@ -23,7 +26,10 @@ export interface MaterialCard {
   /** Regrind is made here: the run it came from, one step at a time. */
   regrind: { run: string; steps: { name: string; text: string; links: { code: string; text: string }[] }[] } | null;
 }
-export interface StageView { name: string; short: string; state: StageState; chip: string; doc: string; docQ?: string; who: string; when: string; facts: Fact[]; notes: Note[]; materials: MaterialCard[]; here: boolean }
+export interface StageView { name: string; short: string; state: StageState; chip: string; doc: string; docQ?: string; who: string; when: string; facts: Fact[]; notes: Note[]; materials: MaterialCard[]; /** What went out on the issue slips, item by item. */ issued?: IssuedItem[]; /** Which bins the material went into, item by item. */ binned?: BinnedItem[]; here: boolean }
+export interface BinnedItem { code: string; name: string; uom: string; bin: string; /** What came into the bin, from staging or another bin. */ putIn: number; /** What is there now. */ now: number }
+/** `toReturn` is what is still out: issued, less used and brought back (null for consumables, which don't come back). */
+export interface IssuedItem { code: string; name: string; uom: string; issued: number; returned: number; toReturn: number | null }
 export interface LotChoice { code: string; state: string; href: string; on: boolean }
 export interface ChainView {
   kind: "CHAIN"; type: string; code: string; line: string; status: string; sub: string; stages: StageView[];
@@ -231,6 +237,8 @@ function lotState(l: FgLot): string {
   return atStore(l, ["FG"]).length ? "in FG store" : atStore(l, ["WIP"]).length ? "in WIP" : "in staging";
 }
 
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
+
 // ───────── The sequence ─────────
 
 async function chain(s: Scope, db: Db): Promise<ChainView> {
@@ -285,7 +293,7 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
   const raw: RawState[] = [];
   const st: Omit<StageView, "name" | "short" | "state" | "chip" | "here">[] = [];
   const put = (state: RawState, x: Partial<(typeof st)[number]> & { doc: string }) => { raw.push(state); st.push({ who: "", when: "", facts: [], notes: [], materials: [], ...x }); };
-  const qcFacts = (rs: typeof reports): Fact[] => rs.flatMap((r) => [{ label: "Report", value: `${r.reportNumber ?? "No number"} · ${n(r.passQty) ? `${fmt(n(r.passQty))} passed` : r.decision.toLowerCase()}${n(r.failQty) ? `, ${fmt(n(r.failQty))} failed` : ""}`, href: r.stage === "IQC" ? undefined : `/quality?tab=${{ FIRST_QC: "firstqc", FINAL_QC: "finalqc", PDI: "pdi" }[r.stage as "PDI"]}&show=log&report=${r.id}` }]);
+  const qcFacts = (rs: typeof reports): Fact[] => rs.flatMap((r) => [{ label: "Report", value: `${r.reportNumber ?? "No number"} · ${n(r.passQty) ? `${fmt(n(r.passQty))} passed` : r.decision.toLowerCase()}${n(r.failQty) ? `, ${fmt(n(r.failQty))} failed` : ""}`, qa: { stage: r.stage, id: r.id } }]);
 
   // 1 · Customer PO
   const firm = po?.lines.filter((l) => l.type !== "FORECAST") ?? [], lines = firm.length ? firm : po?.lines ?? [];
@@ -319,17 +327,27 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
 
   // 4 · Put-away
   const puts = rows.length ? await db.stockTransaction.findMany({ where: { lotId: { in: rows.flatMap((l) => [l.id, l.parentLotId]).filter((x): x is string => !!x) }, qty: { gt: 0 }, location: { type: "STORAGE" }, type: { in: ["QC_RELEASE", "TRANSFER", "REGRIND_IN", "ADJUST"] } }, include: { location: true }, orderBy: { createdAt: "asc" } }) : [];
-  if (puts.length) put("done", { doc: some(puts.map((p) => p.location!.code), 5), who: name(puts[0].userId) ?? "Store incharge", when: day(puts[0].createdAt), facts: [{ label: "Bins used", value: String(uniq(puts.map((p) => p.location!.code)).length) }, { label: "Still in stock", value: some(rows.filter((l) => l.balances.length).map((l) => `${l.item.code} ${fmt(l.balances.reduce((a, b) => a + n(b.qty), 0))} ${l.item.uom}`)) }] });
+  // A pack's own put-away counts; its lot's only for one never split (else the whole lot would show on top of its packs).
+  const putsOf = (l: MaterialLot) => { const own = puts.filter((p) => p.lotId === l.id); return (own.length ? own : puts.filter((p) => p.lotId === l.parentLotId)).filter((p) => p.refType !== "STOCK_COUNT" && p.refType !== "PACK_JOIN"); };
+  const binned = new Map<string, BinnedItem>(), counted = new Set<string>();
+  const inBin = (l: MaterialLot, bin: string) => { const k = `${l.item.code}|${bin}`; return binned.get(k) ?? binned.set(k, { code: l.item.code, name: l.item.name, uom: l.item.uom, bin, putIn: 0, now: 0 }).get(k)!; };
+  for (const l of rows) {
+    for (const p of putsOf(l)) if (!counted.has(p.id)) { counted.add(p.id); const b = inBin(l, p.location!.code); b.putIn = r3(b.putIn + n(p.qty)); }
+    for (const x of l.balances) if (x.location.type === "STORAGE") { const b = inBin(l, x.location.code); b.now = r3(b.now + n(x.qty)); }
+  }
+  if (puts.length) put("done", { doc: some(puts.map((p) => p.location!.code), 5), who: name(puts[0].userId) ?? "Store incharge", when: day(puts[0].createdAt), binned: [...binned.values()].sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }) || a.bin.localeCompare(b.bin, "en", { numeric: true })) });
   else put("todo", { doc: rows.length ? "Not in a bin yet" : "—", who: "Store incharge" });
 
   // 5 · Issue
   if (issues.length) {
     const mrs = uniq(issues.map((i) => i.requestLine.request.requestNumber)), slips = uniq(issues.map((i) => i.slipNumber).filter(Boolean)), odd = issues.filter((i) => i.fifoOverrideReason || i.varianceReason);
-    const perItem = Map.groupBy(issues, (i) => i.requestLine.item.code);
+    // The whole slip, not only the lots the run recorded: inserts and packing went out on it too.
+    const onSlips = run && slips.length ? await db.issueLine.findMany({ where: { slipNumber: { in: slips as string[] }, id: { notIn: issues.map((i) => i.id) } }, include: issueInclude, orderBy: { issuedAt: "asc" } }) : [];
+    const given = [...issues, ...onSlips], perItem = Map.groupBy(given, (i) => i.lot.item.code), out = await leftOnIssues(given.map((i) => i.lotId), db);
     put(request && request.status !== "ISSUED" && !run ? "active" : "done", {
       doc: `${some(mrs, 2)}${slips.length ? ` → ${some(slips, 2)}` : ""}`, docQ: mrs.length === 1 && !slips.length ? mrs[0] : undefined, who: name(issues[0].issuedById) ?? "Store incharge", when: when(issues[0].issuedAt),
-      facts: [{ label: "Items", value: String(perItem.size) }, { label: "Issued", value: some([...perItem].map(([c, is]) => `${c} ${fmt(is.reduce((a, i) => a + n(i.qty), 0))} ${is[0].requestLine.item.uom}`)) }],
-      notes: [...(run ? [{ tone: "neutral" as const, text: "The last issue of these lots to this machine before the run. One issue can feed several runs, so it can be more than this run used." }] : []), ...odd.map((i) => ({ tone: "warn" as const, text: `${i.fifoOverrideReason ? "FIFO override" : "Not as the BOM"} on ${i.requestLine.item.code}: ${i.fifoOverrideReason ?? i.varianceReason}` }))],
+      issued: [...perItem].map(([code, is]) => ({ code, name: is[0].lot.item.name, uom: is[0].lot.item.uom, issued: r3(is.reduce((a, i) => a + n(i.qty), 0)), toReturn: is[0].lot.item.category === "CONSUMABLE" ? null : r3(is.reduce((a, i) => a + (out.get(i.id)?.left ?? 0), 0)), returned: r3(is.reduce((a, i) => a + (out.get(i.id)?.returned ?? 0), 0)) })),
+      notes: [...(run ? [{ tone: "neutral" as const, text: "The last issue of this run's lots to this machine before the run. One issue can feed several runs, so it can be more than this run used." }] : []), ...odd.map((i) => ({ tone: "warn" as const, text: `${i.fifoOverrideReason ? "FIFO override" : "Not as the BOM"} on ${i.requestLine.item.code}: ${i.fifoOverrideReason ?? i.varianceReason}` }))],
     });
   } else if (request) put("active", { doc: request.requestNumber, who: name(request.requestedById) ?? "Production", when: when(request.createdAt), facts: [{ label: "Asked for", value: some(request.lines.map((l) => `${l.item.code} ${fmt(n(l.qty))} ${l.item.uom}`)) }, ...(machine ? [{ label: "Machine", value: machine.code }] : []), { label: "Status", value: request.status === "CANCELLED" ? "Cancelled" : "Waiting to be issued", href: "/issue-desk" }] });
   else put("todo", { doc: run ? "No issue slip found for this run" : "Not issued yet", who: "Store incharge" });
@@ -344,7 +362,8 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
 
   // 7 · First QC
   const pressNote: Note[] = undecided > 0 ? [{ tone: "warn", text: `${plural(undecided, "part")} rejected at the press still ${undecided === 1 ? "waits" : "wait"} for a decision: regrind or scrap.` }] : [];
-  if (waitsFirst) put("active", { doc: "Waiting for First QC", who: "QA inspector", facts: [{ label: "In staging", value: `${fmt(total(staged))} parts`, href: main ? `/quality?tab=firstqc&lot=${main.lotNumber}` : undefined }], notes: pressNote });
+  const waiting = family.find((l) => l.qcStatus === "PENDING_QC");
+  if (waitsFirst) put("active", { doc: "Waiting for First QC", who: "QA inspector", facts: [{ label: "In staging", value: `${fmt(total(staged))} parts`, qa: waiting && { stage: "FIRST_QC", id: waiting.lotNumber, waits: true } }], notes: pressNote });
   else if (first.length || (made && run)) put("done", { doc: some(first.map((r) => r.reportNumber)) === "—" ? "Passed at the press" : some(first.map((r) => r.reportNumber)), who: name(first[0]?.inspectedById) ?? "QA inspector", when: first[0] ? when(first[0].inspectedAt) : "", facts: [...qcFacts(first), ...(run?.scrap.length ? [{ label: "Press rejects", value: some(run.scrap.map((x) => `${fmt(x.parts)} ${x.kind === "REGRIND" ? "to regrind" : "scrapped"}`)) }] : [])], notes: pressNote });
   else put("todo", { doc: made ? "No report" : "Not checked yet", who: "QA inspector" });
 
@@ -426,7 +445,7 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
 
 // ───────── Pieces ─────────
 
-const issueInclude = { requestLine: { include: { item: true, request: true } } } satisfies Prisma.IssueLineInclude;
+const issueInclude = { lot: { include: { item: true } }, requestLine: { include: { item: true, request: true } } } satisfies Prisma.IssueLineInclude;
 
 /** The job on the machine plan this run was: the one running then, else the last that ended in the day before (as booking does). */
 async function planOf(db: Db, run: { machineId: string; producedAt: Date; bom: { fgItemId: string } } | null, lot: FgLot | null, want: Scope["po"], po: PoLink | null) {

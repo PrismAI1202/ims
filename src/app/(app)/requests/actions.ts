@@ -8,6 +8,9 @@ import { pushAfter } from "@/server/push";
 // Production's side of the flow: ask the store for material (request.create) and give back what is left (material.return). The store
 // issues the slips on the Issue desk (issue-desk/actions.ts). Each action re-checks its own permission.
 const BACK = "/requests";
+/** A job's request can be made from the Production plan too; it goes back there. */
+const backTo = (f: FormData) => { const s = String(f.get("from") ?? ""); return /^\/(production|requests)(\?|$)/.test(s) ? s : BACK; };
+
 export async function raiseRequest(formData: FormData) {
   const user = await requirePermission("request.create");
   let number = "";
@@ -29,7 +32,7 @@ const tellStore = (number: string, userId: string, count = 1) =>
 export async function askStore(formData: FormData) {
   const user = await requirePermission("request.create");
   let number = "";
-  return runAction(BACK, () => `${number} sent to the store.`, async () => {
+  return runAction(backTo(formData), () => `${number} sent to the store.`, async () => {
     const ids = formData.getAll("itemId").map(String), qty = formData.getAll("qty").map(Number);
     const req = await askForJob({
       planSlotId: String(formData.get("planSlotId")), seen: { requests: Number(formData.get("seenRequests")), jobQty: Number(formData.get("seenQty")) },
@@ -54,7 +57,7 @@ export async function askStoreForAll(formData: FormData) {
 
 export async function cancelAsk(formData: FormData) {
   await requirePermission("request.create");
-  return runAction(BACK, "Request cancelled.", () => cancelRequest(String(formData.get("id"))));
+  return runAction(backTo(formData), "Request cancelled.", () => cancelRequest(String(formData.get("id"))));
 }
 
 export async function giveBack(formData: FormData) {

@@ -13,13 +13,14 @@ import type { JobRow } from "@/server/services/job-materials";
 import { unit } from "./wording";
 
 /** One planned job's materials, worked out from its BOM and ready to send. Quantities can be changed first. */
-export function AskPanel({ job, action }: { job: JobRow; action: FormAction }) {
+export function AskPanel({ job, action, from }: { job: JobRow; action: FormAction; /** The screen to come back to. */ from?: string }) {
   const [qty, setQty] = useState<Record<string, string>>(() => Object.fromEntries(job.lines.map((l) => [l.line.itemId, l.ask > 0 ? String(l.ask) : ""])));
   const first = job.requests.length === 0;
   const over = job.lines.filter((l) => Number(qty[l.line.itemId]) > askLimit(l) + 1e-9);
   return (
     <Card>
       <Form action={action} className="space-y-3">
+        {from && <input type="hidden" name="from" value={from} />}
         <input type="hidden" name="planSlotId" value={job.id} />
         <input type="hidden" name="seenRequests" value={job.requests.length} />
         <input type="hidden" name="seenQty" value={job.qty} />

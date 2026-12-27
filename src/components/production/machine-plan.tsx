@@ -5,6 +5,8 @@ import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react";
 import type { JobLine } from "@/server/services/job-run";
 import { byMachine, RANGES, STATUS, type DayJob, type MachineJobs, type Range } from "@/lib/production-day";
+import { canAsk } from "@/lib/ask-plan";
+import { JOB_STATE, type JobState } from "@/lib/job-materials";
 import { stopped, waitText } from "@/lib/plan-materials";
 import { DAY, dayStart, fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { nextSort, sortRows, type SortBy, type SortState } from "@/lib/sort";
@@ -13,8 +15,10 @@ import { Button, buttonClass } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 
 type Row = DayJob<JobLine>;
+/** What the row says once the slip is with the store. */
+const MR_TEXT: Record<JobState, string> = { ask: "", more: "", waiting: "MR with store", part: "MR part given", given: "MR given" };
 const n = (x: number) => x.toLocaleString("en-IN");
-const GRID = "md:grid md:grid-cols-[8.5rem_minmax(9rem,1.4fr)_minmax(7rem,1fr)_8.5rem_9.5rem_6.5rem_7rem] md:items-center md:gap-x-4";
+const GRID = "md:grid md:grid-cols-[8.5rem_minmax(9rem,1.4fr)_minmax(7rem,1fr)_8.5rem_9.5rem_6.5rem_7.5rem] md:items-center md:gap-x-4 2xl:grid-cols-[8.5rem_minmax(9rem,1.4fr)_minmax(7rem,1fr)_8.5rem_9.5rem_6.5rem_15rem]";
 const COLUMNS = [["time", "Time"], ["job", "Job"], ["po", "For PO"], ["parts", "Parts that day"], ["made", "Made so far"], ["status", "Status"]] as const;
 const sortBy: SortBy<Row> = {
   time: { of: (r) => r.from, first: "asc" }, job: { of: (r) => r.job.part, first: "asc" }, po: { of: (r) => (r.job.po === "stock" ? null : r.job.po), first: "asc" },
@@ -22,7 +26,7 @@ const sortBy: SortBy<Row> = {
 };
 
 /** The plan under each machine, then under each day when more than one is shown. A job opens to add parts, close it or change it. */
-export function MachinePlan({ jobs, range, now, base, idle }: { jobs: JobLine[]; range: Range; now: number; base: string; idle: string[] }) {
+export function MachinePlan({ jobs, range, now, base, idle, asks }: { jobs: JobLine[]; range: Range; now: number; base: string; idle: string[]; /** How far each job's material is, for someone who asks for it; empty for anyone else. */ asks: Record<string, JobState> }) {
   const machines = useMemo(() => byMachine(jobs, range, now), [jobs, range, now]);
   const many = range === "week" || range === "past";
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set()), [all, setAll] = useState(!many);
@@ -60,7 +64,7 @@ export function MachinePlan({ jobs, range, now, base, idle }: { jobs: JobLine[];
             {isOpen(m.id) && m.days.map((d) => (
               <div key={d.day}>
                 {many && <h3 className="border-t border-line bg-surface-sunken/60 px-4 py-1.5 text-[13px] font-semibold text-ink-2">{dayName(d.day, now)} <span className="font-normal text-ink-3">{d.rows.length} job{d.rows.length === 1 ? "" : "s"}</span></h3>}
-                <ul>{sortRows(d.rows, sortBy[sort.key].of, sort.dir).map((r) => <JobRow key={r.job.id} r={r} day={d.day} base={base} now={now} />)}</ul>
+                <ul>{sortRows(d.rows, sortBy[sort.key].of, sort.dir).map((r) => <JobRow key={r.job.id} r={r} day={d.day} base={base} now={now} ask={asks[r.job.id]} />)}</ul>
               </div>
             ))}
           </section>
@@ -102,8 +106,8 @@ function Material({ j }: { j: JobLine }) {
   return j.needs.waits.length ? <span className="block text-xs font-medium text-warn-ink">Waits for {[...new Set(j.needs.waits.map(waitText))].join("; ")}</span> : null;
 }
 
-function JobRow({ r, day, base, now }: { r: Row; day: string; base: string; now: number }) {
-  const j = r.job, started = j.start <= now, to = `${base}${base.includes("?") ? "&" : "?"}job=${j.id}`;
+function JobRow({ r, day, base, now, ask }: { r: Row; day: string; base: string; now: number; ask?: JobState }) {
+  const j = r.job, started = j.start <= now, open = (key: string) => `${base}${base.includes("?") ? "&" : "?"}${key}=${j.id}`;
   const on = (t: number) => (plantDay(t) === day ? fmtTime(t) : t === dayStart(day) + DAY ? "24:00" : `${fmtDay(t)}, ${fmtTime(t)}`);
   const action = j.closedAt ? "View" : started ? "Add parts" : "Change";
   return (
@@ -114,7 +118,11 @@ function JobRow({ r, day, base, now }: { r: Row; day: string; base: string; now:
       <span className="tabular-nums max-md:order-5 md:text-right">{n(r.parts)}<span className="text-ink-3 md:hidden"> parts</span></span>
       <span className="tabular-nums max-md:order-6 md:text-right">{r.later || !started ? <span className="text-ink-3 max-md:hidden">—</span> : <><b className="font-semibold">{n(j.made)}</b> <span className="text-ink-3">of {n(j.qty)}<span className="md:hidden"> made</span></span></>}</span>
       <span className="max-md:order-1 max-md:text-right">{r.later ? <Badge>Continues</Badge> : <Badge tone={STATUS[j.status].tone}>{STATUS[j.status].label}</Badge>}</span>
-      <span className="text-right max-md:order-7">{!r.later && <Link href={to} scroll={false} aria-label={`${action}, ${j.machine} ${j.part}`} className={buttonClass({ variant: action === "Add parts" ? "primary" : "secondary", size: "sm" })}>{action}</Link>}</span>
+      <span className="flex flex-wrap items-center justify-end gap-2 max-md:order-7 max-md:col-span-2">
+        {!r.later && ask && !j.closedAt && (canAsk({ state: ask })
+          ? <Link href={open("mr")} scroll={false} aria-label={`Generate MR, ${j.machine} ${j.part}`} title={ask === "more" ? "The planner added parts: ask for the difference" : undefined} className={buttonClass({ variant: "secondary", size: "sm" })}>Generate MR</Link>
+          : <Link href={open("mr")} scroll={false} aria-label={`MR slip, ${j.machine} ${j.part}: ${JOB_STATE[ask].label}`} className={cn("inline-flex min-h-9 items-center text-[13px] font-semibold hover:underline", ask === "given" ? "text-ok-ink" : "text-info-ink")}>{MR_TEXT[ask]}</Link>)}
+        {!r.later && <Link href={open("job")} scroll={false} aria-label={`${action}, ${j.machine} ${j.part}`} className={buttonClass({ variant: action === "Add parts" ? "primary" : "secondary", size: "sm" })}>{action}</Link>}</span>
     </li>
   );
 }
