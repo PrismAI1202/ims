@@ -99,7 +99,7 @@ describe("deliveryState", () => {
   });
   it("says the worst thing true of what is still to send", () => {
     expect(say({ dueDate: "2026-12-15", packed: 100 })).toBe("Overdue | 100 to send, 1 day overdue");
-    expect(say({ planned: 60, notPlanned: 40, readyBy: "2026-12-23" })).toBe("Late | The plan ends 23 Dec");
+    expect(say({ planned: 60, notPlanned: 40, readyBy: "2026-12-23" })).toBe("At risk | The plan ends 23 Dec");
     expect(say({ planned: 60, notPlanned: 40, readyBy: "2026-12-18" })).toBe("Not planned | 40 of 100 not planned");
     expect(say({ notPlanned: 100 })).toMatch(/^Not planned/);
     expect(say({ planned: 50, waitingQc: 50, readyBy: "2026-12-18", mouldingNow: ["M-1"] })).toBe("In production | On M-1 now, 50 at QA");
