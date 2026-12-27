@@ -7,8 +7,6 @@ import { DAY, dueEnd, MIN } from "./plant-time";
 // The mould change (taking the old mould out and fitting the new one) is 0 when the machine already has that mould. Running another
 // colour on the same mould only needs a purge. Times are ms since the epoch; durations are minutes.
 
-/** Share of the time a press really makes parts at its standard cycle. */
-export const PLAN_OEE = 0.85;
 /** Cleaning the barrel when the next job on the same mould is another colour. */
 export const PURGE_MIN = 15;
 
@@ -16,7 +14,7 @@ export type RunKind = "JOB" | "PM" | "TRIAL";
 export interface PlanMachine { id: string; code: string; tonnage: number | null }
 export interface PlanPart {
   fgItemId: string; code: string; name: string; mouldId: string; mould: string; minTonnage: number | null;
-  secPerPart: number | null;      // standard seconds per part; null without a cycle time
+  secPerPart: number | null;      // seconds to make one part, from its BOM; null when nobody has set it
   changeMin: number | null;       // this mould's own change time; null = the plant's default
   homeMachineId: string | null;   // where the mould usually runs
   colourKey: string; colour: string;
@@ -33,8 +31,11 @@ export interface PlanContext {
 }
 
 export const secPerPart = (cavities: number, cycleSec: number | null) => (cycleSec && cycleSec > 0 && cavities > 0 ? cycleSec / cavities : null);
-/** Minutes of moulding for `qty` parts, at the planning efficiency. At least one minute. */
-export const mouldingMin = (qty: number, sec: number) => Math.max(1, Math.ceil((qty * sec) / PLAN_OEE / 60));
+/** Seconds to make one part: the BOM's own time, else what its mould's cycle time gives. */
+export const bomSecPerPart = (b: { secPerPart: unknown; mould: { cavities: number; idealCycleSec: unknown } }) =>
+  b.secPerPart === null ? secPerPart(b.mould.cavities, b.mould.idealCycleSec === null ? null : Number(b.mould.idealCycleSec)) : Number(b.secPerPart);
+/** Minutes of moulding for `qty` parts: quantity x time per part and nothing added, up to the next whole minute. */
+export const mouldingMin = (qty: number, sec: number) => Math.max(1, Math.ceil(Math.round(qty * sec * 1000) / 60_000));
 export const machineFits = (m: PlanMachine, p: Pick<PlanPart, "minTonnage">) => !p.minTonnage || (m.tonnage ?? 0) >= p.minTonnage;
 /** A job that has begun stays where it is; maintenance and trials are fixed to their time. Everything else can shift. */
 export const isPinned = (r: Pick<PlanRun, "kind" | "start">, now: number) => r.kind !== "JOB" || r.start < now;
@@ -256,7 +257,7 @@ function planIn(order: Order, ctx: PlanContext, jobs: JobToPlan[], readyAt?: Rea
   return { suggestions, ctx: cur };
 }
 export const whyNot = (part: PlanPart, machines: PlanMachine[]) =>
-  !part.secPerPart ? `${part.mould} has no cycle time. Add it under Maintenance.`
+  !part.secPerPart ? `${part.code} has no time per part. Add it on its BOM.`
     : !machines.some((m) => machineFits(m, part)) ? `No machine is big enough. ${part.mould} needs at least ${part.minTonnage} T.` : "No free place found.";
 
 // ── Reading a plan ──

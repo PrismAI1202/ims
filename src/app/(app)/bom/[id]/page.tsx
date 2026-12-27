@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ChevronLeft } from "lucide-react";
 import { db } from "@/server/db";
+import { bomSecPerPart, secPerPart } from "@/lib/machine-plan";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { approvedGrades, listGroups } from "@/server/services/equivalents";
@@ -87,7 +88,7 @@ export default async function BomDetail({
   const allowed = new Set(bom.alternates.flatMap((a) => (a.gradeId ? [a.gradeId] : [])));
   const notAllowed = mine.flatMap((g) => g.grades.filter((x) => x.status === "APPROVED" && !allowed.has(x.id)).map((x) => ({ ...x, itemCode: g.itemCode })));
   const pending = mine.reduce((a, g) => a + g.grades.filter((x) => x.status === "PENDING_QA").length, 0);
-  const w = Number(bom.partWeightG);
+  const w = Number(bom.partWeightG), sec = bomSecPerPart(bom);
   // What one part takes from the hopper: its own weight and its share of the runner, as What to bring counts it.
   const shotPerPart = w + Number(bom.mould.runnerWeightG ?? 0) / Math.max(1, bom.mould.cavities);
   const fmtG = (g: number) => (Math.round(g * 100) / 100).toLocaleString("en-IN");
@@ -104,6 +105,10 @@ export default async function BomDetail({
           <div>
             <dt className="text-xs font-semibold text-ink-3">Net part weight</dt>
             <dd className="text-xl font-semibold tabular-nums">{fmtG(w)} g</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold text-ink-3">Time to make 1 part</dt>
+            <dd className="text-xl font-semibold tabular-nums">{sec === null ? <span className="text-sm font-normal text-warn-ink">Not set</span> : `${sec} s`}</dd>
           </div>
           <div>
             <dt className="text-xs font-semibold text-ink-3">{customers.length === 1 ? "Customer" : "Customers"}</dt>
@@ -140,7 +145,7 @@ export default async function BomDetail({
             <BomForm action={saveBomAction} back={`${base}?edit=1`} canAddItems={can(user, "masters.manage")} canGroups grades={options[3]}
               suppliers={options[2].map((x) => ({ id: x.id, name: x.name }))}
               fgItems={[{ id: bom.fgItemId, code: bom.fgItem.code, name: bom.fgItem.name }]}
-              moulds={options[1].map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities }))}
+              moulds={options[1].map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities, secPerPart: secPerPart(m.cavities, m.idealCycleSec === null ? null : Number(m.idealCycleSec)) }))}
               customers={options[4]} prices={options[5]}
               items={options[0].map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom, category: it.category, polymerGrade: it.polymerGrade, maxRegrindPct: it.maxRegrindPct === null ? null : Number(it.maxRegrindPct) }))}
               initial={options[6] ?? undefined}

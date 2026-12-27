@@ -181,7 +181,7 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
                 <label className="text-[13px]">Life (shots)<input name="lifeShots" type="number" min="1000" step="1" required defaultValue={mould.lifeShots} className={inputCls} /></label>
                 <label className="text-[13px]">Counter at go-live<input name="openingShots" type="number" min="0" step="1" required defaultValue={mould.openingShots} className={inputCls} /></label>
                 <div className="md:col-span-3"><button className={`${btnCls} w-full md:w-auto`}>Save settings</button></div>
-                <p className="text-xs text-ink-3 md:col-span-3">The machine plan works out job times from the cycle time and mould change. The cycle time also lets Metrics measure performance. Booked shots are added to the go-live counter automatically.</p>
+                <p className="text-xs text-ink-3 md:col-span-3">The machine plan uses the mould change here and the time per part on the BOM. The cycle time lets Metrics measure performance, and fills in the time per part on a new BOM. Booked shots are added to the go-live counter automatically.</p>
               </Form>
             </details>
           )}

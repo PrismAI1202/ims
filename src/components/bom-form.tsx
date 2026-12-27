@@ -18,7 +18,7 @@ import { BomAlternates, type AltState, type ApprovedGrade } from "@/components/b
 
 export interface BomItem { id: string; code: string; name: string; uom: string; category: string; polymerGrade: string | null; maxRegrindPct: number | null }
 export interface BomInitial {
-  fgItemId?: string; mouldId?: string; partWeightG?: number; lines: { itemId: string; value: number; supplierId?: string | null }[];
+  fgItemId?: string; mouldId?: string; partWeightG?: number; secPerPart?: number; lines: { itemId: string; value: number; supplierId?: string | null }[];
   model?: string; defaultQty?: number | null; customerIds?: string[];
   alternates?: ({ kind: "GRADE"; forItemId: string; gradeId: string } | { kind: "REGRIND"; forItemId: string; itemId: string; maxPct: number })[];
 }
@@ -49,7 +49,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   canGroups?: boolean; // may open Equivalent groups
   cancel?: React.ReactNode;
   fgItems: { id: string; code: string; name: string }[];
-  moulds: { id: string; code: string; name: string; cavities: number }[];
+  moulds: { id: string; code: string; name: string; cavities: number; secPerPart: number | null }[]; // secPerPart: what its cycle time gives
   items: BomItem[];
   suppliers: { id: string; name: string }[];
   canAddItems: boolean; // may create new parts and materials (Masters access)
@@ -80,6 +80,12 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   });
   const [customerIds, setCustomerIds] = useState<string[]>(initial?.customerIds ?? []);
   const [weight, setWeight] = useState(initial?.partWeightG ? String(initial.partWeightG) : "");
+  // Seconds to make one part. Until someone types it, it follows the chosen mould's cycle time.
+  const [mouldId, setMouldId] = useState(initial?.mouldId ?? moulds[0]?.id ?? "");
+  const [typedSec, setTypedSec] = useState<string | null>(initial?.secPerPart ? String(initial.secPerPart) : null);
+  const mouldSec = moulds.find((m) => m.id === mouldId)?.secPerPart ?? null;
+  const fromMould = mouldSec === null ? "" : String(Math.round(mouldSec * 1000) / 1000);
+  const sec = typedSec ?? fromMould;
   const [alts, setAlts] = useState<AltState>(() => ({
     grades: (initial?.alternates ?? []).flatMap((a) => (a.kind === "GRADE" ? [`${a.forItemId}|${a.gradeId}`] : [])),
     regrind: (initial?.alternates ?? []).flatMap((a, i) => (a.kind === "REGRIND" ? [{ key: i + 1, forItemId: a.forItemId, itemId: a.itemId, pct: String(a.maxPct) }] : [])),
@@ -152,13 +158,21 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
           <input name="model" maxLength={60} defaultValue={initial?.model ?? ""} placeholder="e.g. Sierra" className={inputCls} />
         </label>
         <label className="text-[13px]">Mould
-          <select name="mouldId" required defaultValue={initial?.mouldId} className={inputCls}>
+          <select name="mouldId" required value={mouldId} onChange={(e) => setMouldId(e.target.value)} className={inputCls}>
             {moulds.map((m) => <option key={m.id} value={m.id}>{m.name && m.name !== m.code ? `${m.name} (${m.code})` : m.code} · {m.cavities}-cavity</option>)}
           </select>
         </label>
         <label className="text-[13px]">Net part weight (g)
           <input name="partWeightG" type="number" step="any" min="0" required value={weight} onChange={(e) => setWeight(e.target.value)} className={inputCls} />
         </label>
+        <div className="text-[13px]">
+          <label>Time to make 1 part (seconds)
+            <input name="secPerPart" type="number" step="any" min="0.001" max="3600" required value={sec} onChange={(e) => setTypedSec(e.target.value)} aria-describedby="sec-note" className={inputCls} />
+          </label>
+          <p id="sec-note" className="mt-1 text-xs text-ink-3">The plan uses quantity × this time, plus the mould change.
+            {fromMould && sec !== fromMould && <> <button type="button" onClick={() => setTypedSec(null)} className="cursor-pointer font-semibold text-accent">Use {fromMould} s from the mould</button></>}
+          </p>
+        </div>
         <label className="text-[13px]">Parts to make (default)
           <input name="defaultQty" type="number" step="1" min="1" inputMode="numeric" defaultValue={initial?.defaultQty ?? ""} placeholder="1000" className={inputCls} />
         </label>

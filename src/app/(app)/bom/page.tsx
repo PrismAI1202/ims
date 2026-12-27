@@ -1,5 +1,6 @@
 import { Form } from "@/components/form";
 import { db } from "@/server/db";
+import { secPerPart } from "@/lib/machine-plan";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { DomainError } from "@/server/services/inventory";
@@ -190,7 +191,7 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
               grades={grades} canGroups
               requested={requested ? { id: requested.id, code: requested.code, name: requested.item?.name ?? requested.name, have: !!requested.item } : undefined}
               fgItems={fgItems.map((x) => ({ id: x.id, code: x.code, name: x.name }))}
-              moulds={moulds.map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities }))} customers={customers} prices={prices}
+              moulds={moulds.map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities, secPerPart: secPerPart(m.cavities, m.idealCycleSec === null ? null : Number(m.idealCycleSec)) }))} customers={customers} prices={prices}
               items={items.map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom, category: it.category, polymerGrade: it.polymerGrade, maxRegrindPct: it.maxRegrindPct === null ? null : Number(it.maxRegrindPct) }))}
               />
           </Card>

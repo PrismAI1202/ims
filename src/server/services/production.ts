@@ -11,7 +11,8 @@ import { getRule } from "./settings";
 import { defaultBin } from "./store-bins";
 import { hasApprovedFirstOff } from "./firstoff";
 import { afterBooking, jobToBook } from "./job-run";
-import { lockPlan } from "./planning";
+import { lockPlan, recalculatePlan } from "./planning";
+import { bomSecPerPart } from "@/lib/machine-plan";
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
@@ -29,6 +30,8 @@ export interface SaveBomInput {
   model?: string | null;
   /** Parts to make the BOM page opens with; left out, an existing BOM keeps its own. */
   defaultQty?: number | null;
+  /** Seconds to make one part, which the machine plan uses; left out, an existing BOM keeps its own and a new one goes by its mould. */
+  secPerPart?: number;
   /** Who the part is made for; left out, an existing BOM keeps its customers. */
   customerIds?: string[];
 }
@@ -39,6 +42,10 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
   if (!(input.partWeightG > 0)) throw new DomainError("Part weight must be greater than 0.");
   if (input.defaultQty !== undefined && input.defaultQty !== null && !(Number.isInteger(input.defaultQty) && input.defaultQty > 0 && input.defaultQty <= 1e8)) {
     throw new DomainError("Parts to make must be a whole number above 0.", ["defaultQty"]);
+  }
+
+  if (input.secPerPart !== undefined && !(input.secPerPart >= 0.001 && input.secPerPart <= 3600)) {
+    throw new DomainError("Time to make 1 part must be above 0 and no more than 3,600 seconds.", ["secPerPart"]);
   }
 
   const [fg, mould] = await Promise.all([
@@ -104,7 +111,7 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
     throw new DomainError("One of the customers doesn't exist.", ["customerId"]);
   }
   const model = input.model === undefined ? undefined : input.model?.trim() || null;
-  const head = { ...(model !== undefined && { model }), ...(input.defaultQty !== undefined && { defaultQty: input.defaultQty }) };
+  const head = { ...(model !== undefined && { model }), ...(input.defaultQty !== undefined && { defaultQty: input.defaultQty }), ...(input.secPerPart !== undefined && { secPerPart: input.secPerPart }) };
   const customerData = customerIds && { create: customerIds.map((customerId) => ({ customerId })) };
 
   const lineData = lines.map((l) => ({
@@ -134,7 +141,11 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
 }
 
 export async function saveBom(input: SaveBomInput, db: Db = defaultDb) {
-  return db.$transaction((tx) => saveBomIn(tx, input));
+  const timeOf = async () => { const b = await db.bom.findUnique({ where: { fgItemId: input.fgItemId }, include: { mould: true } }); return b && bomSecPerPart(b); };
+  const before = await timeOf();
+  const saved = await db.$transaction((tx) => saveBomIn(tx, input));
+  if (before !== null && before !== (await timeOf())) await recalculatePlan(db); // its planned jobs get their new length
+  return saved;
 }
 
 // Which stock item receives runners and crushed rejects: the regrind the BOM allows, else a REGRIND item of the resin's grade.

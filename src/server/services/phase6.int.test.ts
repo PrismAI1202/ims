@@ -185,10 +185,10 @@ describe("maintenance", () => {
 });
 
 describe("planning", () => {
-  // FG-A: 4 cavities at 20 s = 5 s a part, so 6,120 parts take 10 h at 85%. FG-B: 2 cavities at 30 s = 15 s, so 2,040 take 10 h.
+  // FG-A: 4 cavities at 20 s = 5 s a part, so 7,200 parts take 10 h. FG-B: 2 cavities at 30 s = 15 s, so 2,400 take 10 h.
   const T = NOW.getTime();
   const at = (h: number) => T + h * HOUR;
-  const place = (o: Partial<Parameters<typeof placeJobs>[0][number]> = {}) => placeJobs([{ machineId: ids.big, fgItemId: ids.fgA, qty: 6120, start: at(1), ...o }], {}, db, NOW);
+  const place = (o: Partial<Parameters<typeof placeJobs>[0][number]> = {}) => placeJobs([{ machineId: ids.big, fgItemId: ids.fgA, qty: 7200, start: at(1), ...o }], {}, db, NOW);
   const runs = async () => (await db.planSlot.findMany({ orderBy: { startAt: "asc" } })).map((s) => ({ ...s, from: (s.startAt.getTime() - T) / HOUR, to: (s.endAt.getTime() - T) / HOUR }));
   const customer = () => db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } });
   beforeEach(stockAll);
@@ -244,22 +244,33 @@ describe("planning", () => {
     expect(await jobsAtRisk(db, after)).toEqual([]);
   });
 
-  it("plans mould change + quantity x time per part, and refuses a machine that is too small or a mould with no cycle time", async () => {
+  it("goes by the BOM's own time per part, and works planned jobs out again when it changes", async () => {
+    const lines = [{ itemId: ids.pp, kind: "RESIN" as const, pct: 100 }], bom = { fgItemId: ids.fgA, mouldId: ids.mouldA, partWeightG: 6, lines };
+    await place({ qty: 3600, start: Math.ceil(Date.now() / HOUR) * HOUR + 2 * HOUR }); // saving a BOM goes by the real clock
+    const len = async () => { const [r] = await runs(); return Math.round((r.to - r.from) * 60) - r.setupMin; };
+    expect(await len()).toBe(300); // the mould's 5 s a part
+    await saveBom({ ...bom, secPerPart: 1 }, db);
+    expect(await len()).toBe(60);
+    await saveBom(bom, db); // left out, the BOM keeps its own
+    expect(await len()).toBe(60);
+    await expect(saveBom({ ...bom, secPerPart: 0 }, db)).rejects.toThrow(/Time to make 1 part/);
+  });
+  it("plans mould change + quantity x time per part, and refuses a machine that is too small or a part with no time", async () => {
     await expect(place({ machineId: ids.small })).rejects.toThrow(/needs at least 150 T/);
     await expect(place({ qty: 0 })).rejects.toThrow(/whole number above 0/);
     await place();
-    expect(await runs()).toMatchObject([{ from: 1, to: 12, setupMin: 60, qty: 6120 }]);
+    expect(await runs()).toMatchObject([{ from: 1, to: 12, setupMin: 60, qty: 7200 }]);
     await db.mould.update({ where: { id: ids.mouldB }, data: { idealCycleSec: null } });
-    await expect(place({ fgItemId: ids.fgB })).rejects.toThrow(/MD-B has no cycle time/);
+    await expect(place({ fgItemId: ids.fgB })).rejects.toThrow(/FG-B has no time per part/);
   });
 
   it("queues, moves, changes and removes jobs, saving every knock-on time", async () => {
     await place(); // 1-12
-    await place({ fgItemId: ids.fgB, qty: 2040, start: at(5) }); // busy: after it, 12-23
-    await place({ qty: 6120, start: at(30) }); // 30-41
+    await place({ fgItemId: ids.fgB, qty: 2400, start: at(5) }); // busy: after it, 12-23
+    await place({ qty: 7200, start: at(30) }); // 30-41
     let r = await runs();
     expect(r.map((x) => [x.from, x.to, x.setupMin])).toEqual([[1, 12, 60], [12, 23, 60], [30, 41, 60]]);
-    await updateJob({ id: r[0].id, qty: 3060, demandLineId: null }, db, NOW);
+    await updateJob({ id: r[0].id, qty: 3600, demandLineId: null }, db, NOW);
     expect((await runs()).map((x) => [x.from, x.to])).toEqual([[1, 7], [7, 18], [30, 41]]);
     await removeJob(r[1].id, db, NOW);
     r = await runs();
@@ -351,11 +362,11 @@ describe("planning", () => {
   });
 
   it("saves a plan from Excel, replacing what it covers, and saves nothing when a row is wrong", async () => {
-    await place({ fgItemId: ids.fgB, qty: 2040 });
-    const row = { ...BLANK_ROW, machine: "M-07", part: "FG-A", qty: "6120" };
+    await place({ fgItemId: ids.fgB, qty: 2400 });
+    const row = { ...BLANK_ROW, machine: "M-07", part: "FG-A", qty: "7200" };
     await expect(importPlan({ rows: [row, { ...row, machine: "M-01" }], replace: true }, db, NOW)).rejects.toThrow(/Row 2: M-01 is 80 T/);
     expect(await runs()).toHaveLength(1);
-    expect(await importPlan({ rows: [row, { ...row, part: "FG-B", qty: "2040" }], replace: true }, db, NOW)).toEqual({ added: 2, removed: 1 });
+    expect(await importPlan({ rows: [row, { ...row, part: "FG-B", qty: "2400" }], replace: true }, db, NOW)).toEqual({ added: 2, removed: 1 });
     expect((await runs()).map((x) => [x.fgItemId, x.from, x.to])).toEqual([[ids.fgA, 0, 11], [ids.fgB, 11, 22]]);
     expect(await importPlan({ rows: [row], replace: false }, db, NOW)).toEqual({ added: 1, removed: 0 });
     expect((await runs())[2]).toMatchObject({ from: 22, to: 33 });
@@ -363,14 +374,14 @@ describe("planning", () => {
 
   it("downloads the waiting jobs as a file that uploads again to the same plan", async () => {
     await place();
-    await place({ fgItemId: ids.fgB, qty: 2040, start: at(40) });
+    await place({ fgItemId: ids.fgB, qty: 2400, start: at(40) });
     await blockMachine({ machineId: ids.small, start: at(5), hours: 2.5, kind: "PM", note: "Oil" }, db, NOW);
     const before = await runs();
     const { file, name } = await planWorkbook(db, NOW);
     expect(name).toBe("machine-plan-2026-10-21.xlsx");
     const { rows, error } = readPlanRows(await readCells(file, name, true));
     expect(error).toBeUndefined();
-    expect(rows).toMatchObject([{ machine: "M-01", part: "PM", hours: "2.5", note: "Oil" }, { machine: "M-07", part: "FG-A", qty: "6120", start: "21/10/2026 16:30" }, { part: "FG-B" }]);
+    expect(rows).toMatchObject([{ machine: "M-01", part: "PM", hours: "2.5", note: "Oil" }, { machine: "M-07", part: "FG-A", qty: "7200", start: "21/10/2026 16:30" }, { part: "FG-B" }]);
     expect(await importPlan({ rows, replace: true }, db, NOW)).toEqual({ added: 3, removed: 3 });
     const key = (r: (typeof before)[number]) => [r.machineId, r.kind, r.qty, r.from, r.to, r.setupMin];
     expect((await runs()).map(key)).toEqual(before.map(key));
@@ -378,9 +389,9 @@ describe("planning", () => {
 
   it("starting over clears waiting jobs but keeps the running one and maintenance", async () => {
     await db.planSlot.create({ data: { machineId: ids.big, startAt: new Date(at(-2)), endAt: new Date(at(3)), kind: "JOB", qty: 100, fgItemId: ids.fgA, mouldId: ids.mouldA } });
-    await place({ fgItemId: ids.fgB, qty: 2040 });
+    await place({ fgItemId: ids.fgB, qty: 2400 });
     await blockMachine({ machineId: ids.big, start: at(60), hours: 2, kind: "PM" }, db, NOW);
-    await placeJobs([{ machineId: ids.big, fgItemId: ids.fgA, qty: 6120, start: at(3) }], { clear: true }, db, NOW);
+    await placeJobs([{ machineId: ids.big, fgItemId: ids.fgA, qty: 7200, start: at(3) }], { clear: true }, db, NOW);
     expect((await runs()).map((x) => [x.kind, x.fgItemId, x.from, x.to])).toEqual([["JOB", ids.fgA, -2, 3], ["JOB", ids.fgA, 3, 13], ["PM", null, 60, 62]]);
   });
 });

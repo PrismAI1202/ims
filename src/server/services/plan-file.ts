@@ -53,7 +53,7 @@ export async function planWorkbook(db: PrismaClient = defaultDb, now = new Date(
   const parts = wb.addWorksheet("Parts");
   parts.addRow(["Part", "Name", "Mould", "Smallest machine (T)", "Seconds per part", "Mould change (min)"]).font = { bold: true };
   for (const p of Object.values(ctx.parts).sort((a, b) => a.code.localeCompare(b.code))) {
-    parts.addRow([safeCell(p.code), safeCell(p.name), p.mould, p.minTonnage ?? "", p.secPerPart === null ? "No cycle time" : Math.round(p.secPerPart * 100) / 100, p.changeMin ?? ctx.changeMin]);
+    parts.addRow([safeCell(p.code), safeCell(p.name), p.mould, p.minTonnage ?? "", p.secPerPart === null ? "Not set" : Math.round(p.secPerPart * 100) / 100, p.changeMin ?? ctx.changeMin]);
   }
   [18, 40, 14, 20, 18, 20].forEach((w, i) => { parts.getColumn(i + 1).width = w; });
   return { file: Buffer.from(await wb.xlsx.writeBuffer()), name: `machine-plan-${plantDay(now.getTime())}.xlsx` };

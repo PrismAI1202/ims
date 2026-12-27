@@ -4,9 +4,9 @@ import { dayStart, DAY, fmtDuration, fromInput, HOUR, MIN, parseMoment, plantDay
 
 const NOW = dayStart("2026-12-21") + 8 * HOUR;
 const part = (id: string, mould: string, o: Partial<PlanPart> = {}): PlanPart => ({
-  fgItemId: id, code: id, name: id, mouldId: mould, mould, minTonnage: 50, secPerPart: 0.85, changeMin: null, homeMachineId: null, colourKey: "black", colour: "Black", ...o,
+  fgItemId: id, code: id, name: id, mouldId: mould, mould, minTonnage: 50, secPerPart: 1, changeMin: null, homeMachineId: null, colourKey: "black", colour: "Black", ...o,
 });
-// 0.85 s per part at 85% efficiency = 1 s, so 3,600 parts take exactly one hour.
+// 1 s per part, so 3,600 parts take exactly one hour.
 const base = (runs: PlanRun[] = []): PlanContext => ({
   now: NOW, changeMin: 60, machines: [{ id: "m1", code: "M-01", tonnage: 50 }, { id: "m2", code: "M-02", tonnage: 80 }],
   parts: { A: part("A", "X"), A2: part("A2", "X", { colourKey: "grey", colour: "Grey" }), B: part("B", "Y"), C: part("C", "Z", { minTonnage: 80 }), N: part("N", "W", { secPerPart: null }) }, runs,
@@ -19,8 +19,10 @@ const build = (...jobs: PlanRun[]) => jobs.reduce(insertRun, base());
 
 describe("job time", () => {
   it("is mould change + quantity x time per part", () => {
-    expect(mouldingMin(3600, 0.85)).toBe(60);
-    expect(mouldingMin(1, 0.85)).toBe(1);
+    expect(mouldingMin(3600, 1)).toBe(60);
+    expect(mouldingMin(100, 1)).toBe(2); // 100 seconds, up to the whole minute
+    expect(mouldingMin(1000, 21.5)).toBe(359);
+    expect(mouldingMin(6000, 0.01)).toBe(1);
     expect(at(build(job("a", "A", 1, 3)), "a")).toEqual([1, 5, 60]);
   });
   it("needs no change for the same mould, a purge for another colour, and a mould's own time when it has one", () => {
@@ -105,7 +107,7 @@ describe("finding a place", () => {
       { fgItemId: "B", qty: 3600, due: "2026-12-20", demandLineId: null }, { fgItemId: "N", qty: 5, due: null, demandLineId: null },
     ]);
     expect(suggestions.map((s) => [s.fgItemId, s.spot?.late, s.spot?.setupMin])).toEqual([["B", true, 60], ["A", false, 60], ["A2", false, 15], ["N", undefined, undefined]]);
-    expect(suggestions[3].reason).toMatch(/no cycle time/);
+    expect(suggestions[3].reason).toMatch(/no time per part/);
     expect(mouldClashes(ctx).size).toBe(0);
     for (const a of ctx.runs) for (const b of ctx.runs) if (a !== b && a.machineId === b.machineId) expect(a.start >= b.end - 1 || b.start >= a.end - 1).toBe(true);
   });

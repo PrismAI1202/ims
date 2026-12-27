@@ -297,7 +297,7 @@ function Place({ job, jobs, free, materials, ctx, weeks, stock, demandLink, mana
             </label>
           )}
           {manage && <label className="block text-[13px] font-semibold">Quantity to make<input value={qty} onChange={(e) => onQty(e.target.value)} inputMode="numeric" aria-invalid={!valid || undefined} className={inputCls} /></label>}
-          {valid ? <p className="text-ink-2">{n(count)} × {part.secPerPart.toFixed(2)} s at 85% efficiency = <b className="font-semibold">{fmtDuration(mouldingMin(count, part.secPerPart))}</b>, plus the mould change.</p>
+          {valid ? <p className="text-ink-2">{n(count)} × {part.secPerPart} s a part = <b className="font-semibold">{fmtDuration(mouldingMin(count, part.secPerPart))}</b>, plus the mould change.</p>
             : <p className="text-danger-ink">Enter a whole number above 0.</p>}
           {short.length > 0 && <ShortList short={short} links={manage}>
             <div className="flex flex-wrap items-center gap-2">

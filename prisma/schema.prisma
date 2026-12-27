@@ -373,6 +373,7 @@ model Bom {
   mouldId     String
   mould       Mould               @relation(fields: [mouldId], references: [id])
   partWeightG Decimal             @db.Decimal(10, 3) // net weight of one moulded part
+  secPerPart  Decimal?            @db.Decimal(10, 3) // seconds to make one part: what the machine plan uses. Empty = the mould's cycle time / cavities
   model       String? // the customer's model or project (Sierra, Tiago MCE II): with the part number it names the BOM
   defaultQty  Int? // parts to make the BOM page opens with (the monthly schedule); typing another there doesn't change it
   customers   BomCustomer[]

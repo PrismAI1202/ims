@@ -44,7 +44,7 @@ export async function saveBomAction(formData: FormData) {
     });
     const qty = String(formData.get("defaultQty") ?? "").trim();
     const bom = {
-      mouldId: String(formData.get("mouldId")), partWeightG: Number(formData.get("partWeightG")), lines, alternates: readAlternates(formData),
+      mouldId: String(formData.get("mouldId")), partWeightG: Number(formData.get("partWeightG")), lines, alternates: readAlternates(formData), secPerPart: Number(formData.get("secPerPart")),
       model: String(formData.get("model") ?? ""), defaultQty: qty ? Number(qty) : null, customerIds: formData.getAll("customerId").map(String),
     };
     const requestId = String(formData.get("requestId") ?? "");
@@ -66,7 +66,7 @@ function readDraft(f: FormData) {
   const fors = f.getAll("altRegrindFor").map(String), rgs = f.getAll("altRegrindItem").map(String), pcts = f.getAll("altRegrindPct").map(String);
   return {
     fgItemId: String(f.get("fgItemId") ?? "") || undefined, mouldId: String(f.get("mouldId") ?? "") || undefined,
-    partWeightG: Number(f.get("partWeightG")) || undefined, model: String(f.get("model") ?? ""), defaultQty: Number(f.get("defaultQty")) || null,
+    partWeightG: Number(f.get("partWeightG")) || undefined, secPerPart: Number(f.get("secPerPart")) || undefined, model: String(f.get("model") ?? ""), defaultQty: Number(f.get("defaultQty")) || null,
     customerIds: f.getAll("customerId").map(String),
     lines: ids.map((itemId, i) => ({ itemId, value: Number(values[i] || 0), supplierId: sups[i] || null })).filter((l) => l.itemId),
     alternates: [...grades, ...fors.map((forItemId, i) => ({ kind: "REGRIND" as const, forItemId, itemId: rgs[i] ?? "", maxPct: Number(pcts[i] || 0) })).filter((a) => a.itemId)],

@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { neededBefore, needsFor, shortBy, type BomMaterial, type BomSpec } from "@/lib/bom-need";
-import { partsLeft } from "@/lib/machine-plan";
+import { bomSecPerPart, partsLeft } from "@/lib/machine-plan";
 import { DAY } from "@/lib/plant-time";
 import { runOf } from "./planning";
 
@@ -24,6 +24,8 @@ export interface BomRow extends BomSpec {
   mouldName: string;
   /** Parts to make the BOM page opens with (the BOM's own, else 1,000). */
   defaultQty: number;
+  /** Seconds to make one part; null when neither the BOM nor its mould says. */
+  secPerPart: number | null;
   customers: { id: string; code: string; name: string }[];
   alternates: BomAltView[];
   /** Regrind allowed in all, as a % of the shot weight (0 when none). */
@@ -79,7 +81,7 @@ export async function bomRows(db: Db = defaultDb, now = new Date()): Promise<{ a
     const limits = b.lines.filter((l) => l.kind === "RESIN" && l.item.maxRegrindPct !== null).map((l) => Number(l.item.maxRegrindPct));
     return {
       id: b.id, fgItemId: b.fgItemId, code: b.fgItem.code, name: b.fgItem.name, mould: b.mould.code, mouldName: b.mould.name,
-      model: b.model, title: bomTitle(b.model, b.fgItem), defaultQty: b.defaultQty ?? 1000,
+      model: b.model, title: bomTitle(b.model, b.fgItem), defaultQty: b.defaultQty ?? 1000, secPerPart: bomSecPerPart(b),
       customers: b.customers.map((c) => c.customer).sort((x, y) => x.name.localeCompare(y.name)), cavities: b.mould.cavities, partWeightG: Number(b.partWeightG), runnerWeightG: Number(b.mould.runnerWeightG ?? 0),
       lines, maxRegrindPct: limits.length ? Math.min(...limits) : null, plan: null,
       alternates: b.alternates.map(altView), regrindPct: b.alternates.reduce((a, x) => a + (x.kind === "REGRIND" ? Number(x.maxPct ?? 0) : 0), 0), stock: Object.fromEntries(lines.map((l) => [l.itemId, stock.get(l.itemId) ?? 0])), before: {},
@@ -111,11 +113,11 @@ type EditorAlt = { kind: "GRADE"; forItemId: string; gradeId: string } | { kind:
 
 /** What the BOM editor opens with for a part that has a BOM: its fields, materials in running order, alternates and customers. */
 export async function bomForEditor(fgItemId: string, db: Db = defaultDb) {
-  const bom = await db.bom.findUnique({ where: { fgItemId }, include: { lines: true, alternates: { orderBy: { createdAt: "asc" } }, customers: true } });
+  const bom = await db.bom.findUnique({ where: { fgItemId }, include: { mould: true, lines: true, alternates: { orderBy: { createdAt: "asc" } }, customers: true } });
   if (!bom) return null;
   const order = (k: string) => KIND_ORDER.indexOf(k);
   return {
-    id: bom.id, fgItemId, mouldId: bom.mouldId, partWeightG: Number(bom.partWeightG), model: bom.model ?? "", defaultQty: bom.defaultQty, customerIds: bom.customers.map((c) => c.customerId),
+    id: bom.id, fgItemId, mouldId: bom.mouldId, partWeightG: Number(bom.partWeightG), secPerPart: bomSecPerPart(bom) ?? undefined, model: bom.model ?? "", defaultQty: bom.defaultQty, customerIds: bom.customers.map((c) => c.customerId),
     lines: [...bom.lines].sort((a, b) => order(a.kind) - order(b.kind) || Number(b.pct ?? 0) - Number(a.pct ?? 0))
       .map((l) => ({ itemId: l.itemId, value: Number(l.pct ?? l.qtyPerPart), supplierId: l.supplierId })),
     alternates: bom.alternates.flatMap((a): EditorAlt[] => a.kind === "GRADE" && a.gradeId ? [{ kind: "GRADE" as const, forItemId: a.forItemId, gradeId: a.gradeId }]

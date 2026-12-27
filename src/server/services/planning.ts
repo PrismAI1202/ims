@@ -1,7 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import {
-  changeQty, closeGaps, insertRun, machineFits, moveRun, recalculate, removeRuns, secPerPart, soonest, whyNot,
+  changeQty, closeGaps, insertRun, machineFits, moveRun, recalculate, removeRuns, bomSecPerPart, soonest, whyNot,
   type PlanContext, type PlanPart, type PlanRun,
 } from "@/lib/machine-plan";
 import { checkPlan, MAX_PLAN_ROWS, type PlanSheetRow, type PoLine } from "@/lib/plan-sheet";
@@ -46,7 +46,7 @@ export async function planContext(db: Tx = defaultDb, now = new Date(), from = n
     db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" }, select: { id: true, code: true, tonnage: true } }),
     db.bom.findMany({
       select: {
-        fgItemId: true, mouldId: true, fgItem: { select: { code: true, name: true } }, mould: true,
+        fgItemId: true, mouldId: true, secPerPart: true, fgItem: { select: { code: true, name: true } }, mould: true,
         lines: { where: { kind: "MASTERBATCH" }, select: { kind: true, item: { select: { id: true, name: true } } } },
       },
     }),
@@ -58,7 +58,7 @@ export async function planContext(db: Tx = defaultDb, now = new Date(), from = n
   for (const b of boms) {
     parts[b.fgItemId] = {
       fgItemId: b.fgItemId, code: b.fgItem.code, name: b.fgItem.name, mouldId: b.mouldId, mould: b.mould.code, minTonnage: b.mould.minTonnage,
-      secPerPart: secPerPart(b.mould.cavities, b.mould.idealCycleSec === null ? null : Number(b.mould.idealCycleSec)),
+      secPerPart: bomSecPerPart(b),
       changeMin: b.mould.changeMin, homeMachineId: b.mould.machineId, ...colourOf(b.lines),
     };
   }
@@ -368,7 +368,7 @@ export async function closePlanGaps(machineId: string | null, db: Db = defaultDb
 export async function setMouldChange(minutes: number, db: Db = defaultDb, now = new Date()) {
   return change(db, now, async (ctx, tx) => { await saveMouldChangeMin(minutes, tx); return recalculate({ ...ctx, changeMin: minutes }); });
 }
-/** After a mould's own cycle or change time was edited. */
+/** After a BOM's time per part, or a mould's cycle or change time, was edited. */
 export const recalculatePlan = (db: Db = defaultDb, now = new Date()) => change(db, now, recalculate);
 
 /** Saves a plan from Excel. The rows are checked again here against the plan as it is now. */

@@ -4,7 +4,7 @@ import { remainingQty } from "./demand";
 import { DomainError } from "./inventory";
 import { materialFor } from "./mrp-engine";
 import { basePo } from "@/lib/po-key";
-import { mouldingMin, secPerPart } from "@/lib/machine-plan";
+import { bomSecPerPart, mouldingMin } from "@/lib/machine-plan";
 import { coverOrders, jobsOf } from "@/lib/plan-orders";
 import { runOf } from "./planning";
 import { getMouldChangeMin } from "./settings";
@@ -147,6 +147,6 @@ async function makePlan(itemId: string, horizonEnd: Date, qty: number, scrapPct:
     coming: coming.filter((c) => c.itemId === l.itemId && Number(c.receivedQty) < Number(c.qty)).map((c) => ({ qty: Number(c.qty) - Number(c.receivedQty), on: c.expectedDate, waiting: c.po.status === "PENDING_APPROVAL" }))
       .concat(asks.filter((a) => a.itemId === l.itemId).map((a) => ({ qty: Number(a.qty), on: a.neededBy, waiting: true }))),
   }));
-  const sec = secPerPart(bom.mould.cavities, bom.mould.idealCycleSec === null ? null : Number(bom.mould.idealCycleSec));
+  const sec = bomSecPerPart(bom);
   return { deliveries, materials, mould: bom.mould.code, minTonnage: bom.mould.minTonnage, minutes: sec && qty > 0 ? mouldingMin(qty, sec) + (bom.mould.changeMin ?? changeMin) : null };
 }

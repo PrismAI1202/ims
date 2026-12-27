@@ -4,7 +4,7 @@ import { BLANK_ROW, checkPlan, readPlanRows, type PlanSheetRow } from "./plan-sh
 import { dayStart, HOUR } from "./plant-time";
 
 const NOW = dayStart("2026-12-21") + 8 * HOUR;
-const part = (id: string, mould: string, o: Partial<PlanPart> = {}): PlanPart => ({ fgItemId: id, code: id, name: id, mouldId: mould, mould, minTonnage: 50, secPerPart: 0.85, changeMin: null, homeMachineId: null, colourKey: "k", colour: "K", ...o });
+const part = (id: string, mould: string, o: Partial<PlanPart> = {}): PlanPart => ({ fgItemId: id, code: id, name: id, mouldId: mould, mould, minTonnage: 50, secPerPart: 1, changeMin: null, homeMachineId: null, colourKey: "k", colour: "K", ...o });
 const ctx = (): PlanContext => ({
   now: NOW, changeMin: 60, machines: [{ id: "m1", code: "M-01", tonnage: 50 }, { id: "m2", code: "M-02", tonnage: 80 }],
   parts: { A: part("A", "X"), B: part("B", "Y"), BIG: part("BIG", "Z", { minTonnage: 80 }) }, runs: [],

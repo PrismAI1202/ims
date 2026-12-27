@@ -25,7 +25,7 @@ import { packBoxes } from "../src/server/services/fg";
 import { createDispatch, scanBox, completeDispatch } from "../src/server/services/dispatch";
 import { requestPdir, decidePdir } from "../src/server/services/pdir";
 import { PDIR_CHECKS } from "../src/lib/pdir";
-import { mouldingMin } from "../src/lib/machine-plan";
+import { bomSecPerPart, mouldingMin } from "../src/lib/machine-plan";
 import { expectedConsumption } from "../src/server/services/bom-math";
 
 const DAY = 86_400_000, HOUR = 3_600_000, MIN = 60_000;
@@ -115,7 +115,7 @@ export async function addFinishedOrders(prisma: PrismaClient) {
 
     // A past job, written straight into the plan so the jobs already on it are left where they are. Its length is the plan's own rule.
     const setupMin = bom.mould.changeMin ?? 60, start = day(o.startDay).getTime() + 6 * HOUR;
-    const minutes = setupMin + mouldingMin(o.qty, (bom.mould.idealCycleSec ? Number(bom.mould.idealCycleSec) : 30) / bom.mould.cavities);
+    const minutes = setupMin + mouldingMin(o.qty, bomSecPerPart(bom) ?? 30 / bom.mould.cavities);
     const job = await prisma.planSlot.findFirst({ where: { demandLineId: order.id } }) ?? await prisma.planSlot.create({ data: { machineId: M[o.machine], startAt: new Date(start), endAt: new Date(start + minutes * MIN), setupMin, qty: o.qty, kind: "JOB", mouldId: bom.mouldId, fgItemId: I[o.fg], demandLineId: order.id, userId: planner } });
 
     const before = await prisma.materialRequest.findFirst({ where: { planSlotId: job.id, status: { not: "CANCELLED" } } });

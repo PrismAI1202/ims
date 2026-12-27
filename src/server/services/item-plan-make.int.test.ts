@@ -41,7 +41,7 @@ it("lists the raw materials for the quantity, and what is on its way with its da
   const { make } = (await itemPlan(fg, { horizonDays: 30, scrapPct: 0, qty: 400, today: now }, db))!;
   expect(make!.materials).toMatchObject([{ code: "RM-1", have: 0, coming: [{ qty: 30, on: at(6), waiting: false }, { qty: 25, on: at(8), waiting: true }] }]);
   expect(make!.materials[0].needs).toBeCloseTo(4); // 400 parts x 10 g
-  expect(make!.minutes).toBe(202); // 400 at 18 s each on a machine running 85% of the time, plus an hour to change the mould
+  expect(make!.minutes).toBe(180); // 400 at 18 s each, plus an hour to change the mould
 });
 
 it("has no product part for a raw material", async () => {
