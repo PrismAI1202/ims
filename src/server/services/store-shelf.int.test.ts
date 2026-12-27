@@ -71,6 +71,10 @@ describe("what each store holds", () => {
     expect(await as("STORE_INCHARGE")).toEqual({ stock: 2, requests: 0, orders: 1, quality: 0, mrp: 1, bom: 0, masters: 0, partners: 0 }); // and the resin to buy
     expect(await as("QA_INSPECTOR")).toEqual({ stock: 0, requests: 0, orders: 0, quality: 1, mrp: 0, bom: 0, masters: 0, partners: 0 });
     expect(await as("PLANNER")).toEqual({ stock: 0, requests: 0, orders: 0, quality: 0, mrp: 1, bom: 0, masters: 0, partners: 0 });
+    // What the planner requested waits on Materials to buy, not on Orders, and only for whoever raises the orders.
+    await db.buyRequest.create({ data: { requestNumber: "BR-T", lines: { create: { itemId: ids.part, qty: 5 } } } });
+    expect(await as("STORE_INCHARGE")).toMatchObject({ orders: 1, mrp: 2 });
+    expect(await as("PLANNER")).toMatchObject({ orders: 0, mrp: 1 });
   });
 
   it("counts late supplier POs, and customer POs overdue or at risk, for whoever follows them", async () => {
@@ -80,7 +84,7 @@ describe("what each store holds", () => {
     const line = (customerRef: string, due: number) => db.demandLine.create({ data: { customerId: ids.cust, fgItemId: ids.part, dueDate: day(due), qty: 50, type: "FIRM", customerRef } });
     await line("CPO-1", -5); await line("CPO-2", 5); await line("CPO-3", 60); // overdue, at risk (due soon, nothing planned), far off
     const who = (key: string) => resolveAccess(SYSTEM_ROLES.find((r) => r.key === key)!);
-    const none = { toOrder: 0, toApprove: 0, late: 0, overdue: 0, atRisk: 0 };
+    const none = { toApprove: 0, late: 0, overdue: 0, atRisk: 0 };
     expect(await workOfOrders(who("PLANNER"), db)).toEqual({ ...none, late: 1, overdue: 1, atRisk: 1 });
     expect(await workOfOrders(who("STORE_INCHARGE"), db)).toEqual({ ...none, late: 1 });
     expect(await workOfOrders(who("DISPATCH_OFFICER"), db)).toEqual({ ...none, overdue: 1, atRisk: 1 });

@@ -63,7 +63,7 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
       </dl>
       <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
         <table className="w-full min-w-[72rem] text-sm">
-          <caption className="sr-only">Materials to order, one row per item</caption>
+          <caption className="sr-only">Requested by planner, one row per item</caption>
           <thead className="bg-surface-sunken text-left text-[13px] text-ink-3">
             <tr>
               <th className="w-11 py-2.5 pl-3"><input type="checkbox" aria-label="Select every item" checked={all} disabled={can.length === 0} onChange={() => setPicked(all ? [] : can.map((r) => r.itemId))} className="size-5 accent-[var(--primary)]" /></th>

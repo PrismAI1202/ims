@@ -1,7 +1,7 @@
 import { basePo } from "@/lib/po-key";
 
 // Why a material is needed: the customer orders behind its "Need", one line per product and PO. The lines always add up to Need.
-// Pure: used by Materials to buy and Materials to order.
+// Pure: used by Materials to buy: the suggestions and the planner's requests.
 
 export interface WhyUse {
   code: string; name: string;     // the product it goes into

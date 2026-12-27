@@ -186,7 +186,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const sideHref = (s: "in" | "out") => (s === "in" ? "/orders" : "/orders?dir=sell");
 
   const [all, work] = await Promise.all([listOrders(), workOfOrders(user)]);
-  const { toOrder, toApprove } = work;
+  const { toApprove } = work;
   const today = new Date(new Date().toDateString());
 
   // Supplier POs and dispatches share the plain list filters. Status defaults to "active" so the list opens on what still needs doing.
@@ -283,7 +283,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     return list.length ? { note: list.join(", "), urgent: true, badge: mine || undefined } : { note: "None late" };
   };
   const rail: RailItem[] = [
-    { key: "in", group: "In, what we buy", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...waits([[latePo, "late"], [toOrder, "to order"], [toApprove, "to approve"]], work.late + toOrder + toApprove) },
+    { key: "in", group: "In, what we buy", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...waits([[latePo, "late"], [toApprove, "to approve"]], work.late + toApprove) },
     { key: "pos", group: "Out, what customers order", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...waits([[customerPos.overdue, "overdue"], [customerPos["at-risk"], "at risk"]], work.overdue + work.atRisk) },
     { key: "dispatches", group: "Out, what customers order", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
   ];
@@ -299,8 +299,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           {toApprove > 0 && <Link href="/purchase/approvals" className={btnLink2}>Orders to approve<CountPill n={toApprove} /></Link>}
           {canPo && <>
           <Link href={u({ new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import</Link>
-          <Link href="/orders/po/new" className={btnLink2}><Plus size={16} aria-hidden /> New supplier PO</Link>
-          <Link href="/purchase/to-order" className={btnLink}>Materials to order{toOrder > 0 && <span className="ml-1.5 rounded-full bg-warn-bg px-2 text-xs font-bold leading-5 text-warn-ink">{toOrder}</span>}</Link></>}
+          <Link href="/orders/po/new" className={btnLink}><Plus size={16} aria-hidden /> New supplier PO</Link></>}
         </> : outView === "pos" ? canCustomer && <>
           <Link href={href("/orders", { dir: "sell", new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import</Link>
           <Link href="/demand/po/new" className={btnLink}><Plus size={16} aria-hidden /> New customer PO</Link>

@@ -19,8 +19,8 @@ export function tellApprovers(pos: { id: string; poNumber: string }[], by: { id:
 
 /** Tells whoever buys (the Store Incharge) that the planner asked for material. */
 export function tellBuyers(request: { requestNumber: string; lines: unknown[] }, by: { id: string; name: string }) {
-  pushAfter({ view: "orders", perm: "po.manage", exceptUserId: by.id }, {
-    title: `${request.lines.length} item${request.lines.length === 1 ? "" : "s"} to order`, body: `Asked for by ${by.name} (${request.requestNumber})`, url: "/purchase/to-order", tag: "buy-request",
+  pushAfter({ view: "mrp", perm: "po.manage", exceptUserId: by.id }, {
+    title: `${request.lines.length} item${request.lines.length === 1 ? "" : "s"} to order`, body: `Asked for by ${by.name} (${request.requestNumber})`, url: "/mrp?tab=asked", tag: "buy-request",
   });
 }
 

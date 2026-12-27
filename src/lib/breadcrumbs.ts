@@ -34,7 +34,7 @@ function place(path: string, p: URLSearchParams): { screen: string; tail: Crumb[
       if (get("kind") === "dispatch" || get("view") === "dispatches" || get("new") === "dispatch") return { screen: "/orders", tail: [DISPATCHES] };
       return { screen: "/orders", tail: [get("dir") === "sell" || get("kind") === "demand" ? CUSTOMER_POS : SUPPLIER_POS] };
     case "purchase":
-      return { screen: "/orders", tail: [SUPPLIER_POS, { label: b === "to-order" ? "Materials to order" : b === "approvals" ? "Orders to approve" : "Supplier PO" }] };
+      return { screen: "/orders", tail: [SUPPLIER_POS, { label: b === "approvals" ? "Orders to approve" : "Supplier PO" }] };
     case "dispatch":
       return { screen: "/orders", tail: [DISPATCHES, { label: "Dispatch", href: `/dispatch/${b}` }, ...(c === "dc" ? [{ label: "Delivery challan" }] : c === "pdir" ? [{ label: "Inspection report" }] : [])] };
     case "demand":

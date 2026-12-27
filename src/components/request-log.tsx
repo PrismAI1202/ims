@@ -17,9 +17,9 @@ export function RequestLog({ rows }: { rows: AskedRow[] }) {
   const of = (k: keyof typeof SHOW) => lines.filter(({ l }) => k === "all" || l.status === k), list = of(show);
   const decided = (l: Line) => l.status !== "WAITING" && (l.by || l.decidedAt) ? [l.by, l.decidedAt && shortDay(l.decidedAt)].filter(Boolean).join(", ") : null;
   return (
-    <section className="space-y-3 pt-2" aria-labelledby="request-log">
+    <section className="space-y-3" aria-label="Request log">
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <div><h2 id="request-log" className="text-[15px] font-semibold">Request log</h2><p className="text-[13px] text-ink-3">Every request still waiting, and those ordered or rejected in the last 30 days</p></div>
+        <p className="text-[13px] text-ink-3">Every request still waiting, and those ordered or rejected in the last 30 days</p>
         <div className="flex flex-wrap gap-1 rounded-[10px] bg-surface-sunken p-1" role="group" aria-label="Show requests">
           {(Object.keys(SHOW) as (keyof typeof SHOW)[]).map((k) => (
             <button key={k} type="button" aria-pressed={show === k} onClick={() => setShow(k)} className={cn("min-h-9 cursor-pointer rounded-md px-3 text-sm font-medium text-ink-2", show === k && "bg-surface font-semibold text-ink shadow-sm")}>{SHOW[k]} {of(k).length}</button>

@@ -38,20 +38,19 @@ export async function workOfQuality(user: Who, db: Db = defaultDb): Promise<Reco
   return Object.fromEntries(QUALITY_TABS.map((t) => [t, mine.includes(t) ? at(t) : 0])) as Record<QualityTab, number>;
 }
 
-export interface OrdersWork { toOrder: number; toApprove: number; late: number; overdue: number; atRisk: number }
+export interface OrdersWork { toApprove: number; late: number; overdue: number; atRisk: number }
 /**
- * What needs somebody on Orders. In: items to order, orders to approve, and supplier POs past their expected date, for whoever buys or plans.
+ * What needs somebody on Orders. In: orders to approve, and supplier POs past their expected date, for whoever buys or plans.
  * Out: customer POs overdue or at risk (the same states the list shows), for whoever plans or sends them.
  */
 export async function workOfOrders(user: Who, db: Db = defaultDb): Promise<OrdersWork> {
   const buys = can(user, "po.manage"), approves = can(user, "po.approve");
-  const [toOrder, toApprove, late, out] = await Promise.all([
-    buys ? toOrderCount(db) : 0,
+  const [toApprove, late, out] = await Promise.all([
     approves ? db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }) : 0,
     buys || approves || can(user, "mrp.plan") ? latePoCount(db) : 0,
     mayCloseOrders(user) ? poTracker({ filter: "open" }, db).then((t) => t.counts) : null,
   ]);
-  return { toOrder, toApprove, late, overdue: out?.overdue ?? 0, atRisk: out?.["at-risk"] ?? 0 };
+  return { toApprove, late, overdue: out?.overdue ?? 0, atRisk: out?.["at-risk"] ?? 0 };
 }
 
 /** The numbers for the menu. A screen the user can't act on has none. Slow on a large plant: the menu asks for it after the page is up. */
@@ -62,7 +61,7 @@ export async function workCounts(user: Who, db: Db = defaultDb): Promise<Partial
     when(canView(user, "requests") && can(user, "stock.issue"), async () => (await requestsToIssue(db)).length),
     when(canView(user, "orders"), async () => Object.values(await workOfOrders(user, db)).reduce((a, x) => a + x, 0)),
     when(canView(user, "quality"), async () => Object.values(await workOfQuality(user, db)).reduce((a, x) => a + x, 0)),
-    when(canView(user, "mrp"), () => toBuyCount(db)),
+    when(canView(user, "mrp"), async () => { const [suggested, asked] = await Promise.all([toBuyCount(db), can(user, "po.manage") ? toOrderCount(db) : 0]); return suggested + asked; }), // as its left panel
     when(canView(user, "bom") && can(user, "bom.manage"), async () => (await bomsToFinish(db)).count),
     when(canView(user, "masters") && can(user, "masters.manage"), () => itemsToComplete(db)),
     when(canView(user, "partners") && can(user, "partners.manage"), async () => { const n = await partnersToComplete(db); return n.suppliers + (can(user, "customers.view") ? n.customers : 0); }),

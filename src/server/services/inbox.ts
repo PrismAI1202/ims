@@ -77,7 +77,7 @@ const TASKS: TaskDef[] = [
     count: async (db) => (await draftPos(db)).filter((d) => d.rejected.length > 0 || (d.asked && d.ready)).length,
   },
   {
-    key: "to-order", view: "orders", perm: "po.manage", kind: "act", href: "/purchase/to-order", title: "Materials to order",
+    key: "to-order", view: "mrp", perm: "po.manage", kind: "act", href: "/mrp?tab=asked", title: "Requested by planner",
     sub: "Asked for by the planner; choose the supplier and raise the order",
     count: (db) => toOrderCount(db),
   },
