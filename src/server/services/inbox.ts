@@ -60,6 +60,11 @@ const TASKS: TaskDef[] = [
     count: (db, { userId, now }) => db.priceChange.count({ where: { side, status: "REJECTED", requestedById: userId, decidedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   })),
   {
+    key: "items-setup", view: "masters", perm: "masters.manage", kind: "act", href: "/masters?setup=1", title: "New items to complete",
+    sub: "Added from a BOM without stock levels or a supplier price; saving each in Masters takes it off the list",
+    count: (db) => db.item.count({ where: { setupNeeded: true, active: true } }),
+  },
+  {
     key: "part-requests", view: "bom", perm: "bom.manage", kind: "act", href: "/bom", title: "Products that need a BOM", sub: "A customer PO waits for each; the planner asked",
     count: (db) => db.partRequest.count({ where: { status: "PENDING" } }),
   },

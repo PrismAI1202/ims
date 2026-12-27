@@ -1,4 +1,4 @@
-import { expectedConsumption, isBlend, type BomLineKind } from "@/server/services/bom-math";
+import { expectedConsumption, isBlend, type BomLineKind, type BomStage } from "@/server/services/bom-math";
 import { roundToPacks } from "./stores";
 import { num } from "@/components/partners/format";
 
@@ -8,6 +8,7 @@ export interface BomMaterial {
   itemId: string; code: string; name: string; category: string; kind: BomLineKind; uom: string;
   pct: number | null; qtyPerPart: number | null; packSize: number | null;
   supplier?: string | null; // first choice of supplier
+  stage?: BomStage; // when it is needed (moulding, assembly, packing); left out, moulding for all but packaging
 }
 export interface BomSpec { cavities: number; partWeightG: number; runnerWeightG: number; lines: BomMaterial[] }
 export interface Need { line: BomMaterial; qty: number; packs: number | null }

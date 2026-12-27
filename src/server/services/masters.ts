@@ -47,17 +47,33 @@ const BOUGHT = (category: string) => category !== "FG" && category !== "REGRIND"
  * Creates an item and, optionally, the supplier and buying price that make it purchasable: the price master is what MRP
  * and "Raise PO" use to pick a supplier, so an item without one can be tracked in Stores but not ordered automatically.
  */
-export async function createItemWithSupplier(raw: unknown, suppliers: SupplierPriceInput | SupplierPriceInput[] | null, db: Db = defaultDb) {
-  return db.$transaction((tx) => createItemIn(tx, raw, suppliers));
+export async function createItemWithSupplier(raw: unknown, suppliers: SupplierPriceInput | SupplierPriceInput[] | null, db: Db = defaultDb, from?: string) {
+  return db.$transaction((tx) => createItemIn(tx, raw, suppliers, from));
 }
 
-/** The same, inside a transaction you already have (the BOM import creates items and BOMs together). */
-export async function createItemIn(tx: Prisma.TransactionClient, raw: unknown, suppliers: SupplierPriceInput | SupplierPriceInput[] | null) {
+/**
+ * What an item added in passing (from a BOM, by hand or from a file) still lacks before the plan and the store can use it fully: stock
+ * levels, and a supplier with a price for anything bought. Empty: nothing.
+ */
+export function setupLacks(v: { category: string; minStock?: number; reorderPoint?: number; maxStock?: number }, suppliers: number): string[] {
+  const lacks: string[] = [];
+  if (!(v.minStock || v.reorderPoint || v.maxStock)) lacks.push("stock levels");
+  if (BOUGHT(v.category) && v.category !== "RETURNABLE" && suppliers === 0) lacks.push("a supplier and price");
+  return lacks;
+}
+
+/**
+ * The same, inside a transaction you already have (the BOM import creates items and BOMs together). With `from` (the item is added
+ * while making a BOM), an item left without stock levels or a supplier price is put on the admin's list to complete (`setupNeeded`).
+ */
+export async function createItemIn(tx: Prisma.TransactionClient, raw: unknown, suppliers: SupplierPriceInput | SupplierPriceInput[] | null, from?: string) {
   const v = parse(itemSchema, raw);
   const list = suppliers === null ? [] : Array.isArray(suppliers) ? suppliers : [suppliers];
   if (list.length && !BOUGHT(v.category)) throw new DomainError(`${v.category === "FG" ? "Finished goods are made here" : "Regrind is made here"}, so there is no supplier to set.`, ["category"]);
   checkDistinct(list.map((r) => r.supplierId), "supplierId", "A supplier is listed more than once.");
-  const item = await guarded("An item", () => tx.item.create({ data: v }));
+  const lacks = from ? setupLacks(v, list.length) : [];
+  const setup = lacks.length ? { setupNeeded: true, setupNote: `${from}. Still needs ${lacks.join(" and ")}.` } : {};
+  const item = await guarded("An item", () => tx.item.create({ data: { ...v, ...setup } }));
   for (const s of list) await addSupplierPrice(tx, item.id, s);
   return item;
 }
@@ -142,6 +158,7 @@ export async function updateItem(id: string, raw: unknown, db: Db = defaultDb) {
     hsnCode: v.hsnCode ?? null,
     unitPrice: undefined, // never changed here: the first one is set below, later ones are asked for and approved (prices.ts)
     packSize: v.packSize ?? null,
+    setupNeeded: false, setupNote: null, // the admin has looked at it and saved it: off their list
   };
   if (v.unitPrice !== undefined) await setFirstSellingPrice(db, id, v.unitPrice);
   return guarded("An item", () => db.item.update({ where: { id }, data }));

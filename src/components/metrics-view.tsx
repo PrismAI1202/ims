@@ -77,7 +77,7 @@ export function MetricsView({ data, footer, views }: { data: MetricsData; footer
       )}
       {data.missingCycle.length > 0 && (
         <div className="rounded-xl bg-warn-bg px-3.5 py-2.5 text-[13px] text-warn-ink">
-          Performance can&apos;t be measured for {data.missingCycle.join(", ")} because the standard cycle time isn&apos;t set. Add it under Maintenance → mould settings.
+          Performance can&apos;t be measured for {data.missingCycle.join(", ")} because the standard cycle time isn&apos;t set. Add it under Moulds &amp; Machines → mould settings.
         </div>
       )}
 

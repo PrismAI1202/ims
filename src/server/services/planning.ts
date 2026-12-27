@@ -1,7 +1,8 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
+import { forMoulding } from "./bom-math";
 import {
-  changeQty, closeGaps, insertRun, machineFits, moveRun, recalculate, removeRuns, secPerPart, soonest, whyNot,
+  changeQty, closeGaps, insertRun, moveRun, recalculate, removeRuns, secPerPart, soonest, whyNotOn,
   type PlanContext, type PlanPart, type PlanRun,
 } from "@/lib/machine-plan";
 import { checkPlan, MAX_PLAN_ROWS, type PlanSheetRow, type PoLine } from "@/lib/plan-sheet";
@@ -46,7 +47,7 @@ export async function planContext(db: Tx = defaultDb, now = new Date(), from = n
     db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" }, select: { id: true, code: true, tonnage: true } }),
     db.bom.findMany({
       select: {
-        fgItemId: true, mouldId: true, fgItem: { select: { code: true, name: true } }, mould: true,
+        fgItemId: true, mouldId: true, fgItem: { select: { code: true, name: true } }, mould: { include: { runTimes: true } },
         lines: { where: { kind: "MASTERBATCH" }, select: { kind: true, item: { select: { id: true, name: true } } } },
       },
     }),
@@ -60,6 +61,7 @@ export async function planContext(db: Tx = defaultDb, now = new Date(), from = n
       fgItemId: b.fgItemId, code: b.fgItem.code, name: b.fgItem.name, mouldId: b.mouldId, mould: b.mould.code, minTonnage: b.mould.minTonnage,
       secPerPart: secPerPart(b.mould.cavities, b.mould.idealCycleSec === null ? null : Number(b.mould.idealCycleSec)),
       changeMin: b.mould.changeMin, homeMachineId: b.mould.machineId, ...colourOf(b.lines),
+      times: Object.fromEntries(b.mould.runTimes.map((t) => [t.machineId, { secPerPart: Number(t.cycleSec) / Math.max(1, b.mould.cavities), changeMin: t.setupMin }])),
     };
   }
   const runs = new Map([...last, ...slots].map((s) => [s.id, runOf(s)]));
@@ -173,7 +175,8 @@ export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promi
     stock, incoming, waiting, asked, buying,
     boms: Object.fromEntries(boms.map((b) => [b.fgItemId, {
       cavities: b.mould.cavities, partWeightG: Number(b.partWeightG), runnerWeightG: Number(b.mould.runnerWeightG ?? 0),
-      lines: b.lines.map((l) => ({
+      // Only what moulding needs holds a job up: assembly and packing materials are needed after First QC.
+      lines: forMoulding(b.lines).map((l) => ({
         itemId: l.itemId, code: l.item.code, name: l.item.name, category: l.item.category, kind: l.kind, uom: l.item.uom,
         pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart), packSize: l.item.packSize === null ? null : Number(l.item.packSize),
       })),
@@ -275,8 +278,8 @@ const machineOf = (ctx: PlanContext, id: string) => {
 export function checkFit(ctx: PlanContext, machineId: string, fgItemId: string | null): PlanPart {
   const m = machineOf(ctx, machineId), part = fgItemId ? ctx.parts[fgItemId] : undefined;
   if (!part) throw new DomainError("That part has no BOM, so there is no mould to plan.");
-  if (!part.secPerPart) throw new DomainError(whyNot(part, ctx.machines));
-  if (!machineFits(m, part)) throw new DomainError(`${m.code} is ${m.tonnage ?? "?"} T. ${part.mould} needs at least ${part.minTonnage} T.`, ["machineId"]);
+  const why = whyNotOn(part, m);
+  if (why) throw new DomainError(why, ["machineId"]);
   return part;
 }
 export const checkQty = (qty: number) => { if (!Number.isInteger(qty) || qty <= 0 || qty > 1e8) throw new DomainError("Quantity must be a whole number above 0.", ["qty"]); };

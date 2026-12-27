@@ -10,7 +10,9 @@ import { BomMaterials } from "@/components/bom/bom-materials";
 import { bomForEditor, bomTitle } from "@/server/services/bom-view";
 import { BomForm } from "@/components/bom-form";
 import { Tabs } from "@/components/ui/nav";
-import { saveBomAction } from "../actions";
+import { duplicateBomAction, saveBomAction } from "../actions";
+import { SidePanel } from "@/components/side-panel";
+import { DuplicateBomForm } from "@/components/bom/duplicate-bom-form";
 import { bomRun } from "@/server/services/bom-variance";
 import { TOLERANCE_PCT, type BomKind } from "@/lib/bom-variance";
 import { DownloadLink } from "@/components/download-link";
@@ -49,7 +51,7 @@ function Block({ color, title, note, children, aside }: { color: string; title: 
  */
 export default async function BomDetail({
   params, searchParams,
-}: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; edit?: string; from?: string; to?: string; error?: string; ok?: string }> }) {
+}: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; edit?: string; from?: string; to?: string; error?: string; ok?: string; copy?: string }> }) {
   const user = await requireView("bom");
   const [{ id }, sp] = await Promise.all([params, searchParams]);
   const bom = await db.bom.findUnique({ where: { id }, include: { fgItem: true, mould: true, lines: { include: { item: true } }, customers: { include: { customer: true } }, alternates: { include: { item: true, grade: { include: { supplier: true } } }, orderBy: { createdAt: "asc" } } } });
@@ -58,6 +60,12 @@ export default async function BomDetail({
   const canEdit = can(user, "bom.manage"), canVariance = can(user, "reports.view");
   const tab = sp.tab === "variance" && canVariance ? "variance" : "bom";
   const editing = tab === "bom" && canEdit && sp.edit === "1";
+  const copying = tab === "bom" && canEdit && !editing && sp.copy === "1";
+  // Parts a copy can go to: finished parts in use with no BOM, no draft and not an assembly.
+  const copyTo = copying ? await db.item.findMany({
+    where: { category: "FG", active: true, id: { not: bom.fgItemId }, boms: { none: {} }, masterBom: null, bomDrafts: { none: { kind: "PART" } } },
+    orderBy: { code: "asc" }, select: { id: true, code: true, name: true },
+  }) : [];
   const base = `/bom/${bom.id}`;
   const today = new Date();
   const from = parse(sp.from, new Date(today.getTime() - 30 * 86_400_000));
@@ -99,7 +107,12 @@ export default async function BomDetail({
       <Link href="/bom" className="-ml-1 flex min-h-9 w-fit items-center gap-1 text-sm font-semibold text-ink-2 hover:text-accent"><ChevronLeft size={16} aria-hidden /> All BOMs</Link>
       <PageHeader eyebrow="BOM" title={bomTitle(bom.model, bom.fgItem)}
         subtitle={[bom.model ? bom.fgItem.name : bom.fgItem.code, `${/^mould\b/i.test(bom.mould.name) ? "" : "Mould "}${bom.mould.name === bom.mould.code ? bom.mould.code : `${bom.mould.name} (${bom.mould.code})`}`, `${bom.mould.cavities} cav`].join(" · ")}
-        right={canEdit && tab === "bom" && !editing ? <Link href={`${base}?edit=1`} scroll={false} className={btnCls}>Edit BOM</Link> : undefined}>
+        right={canEdit && tab === "bom" && !editing ? (
+          <span className="flex flex-wrap gap-2">
+            <Link href={`${base}?copy=1`} scroll={false} className={btnSecondaryCls}>Duplicate</Link>
+            <Link href={`${base}?edit=1`} scroll={false} className={btnCls}>Edit BOM</Link>
+          </span>
+        ) : undefined}>
         <dl className="flex flex-wrap items-end gap-x-8 gap-y-2">
           <div>
             <dt className="text-xs font-semibold text-ink-3">Net part weight</dt>
@@ -130,14 +143,20 @@ export default async function BomDetail({
         { href: base, label: "BOM", active: tab === "bom" },
         { href: `${base}?tab=variance`, label: "BOM variance", active: tab === "variance" },
       ]} />}
-      {!editing && <Flash error={sp.error} ok={sp.ok} />}
+      {!editing && !copying && <Flash error={sp.error} ok={sp.ok} />}
+      {copying && (
+        <SidePanel narrow closeHref={base} title={`Duplicate ${bomTitle(bom.model, bom.fgItem)}`} subtitle="A draft copy for each variant: another colour, a customer's own marking">
+          <Flash error={sp.error} />
+          <DuplicateBomForm action={duplicateBomAction} fromFgItemId={bom.fgItemId} fromCode={bom.fgItem.code} parts={copyTo} />
+        </SidePanel>
+      )}
 
       {editing && options && (
         <section className="space-y-3 rounded-2xl border border-line bg-white p-4" aria-label="Edit BOM">
           <h2 className="text-sm font-semibold">Edit BOM</h2>
           <Flash error={sp.error} />
           <div>
-            <BomForm action={saveBomAction} back={`${base}?edit=1`} canAddItems={can(user, "masters.manage")} canGroups grades={options[3]}
+            <BomForm action={saveBomAction} back={`${base}?edit=1`} canAddItems={can(user, "masters.manage") || can(user, "bom.manage")} canSetup={can(user, "masters.manage")} canGroups grades={options[3]}
               suppliers={options[2].map((x) => ({ id: x.id, name: x.name }))}
               fgItems={[{ id: bom.fgItemId, code: bom.fgItem.code, name: bom.fgItem.name }]}
               moulds={options[1].map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities }))}

@@ -19,11 +19,11 @@ import { ItemFields } from "./item-fields";
 
 export const instant = false;
 
-type Search = { by?: string; q?: string; type?: string; status?: string; sup?: string; item?: string; new?: string; error?: string; ok?: string };
+type Search = { by?: string; q?: string; type?: string; status?: string; sup?: string; setup?: string; item?: string; new?: string; error?: string; ok?: string };
 
 const BOUGHT = (category: string) => category !== "FG" && category !== "REGRIND";
 // Customer-owned returnables (stock not tracked) are never bought, so they have no supplier to list.
-const BUYS = (i: { category: string; stockTracked: boolean }) => BOUGHT(i.category) && i.stockTracked;
+const BUYS = (i: { category: string; stockTracked: boolean }) => BOUGHT(i.category) && (i.category !== "RETURNABLE" || i.stockTracked);
 const money = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 const rowCls = "grid items-center gap-x-4 gap-y-1.5 p-3 md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_minmax(0,1.7fr)_auto]";
 
@@ -35,6 +35,7 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
   const group = TYPE_GROUPS.some((g) => g.key === sp.type) ? String(sp.type) : undefined;
   const status = sp.status === "inactive" || sp.status === "all" ? sp.status : "active";
   const noSupplier = sp.sup === "none";
+  const toSetup = sp.setup === "1"; // added from a BOM, waiting for the admin to complete
 
   const [items, suppliers] = await Promise.all([
     db.item.findMany({ orderBy: { code: "asc" }, include: { prices: { include: { supplier: true }, orderBy: { price: "asc" } } } }),
@@ -46,18 +47,19 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
   const byStatus = (list: typeof items) => list.filter((i) => status === "all" || (status === "active") === i.active);
   const matchesGroup = (i: (typeof items)[number]) => !group || itemType(i.category).group === group;
   const lacking = (i: (typeof items)[number]) => i.active && BUYS(i) && i.prices.length === 0;
-  const shown = byStatus(base).filter((i) => matchesGroup(i) && (!noSupplier || lacking(i)));
+  const unset = (i: (typeof items)[number]) => i.active && i.setupNeeded;
+  const shown = byStatus(base).filter((i) => matchesGroup(i) && (!noSupplier || lacking(i)) && (!toSetup || unset(i)));
   type Item = (typeof items)[number];
   const listSort: SortBy<Item> = {
     item: { of: (i) => i.code, first: "asc" }, unit: { of: (i) => i.uom, first: "asc" }, stock: { of: (i) => (BUYS(i) || i.category === "FG" ? Number(i.reorderPoint) : null), first: "desc" },
     suppliers: { of: (i) => (BUYS(i) ? i.prices.length : null), first: "asc" }, status: { of: (i) => (i.active ? 0 : 1), first: "asc" },
   };
   const by = parseSort(sp.by, listSort), rows = by ? sortRows(shown, listSort[by.key].of, by.dir) : shown;
-  const params = { by: sortParam(by), q, type: group, status: status === "active" ? undefined : status, sup: noSupplier ? "none" : undefined };
+  const params = { by: sortParam(by), q, type: group, status: status === "active" ? undefined : status, sup: noSupplier ? "none" : undefined, setup: toSetup ? "1" : undefined };
   const u = (over: Record<string, string | undefined>) => href("/masters", { ...params, ...over });
   const closeHref = href("/masters", params);
   const groupCount = (g: string) => byStatus(base).filter((i) => itemType(i.category).group === g).length;
-  const nLacking = base.filter(lacking).length;
+  const nLacking = base.filter(lacking).length, nSetup = base.filter(unset).length;
 
   const open = sp.item ? items.find((i) => i.id === sp.item) : undefined;
   const supplierOptions = suppliers.map((s) => ({ id: s.id, label: s.name, hint: `Lead time ${s.leadTimeDays} day${s.leadTimeDays === 1 ? "" : "s"}` }));
@@ -103,6 +105,7 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
             { href: u({ status: "inactive" }), label: "Inactive", active: status === "inactive" },
             { href: u({ status: "all" }), label: "All", active: status === "all" },
           ])}
+          {nSetup > 0 && seg([{ href: u({ setup: toSetup ? undefined : "1" }), label: "To complete", n: nSetup, active: toSetup }])}
           {nLacking > 0 && seg([{ href: u({ sup: noSupplier ? undefined : "none" }), label: "No supplier", n: nLacking, active: noSupplier }])}
         </div>
       </section>
@@ -141,6 +144,7 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
                         </>}
                   </span>
                   <span className="flex items-center gap-1.5 md:justify-end">
+                    {i.active && i.setupNeeded && <span title={i.setupNote ?? "Added from a BOM"} className="rounded bg-warn-bg px-1.5 py-0.5 text-[10px] font-bold uppercase text-warn-ink">To complete</span>}
                     {i.requiresCoa && <span title="COA required at GRN" className="rounded bg-info-bg px-1.5 py-0.5 text-[10px] font-bold uppercase text-info-ink">COA</span>}
                     <Badge tone={i.active ? "ok" : "neutral"}>{i.active ? "Active" : "Inactive"}</Badge>
                   </span>
@@ -173,6 +177,11 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
       {open && (
         <SidePanel title={open.code} subtitle={`${open.name} · ${itemType(open.category).name}`} closeHref={closeHref}>
           <Flash error={sp.error} />
+          {open.setupNeeded && (
+            <p className="mb-4 rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn-ink">
+              <b>To complete.</b> {open.setupNote ?? "Added from a BOM."} Set its stock levels{BUYS(open) ? " and add a supplier with its price" : ""}, then save: it leaves your list.
+            </p>
+          )}
           <Form action={saveItem} className="space-y-4" key={open.id}>
             <input type="hidden" name="id" value={open.id} />
             <input type="hidden" name="back" value={closeHref} />

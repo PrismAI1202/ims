@@ -116,8 +116,9 @@ const Total = ({ label, value, bad }: { label: string; value: number; bad?: bool
  * The form of First QC, Final QC and PDI. What isn't entered as failed passes, and the line by the button says what saving will do.
  * `partial` lets the inspector check part of a lot now (after assembly).
  */
-export function PartsCheck({ action, lotNumber, qty, partial = false, noRegrind, passTo, size, boxes = [], byBox = false }: {
+export function PartsCheck({ action, lotNumber, qty, partial = false, noRegrind, passTo, size, boxes = [], byBox = false, from }: {
   action: FormAction; lotNumber: string; qty: number; partial?: boolean;
+  /** Where the check was opened from (Stores staging): the save goes back there. */ from?: string;
   /** PDI: loose stock may be entered as full boxes plus loose parts. Elsewhere parts aren't boxed yet. */ byBox?: boolean;
   noRegrind?: string; // why these parts can't be reground
   passTo: string; // "go to WIP staging for the store"
@@ -135,6 +136,7 @@ export function PartsCheck({ action, lotNumber, qty, partial = false, noRegrind,
   return (
     <Form action={action} className="space-y-4">
       <input type="hidden" name="lot" value={lotNumber} />
+      {from && <input type="hidden" name="from" value={from} />}
       {partial && (
         <label className="block max-w-xs text-[13px]">Parts checked now
           <input name="checked" type="number" min="1" max={qty} step="1" required value={checked} onChange={(e) => setChecked(e.target.value)} className={inputCls} />

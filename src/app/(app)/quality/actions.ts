@@ -47,12 +47,15 @@ function failedParts(f: FormData) {
 const boxDecisions = (f: FormData) => [...f.entries()].flatMap(([k, v]): BoxDecision[] =>
   k.startsWith("box_") && (v === "REGRIND" || v === "SCRAP" || v === "OPEN") ? [{ boxCode: k.slice(4), to: v }] : []);
 
+/** A check opened from Stores staging goes back there once saved; anything else to its Quality tab. */
+const fromStores = (f: FormData, own: string) => { const s = String(f.get("from") ?? ""); return s.startsWith("/stock?") ? s : own; };
+
 export async function decideInward(formData: FormData) {
   const user = await requirePermission("qc.inspect");
   // "REJECTED:RETURN" and "REJECTED:SCRAP" carry where a rejected lot goes.
   const [decision, reject] = text(formData, "decision").split(":") as ["APPROVED" | "REJECTED" | "DEVIATED", ("RETURN" | "SCRAP")?];
   let message = "";
-  return runAction(qualityHref("inward"), () => message, async () => {
+  return runAction(fromStores(formData, qualityHref("inward")), () => message, async () => {
     if (!["APPROVED", "REJECTED", "DEVIATED"].includes(decision)) throw new DomainError("Choose a decision.");
     if (decision === "REJECTED" && reject !== "RETURN" && reject !== "SCRAP") throw new DomainError("Choose whether the rejected lot goes back to the supplier or to scrap.");
     // A test left blank needs a note saying why (not applicable to this material, no instrument today, from the COA), so a lot is never passed on nothing.
@@ -119,7 +122,7 @@ export async function scrapRejected(formData: FormData) {
 export async function checkMoulded(formData: FormData) {
   const user = await requirePermission("scrap.approve");
   let message = "";
-  return runAction(qualityHref("firstqc"), () => message, async () => {
+  return runAction(fromStores(formData, qualityHref("firstqc")), () => message, async () => {
     const lotNumber = text(formData, "lot"), f = failedParts(formData);
     const r = await decideFirstQc({ lotNumber, ...f, userId: user.id });
     message = [r.pass > 0 && `${n(r.pass)} passed and are in WIP staging for the store.`, went(r.regrind, r.scrap), `Report ${r.report} saved.`].filter(Boolean).join(" ");

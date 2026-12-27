@@ -159,7 +159,9 @@ export async function updateMouldSettings(input: MouldSettingsInput, db: Db = de
   const saved = await db.mould.update({
     where: { id: input.mouldId },
     data: {
-      idealCycleSec: input.idealCycleSec ?? null, minTonnage: input.minTonnage ?? null, changeMin: input.changeMin ?? null,
+      // Left out (undefined): kept. The cycle and change time are set with the run times, on the same screen.
+      ...(input.idealCycleSec !== undefined && { idealCycleSec: input.idealCycleSec }), minTonnage: input.minTonnage ?? null,
+      ...(input.changeMin !== undefined && { changeMin: input.changeMin }),
       pmIntervalShots: input.pmIntervalShots, lifeShots: input.lifeShots, openingShots: input.openingShots,
     },
   });

@@ -142,7 +142,7 @@ export function ChangeTimePanel({ ctx, send, busy, error, onClose }: Base) {
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); send(() => changeTimeAction(Number(min)), onClose); }}>
           <Flash error={error ?? undefined} />
           <label className={label}>Minutes per mould change<input type="number" required min="0" max="1440" step="1" value={min} onChange={(e) => setMin(e.target.value)} className={inputCls} /></label>
-          <p className="text-sm text-ink-3">Used for every mould without its own time. A big mould can have its own, under Maintenance, Mould settings. Jobs that haven’t started are worked out again when you save.</p>
+          <p className="text-sm text-ink-3">Used for every mould without its own time. A big mould can have its own, under Moulds &amp; Machines, Mould settings. Jobs that haven’t started are worked out again when you save.</p>
           <Button type="submit" loading={busy}>Save</Button>
         </form>
       </Card>

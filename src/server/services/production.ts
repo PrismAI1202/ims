@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import {
-  expectedConsumption, KIND_CATEGORY, regrindLimit, regrindShare, round, runnerKg, splitRegrind, validateAlternates, validateBomLines, validateBooking,
+  expectedConsumption, KIND_CATEGORY, regrindLimit, regrindShare, round, runnerKg, splitRegrind, stageFor, forMoulding, validateAlternates, validateBomLines, validateBooking,
   type BomAltInput, type BomLineInput,
 } from "./bom-math";
 import { finishDrafts } from "./bom-drafts";
@@ -52,7 +52,7 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
   // Old files and fixtures still carry regrind as a blend line: it becomes an alternate of the main resin.
   const split = splitRegrind(input.lines);
   const lines = split.lines;
-  const existing = await db.bom.findUnique({ where: { fgItemId: input.fgItemId }, include: { alternates: true, lines: { select: { itemId: true, supplierId: true } } } });
+  const existing = await db.bom.findUnique({ where: { fgItemId: input.fgItemId }, include: { alternates: true, lines: { select: { itemId: true, supplierId: true, stage: true } } } });
   const kept: BomAltInput[] = input.alternates ?? (existing?.alternates ?? []).flatMap((a): BomAltInput[] =>
     a.kind === "GRADE" && a.gradeId ? [{ kind: "GRADE", forItemId: a.forItemId, gradeId: a.gradeId }]
       : a.kind === "REGRIND" && a.itemId ? [{ kind: "REGRIND", forItemId: a.forItemId, itemId: a.itemId, maxPct: Number(a.maxPct ?? 0) }] : [])
@@ -107,10 +107,18 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
   const head = { ...(model !== undefined && { model }), ...(input.defaultQty !== undefined && { defaultQty: input.defaultQty }) };
   const customerData = customerIds && { create: customerIds.map((customerId) => ({ customerId })) };
 
-  const lineData = lines.map((l) => ({
-    itemId: l.itemId, kind: l.kind, pct: l.pct ?? null, qtyPerPart: l.qtyPerPart ?? null, // Left out (files, fixtures), a material keeps the supplier it had; an empty choice clears it.
-    supplierId: l.supplierId === undefined ? (existing?.lines.find((x) => x.itemId === l.itemId)?.supplierId ?? null) : l.supplierId || null,
-  }));
+  const lineData = lines.map((l) => {
+    // A material can be on the BOM once per stage: what it had is the old line of the same item at the same stage, else of the same item.
+    const before = existing?.lines.filter((x) => x.itemId === l.itemId) ?? [];
+    const twin = lines.some((x) => x !== l && x.itemId === l.itemId); // on two lines here: each says its stage, or takes its kind's
+    const stage = stageFor(l.kind, l.stage ?? (twin ? undefined : before[0]?.stage)); // as chosen, else what the material had, else its kind's usual step
+    const had = before.find((x) => x.stage === stage) ?? before[0];
+    return {
+      itemId: l.itemId, kind: l.kind, pct: l.pct ?? null, qtyPerPart: l.qtyPerPart ?? null, stage,
+      // Left out (files, fixtures), a material keeps the supplier it had; an empty choice clears it.
+      supplierId: l.supplierId === undefined ? (had?.supplierId ?? null) : l.supplierId || null,
+    };
+  });
   const altData = alternates.map((a) => a.kind === "GRADE"
     ? { kind: "GRADE" as const, forItemId: a.forItemId, gradeId: a.gradeId }
     : { kind: "REGRIND" as const, forItemId: a.forItemId, itemId: a.itemId, maxPct: a.maxPct });
@@ -234,8 +242,9 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
   const runnerWeightG = Number(bom.mould.runnerWeightG ?? 0);
   const runner = input.runnerKgActual ?? runnerKg(input.shots, runnerWeightG);
 
+  // What moulding uses: materials for assembly and packing are used later, not at the press.
   const expected = expectedConsumption({
-    lines: bom.lines.map((l) => ({
+    lines: forMoulding(bom.lines).map((l) => ({
       itemId: l.itemId, kind: l.kind, pct: l.pct === null ? undefined : Number(l.pct),
       qtyPerPart: l.qtyPerPart === null ? undefined : Number(l.qtyPerPart),
     })),

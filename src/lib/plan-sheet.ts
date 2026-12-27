@@ -1,4 +1,4 @@
-import { insertRun, machineFits, mouldClashes, removeRuns, soonest, whyNot, type PlanContext, type PlanPart, type PlanRun, type RunKind } from "./machine-plan";
+import { fastestSec, insertRun, mouldClashes, removeRuns, soonest, whyNot, whyNotOn, type PlanContext, type PlanPart, type PlanRun, type RunKind } from "./machine-plan";
 import { allFrom, carried, newShorts, shortText, stopped, type PlanMaterials } from "./plan-materials";
 import { dueEnd, fmtMoment, HOUR, parseMoment } from "./plant-time";
 
@@ -82,8 +82,8 @@ export function checkPlan(rows: PlanSheetRow[], base: PlanContext, poLines: Reco
     if (kind === "JOB") {
       if (!r.part.trim()) say(i, "error", "Part is missing.");
       else if (!part) say(i, "error", `${r.part.trim()} is not a part with a BOM, so there is no mould to plan.`);
-      else if (!part.secPerPart) say(i, "error", whyNot(part, ctx0.machines));
-      else if (machine && !machineFits(machine, part)) say(i, "error", `${machine.code} is ${machine.tonnage ?? "?"} T. ${part.mould} needs at least ${part.minTonnage} T.`);
+      else if (!fastestSec(part)) say(i, "error", whyNot(part, ctx0.machines));
+      else if (machine && whyNotOn(part, machine)) say(i, "error", whyNotOn(part, machine)!);
       qty = number(r.qty);
       if (!Number.isInteger(qty) || qty <= 0 || qty > 1e8) say(i, "error", "Quantity must be a whole number above 0.");
     } else {

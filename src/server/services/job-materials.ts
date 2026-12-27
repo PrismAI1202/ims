@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
+import { forMoulding } from "./bom-math";
 import { neededBefore, shortBy } from "@/lib/bom-need";
 import { askLimit, jobNeed, toCome, type JobNeed, type JobRequest } from "@/lib/job-materials";
 import { partsLeft } from "@/lib/machine-plan";
@@ -133,7 +134,7 @@ async function openJob(tx: Prisma.TransactionClient, input: Pick<AskForJob, "pla
   if (!bom) throw new DomainError("That part has no BOM, so there are no materials to ask for.");
   const spec = {
     cavities: bom.mould.cavities, partWeightG: Number(bom.partWeightG), runnerWeightG: Number(bom.mould.runnerWeightG ?? 0),
-    lines: bom.lines.map((l) => ({
+    lines: forMoulding(bom.lines).map((l) => ({ // the job's own material: what the press uses; assembly and packing come later
       itemId: l.itemId, code: l.item.code, name: l.item.name, category: l.item.category, kind: l.kind, uom: l.item.uom,
       pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart), packSize: l.item.packSize === null ? null : Number(l.item.packSize),
     })),

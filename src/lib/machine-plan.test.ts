@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestSpots, changeQty, closeGaps, insertRun, mouldClashes, mouldingMin, moveRun, qtyBetween, qtyByDay, recalculate, removeRuns, setupBetween, suggestPlan, type PlanContext, type PlanPart, type PlanRun } from "./machine-plan";
+import { bestSpots, canRunOn, changeQty, fastestSec, whyNot, whyNotOn, closeGaps, insertRun, mouldClashes, mouldingMin, moveRun, qtyBetween, qtyByDay, recalculate, removeRuns, setupBetween, suggestPlan, type PlanContext, type PlanPart, type PlanRun } from "./machine-plan";
 import { dayStart, DAY, fmtDuration, fromInput, HOUR, MIN, parseMoment, plantDay, toInput } from "./plant-time";
 
 const NOW = dayStart("2026-12-21") + 8 * HOUR;
@@ -30,6 +30,29 @@ describe("job time", () => {
     expect(setupBetween(a, { mouldId: "Y", fgItemId: "B" }, ctx)).toBe(60);
     ctx.parts.B = part("B", "Y", { changeMin: 150 });
     expect(setupBetween(null, { mouldId: "Y", fgItemId: "B" }, ctx)).toBe(150);
+  });
+});
+
+describe("run time on a machine", () => {
+  // B on M-02: 0.425 s per part (twice as fast) and a 30-minute setup; on M-01 it keeps the mould's own time.
+  const timed = () => { const c = base(); c.parts.B = part("B", "Y", { times: { m2: { secPerPart: 0.425, changeMin: 30 } } }); return c; };
+  it("takes the machine's own time and setup, else the mould's", () => {
+    const c = timed();
+    const on2 = insertRun(c, job("b", "B", 1, 2, { machineId: "m2" }));
+    expect(at(on2, "b")).toEqual([1, 2.5, 30]);  // 30 min setup + 1 h of moulding
+    const on1 = insertRun(c, job("b", "B", 1, 2));
+    expect(at(on1, "b")).toEqual([1, 4, 60]);    // 60 min plant change + 2 h
+  });
+  it("finds the faster machine first, and a mould with times only on some machines runs only there", () => {
+    const c = timed();
+    expect(bestSpots(c, c.parts.B, 7200, null)[0].machineId).toBe("m2");
+    c.parts.N = part("N", "W", { secPerPart: null, times: { m2: { secPerPart: 1, changeMin: null } } });
+    expect(canRunOn(c.machines[0], c.parts.N)).toBe(false);
+    expect(canRunOn(c.machines[1], c.parts.N)).toBe(true);
+    expect(fastestSec(c.parts.N)).toBe(1);
+    expect(bestSpots(c, c.parts.N, 100, null).map((s) => s.machineId)).toEqual(["m2"]);
+    expect(whyNotOn(c.parts.N, c.machines[0])).toMatch(/no run time on M-01/);
+    expect(whyNot(base().parts.N, c.machines)).toMatch(/no cycle time/);
   });
 });
 

@@ -3,11 +3,15 @@
 import { db } from "@/server/db";
 import { requirePermission, runAction } from "@/server/auth/guard";
 import { DomainError } from "@/server/services/inventory";
-import { isBlend, kindForCategory, type BomAltInput, type BomLineInput } from "@/server/services/bom-math";
+import { BOM_STAGES, isBlend, kindForCategory, type BomAltInput, type BomLineInput, type BomStage } from "@/server/services/bom-math";
+
+/** The stage posted for a material row: one of ours, else none (the kind's usual step). */
+const stageOf = (v: string | undefined): BomStage | undefined => BOM_STAGES.find((s) => s.key === v)?.key;
 import { saveBom } from "@/server/services/production";
 import { makeRequestedPart } from "@/server/services/part-requests";
 import { tellPoPlanner } from "@/server/part-request-push";
 import { removeBomDraft, saveBomDraft } from "@/server/services/bom-drafts";
+import { duplicateBom, type CopyTarget } from "@/server/services/bom-copy";
 import { saveMasterBom, type SaveMasterInput } from "@/server/services/master-bom";
 import type { MasterPayload } from "@/components/bom/master-bom-form";
 
@@ -34,13 +38,13 @@ export async function saveBomAction(formData: FormData) {
   let msg = "BOM saved.", id = "";
   return runAction(() => `/bom/${id}`, () => msg, async () => {
     // One itemId and one value per material row, in row order, however many rows the form had.
-    const ids = formData.getAll("itemId").map(String), values = formData.getAll("value").map(String), sups = formData.getAll("supplierId").map(String);
-    const wanted = ids.map((itemId, i) => ({ itemId, value: Number(values[i] || 0), supplierId: sups[i] ?? "" })).filter((r) => r.itemId);
+    const ids = formData.getAll("itemId").map(String), values = formData.getAll("value").map(String), sups = formData.getAll("supplierId").map(String), stages = formData.getAll("stage").map(String);
+    const wanted = ids.map((itemId, i) => ({ itemId, value: Number(values[i] || 0), supplierId: sups[i] ?? "", stage: stageOf(stages[i]) })).filter((r) => r.itemId);
     const items = await db.item.findMany({ where: { id: { in: wanted.map((w) => w.itemId) } } });
     const lines: BomLineInput[] = wanted.map((w) => {
       const kind = kindForCategory(items.find((i) => i.id === w.itemId)?.category ?? "");
       if (!kind) throw new DomainError("That item type can't be used in a BOM.");
-      return isBlend(kind) ? { itemId: w.itemId, kind, pct: w.value, supplierId: w.supplierId } : { itemId: w.itemId, kind, qtyPerPart: w.value, supplierId: w.supplierId };
+      return isBlend(kind) ? { itemId: w.itemId, kind, pct: w.value, supplierId: w.supplierId, stage: w.stage } : { itemId: w.itemId, kind, qtyPerPart: w.value, supplierId: w.supplierId, stage: w.stage };
     });
     const qty = String(formData.get("defaultQty") ?? "").trim();
     const bom = {
@@ -61,14 +65,14 @@ export async function saveBomAction(formData: FormData) {
 
 /** The editor's fields as typed, for a draft: nothing is checked except that there is a part to keep it under. */
 function readDraft(f: FormData) {
-  const ids = f.getAll("itemId").map(String), values = f.getAll("value").map(String), sups = f.getAll("supplierId").map(String);
+  const ids = f.getAll("itemId").map(String), values = f.getAll("value").map(String), sups = f.getAll("supplierId").map(String), stages = f.getAll("stage").map(String);
   const grades = f.getAll("altGrade").map(String).map((k) => k.split("|")).filter(([a, b]) => a && b).map(([forItemId, gradeId]) => ({ kind: "GRADE" as const, forItemId, gradeId }));
   const fors = f.getAll("altRegrindFor").map(String), rgs = f.getAll("altRegrindItem").map(String), pcts = f.getAll("altRegrindPct").map(String);
   return {
     fgItemId: String(f.get("fgItemId") ?? "") || undefined, mouldId: String(f.get("mouldId") ?? "") || undefined,
     partWeightG: Number(f.get("partWeightG")) || undefined, model: String(f.get("model") ?? ""), defaultQty: Number(f.get("defaultQty")) || null,
     customerIds: f.getAll("customerId").map(String),
-    lines: ids.map((itemId, i) => ({ itemId, value: Number(values[i] || 0), supplierId: sups[i] || null })).filter((l) => l.itemId),
+    lines: ids.map((itemId, i) => ({ itemId, value: Number(values[i] || 0), supplierId: sups[i] || null, stage: stageOf(stages[i]) })).filter((l) => l.itemId),
     alternates: [...grades, ...fors.map((forItemId, i) => ({ kind: "REGRIND" as const, forItemId, itemId: rgs[i] ?? "", maxPct: Number(pcts[i] || 0) })).filter((a) => a.itemId)],
     requestId: String(f.get("requestId") ?? "") || undefined,
   };
@@ -129,4 +133,20 @@ export async function saveMasterDraftAction(formData: FormData) {
 export async function removeDraftAction(formData: FormData) {
   await requirePermission("bom.manage");
   return runAction("/bom", "Draft deleted.", () => removeBomDraft(String(formData.get("id"))));
+}
+
+/** "Duplicate" on a BOM: a draft copy of it for each part picked or named (colour and customer variants), to change and save. */
+export async function duplicateBomAction(formData: FormData) {
+  const user = await requirePermission("bom.manage");
+  const from = String(formData.get("fromFgItemId") ?? "");
+  const codes = formData.getAll("newCode").map(String), names = formData.getAll("newName").map(String);
+  const to: CopyTarget[] = [
+    ...formData.getAll("toItemId").map((v) => ({ fgItemId: String(v) })),
+    ...codes.map((code, i) => ({ code, name: names[i] ?? "" })).filter((p) => p.code.trim() || p.name.trim()),
+  ];
+  let msg = "";
+  return runAction("/bom", () => msg, async () => {
+    const made = await duplicateBom({ fromFgItemId: from, to, userName: user.name }, db);
+    msg = `${made.length} draft${made.length === 1 ? "" : "s"} made (${made.map((m) => m.code).join(", ")}). Open each below, change what differs, and save it.`;
+  });
 }

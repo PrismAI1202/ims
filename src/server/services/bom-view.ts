@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
+import { forMoulding, stageFor } from "./bom-math";
 import { neededBefore, needsFor, shortBy, type BomMaterial, type BomSpec } from "@/lib/bom-need";
 import { partsLeft } from "@/lib/machine-plan";
 import { DAY } from "@/lib/plant-time";
@@ -74,7 +75,7 @@ export async function bomRows(db: Db = defaultDb, now = new Date()): Promise<{ a
     const lines = b.lines.map((l): BomMaterial => ({
       itemId: l.itemId, code: l.item.code, name: shortName(l.item), category: l.item.category, kind: l.kind, uom: l.item.uom,
       pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart), packSize: l.item.packSize === null ? null : Number(l.item.packSize),
-      supplier: l.supplier?.name ?? null,
+      supplier: l.supplier?.name ?? null, stage: stageFor(l.kind, l.stage),
     })).sort((x, y) => KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind) || (y.pct ?? 0) - (x.pct ?? 0) || x.code.localeCompare(y.code));
     const limits = b.lines.filter((l) => l.kind === "RESIN" && l.item.maxRegrindPct !== null).map((l) => Number(l.item.maxRegrindPct));
     return {
@@ -95,7 +96,8 @@ export async function bomRows(db: Db = defaultDb, now = new Date()): Promise<{ a
     row.plan.qty += partsLeft(runOf(s), at);
     row.plan.runs.push({ machine: s.machine.code, start: s.startAt.getTime(), end: s.endAt.getTime(), running: s.startAt.getTime() < at });
   }
-  const needs = planned.map((r) => needsFor(r, r.plan!.qty)), { before, total } = neededBefore(needs);
+  // Whether the stores can cover the run: only what moulding needs (assembly and packing materials are needed later).
+  const needs = planned.map((r) => needsFor({ ...r, lines: forMoulding(r.lines) }, r.plan!.qty)), { before, total } = neededBefore(needs);
   planned.forEach((r, i) => {
     r.before = Object.fromEntries(before[i]);
     r.plan!.short = needs[i].flatMap((x) => {
@@ -117,7 +119,7 @@ export async function bomForEditor(fgItemId: string, db: Db = defaultDb) {
   return {
     id: bom.id, fgItemId, mouldId: bom.mouldId, partWeightG: Number(bom.partWeightG), model: bom.model ?? "", defaultQty: bom.defaultQty, customerIds: bom.customers.map((c) => c.customerId),
     lines: [...bom.lines].sort((a, b) => order(a.kind) - order(b.kind) || Number(b.pct ?? 0) - Number(a.pct ?? 0))
-      .map((l) => ({ itemId: l.itemId, value: Number(l.pct ?? l.qtyPerPart), supplierId: l.supplierId })),
+      .map((l) => ({ itemId: l.itemId, value: Number(l.pct ?? l.qtyPerPart), supplierId: l.supplierId, stage: stageFor(l.kind, l.stage) })),
     alternates: bom.alternates.flatMap((a): EditorAlt[] => a.kind === "GRADE" && a.gradeId ? [{ kind: "GRADE" as const, forItemId: a.forItemId, gradeId: a.gradeId }]
       : a.kind === "REGRIND" && a.itemId ? [{ kind: "REGRIND" as const, forItemId: a.forItemId, itemId: a.itemId, maxPct: Number(a.maxPct ?? 0) }] : []),
   };

@@ -12,7 +12,7 @@ const n = (x: number) => x.toLocaleString("en-IN");
  * What only the admin decides: prices, PO prices off the price file, a BOM a customer PO waits for, stock counts to approve. The other roles'
  * work shows as the four hand-overs (store, moulding, QA, dispatch), each opening the screen where it is unblocked; never "Needs you".
  */
-export const ADMIN_OWN = new Set(["prices", "po-amendments", "part-requests", "adjustments"]);
+export const ADMIN_OWN = new Set(["prices", "po-amendments", "part-requests", "adjustments", "items-setup"]);
 
 export interface Pipeline {
   store: { slips: number; late: number; cantCover: number };

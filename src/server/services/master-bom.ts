@@ -30,7 +30,7 @@ const fail = (msg: string, fields?: string[]) => { throw new DomainError(msg, fi
 export async function saveMasterBomIn(tx: Tx, input: SaveMasterInput) {
   if (input.defaultQty !== undefined && input.defaultQty !== null && !(Number.isInteger(input.defaultQty) && input.defaultQty > 0 && input.defaultQty <= 1e8)) fail("Parts to make must be a whole number above 0.", ["defaultQty"]);
   const fg = input.newAssembly
-    ? await partByCode(tx, input.newAssembly.code, input.newAssembly.name, ["newCode"])
+    ? await partByCode(tx, input.newAssembly.code, input.newAssembly.name, ["newCode"], "Added as a new assembly")
     : input.fgItemId ? await tx.item.findUnique({ where: { id: input.fgItemId } }) : null;
   if (!fg || fg.category !== "FG") return fail("Choose the assembly: a finished part, or a new one.", ["fgItemId"]);
   if (await tx.bom.findUnique({ where: { fgItemId: fg.id } })) fail(`${fg.code} has a moulding BOM, so it can't be an assembly as well. Pick another part or make a new one.`, ["fgItemId"]);
@@ -39,7 +39,7 @@ export async function saveMasterBomIn(tx: Tx, input: SaveMasterInput) {
   const lines: MasterLineInput[] = [...input.lines];
   for (const p of input.newParts ?? []) {
     if (!p.code.trim() || !p.name.trim()) fail("Give each new part a code and a name.", ["newPartCode"]);
-    const part = await partByCode(tx, p.code, p.name, ["newPartCode"]);
+    const part = await partByCode(tx, p.code, p.name, ["newPartCode"], "Added as a part of an assembly");
     lines.push({ itemId: part.id, qty: p.qty });
     if (!(await tx.bom.findUnique({ where: { fgItemId: part.id } })) && !(await tx.bomDraft.findFirst({ where: { kind: "PART", fgItemId: part.id } }))) {
       await saveBomDraftIn(tx, { kind: "PART", fgItemId: part.id, code: part.code, name: part.name, data: { fgItemId: part.id, lines: [] }, note: `Part of assembly ${fg.code}`, createdBy: input.userName });
@@ -83,7 +83,9 @@ export async function saveMasterBomIn(tx: Tx, input: SaveMasterInput) {
 export const saveMasterBom = (input: SaveMasterInput, db: Db = defaultDb) => db.$transaction((tx) => saveMasterBomIn(tx, input));
 
 /** The finished part with this code, or a new one with this name. */
-async function partByCode(tx: Tx, rawCode: string, rawName: string, fields: string[]) {
+/** A finished part by its code: the one in the item master, else a new FG item with that code and name. */
+/** `from`: where a new part comes from, for the admin's list of items to complete (its stock levels). */
+export async function partByCode(tx: Tx, rawCode: string, rawName: string, fields: string[], from = "Added from a BOM") {
   const code = rawCode.trim().toUpperCase(), name = rawName.trim();
   if (!code || !name) fail("Give the new part a code and a name.", fields);
   const found = await tx.item.findUnique({ where: { code } });
@@ -91,7 +93,7 @@ async function partByCode(tx: Tx, rawCode: string, rawName: string, fields: stri
     if (found.category !== "FG") fail(`${code} is already in the item master, and it isn't a finished part.`, fields);
     return found;
   }
-  return createItemIn(tx, { code, name, category: "FG", uom: "NOS", minStock: 0, reorderPoint: 0, maxStock: 0 }, null);
+  return createItemIn(tx, { code, name, category: "FG", uom: "NOS", minStock: 0, reorderPoint: 0, maxStock: 0 }, null, from);
 }
 
 export type PartState = { bomId: string } | { draftId: string } | null;

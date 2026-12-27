@@ -4,7 +4,7 @@ import { remainingQty } from "./demand";
 import { DomainError } from "./inventory";
 import { materialFor } from "./mrp-engine";
 import { basePo } from "@/lib/po-key";
-import { mouldingMin, secPerPart } from "@/lib/machine-plan";
+import { changeOn, fastestSec, mouldingMin, secOn, secPerPart } from "@/lib/machine-plan";
 import { coverOrders, jobsOf } from "@/lib/plan-orders";
 import { runOf } from "./planning";
 import { getMouldChangeMin } from "./settings";
@@ -116,7 +116,7 @@ async function makePlan(itemId: string, horizonEnd: Date, qty: number, scrapPct:
     db.demandLine.findMany({ where: { fgItemId: itemId, dueDate: { lte: horizonEnd } }, include: { customer: true, customerPo: { select: { poNumber: true } } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }] }),
     db.stockBalance.findMany({ where: { qty: { gt: 0 }, lot: { itemId, qcStatus: "APPROVED" } }, select: { qty: true } }),
     db.planSlot.findMany({ where: { kind: "JOB", fgItemId: itemId, endAt: { gt: now } } }),
-    db.bom.findUnique({ where: { fgItemId: itemId }, include: { mould: true, lines: { include: { item: true } } } }),
+    db.bom.findUnique({ where: { fgItemId: itemId }, include: { mould: { include: { runTimes: true } }, lines: { include: { item: true } } } }),
     getMouldChangeMin(db),
   ]);
   // the same rule as the machine plan (lib/plan-orders.ts), so both screens say the same
@@ -141,12 +141,19 @@ async function makePlan(itemId: string, horizonEnd: Date, qty: number, scrapPct:
   ]);
   const have = new Map(levels.map((s) => [s.itemId, s.onHand]));
   const need = materialFor({ cavities: bom.mould.cavities, partWeightG: Number(bom.partWeightG), runnerWeightG: Number(bom.mould.runnerWeightG ?? 0), scrapPct, lines: [] }, qty);
-  const materials = bom.lines.map((l): MakeMaterial => ({
+  const once = bom.lines.filter((l, i) => bom.lines.findIndex((x) => x.itemId === l.itemId) === i); // a material on two stages is one row
+  const materials = once.map((l): MakeMaterial => ({
     itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, category: l.item.category, have: have.get(l.itemId) ?? 0,
-    needs: qty > 0 ? need.qtyOf({ itemId: l.itemId, kind: l.kind, pct: num(l.pct), qtyPerPart: num(l.qtyPerPart) }) : 0,
+    needs: qty > 0 ? bom.lines.filter((x) => x.itemId === l.itemId).reduce((a, x) => a + need.qtyOf({ itemId: x.itemId, kind: x.kind, pct: num(x.pct), qtyPerPart: num(x.qtyPerPart) }), 0) : 0,
     coming: coming.filter((c) => c.itemId === l.itemId && Number(c.receivedQty) < Number(c.qty)).map((c) => ({ qty: Number(c.qty) - Number(c.receivedQty), on: c.expectedDate, waiting: c.po.status === "PENDING_APPROVAL" }))
       .concat(asks.filter((a) => a.itemId === l.itemId).map((a) => ({ qty: Number(a.qty), on: a.neededBy, waiting: true }))),
   }));
-  const sec = secPerPart(bom.mould.cavities, bom.mould.idealCycleSec === null ? null : Number(bom.mould.idealCycleSec));
-  return { deliveries, materials, mould: bom.mould.code, minTonnage: bom.mould.minTonnage, minutes: sec && qty > 0 ? mouldingMin(qty, sec) + (bom.mould.changeMin ?? changeMin) : null };
+  // On the mould's usual machine when it has a time there, else the mould's own time, else its fastest machine.
+  const m = bom.mould, home = m.machineId;
+  const timed = {
+    secPerPart: secPerPart(m.cavities, m.idealCycleSec === null ? null : Number(m.idealCycleSec)), changeMin: m.changeMin,
+    times: Object.fromEntries(m.runTimes.map((t) => [t.machineId, { secPerPart: Number(t.cycleSec) / Math.max(1, m.cavities), changeMin: t.setupMin }])),
+  };
+  const sec = secOn(timed, home) ?? fastestSec(timed);
+  return { deliveries, materials, mould: m.code, minTonnage: m.minTonnage, minutes: sec && qty > 0 ? mouldingMin(qty, sec) + (changeOn(timed, home) ?? changeMin) : null };
 }

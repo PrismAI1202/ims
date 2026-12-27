@@ -9,21 +9,22 @@ import { AlertTriangle, Check, Minus, Plus } from "lucide-react";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { NewItemCard } from "@/components/new-item-card";
 import { MultiSelect } from "@/components/ui/multi-select";
-import { isBlend, kindForCategory, validateAlternates, validateBomLines, type BomAltInput, type BomLineInput, type BomLineKind } from "@/server/services/bom-math";
+import { BOM_STAGES, isBlend, kindForCategory, stageFor, stageLabel, validateAlternates, validateBomLines, type BomAltInput, type BomLineInput, type BomLineKind, type BomStage } from "@/server/services/bom-math";
 import { BomAlternates, type AltState, type ApprovedGrade } from "@/components/bom/bom-alternates";
 
 // The BOM editor: the default recipe as one numbered, colour-coded card per material, with the blend rules checked live, then the
 // alternates the BOM allows (components/bom/bom-alternates.tsx). Rows post as repeated `itemId` and `value` fields (a percentage for
-// resin and masterbatch, a quantity per part for inserts and packaging).
+// resin and masterbatch, a quantity per part for inserts and packaging) and `stage`: when the material is needed. Only moulding materials
+// hold up moulding; assembly and packaging ones are needed after First QC.
 
 export interface BomItem { id: string; code: string; name: string; uom: string; category: string; polymerGrade: string | null; maxRegrindPct: number | null }
 export interface BomInitial {
-  fgItemId?: string; mouldId?: string; partWeightG?: number; lines: { itemId: string; value: number; supplierId?: string | null }[];
+  fgItemId?: string; mouldId?: string; partWeightG?: number; lines: { itemId: string; value: number; supplierId?: string | null; stage?: BomStage | null }[];
   model?: string; defaultQty?: number | null; customerIds?: string[];
   alternates?: ({ kind: "GRADE"; forItemId: string; gradeId: string } | { kind: "REGRIND"; forItemId: string; itemId: string; maxPct: number })[];
 }
 
-interface Row { key: number; cat: string; itemId: string; value: string; supplierId: string }
+interface Row { key: number; cat: string; itemId: string; value: string; supplierId: string; stage: BomStage | "" } // "": the kind's usual step
 
 // What each kind of material is called, how it is measured, and the colour that carries through the card, the summary and the BOM list.
 const KINDS: { cat: string; kind: BomLineKind; label: string; short: string; add: string; color: string; unit: string }[] = [
@@ -37,7 +38,7 @@ const BY_CAT = new Map(KINDS.map((k) => [k.cat, k]));
 const g = (n: number) => `${(Math.round(n * 1000) / 1000).toLocaleString()} g`;
 const pct = (n: number) => `${Math.round(n * 1000) / 1000}%`;
 
-export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, suppliers, canAddItems, initial, back, requested, grades = [], canGroups = false, cancel, customers = [], prices = [], withBom = [], pickExisting, draftAction, draftId }: {
+export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, suppliers, canAddItems, initial, back, requested, grades = [], canGroups = false, cancel, customers = [], prices = [], withBom = [], pickExisting, draftAction, draftId, canSetup = canAddItems }: {
   action: FormAction;
   draftAction?: FormAction; // "Save as draft": keeps what is typed, unchecked, to finish later
   draftId?: string; // the draft this editor was opened from: saving the BOM (or the draft again) replaces it
@@ -52,7 +53,8 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   moulds: { id: string; code: string; name: string; cavities: number }[];
   items: BomItem[];
   suppliers: { id: string; name: string }[];
-  canAddItems: boolean; // may create new parts and materials (Masters access)
+  canAddItems: boolean; // may create new parts and materials (Masters, or BOM editing: then with a code and name only)
+  canSetup?: boolean; // may also set their stock levels and supplier price (Masters); else the admin completes them from their list
   initial?: BomInitial;
   requested?: { id: string; code: string; name: string; have: boolean }; // a BOM the planner asked for; `have`: the part exists already
   back: string; // where the page returns on an error, so the editor stays open
@@ -75,8 +77,8 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   const [note, setNote] = useState("");
   const byId = new Map(items.map((i) => [i.id, i]));
   const [{ rows }, setState] = useState(() => {
-    const seeded = (initial?.lines ?? []).map((l, i) => ({ key: i, cat: byId.get(l.itemId)?.category ?? "", itemId: l.itemId, value: String(l.value), supplierId: l.supplierId ?? "" }));
-    return { next: seeded.length || 1, rows: seeded.length ? seeded : [{ key: 0, cat: "RM_RESIN", itemId: "", value: "", supplierId: "" }] };
+    const seeded = (initial?.lines ?? []).map((l, i) => ({ key: i, cat: byId.get(l.itemId)?.category ?? "", itemId: l.itemId, value: String(l.value), supplierId: l.supplierId ?? "", stage: (l.stage ?? "") as Row["stage"] }));
+    return { next: seeded.length || 1, rows: seeded.length ? seeded : [{ key: 0, cat: "RM_RESIN", itemId: "", value: "", supplierId: "", stage: "" as const }] };
   });
   const [customerIds, setCustomerIds] = useState<string[]>(initial?.customerIds ?? []);
   const [weight, setWeight] = useState(initial?.partWeightG ? String(initial.partWeightG) : "");
@@ -86,22 +88,42 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   }));
   type St = { next: number; rows: Row[] };
   const change = (f: (s: St) => St) => setState((s) => f(s));
-  const add = (cat = "") => change((s) => ({ next: s.next + 1, rows: [...s.rows, { key: s.next, cat, itemId: "", value: "", supplierId: "" }] }));
+  const add = (cat = "") => change((s) => ({ next: s.next + 1, rows: [...s.rows, { key: s.next, cat, itemId: "", value: "", supplierId: "", stage: "" }] }));
   // Suppliers with a price on file for an item: the ones a PO can go to, so they are offered first and the only one is picked for you.
   const pricedFor = (itemId: string) => new Set(prices.filter((p) => p.itemId === itemId).map((p) => p.supplierId));
   const firstSupplier = (itemId: string) => { const s = suppliers.filter((x) => pricedFor(itemId).has(x.id)); return s.length === 1 ? s[0].id : ""; };
   const remove = (key: number) => change((s) => (s.rows.length > 1 ? { ...s, rows: s.rows.filter((r) => r.key !== key) } : s));
-  const created = (it: BomItem) => {
+  const later = (it: BomItem, setupNeeded: boolean) => setupNeeded ? ` The admin adds its stock levels and supplier price later: it is on their list in Masters.` : "";
+  const created = (it: BomItem, setupNeeded: boolean) => {
     const rowKey = adding?.rowKey;
     setAdded((a) => [...a, it]);
     if (rowKey !== undefined) change((st) => ({ ...st, rows: st.rows.map((r) => (r.key === rowKey ? { ...r, cat: it.category, itemId: it.id } : r)) }));
-    else change((st) => ({ next: st.next + 1, rows: [...st.rows, { key: st.next, cat: it.category, itemId: it.id, value: "", supplierId: "" }] }));
+    else change((st) => ({ next: st.next + 1, rows: [...st.rows, { key: st.next, cat: it.category, itemId: it.id, value: "", supplierId: "", stage: "" }] }));
     setAdding(null);
-    setNote(`Created ${it.code}. It is in the item master now, so Stores tracks it and it can be put on a PO.`);
+    setNote(`Created ${it.code}. It is in the item master now, so Stores tracks it.${later(it, setupNeeded) || " It can be put on a PO."}`);
   };
   const set = (key: number, patch: Partial<Omit<Row, "key">>) => change((s) => ({ ...s, rows: s.rows.map((r) => (r.key === key ? { ...r, ...patch } : r)) }));
 
-  const chosen = new Set(rows.map((r) => r.itemId).filter(Boolean));
+  // A material can be on the BOM once per stage (a screw moulded in, and the same screw fitted at assembly).
+  const kindOf = (itemId: string) => { const it = byId.get(itemId); return it ? kindForCategory(it.category) : undefined; };
+  const stageOfRow = (r: Row) => { const k = kindOf(r.itemId); return k ? stageFor(k, r.stage || undefined) : (r.stage || "MOULDING"); };
+  const stagesOf = (itemId: string, exceptKey: number) => rows.filter((r) => r.key !== exceptKey && r.itemId === itemId).map(stageOfRow);
+  /** Why an item can't go on this row: resin and masterbatch only once; anything else once at every stage. */
+  const taken = (itemId: string, r: Row) => {
+    if (itemId === r.itemId) return "";
+    const on = stagesOf(itemId, r.key), k = kindOf(itemId);
+    if (!on.length || !k) return "";
+    if (isBlend(k) || on.length >= BOM_STAGES.length) return " (already used)";
+    return ` (also at ${on.map(stageLabel).join(", ").toLowerCase()})`;
+  };
+  const blocked = (itemId: string, r: Row) => taken(itemId, r) === " (already used)";
+  /** Picking a material already on the BOM at this row's stage moves the row to a stage it isn't on yet. */
+  const pick = (r: Row, itemId: string) => {
+    const k = kindOf(itemId), on = stagesOf(itemId, r.key);
+    const want = k ? stageFor(k, r.stage || undefined) : "MOULDING";
+    const stage = k && !isBlend(k) && on.includes(want) ? (BOM_STAGES.find((s) => !on.includes(s.key))?.key ?? r.stage) : r.stage;
+    set(r.key, { itemId, supplierId: firstSupplier(itemId), stage });
+  };
   const w = Number(weight);
 
   // The same rules the server applies on save, run on what is typed so far.
@@ -111,7 +133,8 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
     const kind = it && kindForCategory(it.category);
     if (!it || !kind) continue;
     const v = Number(r.value);
-    lines.push(isBlend(kind) ? { itemId: it.id, kind, pct: Number.isFinite(v) && r.value !== "" ? v : undefined } : { itemId: it.id, kind, qtyPerPart: Number.isFinite(v) && r.value !== "" ? v : undefined });
+    const stage = stageFor(kind, r.stage || undefined);
+    lines.push(isBlend(kind) ? { itemId: it.id, kind, stage, pct: Number.isFinite(v) && r.value !== "" ? v : undefined } : { itemId: it.id, kind, stage, qtyPerPart: Number.isFinite(v) && r.value !== "" ? v : undefined });
   }
   const sum = (kind: BomLineKind) => lines.filter((l) => l.kind === kind).reduce((a, l) => a + (l.pct ?? 0), 0);
   const virgin = sum("RESIN"), mb = sum("MASTERBATCH");
@@ -169,14 +192,14 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
       </div>
 
       {adding?.cat === "FG" && (
-        <NewItemCard cat="FG" lockType suppliers={suppliers} onCancel={() => setAdding(null)}
-          onCreated={(it) => { setAddedFg((a) => [...a, { id: it.id, code: it.code, name: it.name }]); setFgId(it.id); setAdding(null); setNote(`Created ${it.code}. Stores will track its stock against the levels you set.`); }} />
+        <NewItemCard cat="FG" lockType suppliers={suppliers} canSetup={canSetup} onCancel={() => setAdding(null)}
+          onCreated={(it, setupNeeded) => { setAddedFg((a) => [...a, { id: it.id, code: it.code, name: it.name }]); setFgId(it.id); setAdding(null); setNote(`Created ${it.code}.${setupNeeded ? " The admin sets its stock levels later: it is on their list in Masters." : " Stores will track its stock against the levels you set."}`); }} />
       )}
 
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <span className="text-[13px] font-semibold">Materials</span>
-          <span className="text-xs text-ink-3">The default recipe. Resin and masterbatch are % by weight and must total 100%. Inserts and packaging are a quantity per part.</span>
+          <span className="text-xs text-ink-3">The default recipe. Resin and masterbatch are % by weight and must total 100%. Inserts and packaging are a quantity per part. Stage says when each is needed: only moulding materials hold up moulding. A material used at two stages goes on two lines.</span>
         </div>
 
         <ol className="space-y-2.5">
@@ -185,10 +208,12 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
             const k = BY_CAT.get(it?.category ?? r.cat);
             const blend = k ? isBlend(k.kind) : true;
             const v = Number(r.value);
+            const kind = it ? kindForCategory(it.category) : k?.kind;
+            const stage = kind ? stageFor(kind, r.stage || undefined) : (r.stage || "MOULDING");
             const options = r.cat ? items.filter((x) => x.category === r.cat || x.id === r.itemId) : items;
             return (
               <li key={r.key} className="overflow-hidden rounded-xl border border-border bg-canvas" style={{ borderLeft: `6px solid ${k?.color ?? "#C9C5BC"}` }}>
-                <div className="grid items-start gap-x-3 gap-y-2.5 p-3 md:grid-cols-[2rem_minmax(0,1fr)_12rem_9.5rem_6.5rem_2rem]">
+                <div className="grid items-start gap-x-3 gap-y-2.5 p-3 md:grid-cols-[2rem_minmax(0,1fr)_11rem_8.5rem_9.5rem_6.5rem_2rem]">
                   <div className="flex items-center justify-between gap-2 md:contents">
                     <span className="flex items-center gap-2 md:contents">
                       <span className="flex size-7 flex-none items-center justify-center rounded-full bg-ink font-mono text-xs font-bold text-white md:mt-2.5" aria-hidden>{i + 1}</span>
@@ -203,12 +228,12 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
                   <label className="block min-w-0 text-[13px]">
                     <span className="mb-1 hidden items-center gap-1.5 text-[11px] font-bold md:flex" style={{ color: k?.color ?? "#6B7280" }}>{k?.label ?? "Material"}<span className="font-normal text-ink-3">· {k?.unit ?? "choose a material"}</span></span>
                     <span className="mb-1 block text-xs text-ink-3 md:hidden">Material</span>
-                    <select name="itemId" required value={r.itemId} onChange={(e) => set(r.key, { itemId: e.target.value, supplierId: firstSupplier(e.target.value) })} className={`${inputCls} mt-0`}>
+                    <select name="itemId" required value={r.itemId} onChange={(e) => pick(r, e.target.value)} className={`${inputCls} mt-0`}>
                       <option value="">— choose {r.cat ? (BY_CAT.get(r.cat)?.label ?? "").toLowerCase() : "a material"} —</option>
-                      {r.cat ? options.map((x) => <option key={x.id} value={x.id} disabled={chosen.has(x.id) && x.id !== r.itemId}>{x.code} · {x.name}{chosen.has(x.id) && x.id !== r.itemId ? " (already used)" : ""}</option>)
+                      {r.cat ? options.map((x) => <option key={x.id} value={x.id} disabled={blocked(x.id, r)}>{x.code} · {x.name}{taken(x.id, r)}</option>)
                         : KINDS.map((kk) => (
                           <optgroup key={kk.cat} label={`${kk.label} (${kk.unit})`}>
-                            {items.filter((x) => x.category === kk.cat).map((x) => <option key={x.id} value={x.id} disabled={chosen.has(x.id) && x.id !== r.itemId}>{x.code} · {x.name}{chosen.has(x.id) && x.id !== r.itemId ? " (already used)" : ""}</option>)}
+                            {items.filter((x) => x.category === kk.cat).map((x) => <option key={x.id} value={x.id} disabled={blocked(x.id, r)}>{x.code} · {x.name}{taken(x.id, r)}</option>)}
                           </optgroup>
                         ))}
                     </select>
@@ -230,6 +255,20 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
                     </select>
                   </label>
 
+                  <label className="block min-w-0 text-[13px]">
+                    <span className="mb-1 block text-xs text-ink-3 md:hidden">Needed for</span>
+                    <span className="mb-1 hidden text-[11px] font-bold text-ink-3 md:block">Needed for</span>
+                    {blend ? <>
+                      {/* Resin and masterbatch go into the shot: always moulding. */}
+                      <input type="hidden" name="stage" value="MOULDING" />
+                      <span className="flex min-h-12 items-center rounded-lg border border-border bg-white/60 px-3 text-ink-3 md:min-h-10">{stageLabel("MOULDING")}</span>
+                    </> : (
+                      <select name="stage" value={stage} onChange={(e) => set(r.key, { stage: e.target.value as BomStage })} className={`${inputCls} mt-0`}>
+                        {BOM_STAGES.map((s) => { const used = !!r.itemId && stagesOf(r.itemId, r.key).includes(s.key); return <option key={s.key} value={s.key} disabled={used}>{s.label}{used ? " (on another line)" : ""}</option>; })}
+                      </select>
+                    )}
+                  </label>
+
                   <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 md:contents">
                     <label className="block text-[13px]">
                       <span className="mb-1 block text-xs text-ink-3 md:hidden">{blend ? "Percentage" : "Quantity per part"}</span>
@@ -249,7 +288,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
           })}
         </ol>
 
-        {adding && adding.cat !== "FG" && <NewItemCard key={`${adding.rowKey ?? "x"}-${adding.cat}`} cat={adding.cat} lockType={adding.lock} suppliers={suppliers} onCancel={() => setAdding(null)} onCreated={created} />}
+        {adding && adding.cat !== "FG" && <NewItemCard key={`${adding.rowKey ?? "x"}-${adding.cat}`} cat={adding.cat} lockType={adding.lock} suppliers={suppliers} canSetup={canSetup} forPart={fgItems.find((x) => x.id === fgId)?.code ?? requested?.code} onCancel={() => setAdding(null)} onCreated={created} />}
         {note && <p role="status" className="rounded-lg bg-ok-bg px-3 py-2 text-[13px] text-ok-ink">{note}</p>}
 
         <div className="space-y-1.5">

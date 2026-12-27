@@ -196,6 +196,8 @@ model Item {
   category         ItemCategory
   uom              String                @default("KG")
   polymerGrade     String? // e.g. PP, ABS, PA66
+  setupNeeded      Boolean               @default(false) // added from a BOM without stock levels or a supplier price: the admin completes it in Masters
+  setupNote        String? // who added it and from where ("Added from the BOM of FG-1 by Asha")
   minStock         Decimal               @default(0) @db.Decimal(14, 3)
   maxStock         Decimal               @default(0) @db.Decimal(14, 3)
   reorderPoint     Decimal               @default(0) @db.Decimal(14, 3)
@@ -319,6 +321,7 @@ model Machine {
   downtimes Downtime[]
   planSlots PlanSlot[]
   firstOffs FirstOff[]
+  runTimes  MouldMachine[]
 }
 
 model Mould {
@@ -345,6 +348,23 @@ model Mould {
   repairs         RepairTicket[]
   downtimes       Downtime[]
   planSlots       PlanSlot[]
+  runTimes        MouldMachine[]
+}
+
+/// How fast a mould runs on one machine: seconds per shot (all cavities) and the setup to fit it there. The machine plan uses it in
+/// place of the mould's own cycle time and change time (Mould.idealCycleSec / changeMin), which stay the fallback for other machines.
+model MouldMachine {
+  id        String   @id @default(cuid())
+  mouldId   String
+  mould     Mould    @relation(fields: [mouldId], references: [id], onDelete: Cascade)
+  machineId String
+  machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  cycleSec  Decimal  @db.Decimal(9, 3)
+  setupMin  Int? // null: the mould's own change time, else the plant's default
+  updatedAt DateTime @updatedAt
+
+  @@unique([mouldId, machineId])
+  @@index([machineId])
 }
 
 // ───────── Phase 2: BOM and production ─────────
@@ -355,6 +375,13 @@ enum BomLineKind {
   REGRIND
   BOP
   PACKAGING
+}
+
+// The step of making a part that needs a BOM material. Resin and masterbatch are always MOULDING.
+enum BomStage {
+  MOULDING
+  ASSEMBLY
+  PACKING
 }
 
 enum Shift {
@@ -395,6 +422,7 @@ model BomLine {
   qtyPerPart Decimal?    @db.Decimal(12, 4) // BOP / packaging only
   supplierId String? // first choice of supplier; alternate grades from other suppliers are BomAlternate rows
   supplier   Supplier?   @relation(fields: [supplierId], references: [id])
+  stage      BomStage    @default(MOULDING) // when it is needed: only MOULDING lines hold up moulding; ASSEMBLY and PACKING ones are needed later
 }
 
 // An assembly: a finished part made from other finished parts (each with its own moulding BOM) plus inserts and packing for the assembly.
