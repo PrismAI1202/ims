@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DomainError } from "./inventory";
+import { fileUrl, isFileRef } from "./storage";
 
 type Db = PrismaClient;
 
@@ -11,9 +12,12 @@ export interface GradeView {
   status: "PENDING_QA" | "APPROVED" | "REJECTED"; autoApproved: boolean; priority: number; rank: number | null;
   stock: number; leadTimeDays: number | null; price: number | null;
   datasheetRef: string | null; trialRef: string | null; evidence: string;
+  /** Where to open them; null when the reference isn't an uploaded file. */ datasheetUrl: string | null; trialUrl: string | null;
+  /** Why QA rejected it, or why its decision was reopened. */ decisionNote: string | null;
+  /** Finished parts whose BOM allows this grade. */ inBoms: string[];
 }
 export interface GroupView {
-  id: string; code: string; name: string; itemId: string; itemCode: string; uom: string;
+  id: string; code: string; name: string; itemId: string; itemCode: string; category: string; uom: string;
   onHand: number; min: number; spec: string[]; usedIn: string[]; grades: GradeView[]; warning: string;
 }
 
@@ -42,7 +46,7 @@ const evidenceText = (g: { datasheetRef: string | null; trialRef: string | null 
 export async function listGroups(db: Db = defaultDb): Promise<GroupView[]> {
   const groups = await db.equivalentGroup.findMany({
     orderBy: { code: "asc" },
-    include: { item: true, grades: { include: { supplier: true, item: { select: { code: true } } } } },
+    include: { item: true, grades: { include: { supplier: true, item: { select: { code: true } }, bomAlternates: { select: { bom: { select: { fgItem: { select: { code: true } } } } } } } } },
   });
   if (groups.length === 0) return [];
   const itemIds = groups.map((g) => g.itemId);
@@ -73,11 +77,13 @@ export async function listGroups(db: Db = defaultDb): Promise<GroupView[]> {
       leadTimeDays: x.leadTimeDays ?? x.supplier.leadTimeDays,
       price: (() => { const p = prices.find((q) => q.itemId === (x.itemId ?? g.itemId) && q.supplierId === x.supplierId); return p ? Number(p.price) : null; })(),
       datasheetRef: x.datasheetRef, trialRef: x.trialRef, evidence: evidenceText(x),
+      datasheetUrl: isFileRef(x.datasheetRef) ? fileUrl(x.datasheetRef) : null, trialUrl: isFileRef(x.trialRef) ? fileUrl(x.trialRef) : null,
+      decisionNote: x.decisionNote, inBoms: [...new Set(x.bomAlternates.map((a) => a.bom.fgItem.code))].sort(),
     })));
     const approved = grades.filter((x) => x.status === "APPROVED").length;
     const pending = grades.filter((x) => x.status === "PENDING_QA").length;
     return {
-      id: g.id, code: g.code, name: g.name, itemId: g.itemId, itemCode: g.item.code, uom: g.item.uom,
+      id: g.id, code: g.code, name: g.name, itemId: g.itemId, itemCode: g.item.code, category: g.item.category, uom: g.item.uom,
       onHand, min: Number(g.item.minStock), spec: g.spec.split(",").map((s) => s.trim()).filter(Boolean),
       usedIn: [...new Set(uses.filter((u) => u.itemId === g.itemId).map((u) => u.bom.fgItem.code))].sort(),
       grades, warning: groupWarning(approved, pending),
@@ -87,9 +93,9 @@ export async function listGroups(db: Db = defaultDb): Promise<GroupView[]> {
 
 export async function createGroup(input: { name: string; itemId: string; spec?: string; gradeItemIds?: string[]; userId?: string }, db: Db = defaultDb) {
   const name = input.name.trim();
-  if (!name) throw new DomainError("Give the group a name.");
+  if (!name) throw new DomainError("Give the group a name.", ["name"]);
   const item = await db.item.findUnique({ where: { id: input.itemId }, include: { equivalentGroup: true } });
-  if (!item) throw new DomainError("Choose the stock item this group covers.");
+  if (!item) throw new DomainError("Choose the material this group covers.", ["itemId"]);
   if (!(GROUP_CATEGORIES as readonly string[]).includes(item.category)) throw new DomainError("Equivalent groups cover resin, masterbatch, inserts and packaging.");
   if (item.equivalentGroup) throw new DomainError(`${item.code} already has the group ${item.equivalentGroup.code}.`);
   const count = await db.equivalentGroup.count();
@@ -146,12 +152,12 @@ export async function addGrade(
   db: Db = defaultDb,
 ) {
   const gradeName = input.gradeName.trim();
-  if (!gradeName) throw new DomainError("Enter the vendor's grade name.");
-  if (!input.supplierId) throw new DomainError("Pick the vendor.");
-  if (!input.datasheetRef) throw new DomainError("Attach the datasheet first. QA needs it to check the spec window.");
-  if (input.leadTimeDays !== undefined && !(Number.isInteger(input.leadTimeDays) && input.leadTimeDays >= 0)) throw new DomainError("Lead time must be a whole number of days.");
+  if (!gradeName) throw new DomainError("Enter the supplier's grade name.", ["gradeName"]);
+  if (!input.supplierId) throw new DomainError("Choose the supplier.", ["supplierId"]);
+  if (!input.datasheetRef) throw new DomainError("Attach the datasheet first. QA needs it to check the values.", ["datasheet"]);
+  if (input.leadTimeDays !== undefined && !(Number.isInteger(input.leadTimeDays) && input.leadTimeDays >= 0)) throw new DomainError("Delivery time must be a whole number of days.", ["leadTimeDays"]);
   const dup = await db.equivalentGrade.findFirst({ where: { groupId: input.groupId, gradeName, supplierId: input.supplierId } });
-  if (dup) throw new DomainError(`${gradeName} from that vendor is already in this group.`);
+  if (dup) throw new DomainError(`${gradeName} from that supplier is already in this group.`, ["gradeName"]);
   const last = await db.equivalentGrade.aggregate({ where: { groupId: input.groupId }, _max: { priority: true } });
   return db.equivalentGrade.create({
     data: {
@@ -161,36 +167,58 @@ export async function addGrade(
   });
 }
 
-/** QA's decision on a proposed grade: approve for all parts, approve for non-automotive only, or reject. */
+/** QA's decision on a proposed grade: approve for all parts, approve for non-automotive only, or reject with the reason. */
 export async function decideGrade(
-  input: { gradeId: string; decision: "APPROVE_ALL" | "APPROVE_NON_AUTO" | "REJECT"; userId?: string },
+  input: { gradeId: string; decision: "APPROVE_ALL" | "APPROVE_NON_AUTO" | "REJECT"; reason?: string; userId?: string },
   db: Db = defaultDb,
 ) {
+  if (!["APPROVE_ALL", "APPROVE_NON_AUTO", "REJECT"].includes(input.decision)) throw new DomainError("Choose a decision.", ["decision"]);
   const g = await db.equivalentGrade.findUnique({ where: { id: input.gradeId } });
   if (!g) throw new DomainError("Unknown grade.");
   if (g.status !== "PENDING_QA") throw new DomainError(`${g.gradeName} was already ${g.status === "APPROVED" ? "approved" : "rejected"}.`);
-  return db.equivalentGrade.update({
-    where: { id: g.id },
+  const reason = input.reason?.trim() ?? "", reject = input.decision === "REJECT";
+  if (reject && reason.length < 3) throw new DomainError("Say why the grade is rejected.", ["reason"]);
+  // Only a waiting grade changes, so of two people deciding at once the second is refused.
+  const done = await db.equivalentGrade.updateMany({
+    where: { id: g.id, status: "PENDING_QA" },
     data: {
-      status: input.decision === "REJECT" ? "REJECTED" : "APPROVED", autoApproved: input.decision === "APPROVE_ALL",
-      approvedById: input.userId, approvedAt: new Date(),
+      status: reject ? "REJECTED" : "APPROVED", autoApproved: input.decision === "APPROVE_ALL", decisionNote: reject ? reason.slice(0, 300) : null,
+      approvedById: input.userId ?? null, approvedAt: new Date(),
     },
   });
+  if (done.count === 0) {
+    const now = await db.equivalentGrade.findUnique({ where: { id: g.id }, select: { status: true } });
+    throw new DomainError(`${g.gradeName} was already ${now?.status === "APPROVED" ? "approved" : "rejected"}.`);
+  }
 }
 
-/** Moves an approved grade one place up the priority order. */
-export async function moveGradeUp(gradeId: string, db: Db = defaultDb) {
-  const g = await db.equivalentGrade.findUnique({ where: { id: gradeId } });
-  if (!g || g.status !== "APPROVED") throw new DomainError("Only an approved grade can be re-ranked.");
-  const approved = await db.equivalentGrade.findMany({ where: { groupId: g.groupId, status: "APPROVED" }, orderBy: { priority: "asc" } });
-  const i = approved.findIndex((x) => x.id === g.id);
-  if (i <= 0) return;
-  const prev = approved[i - 1];
-  await db.$transaction([
-    db.equivalentGrade.update({ where: { id: g.id }, data: { priority: prev.priority } }),
-    db.equivalentGrade.update({ where: { id: prev.id }, data: { priority: g.priority } }),
-  ]);
+/** QA takes a decision back: the grade waits for QA again, with the reason. Until it is decided it can't be issued or booked. */
+export async function reopenGrade(input: { gradeId: string; reason: string; userId?: string }, db: Db = defaultDb) {
+  const g = await db.equivalentGrade.findUnique({ where: { id: input.gradeId } });
+  if (!g) throw new DomainError("Unknown grade.");
+  const reason = input.reason.trim();
+  if (reason.length < 3) throw new DomainError("Say why the decision is reopened.", ["reason"]);
+  const done = await db.equivalentGrade.updateMany({
+    where: { id: g.id, status: { in: ["APPROVED", "REJECTED"] } },
+    data: { status: "PENDING_QA", autoApproved: false, decisionNote: reason.slice(0, 300), approvedById: input.userId ?? null, approvedAt: new Date() },
+  });
+  if (done.count === 0) throw new DomainError(`${g.gradeName} is already waiting for QA.`);
 }
+
+/** Moves an approved grade one place in the priority order. At the end of the list nothing changes. */
+export async function moveGrade(input: { gradeId: string; dir: "up" | "down" }, db: Db = defaultDb) {
+  await db.$transaction(async (tx) => {
+    const g = await tx.equivalentGrade.findUnique({ where: { id: input.gradeId } });
+    if (!g || g.status !== "APPROVED") throw new DomainError("Only an approved grade can be re-ranked.");
+    await tx.$queryRaw`SELECT id FROM "EquivalentGroup" WHERE id = ${g.groupId} FOR UPDATE`; // one move at a time, or two quick clicks could cross
+    const approved = await tx.equivalentGrade.findMany({ where: { groupId: g.groupId, status: "APPROVED" }, orderBy: { priority: "asc" } });
+    const i = approved.findIndex((x) => x.id === g.id), other = approved[i + (input.dir === "up" ? -1 : 1)];
+    if (i < 0 || !other) return;
+    await tx.equivalentGrade.update({ where: { id: g.id }, data: { priority: other.priority } });
+    await tx.equivalentGrade.update({ where: { id: other.id }, data: { priority: approved[i].priority } });
+  });
+}
+export const moveGradeUp = (gradeId: string, db: Db = defaultDb) => moveGrade({ gradeId, dir: "up" }, db);
 
 /** Grades QA approved, of every material: the BOM editor offers those of the BOM's own materials as alternates. */
 export async function approvedGrades(db: Db = defaultDb) {

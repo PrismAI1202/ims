@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { coverPart, ordersOf } from "@/lib/plan-orders";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createGrn, createMaterialRequest, createPurchaseOrder, issueStock, recordQc } from "./inventory";
-import { addGrade, addItemGrades, createGroup, decideGrade, listGroups, moveGradeUp } from "./equivalents";
+import { addGrade, addItemGrades, createGroup, decideGrade, gradeItemsOf, listGroups, moveGrade, moveGradeUp, reopenGrade } from "./equivalents";
 import { completePm, logRepair, machinePmRows, machineReliability, mouldRows, PM_CHECKS, recordMachinePm } from "./maintenance";
 import { updateMachine } from "./masters";
 import { blockMachine, closePlanGaps, importPlan, machineHours, moveJob, parseDay, placeJobs, planBoard, planContext, planJobs, removeJob, setMouldChange, setPlanOee, updateJob } from "./planning";
@@ -87,6 +87,44 @@ describe("equivalent groups", () => {
     expect(view.grades.map((x) => x.gradeName)).toEqual(["PH-12N", "H110"]);
   });
 
+  it("moves a grade up and down, and stops at both ends", async () => {
+    const g = await createGroup({ name: "PP", itemId: ids.pp }, db), made: string[] = [];
+    for (const gradeName of ["One", "Two", "Three"]) {
+      const x = await addGrade({ groupId: g.id, gradeName, supplierId: ids.sA, datasheetRef: "f" }, db);
+      await decideGrade({ gradeId: x.id, decision: "APPROVE_ALL" }, db); made.push(x.id);
+    }
+    const order = async () => (await listGroups(db))[0].grades.map((x) => x.gradeName).join();
+    await moveGrade({ gradeId: made[0], dir: "up" }, db); expect(await order()).toBe("One,Two,Three");
+    await moveGrade({ gradeId: made[2], dir: "down" }, db); expect(await order()).toBe("One,Two,Three");
+    await moveGrade({ gradeId: made[0], dir: "down" }, db); expect(await order()).toBe("Two,One,Three");
+    await moveGrade({ gradeId: made[2], dir: "up" }, db); expect(await order()).toBe("Two,Three,One");
+  });
+
+  it("needs a reason to reject, and keeps it", async () => {
+    const g = await createGroup({ name: "PP", itemId: ids.pp }, db);
+    const x = await addGrade({ groupId: g.id, gradeName: "H110", supplierId: ids.sA, datasheetRef: "typed reference" }, db);
+    await expect(decideGrade({ gradeId: x.id, decision: "REJECT", reason: " " }, db)).rejects.toMatchObject({ message: "Say why the grade is rejected.", fields: ["reason"] });
+    await expect(decideGrade({ gradeId: x.id, decision: "" as "REJECT" }, db)).rejects.toThrow("Choose a decision.");
+    await decideGrade({ gradeId: x.id, decision: "REJECT", reason: " Too brittle " }, db);
+    expect((await listGroups(db))[0].grades[0]).toMatchObject({ status: "REJECTED", decisionNote: "Too brittle", datasheetUrl: null, inBoms: [] });
+    await expect(moveGrade({ gradeId: x.id, dir: "up" }, db)).rejects.toThrow(/Only an approved grade/);
+  });
+
+  it("lets QA reopen a decision with a reason, and decide again", async () => {
+    const g = await createGroup({ name: "PP", itemId: ids.pp }, db), one = async () => (await listGroups(db))[0].grades[0];
+    const x = await addGrade({ groupId: g.id, gradeName: "H110", supplierId: ids.sA, datasheetRef: "f" }, db);
+    await expect(reopenGrade({ gradeId: x.id, reason: "New datasheet" }, db)).rejects.toThrow(/already waiting/);
+    await decideGrade({ gradeId: x.id, decision: "APPROVE_ALL" }, db);
+    await expect(reopenGrade({ gradeId: x.id, reason: "" }, db)).rejects.toMatchObject({ fields: ["reason"] });
+    await reopenGrade({ gradeId: x.id, reason: "Failed on the line" }, db);
+    expect(await one()).toMatchObject({ status: "PENDING_QA", autoApproved: false, decisionNote: "Failed on the line" });
+    await decideGrade({ gradeId: x.id, decision: "REJECT", reason: "Too brittle" }, db);
+    await reopenGrade({ gradeId: x.id, reason: "New trial report" }, db);
+    expect(await one()).toMatchObject({ status: "PENDING_QA", decisionNote: "New trial report" });
+    await decideGrade({ gradeId: x.id, decision: "APPROVE_NON_AUTO" }, db);
+    expect(await one()).toMatchObject({ status: "APPROVED", autoApproved: false, decisionNote: null });
+  });
+
   it("derives each grade's stock from lots received from that vendor", async () => {
     const g = await createGroup({ name: "PP", itemId: ids.pp }, db);
     for (const [supplierId, gradeName] of [[ids.sA, "H110"], [ids.sB, "PH-12N"]] as const) {
@@ -134,6 +172,13 @@ describe("alternate grades picked from Masters", () => {
     await decideGrade({ gradeId: grade.id, decision: "APPROVE_ALL" }, db);
     await issueStock(issue, db);
     expect(Number((await db.stockBalance.findFirstOrThrow({ where: { lot: { lotNumber: "T-ALT" } } })).qty)).toBe(30);
+
+    // Reopened, it can't be issued or booked until QA decides again.
+    expect((await gradeItemsOf(db, [grade.id])).get(alt.id)?.forItemId).toBe(ids.pp);
+    await reopenGrade({ gradeId: grade.id, reason: "Failed on the line" }, db);
+    expect((await gradeItemsOf(db, [grade.id])).size).toBe(0);
+    await expect(issueStock(issue, db)).rejects.toThrow(/hasn't approved/);
+    await decideGrade({ gradeId: grade.id, decision: "APPROVE_ALL" }, db);
 
     // A run fed with it counts it as the BOM's PP once the BOM lists the grade.
     await stockUp("MB-BLK", 100);

@@ -1229,6 +1229,7 @@ model EquivalentGrade {
   requestedById String?
   approvedById  String?
   approvedAt    DateTime?
+  decisionNote  String? // why QA rejected it, or why the decision was reopened
   createdAt     DateTime        @default(now())
   bomAlternates BomAlternate[]
 
