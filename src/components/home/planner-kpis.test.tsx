@@ -12,8 +12,8 @@ const machines = [
   { code: "M03", jobDays: 0, blockedDays: 0, days: 6 },
 ];
 const inp: KpiInputs = {
-  now: new Date("2026-12-16T09:00:00.000Z"), demand: [], unplannedParts: 0, shortMaterials: 2, latePos: 0,
-  toBuy: { count: 0, belowMin: 0 }, machines,
+  now: new Date("2026-12-16T09:00:00.000Z"), demand: [], unplannedParts: 0, short: { count: 2, runOut: 2 }, latePos: 0,
+  toBuy: { count: 0, late: 0 }, machines,
 };
 
 describe("PlannerKpisView (Today)", () => {
@@ -24,7 +24,7 @@ describe("PlannerKpisView (Today)", () => {
     const tiles = within(today).getAllByRole("listitem").filter((li) => li.querySelector("a[href]") && !li.closest('[aria-label="Machine load"]'));
     expect(tiles[0].textContent).toMatch(/Material short.*Needs you/);
     expect(within(today).getAllByText("Needs you")).toHaveLength(1);
-    expect(tiles[0].querySelector("a")?.getAttribute("href")).toBe("/mrp?horizon=7&action=1");
+    expect(tiles[0].querySelector("a")?.getAttribute("href")).toBe("/mrp?horizon=7");
   });
 
   it("lists every machine's load for the week, idle ones called out", () => {

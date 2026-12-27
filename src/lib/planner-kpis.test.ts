@@ -8,9 +8,9 @@ const calm: KpiInputs = {
   now: NOW,
   demand: [{ type: "FIRM", dueDate: day("2026-12-20"), qty: 1000, shippedQty: 0 }],
   unplannedParts: 0,
-  shortMaterials: 0,
+  short: { count: 0, runOut: 0 },
   latePos: 0,
-  toBuy: { count: 0, belowMin: 0 },
+  toBuy: { count: 0, late: 0 },
   machines: [
     { code: "M01", jobDays: 6, blockedDays: 0, days: 6 },
     { code: "M02", jobDays: 3, blockedDays: 0, days: 6 },
@@ -56,14 +56,15 @@ describe("buildPlannerKpis", () => {
   });
 
   it("flags material shortages and late supplier POs", () => {
-    const k = byKey({ ...calm, shortMaterials: 2, latePos: 1 });
-    expect(k.short).toMatchObject({ value: "2", needsYou: true });
+    const k = byKey({ ...calm, short: { count: 5, runOut: 3 }, latePos: 1 });
+    expect(byKey({ ...calm, short: { count: 2, runOut: 0 } }).short).toMatchObject({ value: "2", sub: "2 below the safe level", tone: "warn", needsYou: false });
+    expect(k.short).toMatchObject({ value: "5", sub: "3 will run out, 2 below the safe level", needsYou: true });
     expect(k["late-po"]).toMatchObject({ value: "1", needsYou: true });
   });
 
   it("items to buy: red only when something is below Min, amber when only at reorder point", () => {
-    expect(byKey({ ...calm, toBuy: { count: 4, belowMin: 1 } })["to-buy"]).toMatchObject({ value: "4", tone: "danger", needsYou: true });
-    expect(byKey({ ...calm, toBuy: { count: 3, belowMin: 0 } })["to-buy"]).toMatchObject({ value: "3", tone: "warn", needsYou: false });
+    expect(byKey({ ...calm, toBuy: { count: 4, late: 1 } })["to-buy"]).toMatchObject({ value: "4", tone: "danger", needsYou: true });
+    expect(byKey({ ...calm, toBuy: { count: 3, late: 0 } })["to-buy"]).toMatchObject({ value: "3", tone: "warn", needsYou: false });
   });
 
   it("machine load is never a needs-you tile", () => {
