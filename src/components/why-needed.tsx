@@ -14,9 +14,9 @@ const cell = "px-3 py-2 align-top", right = `${cell} text-right tabular-nums`;
 /** Why, in two lines of a table: the first product and PO, then how many more, with "Read more" for the complete list. */
 export function WhyCell({ uses, none, onMore, expanded, today }: { uses: readonly WhyUse[]; none: string; onMore?: () => void; expanded?: boolean; today: string }) {
   const u = uses[0], more = uses.length - 1;
-  if (!u) return <span className="block max-w-64 text-[13px] text-ink-2">{none}</span>;
+  if (!u) return <span className="block max-w-64 whitespace-normal py-1.5 text-[13px] leading-snug text-ink-2">{none}</span>;
   return (
-    <span className="block min-w-48 max-w-72 py-1.5 text-[13px] font-normal leading-snug">
+    <span className="block min-w-48 max-w-72 whitespace-normal py-1.5 text-[13px] font-normal leading-snug">
       <span className="block font-semibold text-ink">{u.code}</span>
       <span className="block text-ink-2">{whyFor(u)}{u.due && <span className={u.due < today ? "text-danger-ink" : ""}>, {u.kind === "job" ? "takes it" : "due"} {fmtDate(u.due)}</span>}</span>
       {onMore && <button type="button" aria-expanded={expanded} onClick={(e) => { e.stopPropagation(); onMore(); }}
