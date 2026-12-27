@@ -90,6 +90,7 @@ Service functions take an optional trailing `db: PrismaClient` argument (default
 **Next 16 specifics.** Because `cacheComponents` is enabled, anything that reads the session first calls `await connection()` so Next does not prerender it (`requirePermission` already does this). Pages export `export const instant = false`. Before using an unfamiliar Next API, check `node_modules/next/dist/docs/` (see AGENTS.md).
 
 **Stock model** (see `prisma/schema.prisma` and `src/server/services/inventory.ts`):
+- **Two people at once.** The shared `db` runs every interactive `$transaction` as SERIALIZABLE and runs the body again when it loses to somebody else (`src/server/take-turns.ts`, tests in `two-at-once.int.test.ts`). So do the check **inside** the transaction, on `tx`, next to the write it protects, and keep what can't be undone (push messages, files, printing) outside it, since the body may run more than once.
 - **Ledger.** `StockTransaction` is an append-only ledger with signed `qty`. Every movement writes ledger rows and updates `StockBalance` (one row per lot and location) in the same `db.$transaction`. Never change a balance without writing a ledger entry.
 - **Receiving.** GRN creates one `Lot` per received line with status `PENDING_QC`, places it in the single `STAGING` location, and moves the PO to PARTIAL or CLOSED.
 - **QC.** `recordQc` sets the lot to APPROVED, REJECTED or DEVIATED (a deviation requires remarks). An approved lot can be put away into a `STORAGE` bin.
