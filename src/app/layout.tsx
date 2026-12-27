@@ -10,6 +10,9 @@ const plexDeva = IBM_Plex_Sans_Devanagari({ variable: "--font-plex-deva", subset
 export const metadata: Metadata = {
   title: "IMS · Moulding",
   description: "Inventory & traceability for the moulding shop",
+  // iPhones ignore the manifest's SVG icon when the app is added to the home screen.
+  icons: { apple: "/apple-touch-icon.png" },
+  appleWebApp: { capable: true, title: "IMS" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
