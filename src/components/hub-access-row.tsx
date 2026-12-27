@@ -17,6 +17,11 @@ export function HubAccessRow({ viewKey, name, note, tabs, defaultOn, defaultPerm
   const seen: string[] = [];
   for (const t of tabs) if (perms.has(t.permission) && !seen.includes(t.tab)) seen.push(t.tab);
   const nameOf = (slug: string) => tabs.find((t) => t.tab === slug)?.label ?? slug;
+  // Two tabs can share a permission (Final QC and PDI): one tick box for both.
+  const rows = [...new Set(tabs.map((t) => t.permission))].map((permission) => {
+    const same = tabs.filter((t) => t.permission === permission);
+    return { permission, label: same.map((t) => t.label).join(" and "), what: same.map((t) => t.what).join(". ") };
+  });
   return (
     <div>
       <label className="flex min-h-10 items-center gap-2.5 text-sm">
@@ -28,7 +33,7 @@ export function HubAccessRow({ viewKey, name, note, tabs, defaultOn, defaultPerm
       </label>
       <fieldset disabled={!on} className={`ml-7 mt-1 space-y-0.5 transition-opacity ${on ? "" : "opacity-45"}`}>
         <legend className="sr-only">{name} tabs</legend>
-        {tabs.map((t) => (
+        {rows.map((t) => (
           <label key={t.permission} className="flex min-h-10 items-start gap-2.5 py-1 text-[13px]">
             <input type="checkbox" name="permissions" value={t.permission} checked={perms.has(t.permission)} onChange={(e) => toggle(t.permission, e.target.checked)} className="mt-0.5 size-5 flex-none accent-[#c2410c]" />
             <span><span className="font-semibold">{t.label}</span><span className="block text-xs text-ink-3">{t.what}</span></span>

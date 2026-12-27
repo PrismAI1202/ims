@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { groupWarning, rankGrades } from "./equivalents";
 import { PM_CHECKS, pmStatus, validatePm } from "./maintenance";
-import { daysNeeded, mondayOf, placementError, weekDays } from "./planning";
+import { mondayOf } from "./planning";
 import { validateDowntime } from "./downtime";
 import { bucketKeys } from "./metrics";
 
@@ -40,22 +40,9 @@ describe("equivalent groups", () => {
   });
 });
 
-describe("planning maths", () => {
-  it("finds the Monday of a week and lists its days", () => {
-    const m = mondayOf(new Date("2026-10-25T10:00:00Z")); // a Sunday
-    expect(m.toISOString().slice(0, 10)).toBe("2026-10-19");
-    expect(weekDays(m).map((d) => d.toISOString().slice(5, 10))).toEqual(["10-19", "10-20", "10-21", "10-22", "10-23", "10-24"]);
-  });
-  it("turns parts into machine-days from cavities and cycle time", () => {
-    // 3 shifts x 480 min x 60 x 0.85 / 20 s = 3672 shots/day; x4 cavities = 14,688 parts/day
-    expect(daysNeeded(15400, 4, 20, 480)).toBe(2);
-    expect(daysNeeded(14000, 4, 20, 480)).toBe(1);
-    expect(daysNeeded(100, 4, null, 480)).toBeNull();
-  });
-  it("blocks a mould from a press that is too small", () => {
-    expect(placementError({ code: "M-01", tonnage: 80 }, { code: "MD-118", minTonnage: 150 })).toMatch(/needs at least 150 T/);
-    expect(placementError({ code: "M-07", tonnage: 180 }, { code: "MD-118", minTonnage: 150 })).toBeNull();
-    expect(placementError({ code: "M-07", tonnage: null }, { code: "MD-118", minTonnage: null })).toBeNull();
+describe("planning maths", () => { // job times are tested in src/lib/machine-plan.test.ts
+  it("finds the Monday of a week", () => {
+    expect(mondayOf(new Date("2026-10-25T10:00:00Z")).toISOString().slice(0, 10)).toBe("2026-10-19"); // from a Sunday
   });
 });
 

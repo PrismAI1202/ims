@@ -17,7 +17,7 @@ const TEMPLATE: Record<Seg, string[]> = {
 };
 
 const STAGE: Record<string, Omit<ProcessStage, "key" | "entries">> = {
-  sched: { view: "demand", name: "Customer schedule", role: "Planner", owners: ["Planner", "Admin"], color: "#4B5563", rule: "CSV / Excel import", proofs: [], link: "/demand", linkLabel: "Customer demand",
+  sched: { view: "demand", name: "Customer demand", role: "Planner", owners: ["Planner", "Admin"], color: "#4B5563", rule: "CSV / Excel import", proofs: [], link: "/demand", linkLabel: "Customer demand",
     desc: "Rolling forecasts, firm weekly call-offs and spot POs are imported and tagged by customer, which decides the rules every later step applies." },
   mrp: { view: "orders", perm: "po.manage", name: "MRP & PO release", role: "Planner", owners: ["Planner", "Store Incharge", "Admin"], color: "#4B5563", rule: "Equivalents allowed", proofs: [], link: "/orders?kind=po", linkLabel: "Supplier POs",
     desc: "Net requirement is worked out from live stock, safety stock and active BOMs. A PO is then released to the chosen vendor." },
@@ -29,9 +29,9 @@ const STAGE: Record<string, Omit<ProcessStage, "key" | "entries">> = {
     desc: "QA checks the supplier certificate of analysis. Mandatory before GRN release for automotive lots." },
   qc: { view: "quality", perm: "qc.inspect", name: "QC hold / release", role: "QA Inspector", owners: ["QA Inspector", "Admin"], color: "#1D4ED8", rule: "MFI · moisture", proofs: [], link: "/quality?tab=inward", linkLabel: "Inward QC",
     desc: "The lot stays on hold until the test results pass. Release adds the lot to the FIFO queue; reject or deviation needs a reason." },
-  store: { view: "stock", name: "Bin put-away", role: "Store Incharge", owners: ["Store Incharge", "Admin"], color: "#1E7A46", rule: "Rack-Shelf-Bin", proofs: [], link: "/stock?view=bins", linkLabel: "Stores bin map",
+  store: { view: "stock", name: "Bin put-away", role: "Store Incharge", owners: ["Store Incharge", "Admin"], color: "#1E7A46", rule: "Rack-Shelf-Bin", proofs: [], link: "/stock?store=rm&view=staging", linkLabel: "Count and store",
     desc: "Released material is placed into Rack-Shelf-Bin locations so pickers are guided straight to the oldest lot." },
-  issue: { view: "requests", perm: "stock.issue", name: "FIFO issue to floor", role: "Store Incharge", owners: ["Store Incharge", "Admin"], color: "#1E7A46", rule: "Lot scan", proofs: [], link: "/requests", linkLabel: "Material requests",
+  issue: { view: "requests", perm: "stock.issue", name: "FIFO issue to floor", role: "Store Incharge", owners: ["Store Incharge", "Admin"], color: "#1E7A46", rule: "Lot scan", proofs: [], link: "/issue-desk", linkLabel: "Issue desk",
     desc: "Shop-floor requisitions are filled oldest lot first. Scanning a newer lot is blocked unless a reason is given." },
   mould: { view: "production", name: "Moulding & downtime", role: "Production Lead / Operator", owners: ["Production Lead", "Admin"], color: "#6B4FB0", rule: "Max regrind per grade", proofs: [], link: "/production", linkLabel: "Production",
     desc: "Production books shots, good and rejected parts and runner weight, and logs any stop with its reason." },
@@ -64,7 +64,7 @@ export async function processStages(seg: Seg, db: Db = defaultDb, now = new Date
     db.demandImport.findMany({ orderBy: { createdAt: "desc" }, take: 30, include: { lines: { include: { customer: true } } } }),
     db.purchaseOrder.findMany({ where: { segment: segment as "AUTOMOTIVE" | "NON_AUTOMOTIVE" }, orderBy: { createdAt: "desc" }, take, include: { supplier: true, lines: { include: { item: true } } } }),
     db.gateEntry.findMany({ where: { po: { segment: segment as "AUTOMOTIVE" | "NON_AUTOMOTIVE" } }, orderBy: { arrivedAt: "desc" }, take, include: { po: true, grns: true } }),
-    db.grn.findMany({ where: { po: { segment: segment as "AUTOMOTIVE" | "NON_AUTOMOTIVE" } }, orderBy: { createdAt: "desc" }, take, include: { po: { include: { supplier: true } }, lines: { include: { lot: { include: { item: true } } } } } }),
+    db.grn.findMany({ where: { po: { segment: segment as "AUTOMOTIVE" | "NON_AUTOMOTIVE" } }, orderBy: { createdAt: "desc" }, take, include: { po: { include: { supplier: true } }, lines: { include: { lots: { where: { parentLotId: null }, take: 1, include: { item: true } } } } } }),
     db.lot.findMany({ where: { qcStatus: "PENDING_QC", grnLine: { grn: { po: { segment: segment as "AUTOMOTIVE" | "NON_AUTOMOTIVE" } } } }, orderBy: { receivedAt: "desc" }, take, include: { item: true } }),
     db.qcInspection.findMany({ where: { lot: { grnLine: { grn: { po: { segment: segment as "AUTOMOTIVE" | "NON_AUTOMOTIVE" } } } } }, orderBy: { inspectedAt: "desc" }, take, include: { lot: { include: { item: true } } } }),
     db.stockBalance.findMany({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { qcStatus: { in: ["APPROVED", "DEVIATED"] } } }, include: { lot: { include: { item: true } }, location: true } }),
@@ -80,18 +80,18 @@ export async function processStages(seg: Seg, db: Db = defaultDb, now = new Date
     sched: imports.filter((i) => i.lines.some((l) => l.customer.segment === segment)).slice(0, take).map((i) =>
       E(i.fileName, person(i.userId), i.createdAt, "Imported", [["Rows", n(i.rowCount)], ["Customers", [...new Set(i.lines.map((l) => l.customer.name))].join(", ") || "—"], ["Replaced forecast rows", n(i.replaced)]])),
     mrp: pos.map((p) => E(p.poNumber, person(p.createdById), p.createdAt,
-      p.status === "APPROVED" || p.status === "PARTIAL" ? "Open" : p.status === "CLOSED" ? "Done" : p.status.charAt(0) + p.status.slice(1).toLowerCase(),
+      p.status === "APPROVED" || p.status === "PARTIAL" ? "Open" : p.status === "CLOSED" ? "Done" : p.status === "PENDING_APPROVAL" ? "Waiting" : p.status.charAt(0) + p.status.slice(1).toLowerCase(),
       [["Supplier", p.supplier.name], ["Lines", p.lines.map((l) => `${l.item.code} ${n(l.qty)} ${l.item.uom}`).join(", ")]])),
     gate: gates.map((g) => E(g.entryNumber, person(null, "Security"), g.arrivedAt, g.grns.length ? "Done" : "Waiting",
       [["Vehicle", g.vehicleNumber], ["Invoice", g.invoiceNumber], ["PO", g.po?.poNumber ?? "Not matched"]])),
     grn: grns.map((g) => {
-      const st = g.lines.map((l) => l.lot?.qcStatus);
+      const st = g.lines.map((l) => l.lots[0]?.qcStatus);
       const status = st.includes("PENDING_QC") ? "Pending QC" : st.every((s) => s === "REJECTED") ? "Rejected" : "Released";
       return E(g.grnNumber, person(g.createdById), g.createdAt, status,
-        [["PO", g.po.poNumber], ["Supplier", g.po.supplier.name], ["Lots", g.lines.map((l) => `${l.lot?.item.code} ${l.lot?.supplierLotNo}`).join(", ")]], coaPhoto(g.coaUrl));
+        [["PO", g.po.poNumber], ["Supplier", g.po.supplier.name], ["Lots", g.lines.map((l) => `${l.lots[0]?.item.code} ${l.lots[0]?.supplierLotNo}`).join(", ")]], coaPhoto(g.coaUrl));
     }),
     coa: grns.map((g) => {
-      const decided = g.lines.every((l) => l.lot && l.lot.qcStatus !== "PENDING_QC");
+      const decided = g.lines.every((l) => l.lots[0] && l.lots[0].qcStatus !== "PENDING_QC");
       return E(`COA-${g.grnNumber}`, person(g.createdById), g.createdAt, decided ? "Verified" : "Pending",
         [["GRN", g.grnNumber], ["COA", g.coaUrl ? (isFileRef(g.coaUrl) ? "Certificate uploaded" : g.coaUrl) : "Not provided"]], coaPhoto(g.coaUrl));
     }),
@@ -111,7 +111,7 @@ export async function processStages(seg: Seg, db: Db = defaultDb, now = new Date
       ...bookings.map((b) => ({ at: b.producedAt, e: E(b.bookingNumber, person(b.userId), b.producedAt, "Booked", [["Machine", `${b.machine.code} · shift ${b.shift}`], ["Part", b.bom.fgItem.code], ["Shots", n(b.shots)], ["Good / rejected", `${n(b.goodParts)} / ${n(b.rejectParts)}`], ["Runner", `${Number(b.runnerKg)} kg`]]) })),
       ...downs.map((d) => ({ at: d.createdAt, e: E(`DT-${d.machine.code}-${d.day.toISOString().slice(5, 10)}`, person(d.userId), d.createdAt, "Logged", [["Machine", `${d.machine.code} · shift ${d.shift}`], ["Reason", d.reason.replace(/_/g, " ").toLowerCase()], ["Stopped", `${d.minutes} min`]]) })),
     ].sort((a, b) => b.at.getTime() - a.at.getTime()).slice(0, take).map((x) => x.e),
-    fg: boxes.map((b) => E(b.boxCode, person(null, "Packing"), b.createdAt, b.status === "IN_STOCK" ? "Boxed" : "Shipped", [["Part", b.lot.item.code], ["Qty", n(b.qty)], ["Customer", b.customer.name]])),
+    fg: boxes.map((b) => E(b.boxCode, person(null, "Packing"), b.createdAt, b.status === "IN_STOCK" ? "Boxed" : b.status === "REJECTED" ? "Failed PDI" : b.status === "OPENED" ? "Opened" : "Shipped", [["Part", b.lot.item.code], ["Qty", n(b.qty)], ["Customer", b.customer.name]])),
     disp: dispatches.map((d) => {
       const ordered = d.lines.reduce((a, l) => a + l.qty, 0), scanned = d.boxes.reduce((a, b) => a + b.qty, 0);
       return E(d.dcNumber, person(d.createdById), d.createdAt, d.status === "LOADING" ? "Picking" : d.status === "DISPATCHED" ? "Dispatched" : "Cancelled",

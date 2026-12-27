@@ -6,6 +6,7 @@ import { btnCls, Flash, inputCls } from "@/components/flash";
 import { PushToggle } from "@/components/push-toggle";
 import { SyncPanel } from "@/components/sync-view";
 import { Card, PageHeader } from "@/components/ui";
+import { ThemeSwitch } from "@/components/ui/theme";
 
 export const instant = false;
 
@@ -24,10 +25,13 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   const { error, ok } = await searchParams;
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="THIS DEVICE" title="My account" subtitle={`${user.name} · ${user.email}`} />
+      <PageHeader title="My account" subtitle={`${user.name} · ${user.email}`} />
       <Flash error={error} ok={ok} />
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <div className="space-y-4">
+          <Card>
+            <section className="flex flex-col gap-2"><h2 className="text-[17px] font-semibold">Theme</h2><ThemeSwitch /></section>
+          </Card>
           <SyncPanel />
           <Card><PushToggle /></Card>
         </div>

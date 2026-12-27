@@ -73,7 +73,7 @@ export async function computeMetrics(db: Db = defaultDb, now = new Date()): Prom
   const kpiTail = async (from: string, to: string): Promise<KpiTile[]> => {
     const f = new Date(`${from}T00:00:00.000Z`), t = new Date(`${to}T00:00:00.000Z`);
     const [lots, dispatched, consumption] = await Promise.all([
-      db.lot.findMany({ where: { receivedAt: { gte: f, lt: t }, grnLine: { isNot: null } }, select: { qcStatus: true } }),
+      db.lot.findMany({ where: { receivedAt: { gte: f, lt: t }, grnLine: { isNot: null }, parentLotId: null }, select: { qcStatus: true } }),
       db.dispatch.count({ where: { status: "DISPATCHED", dispatchedAt: { gte: f, lt: t } } }),
       db.bookingConsumption.findMany({ where: { booking: { producedAt: { gte: f, lt: t } } }, include: { item: true } }),
     ]);

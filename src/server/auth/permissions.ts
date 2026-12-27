@@ -1,9 +1,10 @@
-import { hubTabs, isViewKey, VIEW_KEYS, viewDef, type ViewKey } from "@/lib/views";
+import { hubTabs, isViewKey, VIEW_KEYS, VIEWS, viewDef, type ViewKey } from "@/lib/views";
 import { HOME_WIDGETS, isHomeWidget, type HomeWidgetKey } from "@/lib/home-widgets";
 
 export type Permission =
   | "masters.manage"
   | "po.manage"
+  | "po.approve"
   | "grn.create"
   | "qc.inspect"
   | "stock.view"
@@ -33,12 +34,17 @@ export type Permission =
   | "bins.manage"
   | "partners.manage"
   | "equipment.manage"
-  | "crates.manage";
+  | "crates.manage"
+  | "customers.view"
+  | "price.buy"
+  | "price.sell"
+  | "price.approve";
 
 /** What each permission lets a user do, as shown on Settings · Roles & access. */
 export const PERMISSION_LABELS: Record<Permission, string> = {
   "masters.manage": "Edit masters (parts, partners, machines, moulds)",
-  "po.manage": "Raise, edit and close supplier POs",
+  "po.manage": "Choose suppliers and prices, and raise, edit and close supplier POs",
+  "po.approve": "Approve or reject supplier orders the Planner asks for",
   "grn.create": "Record gate entries and GRNs",
   "qc.inspect": "Inspect lots and approve alternate grades",
   "stock.view": "Read stock",
@@ -58,8 +64,8 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   "maintenance.manage": "Record PM, repairs and mould settings",
   "downtime.log": "Log downtime",
   "dispatch.manage": "Create, load and complete dispatches",
-  "stock.count": "Count bins in Stores and send differences for approval",
-  "stock.adjust": "Approve stock counts and the adjustments they make",
+  "stock.count": "Count bins in Stores and confirm the change to stock",
+  "stock.adjust": "Confirm or drop older stock counts that were sent for approval",
   "material.return": "Return unused material to stores",
   "rtv.manage": "Return rejected lots to the supplier",
   "firstoff.request": "Request a first-off inspection",
@@ -69,6 +75,10 @@ export const PERMISSION_LABELS: Record<Permission, string> = {
   "partners.manage": "Add, edit and remove customers and suppliers",
   "equipment.manage": "Add, edit and remove machines and moulds",
   "crates.manage": "Keep the returnable ledger (crates and trolleys)",
+  "customers.view": "See customers and what we charge them (without it, the screen shows suppliers only)",
+  "price.buy": "Ask for a supplier price change",
+  "price.sell": "Ask for a customer price change",
+  "price.approve": "Approve or reject price changes",
 };
 
 export const PERMISSIONS = Object.keys(PERMISSION_LABELS) as Permission[];
@@ -98,7 +108,8 @@ function homeFor(home: string[], views: readonly string[], permissions: readonly
 export function resolveAccess(role: RoleRecord | null | undefined): Access {
   if (!role) return { views: [], permissions: [], home: ["needs-you"] };
   if (role.allAccess) return { views: [...VIEW_KEYS], permissions: [...PERMISSIONS], home: homeFor(role.home, VIEW_KEYS, PERMISSIONS) };
-  const picked = [...new Set(role.views.filter(isViewKey))]; // stored order is the role's menu order (phone tabs use it)
+  // Stored order is the role's menu order (phone tabs use it); screens everyone has come after the role's own.
+  const picked = [...new Set([...role.views.filter(isViewKey), ...VIEWS.filter((v) => v.everyone).map((v) => v.key)])];
   const granted = new Set<Permission>([...BASE, ...role.permissions.filter(isPermission)]);
   for (const v of picked) {
     const req = viewDef(v)?.requires;
@@ -119,29 +130,29 @@ export const SYSTEM_ROLES: SystemRole[] = [
     key: "ADMIN", name: "Admin", allAccess: false,
     description: "Plant head and system owner: set-up, users and roles, exceptions and KPIs.",
     views: ["process", "orders", "metrics", "masters", "settings", "partners", "bom", "maintenance", "trace", "stock", "demand", "mrp"],
-    permissions: ["reorder.view", "bom.manage", "equivalents.manage", "reports.view", "stock.transfer", "stock.adjust", "bins.manage", "partners.manage", "equipment.manage"],
-    home: ["plant-overview", "approvals", "needs-you", "stock-health"],
+    permissions: ["reorder.view", "bom.manage", "equivalents.manage", "reports.view", "stock.transfer", "stock.adjust", "bins.manage", "partners.manage", "equipment.manage", "customers.view", "price.approve"],
+    home: ["admin-kpis", "admin-actions"],
   },
   {
     key: "STORE_INCHARGE", name: "Store Incharge", allAccess: false,
-    description: "Receives trucks, puts away approved lots, issues material FIFO, counts bins and raises POs.",
-    views: ["grn", "stock", "requests", "scan", "orders", "mrp", "quality"],
-    permissions: ["reorder.view", "stock.transfer", "stock.count", "stock.issue", "material.return", "po.manage", "rtv.manage"],
-    home: ["needs-you", "stock-health", "quick-actions"],
+    description: "Receives trucks, puts away approved lots, issues material FIFO, counts bins, approves counts and raises POs.",
+    views: ["grn", "stock", "requests", "scan", "orders", "mrp", "quality", "partners"],
+    permissions: ["reorder.view", "stock.transfer", "stock.count", "stock.adjust", "stock.issue", "material.return", "po.manage", "po.approve", "rtv.manage", "price.buy"],
+    home: ["store-kpis", "store-actions", "store-stock"],
   },
   {
     key: "QA_INSPECTOR", name: "QA Inspector", allAccess: false,
-    description: "Inward QC, first-off and final inspection, scrap decisions, traceability and alternate-grade approval.",
+    description: "IQC, First QC, Final QC and PDI, with regrind and scrap decisions, traceability and alternate-grade approval.",
     views: ["quality", "trace", "bom"],
-    permissions: ["qc.inspect", "scrap.approve", "pdi.release", "firstoff.approve"],
-    home: ["qc-queue", "needs-you"],
+    permissions: ["qc.inspect", "scrap.approve", "pdi.release"],
+    home: ["quality-kpis", "quality-actions", "quality-deepdive"],
   },
   {
     key: "PRODUCTION_LEAD", name: "Production Lead", allAccess: false,
     description: "Runs the machines: requests material, books shifts and downtime, packs FG, logs maintenance.",
-    views: ["production", "requests", "fg", "planning", "maintenance", "quality", "bom"],
-    permissions: ["downtime.log", "maintenance.manage", "firstoff.request", "request.create", "material.return", "fg.pack"],
-    home: ["my-machines", "needs-you", "quick-actions"],
+    views: ["production", "requests", "fg", "planning", "maintenance", "bom"],
+    permissions: ["downtime.log", "maintenance.manage", "request.create", "material.return", "fg.pack"],
+    home: ["lead-kpis", "lead-machines", "lead-actions"],
   },
   {
     key: "DISPATCH_OFFICER", name: "Dispatch Officer", allAccess: false,
@@ -152,10 +163,10 @@ export const SYSTEM_ROLES: SystemRole[] = [
   },
   {
     key: "PLANNER", name: "Planner", allAccess: false,
-    description: "Imports customer demand, runs MRP, releases POs and plans moulds on machines.",
+    description: "Imports customer demand, runs MRP, asks the store for material and plans moulds on machines.",
     views: ["demand", "mrp", "orders", "planning", "partners"],
-    permissions: ["reorder.view", "plan.manage", "po.manage"],
-    home: ["needs-you", "stock-health"],
+    permissions: ["reorder.view", "plan.manage", "customers.view", "price.sell"],
+    home: ["planner-kpis", "planner-actions"],
   },
   {
     key: "DEMO", name: "Demo (all views)", allAccess: true,
@@ -179,6 +190,9 @@ export function can(user: Holder, permission: Permission): boolean {
 export function canView(user: Viewer, view: string): boolean {
   return !!user && isViewKey(view) && user.views.includes(view);
 }
+
+/** May see what we pay suppliers. The planner asks for material without it: choosing who to buy from, and for how much, is the store's. */
+export const seesCosts = (user: Holder) => (["po.manage", "po.approve", "price.buy", "price.approve", "masters.manage"] as const).some((p) => can(user, p));
 
 export function assertCan(user: Holder, permission: Permission): void {
   if (!can(user, permission)) {

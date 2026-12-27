@@ -1,0 +1,56 @@
+import { cache } from "react";
+import Link from "next/link";
+import { ArrowRightLeft } from "lucide-react";
+import { can, canView } from "@/server/auth/permissions";
+import { storeShelves } from "@/server/services/store-shelf";
+import { needsAttention, shelfState, storeNote } from "@/lib/store-shelf";
+import { SECTION_LABEL, sectionHref, STORES, type StoreDef, type StoreSection } from "@/lib/stores";
+import type { HomeUser } from "@/components/home/types";
+import { btnCls } from "@/components/flash";
+import { cn } from "@/components/ui/cn";
+import type { RailItem } from "@/components/side-rail";
+import { RailFrame, RailTabs } from "@/components/rail-frame";
+
+/** One read per request: the left panel and the Stock table show the same figures. */
+export const shelves = cache(() => storeShelves());
+
+/** The sections of a store this user can open: Receive needs the GRN screen, the rest the Stores screen. */
+export function storeSections(store: StoreDef, user: { views: readonly string[] }): StoreSection[] {
+  return store.sections.filter((s) => user.views.includes(s === "receive" ? "grn" : "stock"));
+}
+
+/**
+ * Every Stores screen: the stores on the left (a drop-down on a phone), then the open store's name, its main button and one row of
+ * headings. Without a store (Receive opened on its own) nothing is picked and `title` names the screen. A user without the Stores
+ * screen sees no list of stores.
+ */
+export async function StoresFrame({ user, store, section, title, action, item, children }: {
+  user: HomeUser; store: StoreDef | null; section: StoreSection; title?: string;
+  /** The main button, instead of Move stock. */ action?: React.ReactNode;
+  /** Carried into Move stock, so it opens on this item. */ item?: string; children: React.ReactNode;
+}) {
+  const all = canView(user, "stock") ? await shelves() : null;
+  const rail: RailItem[] = all ? STORES.map((s) => {
+    const shelf = all[s.kind], note = storeNote({ items: shelf.items.length, toStore: s.sections.includes("staging") ? shelf.toStore : 0, attention: shelf.items.filter((i) => needsAttention(shelfState(s.kind, i))).length });
+    // Another store opens on the same heading when it has it.
+    const to = store && storeSections(s, user).includes(section) ? section : "stock";
+    return { key: s.key, label: s.key === "consumables" ? "Cons" : s.label, title: s.title, href: sectionHref(s.key, to), count: shelf.items.length, note: note.text, urgent: note.urgent };
+  }) : [];
+  const tabs = store ? storeSections(store, user) : [];
+  const waiting = store && all ? all[store.kind].staging : 0;
+  const move = store && all && can(user, "stock.transfer")
+    ? <Link href={`${sectionHref(store.key, "bins")}&move=1${item ? `&item=${encodeURIComponent(item)}` : ""}`} className={cn(btnCls, "gap-1.5")}><ArrowRightLeft size={16} aria-hidden />Move stock</Link> : null;
+
+  return (
+    <RailFrame name="Stores" items={rail} open={store?.key ?? null}>
+      <header className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h1 className={cn("text-2xl font-semibold", store && all && "max-lg:sr-only")}>{store?.name ?? title}</h1>
+          {action ?? move}
+        </div>
+        {tabs.length > 1 && <RailTabs label="Store views" tabs={tabs.map((s) => ({ key: s, label: SECTION_LABEL[s], href: sectionHref(store!.key, s), active: s === section, n: s === "staging" ? waiting : undefined }))} />}
+      </header>
+      {children}
+    </RailFrame>
+  );
+}

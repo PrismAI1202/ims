@@ -46,18 +46,20 @@ export async function stockByItem(client: PrismaClient = db): Promise<ItemStockR
   });
 }
 
-/** Per item: PO quantity still to arrive on open POs, and QC-approved stock still sitting in staging. */
-export async function supplyByItem(client: PrismaClient = db): Promise<Map<string, { openPoQty: number; toPutAway: number }>> {
-  const [poLines, staged] = await Promise.all([
-    client.purchaseOrderLine.findMany({ where: { po: { status: { in: ["APPROVED", "PARTIAL"] } } }, select: { itemId: true, qty: true, receivedQty: true } }),
+/** Per item: PO quantity still to arrive on open POs, what was asked for but not ordered or approved yet, and QC-approved stock still sitting in staging. */
+export async function supplyByItem(client: PrismaClient = db): Promise<Map<string, { openPoQty: number; toPutAway: number; requestedQty: number }>> {
+  const [poLines, asks, staged] = await Promise.all([
+    client.purchaseOrderLine.findMany({ where: { po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, select: { itemId: true, qty: true, receivedQty: true, po: { select: { status: true } } } }),
+    client.buyRequestLine.findMany({ where: { status: "WAITING" }, select: { itemId: true, qty: true } }),
     client.stockBalance.findMany({
       where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { qcStatus: { in: ["APPROVED", "DEVIATED"] } } },
       select: { qty: true, lot: { select: { itemId: true } } },
     }),
   ]);
-  const out = new Map<string, { openPoQty: number; toPutAway: number }>();
-  const at = (id: string) => out.get(id) ?? out.set(id, { openPoQty: 0, toPutAway: 0 }).get(id)!;
-  for (const l of poLines) at(l.itemId).openPoQty += Math.max(Number(l.qty) - Number(l.receivedQty), 0);
+  const out = new Map<string, { openPoQty: number; toPutAway: number; requestedQty: number }>();
+  const at = (id: string) => out.get(id) ?? out.set(id, { openPoQty: 0, toPutAway: 0, requestedQty: 0 }).get(id)!;
+  for (const l of poLines) at(l.itemId)[l.po.status === "PENDING_APPROVAL" ? "requestedQty" : "openPoQty"] += Math.max(Number(l.qty) - Number(l.receivedQty), 0);
+  for (const l of asks) at(l.itemId).requestedQty += Number(l.qty);
   for (const b of staged) at(b.lot.itemId).toPutAway += Number(b.qty);
   return out;
 }

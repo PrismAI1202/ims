@@ -1,0 +1,69 @@
+"use client";
+
+import { useId, useMemo, useState } from "react";
+import { Popover } from "radix-ui";
+import { ChevronDown, Search } from "lucide-react";
+import { cn } from "./cn";
+import { inputClass } from "./input-class";
+
+const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+
+/**
+ * Pick any number of options from a list, as a filter. Nothing picked means "all". The button says what is picked
+ * ("Customer A", "3 customers"); the list has a search box when it is long, and a Clear button.
+ */
+export function MultiSelect({ label, options, value, onChange, all, noun, searchable = options.length > 8, hideLabel = false }: {
+  label: string; options: { value: string; label: string }[]; value: string[]; onChange: (v: string[]) => void;
+  all: string; // what the button says when nothing is picked, e.g. "All customers"
+  noun: string; // plural for the count, e.g. "customers"
+  searchable?: boolean;
+  hideLabel?: boolean; // in a toolbar, where the button already says "All customers"
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const picked = options.filter((o) => value.includes(o.value));
+  const shown = useMemo(() => { const w = norm(q).split(" ").filter(Boolean); return options.filter((o) => w.every((x) => norm(o.label).includes(x))); }, [options, q]);
+  const toggle = (v: string) => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
+  const text = picked.length === 0 ? all : picked.length === 1 ? picked[0].label : picked.length <= 2 ? picked.map((o) => o.label).join(", ") : `${picked.length} ${noun}`;
+  return (
+    <div className="block min-w-0 text-[13px] font-semibold">
+      <span id={`${id}-l`} className={cn(hideLabel && "sr-only")}>{label}</span>
+      <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) setQ(""); }}>
+        <Popover.Trigger asChild>
+          <button type="button" aria-labelledby={`${id}-l`} aria-haspopup="dialog" aria-expanded={open}
+            className={cn(inputClass, "mt-1 flex h-auto min-h-12 cursor-pointer items-center justify-between gap-2 text-left font-normal md:min-h-10", hideLabel && "mt-0")}>
+            <span className={cn("min-w-0 flex-1 truncate", picked.length === 0 && "text-ink-2")}>{text}</span>
+            {picked.length > 0 && <span className="flex-none rounded-full bg-primary-soft px-2 text-xs font-semibold text-primary-ink">{picked.length}</span>}
+            <ChevronDown size={18} className="flex-none text-ink-3" aria-hidden />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content align="start" sideOffset={6} className="z-50 w-[max(var(--radix-popover-trigger-width),18rem)] max-w-[calc(100vw-2rem)] rounded-[10px] border border-line bg-surface text-ink shadow-md">
+            {searchable && (
+              <label className="relative block border-b border-line p-2"><span className="sr-only">Search {noun}</span>
+                <Search size={16} aria-hidden className="pointer-events-none absolute left-5 top-1/2 -translate-y-1/2 text-ink-3" />
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={`Search ${noun}`} className={cn(inputClass, "h-10 pl-9 text-sm font-normal")} />
+              </label>
+            )}
+            <ul role="group" aria-label={label} className="max-h-72 overflow-y-auto p-1 text-sm font-normal">
+              {shown.map((o) => (
+                <li key={o.value}>
+                  <label className="flex min-h-10 cursor-pointer items-center gap-2.5 rounded-md px-2.5 hover:bg-surface-sunken">
+                    <input type="checkbox" checked={value.includes(o.value)} onChange={() => toggle(o.value)} className="h-4 w-4 flex-none accent-[var(--primary)]" />
+                    <span className="min-w-0 truncate">{o.label}</span>
+                  </label>
+                </li>
+              ))}
+              {shown.length === 0 && <li className="px-3 py-3 text-ink-3">Nothing matches.</li>}
+            </ul>
+            <div className="flex items-center justify-between border-t border-line px-3 py-2 text-[13px]">
+              <span className="text-ink-3">{picked.length ? `${picked.length} picked` : all}</span>
+              <button type="button" disabled={picked.length === 0} onClick={() => onChange([])} className="cursor-pointer font-semibold text-accent hover:underline disabled:cursor-default disabled:text-ink-3 disabled:no-underline">Clear</button>
+            </div>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    </div>
+  );
+}

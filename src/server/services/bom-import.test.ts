@@ -61,6 +61,15 @@ describe("parseBomRows", () => {
     expect(errors.map((e) => e.message).join(" | ")).toMatch(/two moulds[\s\S]*two part weights[\s\S]*appears twice[\s\S]*B has no part_weight_g/);
   });
 
+  it("takes a material twice when each line says its stage", () => {
+    const row = (stage: string, qty: number) => ({ fg_code: "A", mould_code: "M", part_weight_g: 10, material_code: "NUT", qty_per_part: qty, stage });
+    const ok = parseBomRows([{ fg_code: "A", mould_code: "M", part_weight_g: 10, material_code: "PP", pct: 100 }, row("Moulding", 2), row("Assembly", 1)]);
+    expect(ok.errors).toEqual([]);
+    expect(ok.groups[0].lines.map((l) => [l.material, l.stage])).toEqual([["PP", undefined], ["NUT", "MOULDING"], ["NUT", "ASSEMBLY"]]);
+    const bad = parseBomRows([row("Assembly", 2), row("assembly", 1), row("Painting", 1)]);
+    expect(bad.errors.map((e) => e.message).join(" | ")).toMatch(/NUT appears twice on A for assembly[\s\S]*stage "Painting"/);
+  });
+
   it("ignores blank lines, complains about an empty file, and ships a template it accepts", async () => {
     expect(parseBomRows([r({ fg_code: "", material_code: "" })]).errors[0].message).toMatch(/no rows/);
     const Papa = (await import("papaparse")).default;

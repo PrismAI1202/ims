@@ -1,26 +1,49 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import { Form } from "@/components/form";
 import Link from "next/link";
-import { ChevronLeft, FileText } from "lucide-react";
+import { FileText } from "lucide-react";
 import { db } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
-import { addGrade, createGroup, decideGrade, GROUP_CATEGORIES, listGroups, moveGradeUp, type GroupView } from "@/server/services/equivalents";
+import { addGrade, addItemGrades, createGroup, decideGrade, GROUP_CATEGORIES, listGroups, moveGradeUp, type GroupView } from "@/server/services/equivalents";
 import { uploadFrom } from "@/server/upload-form";
 import { btnCls, btnDangerCls, btnOkCls, Flash, inputCls } from "@/components/flash";
 import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
 import { SearchBar } from "@/components/search-bar";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
 import { matches } from "@/lib/url";
+import { GradeItemsField, type PickItem } from "@/components/equivalents/grade-items-field";
 
 export const instant = false;
 
+const gradeItemIds = (f: FormData) => f.getAll("gradeItemId").map(String).filter(Boolean);
+
 async function create(formData: FormData) {
   "use server";
-  await requirePermission("equivalents.manage");
+  const user = await requirePermission("equivalents.manage");
   let id = "";
-  return runAction(() => `/bom/groups?id=${id}`, "Group created. Add its first grade.", async () => {
-    id = (await createGroup({ name: String(formData.get("name") || ""), itemId: String(formData.get("itemId") || ""), spec: String(formData.get("spec") || "") })).id;
+  const picks = gradeItemIds(formData);
+  return runAction(() => `/bom/groups?id=${id}`, picks.length ? `Group created with ${picks.length} grade${picks.length === 1 ? "" : "s"} for QA to approve.` : "Group created. Add its first grade.", async () => {
+    id = (await createGroup({ name: String(formData.get("name") || ""), itemId: String(formData.get("itemId") || ""), spec: String(formData.get("spec") || ""), gradeItemIds: picks, userId: user.id })).id;
   }, "/bom/groups");
+}
+
+async function addFromMasters(formData: FormData) {
+  "use server";
+  const user = await requirePermission("equivalents.manage");
+  const groupId = String(formData.get("groupId"));
+  return runAction(`/bom/groups?id=${groupId}`, "Grades sent to QA for approval. They can be used once QA approves them.", async () => {
+    await addItemGrades({ groupId, itemIds: gradeItemIds(formData), userId: user.id });
+  });
+}
+
+/** Materials a grade can be picked from: active stock items of the kinds a group covers, with their cheapest supplier. */
+async function pickItems(): Promise<PickItem[]> {
+  const items = await db.item.findMany({
+    where: { active: true, category: { in: [...GROUP_CATEGORIES] } }, orderBy: { code: "asc" },
+    select: { id: true, code: true, name: true, category: true, prices: { where: { supplier: { active: true } }, orderBy: { price: "asc" }, take: 1, select: { supplier: { select: { name: true } } } } },
+  });
+  return items.map((i) => ({ id: i.id, code: i.code, name: i.name, category: i.category, supplier: i.prices[0]?.supplier.name ?? null }));
 }
 
 async function add(formData: FormData) {
@@ -79,20 +102,31 @@ export default async function EquivalentsPage({ searchParams }: { searchParams: 
   if (sel) {
     const approved = sel.grades.filter((x) => x.status === "APPROVED");
     const others = sel.grades.filter((x) => x.status !== "APPROVED");
-    const suppliers = canManage ? await db.supplier.findMany({ where: { active: true }, orderBy: { name: "asc" } }) : [];
+    const [suppliers, picks, own] = canManage
+      ? await Promise.all([db.supplier.findMany({ where: { active: true }, orderBy: { name: "asc" } }), pickItems(), db.item.findUnique({ where: { id: sel.itemId }, select: { category: true } })])
+      : [[], [], null];
     return (
       <CreateProvider>
         <div className="space-y-4">
+          <CrumbTail items={[{ label: "Equivalent groups", href: "/bom/groups" }, { label: sel.name }]} />
           <PageHeader eyebrow={sel.code} title={sel.name} right={canManage ? <CreateButton label="Add grade" /> : undefined}>
             <div className="space-y-2.5">
-              <Link href="/bom/groups" className="flex min-h-9 items-center gap-1 text-sm font-semibold"><ChevronLeft size={16} aria-hidden /> All groups</Link>
-              <div className="flex flex-wrap gap-1.5">{sel.spec.map((sp) => <span key={sp} className="rounded-md bg-shell-2 px-2 py-1 font-mono text-[11px]">{sp}</span>)}</div>
+              <div className="flex flex-wrap gap-1.5">{sel.spec.map((sp) => <span key={sp} className="rounded-md bg-surface-sunken px-2 py-1 font-mono text-[11px] text-ink-2">{sp}</span>)}</div>
             </div>
           </PageHeader>
           <Flash error={error} ok={ok} />
           <CreatePanel>
             <Card className="space-y-3">
-              <Eyebrow>ADD EQUIVALENT GRADE TO {sel.code}</Eyebrow>
+              <Eyebrow>ADD GRADES FROM MASTERS</Eyebrow>
+              <Form action={addFromMasters} className="grid items-end gap-3 md:grid-cols-[1fr_auto]">
+                <input type="hidden" name="groupId" value={sel.id} />
+                {own && <GradeItemsField items={picks} category={own.category} exclude={[sel.itemId, ...sel.grades.flatMap((x) => (x.itemId ? [x.itemId] : []))]} />}
+                <button className={btnCls}>Send to QA</button>
+              </Form>
+              <p className="text-xs text-ink-3">Each material becomes a grade from its cheapest supplier on file. Masters holds its details, so no datasheet is asked for; QA still approves it.</p>
+            </Card>
+            <Card className="space-y-3">
+              <Eyebrow>OR ADD A SUPPLIER&apos;S GRADE OF {sel.itemCode} BY HAND</Eyebrow>
               <Form action={add} className="grid gap-3 md:grid-cols-3">
                 <input type="hidden" name="groupId" value={sel.id} />
                 <label className="text-[13px]">Vendor grade name<input name="gradeName" required placeholder="e.g. HP-500N" className={inputCls} /></label>
@@ -124,7 +158,7 @@ export default async function EquivalentsPage({ searchParams }: { searchParams: 
               <article key={x.id} className={`space-y-2.5 rounded-[14px] border-2 bg-white p-3.5 ${x.rank === 1 ? "border-ok" : "border-white"}`}>
                 <div className="flex items-center gap-2.5">
                   <span className={`flex size-7 flex-none items-center justify-center rounded-full text-xs font-bold ${x.rank === 1 ? "bg-ok text-white" : "bg-canvas"}`}>{x.rank}</span>
-                  <span className="flex min-w-0 flex-1 flex-col"><span className="font-semibold">{x.gradeName}</span><span className="text-xs text-ink-3">{x.supplierName}</span></span>
+                  <span className="flex min-w-0 flex-1 flex-col"><span className="font-semibold">{x.gradeName}</span><span className="text-xs text-ink-3">{x.itemCode ? <><Mono>{x.itemCode}</Mono> · </> : null}{x.supplierName}</span></span>
                   <Badge tone={x.autoApproved ? "info" : "warn"}>{x.autoApproved ? "Auto + Non-auto" : "Non-auto only"}</Badge>
                 </div>
                 <div className="grid grid-cols-3 gap-2 text-[11px] text-ink-3">
@@ -151,7 +185,7 @@ export default async function EquivalentsPage({ searchParams }: { searchParams: 
                 {others.map((x) => (
                   <article key={x.id} className="space-y-2.5 rounded-[14px] bg-white p-3.5">
                     <div className="flex items-center gap-2.5">
-                      <span className="flex min-w-0 flex-1 flex-col"><span className="font-semibold">{x.gradeName}</span><span className="text-xs text-ink-3">{x.supplierName} · {x.evidence}</span></span>
+                      <span className="flex min-w-0 flex-1 flex-col"><span className="font-semibold">{x.gradeName}</span><span className="text-xs text-ink-3">{x.itemCode ? <><Mono>{x.itemCode}</Mono> · </> : null}{x.supplierName} · {x.evidence}</span></span>
                       <Badge tone={x.status === "PENDING_QA" ? "warn" : "danger"}>{x.status === "PENDING_QA" ? "Pending QA" : "Rejected"}</Badge>
                     </div>
                     {x.status === "PENDING_QA" && canDecide && (
@@ -176,13 +210,13 @@ export default async function EquivalentsPage({ searchParams }: { searchParams: 
   const eligible = canManage
     ? await db.item.findMany({ where: { active: true, category: { in: [...GROUP_CATEGORIES] }, equivalentGroup: null }, orderBy: { code: "asc" } })
     : [];
+  const picks = canManage && eligible.length ? await pickItems() : [];
   const visible = groups.filter((g) => matches(q, g.code, g.name, g.itemCode, ...g.grades.flatMap((x) => [x.gradeName, x.supplierName])));
 
   return (
     <CreateProvider>
       <div className="space-y-4">
-        <PageHeader right={canManage ? <CreateButton label="New group" /> : undefined} eyebrow="SET UP" title="Equivalent groups" subtitle="One spec, many vendor grades. BOMs, MRP and stock use the group.">
-          <Link href="/bom" className="flex min-h-9 items-center gap-1 text-sm font-semibold"><ChevronLeft size={16} aria-hidden /> BOMs</Link>
+        <PageHeader right={canManage ? <CreateButton label="New group" /> : undefined} title="Equivalent groups" subtitle="One spec, many vendor grades. BOMs, MRP and stock use the group.">
         </PageHeader>
         <Flash error={error} ok={ok} />
         <CreatePanel>
@@ -191,10 +225,8 @@ export default async function EquivalentsPage({ searchParams }: { searchParams: 
             {eligible.length === 0 ? <p className="text-sm text-ink-3">Every resin, masterbatch, insert and packaging item already has a group. Add the item in Masters first.</p> : (
               <Form action={create} className="grid gap-3 md:grid-cols-3">
                 <label className="text-[13px]">Group name<input name="name" required placeholder="e.g. PC/ABS FR V0" className={inputCls} /></label>
-                <label className="text-[13px]">Stock item it covers
-                  <select name="itemId" required className={inputCls}>{eligible.map((i) => <option key={i.id} value={i.id}>{i.code} · {i.name}</option>)}</select>
-                </label>
-                <label className="text-[13px]">Key spec values (comma separated)<input name="spec" placeholder="MFI 10–14, UL94 V0, H₂O ≤ 0.02%" className={inputCls} /></label>
+                <GradeItemsField items={picks} own={eligible.map((i) => ({ id: i.id, code: i.code, name: i.name, category: i.category, supplier: null }))} />
+                <label className="text-[13px] md:col-span-3">Key spec values (comma separated)<input name="spec" placeholder="MFI 10–14, UL94 V0, H₂O ≤ 0.02%" className={inputCls} /></label>
                 <div className="md:col-span-3"><button className={`${btnCls} w-full md:w-auto`}>Create group</button></div>
               </Form>
             )}

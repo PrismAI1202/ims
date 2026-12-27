@@ -1,10 +1,10 @@
-import { qualityTabs } from "@/lib/quality-tabs";
+import { QUALITY_TABS, qualityTabs, readTab } from "@/lib/quality-tabs";
 import { describe, expect, it } from "vitest";
-import { assertCan, can, canView, ForbiddenError, resolveAccess, SYSTEM_ROLES } from "./permissions";
+import { assertCan, can, canView, ForbiddenError, resolveAccess, SYSTEM_ROLES, seesCosts } from "./permissions";
 import { normalize } from "@/server/services/roles";
 import { hubTabs, levelOf, levelPermissions, VIEW_KEYS, viewDef } from "@/lib/views";
 import { tasksFor } from "@/server/services/inbox";
-import { litPath, menuViews, navFor, tabsFor } from "@/components/nav-data";
+import { litPath, menuViews, navFor, ownScreens, tabsFor } from "@/components/nav-data";
 
 
 const role = (key: string) => resolveAccess(SYSTEM_ROLES.find((r) => r.key === key)!);
@@ -76,7 +76,7 @@ describe("normalize (saving a role)", () => {
 describe("role home and tabs", () => {
   it("puts the role's first three screens in the phone tab bar", () => {
     expect(tabsFor(role("QA_INSPECTOR").views).map((t) => t.label)).toEqual(["Home", "Quality", "Trace", "BOMs", "More"]);
-    expect(tabsFor(role("STORE_INCHARGE").views).map((t) => t.label)).toEqual(["Home", "Stores", "Orders", "MRP", "More"]);
+    expect(tabsFor(role("STORE_INCHARGE").views).map((t) => t.label)).toEqual(["Home", "Stores", "Issue", "Orders", "More"]); // the Issue desk is a main screen
   });
   it("routes each hand-over to the role that does the next step", () => {
     expect(tasksFor(role("STORE_INCHARGE"))).toEqual(expect.arrayContaining(["gate", "putaway", "issue", "to-buy"]));
@@ -86,12 +86,11 @@ describe("role home and tabs", () => {
     expect(tasksFor(role("QA_INSPECTOR"))).toEqual(expect.arrayContaining(["qc", "scrap", "grades"]));
     expect(tasksFor(role("PRODUCTION_LEAD"))).toEqual(expect.arrayContaining(["my-requests", "pm"]));
     expect(tasksFor(role("DISPATCH_OFFICER"))).toEqual(["loading", "fg-ready"]);
-    // the new hand-overs: counts go to Admin, rejects to Store, final inspection and first-off to QA
+    // the new hand-overs: counts go to Admin and Store, rejects to Store, every check to QA
     expect(tasksFor(role("ADMIN"))).toContain("adjustments");
+    expect(tasksFor(role("STORE_INCHARGE"))).toContain("adjustments");
     expect(tasksFor(role("STORE_INCHARGE"))).toEqual(expect.arrayContaining(["counting", "rtv"]));
-    expect(tasksFor(role("QA_INSPECTOR"))).toEqual(expect.arrayContaining(["pdi", "firstoff"]));
-    expect(tasksFor(role("PRODUCTION_LEAD"))).toEqual(expect.arrayContaining(["firstoff-mine"]));
-    expect(tasksFor(role("PRODUCTION_LEAD"))).not.toContain("firstoff");
+    expect(tasksFor(role("QA_INSPECTOR"))).toEqual(expect.arrayContaining(["scrap", "assembly", "pdi"]));
   });
 });
 
@@ -144,7 +143,9 @@ describe("Orders (Supplier PO and Dispatch merged in)", () => {
     expect(can(role("STORE_INCHARGE"), "dispatch.manage")).toBe(false);
     expect(can(role("DISPATCH_OFFICER"), "dispatch.manage")).toBe(true);
     expect(can(role("DISPATCH_OFFICER"), "po.manage")).toBe(false);
-    expect(can(role("PLANNER"), "po.manage")).toBe(true);
+    expect(can(role("PLANNER"), "po.manage")).toBe(false); // asks the store, which chooses the supplier and orders
+    expect(seesCosts(role("PLANNER"))).toBe(false);
+    expect(seesCosts(role("STORE_INCHARGE"))).toBe(true);
     // Admin can see every order but raises none
     expect(canView(role("ADMIN"), "orders")).toBe(true);
     expect(can(role("ADMIN"), "po.manage")).toBe(false);
@@ -152,7 +153,7 @@ describe("Orders (Supplier PO and Dispatch merged in)", () => {
     expect(viewDef("dispatch")).toBeUndefined();
   });
   it("keeps Orders as the dispatch officer's first phone tab", () => {
-    expect(tabsFor(role("DISPATCH_OFFICER").views).map((t) => t.label)).toEqual(["Home", "Orders", "Goods", "More"]);
+    expect(tabsFor(role("DISPATCH_OFFICER").views).map((t) => t.label)).toEqual(["Home", "Orders", "Goods", "Trace", "More"]);
   });
 });
 
@@ -164,6 +165,22 @@ describe("editing customers and suppliers", () => {
     expect(can(role("ADMIN"), "partners.manage")).toBe(true);
     expect(canView(role("PLANNER"), "partners")).toBe(true);
     for (const r of ["STORE_INCHARGE", "QA_INSPECTOR", "PRODUCTION_LEAD", "DISPATCH_OFFICER", "PLANNER"]) expect(can(role(r), "partners.manage")).toBe(false);
+  });
+});
+
+describe("prices and who sees customers", () => {
+  it("lets Store ask for supplier prices, the Planner for customer prices, and only Admin approve", () => {
+    const who = (p: Parameters<typeof can>[1]) => SYSTEM_ROLES.filter((r) => !r.allAccess && can(resolveAccess(r), p)).map((r) => r.key).sort();
+    expect(who("price.buy")).toEqual(["STORE_INCHARGE"]);
+    expect(who("price.sell")).toEqual(["PLANNER"]);
+    expect(who("price.approve")).toEqual(["ADMIN"]);
+  });
+  it("opens the screen to the Store Incharge without customers", () => {
+    expect(canView(role("STORE_INCHARGE"), "partners")).toBe(true);
+    expect(can(role("STORE_INCHARGE"), "customers.view")).toBe(false);
+    expect(can(role("PLANNER"), "customers.view")).toBe(true);
+    expect(tasksFor(role("STORE_INCHARGE"))).not.toContain("prices");
+    expect(tasksFor(role("ADMIN"))).toContain("prices");
   });
 });
 
@@ -183,10 +200,10 @@ describe("editing machines and moulds", () => {
 describe("Home widgets per role", () => {
   it("gives each built-in role its own Home, in order", () => {
     expect(role("DISPATCH_OFFICER").home).toEqual(["todays-shipments", "needs-you"]);
-    expect(role("PRODUCTION_LEAD").home).toEqual(["my-machines", "needs-you", "quick-actions"]);
-    expect(role("QA_INSPECTOR").home).toEqual(["qc-queue", "needs-you"]);
-    expect(role("ADMIN").home[0]).toBe("plant-overview");
-    expect(role("STORE_INCHARGE").home).toContain("stock-health");
+    expect(role("PRODUCTION_LEAD").home).toEqual(["lead-kpis", "lead-machines", "lead-actions"]);
+    expect(role("QA_INSPECTOR").home).toEqual(["quality-kpis", "quality-actions", "quality-deepdive"]);
+    expect(role("ADMIN").home).toEqual(["admin-kpis", "admin-actions"]);
+    expect(role("STORE_INCHARGE").home).toEqual(["store-kpis", "store-actions", "store-stock"]);
     expect(role("QA_INSPECTOR").home).not.toContain("stock-health");
   });
   it("hides a block the role has no screen or permission for, and falls back to the task inbox", () => {
@@ -204,20 +221,24 @@ describe("Home widgets per role", () => {
 });
 
 describe("Quality hub: one screen, tabs by permission", () => {
-  it("shows each role only the tabs it holds", () => {
-    expect(qualityTabs(role("QA_INSPECTOR").permissions)).toEqual(["inward", "scrap", "pdi", "firstoff"]);
-    expect(qualityTabs(role("STORE_INCHARGE").permissions)).toEqual(["rtv"]);
-    expect(qualityTabs(role("PRODUCTION_LEAD").permissions)).toEqual(["firstoff"]);
-    expect(qualityTabs(role("DEMO").permissions)).toEqual(["inward", "scrap", "pdi", "firstoff", "rtv"]);
+  it("knows which checks each role has a say in; every tab shows to all", () => {
+    expect(qualityTabs(role("QA_INSPECTOR").permissions)).toEqual(["inward", "firstqc", "finalqc", "pdi", "pdir"]);
+    expect(qualityTabs(role("STORE_INCHARGE").permissions)).toEqual(["inward"]); // to send rejected lots back
+    expect(QUALITY_TABS).toEqual(["inward", "firstqc", "finalqc", "pdi", "pdir"]); // all show; these are the ones a role decides on
+    expect(qualityTabs(role("PRODUCTION_LEAD").permissions)).toEqual([]);
+    expect(qualityTabs(role("DEMO").permissions)).toEqual(["inward", "firstqc", "finalqc", "pdi", "pdir"]);
   });
   it("opens the hub for a role holding any one tab, and drops it when none is held", () => {
     expect(canView(role("STORE_INCHARGE"), "quality")).toBe(true);
     expect(canView(role("DISPATCH_OFFICER"), "quality")).toBe(false);
     expect(resolveAccess({ allAccess: false, views: ["quality"], permissions: [], home: [] }).views).not.toContain("quality");
-    expect(resolveAccess({ allAccess: false, views: ["quality"], permissions: ["firstoff.request"], home: [] }).views).toContain("quality");
+    expect(resolveAccess({ allAccess: false, views: ["quality"], permissions: ["pdi.release"], home: [] }).views).toContain("quality");
   });
-  it("lists first-off once even though it has a request and an approve permission", () => {
-    expect(qualityTabs(["firstoff.request", "firstoff.approve"])).toEqual(["firstoff"]);
+  it("lists IQC once even though it has an inspect and a return permission", () => {
+    expect(qualityTabs(["qc.inspect", "rtv.manage"])).toEqual(["inward"]);
+  });
+  it("opens the tab an old address was merged into", () => {
+    expect([readTab("scrap"), readTab("rtv"), readTab("pdi"), readTab("firstoff"), readTab(undefined)]).toEqual(["firstqc", "inward", "pdi", undefined, undefined]);
   });
 });
 
@@ -234,9 +255,9 @@ describe("merged screens: what each role does in them", () => {
     expect(stepsOf("fg", "DISPATCH_OFFICER")).toEqual(["pack", "crates"]);
     expect(can(role("PRODUCTION_LEAD"), "crates.manage")).toBe(false);
   });
-  it("stock counts live in Stores: Store counts, Admin approves, nobody else does either", () => {
+  it("stock counts live in Stores: Store counts and approves, Admin approves, nobody else does either", () => {
     expect(can(role("STORE_INCHARGE"), "stock.count")).toBe(true);
-    expect(can(role("STORE_INCHARGE"), "stock.adjust")).toBe(false);
+    expect(can(role("STORE_INCHARGE"), "stock.adjust")).toBe(true);
     expect(can(role("ADMIN"), "stock.adjust")).toBe(true);
     expect(can(role("ADMIN"), "stock.count")).toBe(false);
     expect(can(role("PRODUCTION_LEAD"), "stock.count")).toBe(false);
@@ -254,20 +275,29 @@ describe("merged screens: what each role does in them", () => {
   });
 });
 
-describe("Material requests in the menus", () => {
+describe("Issue desk in the menus", () => {
   const names = (r: string) => navFor(role(r).views).flatMap((g) => g.items.map((i) => i.name));
-  it("is only a Stores tab (like Gate entry & GRN) for a role that has Stores, and a menu entry for one that does not", () => {
-    expect(names("STORE_INCHARGE")).toContain("Stores");
-    expect(names("STORE_INCHARGE")).not.toContain("Material requests");
-    expect(names("PRODUCTION_LEAD")).toContain("Material requests"); // no Stores to reach it from
-    expect(menuViews(["stock", "requests", "grn"])).toEqual(["stock"]); // Gate entry & GRN is a Stores tab too
+  it("is its own menu entry for stores and production; Gate entry & GRN stays a Stores tab", () => {
+    expect(names("STORE_INCHARGE")).toEqual(expect.arrayContaining(["Stores", "Issue desk"]));
+    expect(names("PRODUCTION_LEAD")).toContain("Issue desk");
+    expect(menuViews(["stock", "requests", "grn"])).toEqual(["stock", "requests"]); // Gate entry & GRN is a Stores tab
     expect(menuViews(["grn", "trace"])).toEqual(["grn", "trace"]); // without Stores it keeps its own entry
     expect(names("STORE_INCHARGE")).not.toContain("Gate entry & GRN");
-    expect(role("STORE_INCHARGE").views).toContain("requests"); // access itself is unchanged
   });
-  it("lights Stores while on the requests page", () => {
-    expect(litPath("/requests", ["/grn", "/stock"])).toBe("/stock");
-    expect(litPath("/requests", ["/requests", "/stock"])).toBe("/requests");
+  it("lights Stores while on the GRN page, and the Issue desk on its own", () => {
+    expect(litPath("/grn", ["/issue-desk", "/stock"])).toBe("/stock");
+    expect(litPath("/issue-desk", ["/issue-desk", "/stock"])).toBe("/issue-desk");
+  });
+});
+
+describe("one requests view, two screens", () => {
+  const entry = (r: string) => navFor(role(r).views, {}, ownScreens(role(r))).flatMap((g) => g.items).find((i) => i.view === "requests");
+  it("gives production its Material requests screen, and whoever issues the Issue desk", () => {
+    expect(entry("PRODUCTION_LEAD")).toMatchObject({ href: "/requests", name: "Material requests" });
+    expect(entry("STORE_INCHARGE")).toMatchObject({ href: "/issue-desk", name: "Issue desk" });
+    expect(entry("DEMO")?.href).toBe("/issue-desk");
+    expect(tabsFor(role("PRODUCTION_LEAD").views, ownScreens(role("PRODUCTION_LEAD"))).map((t) => t.href)).toContain("/requests");
+    expect(litPath("/requests", ["/issue-desk", "/stock"])).toBe("/issue-desk");
   });
 });
 
@@ -280,5 +310,12 @@ describe("the scanner is a button inside steps, not a menu entry", () => {
     }
     expect(canView(role("STORE_INCHARGE"), "scan")).toBe(true);   // still allowed to open /scan from a step
     expect(canView(role("PRODUCTION_LEAD"), "scan")).toBe(false);
+  });
+});
+
+describe("screens everyone has", () => {
+  it("gives every role Traceability, after its own screens, whatever is ticked", () => {
+    for (const r of SYSTEM_ROLES) expect(resolveAccess({ ...r, views: r.views.filter((v) => v !== "trace") }).views).toContain("trace");
+    expect(resolveAccess({ allAccess: false, views: ["orders"], permissions: [], home: [] }).views).toEqual(["orders", "trace"]);
   });
 });

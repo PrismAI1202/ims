@@ -1,0 +1,92 @@
+import { qtyBetween, type PlanRun } from "./machine-plan";
+import { DAY, dayStart, HOUR, MIN, plantDay } from "./plant-time";
+
+// What production sees of the machine plan: each job, how many parts are made, and whether it is done. Pure; the loader is
+// server/services/job-run.ts.
+
+export type JobResult = "DONE" | "NOT_DONE";
+export type JobStatus = "over" | "behind" | "running" | "waiting" | "done" | "notDone";
+export const STATUS: Record<JobStatus, { label: string; tone: "danger" | "warn" | "ok" | "info" | "neutral"; rank: number }> = {
+  behind: { label: "Behind", tone: "warn", rank: 0 }, running: { label: "Running", tone: "info", rank: 1 }, over: { label: "Time over", tone: "danger", rank: 2 },
+  waiting: { label: "Waiting", tone: "neutral", rank: 3 }, notDone: { label: "Not done", tone: "danger", rank: 4 }, done: { label: "Done", tone: "ok", rank: 5 },
+};
+
+/** How far back the past jobs go: parts can still be added to them, and they are asked about until someone says if they are done. */
+export const PAST_DAYS = 7;
+
+export interface MadeBooking { planSlotId: string | null; machineId: string; fgItemId: string; at: number; good: number }
+type Run = Pick<PlanRun, "id" | "machineId" | "fgItemId" | "start" | "end">;
+
+/**
+ * Good parts made for each run. A booking names its job; one that doesn't goes to the last job for that part that had started on that
+ * machine, up to a day after it ended.
+ */
+export function madeByRun(runs: Run[], bookings: MadeBooking[]): Map<string, number> {
+  const out = new Map(runs.map((r) => [r.id, 0]));
+  for (const b of bookings) {
+    const id = b.planSlotId ?? runs.filter((r) => r.machineId === b.machineId && r.fgItemId === b.fgItemId && r.start <= b.at && b.at < r.end + DAY)
+      .reduce<Run | null>((a, r) => (!a || r.start > a.start ? r : a), null)?.id;
+    if (id && out.has(id)) out.set(id, out.get(id)! + b.good);
+  }
+  return out;
+}
+
+/** Parts are booked once a shift, and a little under the plan is normal: behind means a full shift's parts are missing. */
+export function jobStatus(r: Pick<PlanRun, "start" | "end" | "setupMin" | "qty">, result: JobResult | null, made: number, now: number, shiftMin: number): JobStatus {
+  if (result) return result === "DONE" ? "done" : "notDone";
+  if (r.end <= now) return r.qty && made >= r.qty ? "done" : "over";
+  if (r.start > now) return "waiting";
+  return made < qtyBetween(r, r.start, now - shiftMin * MIN) * 0.9 ? "behind" : "running";
+}
+
+export const RANGES = { past: "Last 7 days", today: "Today", tomorrow: "Tomorrow", week: "Next 7 days" } as const;
+export type Range = keyof typeof RANGES;
+export function rangeOf(range: Range, now: number): { from: number; to: number } {
+  const today = dayStart(plantDay(now));
+  return range === "past" ? { from: now - PAST_DAYS * DAY, to: now } : range === "today" ? { from: today, to: today + DAY } : range === "tomorrow" ? { from: today + DAY, to: today + 2 * DAY } : { from: today, to: today + 7 * DAY };
+}
+/** Jobs that run in these days, with the ones closed on them. The past has only jobs that have ended. */
+export function inRange(r: { start: number; end: number; closedAt: number | null }, range: Range, now: number): boolean {
+  const { from, to } = rangeOf(range, now);
+  if (range === "past") return r.end > from && r.end <= now;
+  return (range !== "tomorrow" && r.closedAt !== null && r.closedAt >= from && r.closedAt < to) || (r.start < to && r.end > from);
+}
+
+// ── By machine, then by day ──
+
+export interface PlannedJob { id: string; machineId: string; machine: string; start: number; end: number; setupMin: number; qty: number; status: JobStatus }
+/** One job on one day: the hours and parts that fall on it. `later` marks the days after today of a job that is running now. */
+export interface DayJob<T> { job: T; from: number; to: number; parts: number; later: boolean }
+export interface MachineJobs<T> { id: string; machine: string; jobs: number; now: T | null; next: T | null; behind: number; unanswered: number; days: { day: string; rows: DayJob<T>[] }[] }
+
+/** The jobs of a range under their machine, then under each day they run on, in the order they run. The past goes back from today. */
+export function byMachine<T extends PlannedJob>(jobs: T[], range: Range, now: number): MachineJobs<T>[] {
+  const { from, to } = rangeOf(range, now), groups = new Map<string, MachineJobs<T>>();
+  for (const job of [...jobs].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    const g = groups.get(job.machineId) ?? groups.set(job.machineId, { id: job.machineId, machine: job.machine, jobs: 0, now: null, next: null, behind: 0, unanswered: 0, days: [] }).get(job.machineId)!;
+    const add = (day: string, row: Omit<DayJob<T>, "job">) => {
+      const d = g.days.find((x) => x.day === day) ?? g.days[g.days.push({ day, rows: [] }) - 1];
+      d.rows.push({ job, ...row });
+    };
+    g.jobs++;
+    if (job.status === "running" || job.status === "behind") g.now ??= job;
+    if (job.status === "waiting") g.next ??= job;
+    if (job.status === "behind") g.behind++;
+    if (job.status === "over") g.unanswered++;
+    // a past job is one line, on the day it ended; so is one closed today that ran before
+    if (range === "past" || job.end <= from || job.start === job.end) { add(plantDay(job.end), { from: job.start, to: job.end, parts: job.qty, later: false }); continue; }
+    for (let t = dayStart(plantDay(Math.max(job.start, from))); t < Math.min(job.end, to); t += DAY) {
+      const until = (x: number) => qtyBetween(job, job.start, x); // the days add up to the whole job
+      add(plantDay(t), { from: Math.max(job.start, t), to: Math.min(job.end, t + DAY), parts: until(t + DAY) - until(t), later: job.start <= now && job.end > now && t > now });
+    }
+  }
+  const turn = range === "past" ? -1 : 1;
+  for (const g of groups.values()) g.days.sort((a, b) => turn * a.day.localeCompare(b.day));
+  return [...groups.values()].sort((a, b) => a.machine.localeCompare(b.machine, "en", { numeric: true }));
+}
+
+/** The shift on the clock: A from 06:00, B from 14:00, C from 22:00. Only a first guess on the form. */
+export function shiftAt(now: number): "A" | "B" | "C" {
+  const h = Math.floor((now - dayStart(plantDay(now))) / HOUR);
+  return h >= 6 && h < 14 ? "A" : h >= 14 && h < 22 ? "B" : "C";
+}

@@ -12,6 +12,7 @@ let ids: Record<string, string>;
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
+  await setRule("requireFirstQc", false, db); // parts go straight to a bin: First QC has its own tests (quality.int.test.ts)
   for (const t of ["FirstOff", "BookingConsumption", "ProductionBooking", "BomLine", "Bom", "StockTransaction", "StockBalance", "Lot", "Mould", "Machine", "Location", "Warehouse", "Item"])
     await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
   await setRule("requireFirstOff", false, db);

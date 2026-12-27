@@ -4,6 +4,7 @@ import type { Permission } from "@/server/auth/permissions";
 import { returnableBalances } from "./dispatch";
 import type { Table } from "./export-format";
 import { planMrp } from "./mrp";
+import { stockPrices } from "./stock-price";
 import { stockByItem } from "./stock";
 import { varianceReport } from "./production";
 
@@ -22,7 +23,7 @@ export const isReport = (s: string): s is ReportName => s in REPORTS;
 const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : "");
 const STATUS = { RED: "Below Min", YELLOW: "Near ROP", GREEN: "Optimal" } as const;
 
-export interface ReportParams { from?: Date; to?: Date; horizonDays?: number; scrapPct?: number }
+export interface ReportParams { from?: Date; to?: Date; horizonDays?: number; scrapPct?: number; /** Include what we pay suppliers. */ costs?: boolean }
 
 export async function buildReport(name: ReportName, p: ReportParams = {}, db: Db = defaultDb): Promise<Table> {
   switch (name) {
@@ -53,13 +54,16 @@ export async function buildReport(name: ReportName, p: ReportParams = {}, db: Db
       };
     }
     case "mrp": {
-      const { rows } = await planMrp({ horizonDays: p.horizonDays ?? 60, scrapPct: p.scrapPct ?? 2 }, db);
+      const cost = (cells: (string | number | null)[]) => (p.costs ? cells : []); // what we pay, only for those who may see it
+      const [{ rows }, paid] = await Promise.all([planMrp({ horizonDays: p.horizonDays ?? 60, scrapPct: p.scrapPct ?? 2 }, db), stockPrices(db)]);
+      const paise = (n: number | null | undefined) => (n == null ? null : Math.round(n * 1e4) / 1e4);
       return {
         title: "MRP plan",
-        columns: ["Item code", "Name", "Role", "Policy", "Needed", "On hand", "On order", "Projected", "Suggested", "UOM", "Supplier", "Price", "Order by", "Late", "Reason"],
+        columns: ["Item code", "Name", "Role", "Policy", "Needed", "On hand", "On order", "Asked for", "Projected", "Suggested", "UOM", ...(p.costs ? ["Supplier", "Price"] : []), "Order by", "Late", "Reason", ...(p.costs ? ["Stock average price", "Stock cost", "Last purchase price", "Last purchased"] : [])],
         rows: rows.map((r) => [
-          r.code, r.name, r.role, r.policy, Math.round(r.gross * 10) / 10, r.onHand, r.incoming, Math.round(r.projected * 10) / 10, r.suggested, r.uom,
-          r.supplier?.name ?? "", r.supplier?.price ?? null, day(r.orderBy), r.late ? "Yes" : "", r.reason,
+          r.code, r.name, r.role, r.policy, Math.round(r.gross * 10) / 10, r.onHand, r.incoming - r.waiting, r.waiting, Math.round(r.projected * 10) / 10, r.suggested, r.uom,
+          ...cost([r.supplier?.name ?? "", r.supplier?.price ?? null]), day(r.orderBy), r.late ? "Yes" : "", r.reason,
+          ...cost([paise(paid.get(r.itemId)?.stock.avg), paise(paid.get(r.itemId)?.stock.value), paise(paid.get(r.itemId)?.last?.price), paid.get(r.itemId)?.last?.on ?? ""]),
         ]),
       };
     }

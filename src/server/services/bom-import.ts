@@ -1,6 +1,6 @@
 import type { Item, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
-import { isBlend, kindForCategory } from "./bom-math";
+import { isBlend, kindForCategory, type BomStage } from "./bom-math";
 import type { RowError } from "./demand-import";
 import { DomainError } from "./inventory";
 import { createItemIn } from "./masters";
@@ -33,6 +33,7 @@ const HEADERS = {
   max: ["maxstock", "max"],
   supplier: ["suppliercode", "supplier", "vendorcode", "vendor"],
   price: ["buyingprice", "purchaseprice", "price", "rate", "unitprice"],
+  stage: ["stage", "neededfor", "step", "process"],
 } as const;
 type Key = keyof typeof HEADERS;
 
@@ -57,9 +58,11 @@ const TYPES: Record<string, string> = {
   packaging: "PACKAGING", pkg: "PACKAGING", pack: "PACKAGING",
 };
 const categoryOf = (v: unknown) => TYPES[norm(text(v))];
+/** The optional stage column: when the material is needed. Empty: the material's usual step (packaging packed, the rest moulded). */
+const STAGES: Record<string, BomStage> = { moulding: "MOULDING", molding: "MOULDING", mould: "MOULDING", mold: "MOULDING", assembly: "ASSEMBLY", assy: "ASSEMBLY", packing: "PACKING", packaging: "PACKING", pack: "PACKING" };
 
 export interface BomImportLine {
-  row: number; material: string; amount: number; via: "pct" | "qty" | "value";
+  row: number; material: string; amount: number; via: "pct" | "qty" | "value"; stage?: BomStage;
   create?: { name: string; category: string; uom?: string; grade?: string; maxRegrind?: number; min?: number; rop?: number; max?: number; supplier?: string; price?: number };
 }
 export interface BomImportGroup { fg: string; fgName?: string; mould: string; weight: number | null; firstRow: number; lines: BomImportLine[] }
@@ -79,6 +82,7 @@ export function parseBomRows(rows: Record<string, unknown>[]): { groups: BomImpo
     const weight = num(field(raw, "weight"));
     const pct = num(field(raw, "pct")), qty = num(field(raw, "qty")), val = num(field(raw, "value"));
     const given = [["pct", pct], ["qty", qty], ["value", val]].filter(([, v]) => v !== null) as ["pct" | "qty" | "value", number][];
+    const stageRaw = text(field(raw, "stage")), stage = stageRaw ? STAGES[norm(stageRaw)] : undefined;
     const typeRaw = text(field(raw, "type"));
     const category = typeRaw ? categoryOf(typeRaw) : undefined;
     const min = num(field(raw, "min")), rop = num(field(raw, "rop")), max = num(field(raw, "max"));
@@ -92,6 +96,7 @@ export function parseBomRows(rows: Record<string, unknown>[]): { groups: BomImpo
     if (given.length === 0) problems.push("give the amount in pct (resin, masterbatch, regrind) or qty_per_part (inserts, packaging)");
     else if (given.length > 1) problems.push("give either pct or qty_per_part, not both");
     else if (!(given[0][1] > 0)) problems.push("the amount must be a number above 0");
+    if (stageRaw && !stage) problems.push(`stage "${stageRaw}" isn't one of moulding, assembly, packing`);
     if (typeRaw && !category) problems.push(`material_type "${typeRaw}" isn't one of resin, masterbatch, regrind, insert, packaging`);
     for (const [label, v] of [["min_stock", min], ["reorder_point", rop], ["max_stock", max], ["max_regrind_pct", maxRegrind], ["price", price]] as const) {
       if (v !== null && !(v >= 0)) problems.push(`${label} must be a number, 0 or more`);
@@ -106,12 +111,13 @@ export function parseBomRows(rows: Record<string, unknown>[]): { groups: BomImpo
       if (g.weight !== null && Math.abs(g.weight - weight) > 1e-9) { errors.push({ row, message: `${fg} has two part weights (${g.weight} and ${weight})` }); return; }
       g.weight = weight;
     }
-    if (g.lines.some((l) => l.material === material)) { errors.push({ row, message: `${material} appears twice on ${fg}; combine the lines` }); return; }
+    // A material can be on a BOM once per stage (moulded in, and again at assembly); with no stage column, once.
+    if (g.lines.some((l) => l.material === material && l.stage === stage)) { errors.push({ row, message: `${material} appears twice on ${fg}${stage ? ` for ${stage.toLowerCase()}` : ""}; combine the lines, or give each its stage` }); return; }
 
     const [via, amount] = given[0];
     const wantsNew = text(field(raw, "name")) !== "" || category !== undefined;
     g.lines.push({
-      row, material, amount, via,
+      row, material, amount, via, stage,
       create: wantsNew ? {
         name: text(field(raw, "name")), category: category ?? "", uom: text(field(raw, "uom")).toUpperCase() || undefined, grade: text(field(raw, "grade")) || undefined,
         maxRegrind: maxRegrind ?? undefined, min: min ?? undefined, rop: rop ?? undefined, max: max ?? undefined,
@@ -199,7 +205,7 @@ export async function importBoms(
         code: l.material, name: c.name, category: c.category, uom: c.uom ?? (isBlend(kind) ? "KG" : "NOS"),
         polymerGrade: c.grade ?? "", maxRegrindPct: c.maxRegrind ?? "", minStock: c.min ?? 0, reorderPoint: c.rop ?? 0, maxStock: c.max ?? 0,
         requiresCoa: kind === "RESIN",
-      }, sup && c.price !== undefined ? { supplierId: sup.id, price: c.price } : null);
+      }, sup && c.price !== undefined ? { supplierId: sup.id, price: c.price } : null, "Added from a BOM file");
       made.set(l.material, item);
       out.newItems.push({ code: item.code, category: item.category, levelsSet: (c.rop ?? 0) > 0 || (c.min ?? 0) > 0, supplierSet: !!(sup && c.price !== undefined) });
       return item;
@@ -209,14 +215,14 @@ export async function importBoms(
       try {
         let fg = fgBy.get(g.fg);
         if (!fg) {
-          fg = await createItemIn(tx, { code: g.fg, name: g.fgName!, category: "FG", uom: "NOS", minStock: 0, reorderPoint: 0, maxStock: 0 }, null);
+          fg = await createItemIn(tx, { code: g.fg, name: g.fgName!, category: "FG", uom: "NOS", minStock: 0, reorderPoint: 0, maxStock: 0 }, null, "Added from a BOM file");
           out.newItems.push({ code: fg.code, category: "FG", levelsSet: false, supplierSet: false });
         }
         const lines = [];
         for (const l of g.lines) {
           const item = await itemFor(l);
           const kind = kindForCategory(item.category)!;
-          lines.push(isBlend(kind) ? { itemId: item.id, kind, pct: l.amount } : { itemId: item.id, kind, qtyPerPart: l.amount });
+          lines.push(isBlend(kind) ? { itemId: item.id, kind, pct: l.amount, stage: l.stage } : { itemId: item.id, kind, qtyPerPart: l.amount, stage: l.stage });
         }
         await saveBomIn(tx, { fgItemId: fg.id, mouldId: mouldBy.get(g.mould)!.id, partWeightG: g.weight!, lines });
         (hasBom.has(g.fg) ? out.replaced : out.created).push(g.fg);

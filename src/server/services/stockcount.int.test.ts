@@ -1,6 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { decideCount, differences, saveCount, startCount, submitCount } from "./stockcount";
+import { confirmCount, decideCount, differences, saveCount, startCount } from "./stockcount";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
@@ -25,16 +25,40 @@ beforeEach(async () => {
 const qty = async (lotNumber: string) =>
   Number((await db.stockBalance.findFirst({ where: { lot: { lotNumber }, locationId: binId } }))?.qty ?? 0);
 
+/** A count sent for approval under the old rule. */
+const submitCount = (id: string) => db.stockCount.update({ where: { id }, data: { status: "SUBMITTED", submittedAt: new Date() } });
+
 describe("stock count", () => {
-  it("snapshots the bin, needs every lot counted, then posts only the differences on approval", async () => {
+  it("is confirmed by the person who counted: only the differences change the stock, in one step", async () => {
+    const c = await startCount({ locationCode: bin }, db);
+    await expect(confirmCount(c.id, [{ lotNumber: lotA, countedQty: 95 }], "store", db)).rejects.toThrow(/LOT-B/);
+    expect((await db.stockCountLine.findMany({ where: { countId: c.id, countedQty: { not: null } } }))).toHaveLength(0); // all or nothing
+    expect(await confirmCount(c.id, [{ lotNumber: lotA, countedQty: 95 }, { lotNumber: lotB, countedQty: 50 }], "store", db)).toMatchObject({ adjusted: 1 });
+    expect([await qty(lotA), await qty(lotB)]).toEqual([95, 50]);
+    expect(await db.stockTransaction.findMany({ where: { type: "ADJUST" } })).toMatchObject([{ refType: "STOCK_COUNT", refId: c.id, userId: "store" }]);
+    expect(await db.stockCount.findUniqueOrThrow({ where: { id: c.id } })).toMatchObject({ status: "APPROVED", countedById: "store", decidedById: "store" });
+    await expect(confirmCount(c.id, [], "store", db)).rejects.toThrow(/can't be edited/);
+    expect(await qty(lotA)).toBe(95);
+    await startCount({ locationCode: bin }, db); // the bin can be counted again
+  });
+
+  it("changes nothing when one lot can't be adjusted", async () => {
+    const cust = await db.customer.create({ data: { code: "C", name: "C", segment: "AUTOMOTIVE", labelFormat: "OEM" } });
+    await db.fgBox.create({ data: { boxCode: "BX-1", lotId: lotAId, customerId: cust.id, locationId: binId, qty: 80, producedDate: new Date() } });
+    const c = await startCount({ locationCode: bin }, db);
+    await expect(confirmCount(c.id, [{ lotNumber: lotA, countedQty: 60 }, { lotNumber: lotB, countedQty: 40 }], "store", db)).rejects.toThrow(/labelled boxes/);
+    expect([await qty(lotA), await qty(lotB)]).toEqual([100, 50]);
+    expect((await db.stockCount.findUniqueOrThrow({ where: { id: c.id } })).status).toBe("OPEN");
+  });
+
+  it("an older count sent for approval posts only the differences once confirmed", async () => {
     const c = await startCount({ locationCode: bin }, db);
     expect(await db.stockCountLine.count({ where: { countId: c.id } })).toBe(2);
     await expect(startCount({ locationCode: bin }, db)).rejects.toThrow(/in progress/);
 
     await saveCount(c.id, [{ lotNumber: lotA, countedQty: 95 }], "store", db);
-    await expect(submitCount(c.id, "store", db)).rejects.toThrow(/LOT-B/);
     await saveCount(c.id, [{ lotNumber: lotB, countedQty: 50 }], "store", db);
-    await submitCount(c.id, "store", db);
+    await submitCount(c.id);
 
     // nothing moves until a decision
     expect(await qty(lotA)).toBe(100);
@@ -46,13 +70,13 @@ describe("stock count", () => {
     expect(txns).toHaveLength(1);
     expect(txns[0]).toMatchObject({ refType: "STOCK_COUNT", refId: c.id, userId: "admin" });
     expect(Number(txns[0].qty)).toBe(-5);
-    await expect(decideCount({ id: c.id, approve: true }, db)).rejects.toThrow(/only a submitted count/);
+    await expect(decideCount({ id: c.id, approve: true }, db)).rejects.toThrow(/only a count that is waiting/);
   });
 
-  it("rejecting needs a remark and leaves stock alone", async () => {
+  it("dropping an older count needs a remark and leaves stock alone", async () => {
     const c = await startCount({ locationCode: bin }, db);
     await saveCount(c.id, [{ lotNumber: lotA, countedQty: 10 }, { lotNumber: lotB, countedQty: 50 }], "store", db);
-    await submitCount(c.id, "store", db);
+    await submitCount(c.id);
     await expect(decideCount({ id: c.id, approve: false }, db)).rejects.toThrow(/why/);
     await decideCount({ id: c.id, approve: false, note: "Recount please" }, db);
     expect(await qty(lotA)).toBe(100);
@@ -65,7 +89,7 @@ describe("stock count", () => {
     await db.lot.create({ data: { lotNumber: "LOT-C", itemId: other.id, supplierLotNo: "S3", receivedQty: 10, qcStatus: "APPROVED" } });
     const c = await startCount({ locationCode: bin }, db);
     await saveCount(c.id, [{ lotNumber: lotA, countedQty: 100 }, { lotNumber: lotB, countedQty: 40 }, { lotNumber: "LOT-C", countedQty: 7 }], "store", db);
-    await submitCount(c.id, "store", db);
+    await submitCount(c.id);
     // 20 kg of LOT-B is moved out before the approver looks at it: the -10 difference still applies on top
     await db.stockBalance.updateMany({ where: { lot: { lotNumber: lotB } }, data: { qty: 30 } });
     await decideCount({ id: c.id, approve: true }, db);
@@ -78,7 +102,7 @@ describe("stock count", () => {
     await db.fgBox.create({ data: { boxCode: "BX-1", lotId: lotAId, customerId: cust.id, locationId: binId, qty: 80, producedDate: new Date() } });
     const c = await startCount({ locationCode: bin }, db);
     await saveCount(c.id, [{ lotNumber: lotA, countedQty: 60 }, { lotNumber: lotB, countedQty: 50 }], "store", db);
-    await submitCount(c.id, "store", db);
+    await submitCount(c.id);
     await expect(decideCount({ id: c.id, approve: true }, db)).rejects.toThrow(/labelled boxes/);
     // the failed approval rolled back, so the count is still open for a decision
     expect((await db.stockCount.findUniqueOrThrow({ where: { id: c.id } })).status).toBe("SUBMITTED");

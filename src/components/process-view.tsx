@@ -28,7 +28,7 @@ export function ProcessView({ roleName, views, permissions, stagesBySegment }: {
     return (
       <div className="space-y-4">
         <PageHeader eyebrow={`STEP ${open + 1} OF ${stages.length}`} title={st.name} subtitle={`Owner: ${st.role} · ${st.rule}`}>
-          <button onClick={() => setOpen(-1)} className="flex min-h-9 cursor-pointer items-center gap-1 text-sm font-semibold text-on-shell">
+          <button onClick={() => setOpen(-1)} className="flex min-h-9 cursor-pointer items-center gap-1 text-sm font-semibold text-primary-ink">
             <ChevronLeft size={16} aria-hidden /> Process
           </button>
         </PageHeader>
@@ -100,10 +100,10 @@ export function ProcessView({ roleName, views, permissions, stagesBySegment }: {
   return (
     <div className="space-y-4">
       <PageHeader eyebrow={`${seg === "auto" ? "AUTOMOTIVE" : "NON-AUTOMOTIVE"} · LIVE FROM PLANT ACTIVITY`} title="Factory process">
-        <div role="group" aria-label="Customer segment" className="grid grid-cols-2 gap-1 rounded-xl bg-shell-2 p-1">
+        <div role="group" aria-label="Customer segment" className="grid grid-cols-2 gap-1 rounded-[10px] bg-surface-sunken p-1">
           {(["auto", "non"] as const).map((k) => (
             <button key={k} onClick={() => { setSeg(k); setOpen(-1); }} aria-pressed={seg === k}
-              className={`min-h-10 cursor-pointer rounded-[9px] text-[13px] font-semibold ${seg === k ? "bg-on-shell text-ink" : "text-[#d5d7db]"}`}>
+              className={`min-h-10 cursor-pointer rounded-md text-[13px] ${seg === k ? "bg-surface font-semibold text-ink shadow-sm" : "font-medium text-ink-2"}`}>
               {k === "auto" ? "Automotive" : "Non-automotive"}
             </button>
           ))}

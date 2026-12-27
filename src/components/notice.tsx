@@ -18,7 +18,7 @@ export function useNotice(ms = 3500) {
   useEffect(() => () => clearTimeout(timer.current), []);
   const node = msg && typeof document !== "undefined"
     ? createPortal(
-        <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-20 z-[90] flex justify-center px-4 md:bottom-6">
+        <div data-theme="light" role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-20 z-[90] flex justify-center px-4 md:bottom-6">
           <p className="flex max-w-sm items-start gap-2 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-white shadow-2xl">
             <Info size={16} className="mt-0.5 flex-none" aria-hidden />{msg}
           </p>

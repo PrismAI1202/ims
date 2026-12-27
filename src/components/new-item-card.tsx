@@ -5,8 +5,9 @@ import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import type { BomItem } from "@/components/bom-form";
 
 // "Not in the list?": adds a new part or material from inside the BOM editor. It is deliberately not a <form> (it sits inside the
-// BOM form) and its inputs have no names, so nothing here posts with the BOM. Creating it calls /api/v1/items, which also records
-// the stock levels and the supplier price, so the item is tracked in Stores and can be ordered from the moment it exists.
+// BOM form) and its inputs have no names, so nothing here posts with the BOM. Creating it calls /api/v1/items. Only the code and name are
+// needed: stock levels and the supplier price are optional (and only offered to Masters users). An item left without them goes on the
+// admin's list to complete in Masters.
 
 export const NEW_TYPES = [
   { cat: "RM_RESIN", label: "Resin", uom: "KG", bought: true },
@@ -17,9 +18,11 @@ export const NEW_TYPES = [
   { cat: "FG", label: "Finished part", uom: "NOS", bought: false },
 ] as const;
 
-export function NewItemCard({ cat: startCat, lockType, suppliers, onCreated, onCancel }: {
+export function NewItemCard({ cat: startCat, lockType, suppliers, onCreated, onCancel, canSetup = true, forPart }: {
   cat: string; lockType?: boolean; suppliers: { id: string; name: string }[];
-  onCreated: (item: BomItem) => void; onCancel: () => void;
+  onCreated: (item: BomItem, setupNeeded: boolean) => void; onCancel: () => void;
+  canSetup?: boolean; // may set stock levels and the supplier price now (Masters); else the admin does, from their list
+  forPart?: string; // the BOM's part code, for the admin's note
 }) {
   const [cat, setCat] = useState(startCat);
   const type = NEW_TYPES.find((t) => t.cat === cat) ?? NEW_TYPES[0];
@@ -39,11 +42,12 @@ export function NewItemCard({ cat: startCat, lockType, suppliers, onCreated, onC
           code: v.code, name: v.name, category: cat, uom: v.uom || type.uom, polymerGrade: v.grade, maxRegrindPct: cat === "RM_RESIN" ? v.maxRegrind : "",
           minStock: v.min || 0, reorderPoint: v.rop || 0, maxStock: v.max || 0,
           ...(type.bought && v.supplierId ? { supplierId: v.supplierId, price: v.price } : {}),
+          from: "bom", forPart,
         }),
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body.error ?? "Couldn't create it.");
-      onCreated({ ...body.item, polymerGrade: body.item.polymerGrade ?? null });
+      onCreated({ ...body.item, polymerGrade: body.item.polymerGrade ?? null }, !!body.setupNeeded);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Couldn't create it.");
     } finally { setBusy(false); }
@@ -68,25 +72,34 @@ export function NewItemCard({ cat: startCat, lockType, suppliers, onCreated, onC
         {cat === "RM_RESIN" && <label className={f}>Max regrind %<input value={v.maxRegrind} onChange={set("maxRegrind")} type="number" min="0" max="100" step="any" placeholder="e.g. 20" className={inp} /></label>}
       </div>
 
-      <div className="space-y-1.5">
-        <p className="text-xs font-semibold text-ink-3">Stock levels: Stores flags it red below Min, and suggests a PO at the reorder point</p>
-        <div className="grid grid-cols-3 gap-3 sm:max-w-md">
-          <label className={f}>Min<input value={v.min} onChange={set("min")} type="number" min="0" step="any" placeholder="0" className={inp} /></label>
-          <label className={f}>Reorder point<input value={v.rop} onChange={set("rop")} type="number" min="0" step="any" placeholder="0" className={inp} /></label>
-          <label className={f}>Max<input value={v.max} onChange={set("max")} type="number" min="0" step="any" placeholder="0" className={inp} /></label>
-        </div>
-      </div>
+      {canSetup ? (
+        <details className="group rounded-lg bg-canvas px-3 py-2">
+          <summary className="cursor-pointer text-xs font-semibold text-ink-2">Stock levels and supplier price <span className="font-normal text-ink-3">(optional: leave them for later and the item goes on the admin&apos;s list to complete in Masters)</span></summary>
+          <div className="mt-3 space-y-3">
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-ink-3">Stock levels: Stores flags it red below Min, and suggests a PO at the reorder point</p>
+              <div className="grid grid-cols-3 gap-3 sm:max-w-md">
+                <label className={f}>Min<input value={v.min} onChange={set("min")} type="number" min="0" step="any" placeholder="0" className={inp} /></label>
+                <label className={f}>Reorder point<input value={v.rop} onChange={set("rop")} type="number" min="0" step="any" placeholder="0" className={inp} /></label>
+                <label className={f}>Max<input value={v.max} onChange={set("max")} type="number" min="0" step="any" placeholder="0" className={inp} /></label>
+              </div>
+            </div>
 
-      {type.bought && (
-        <div className="space-y-1.5">
-          <p className="text-xs font-semibold text-ink-3">Who you buy it from <span className="font-normal">(optional, but needed for MRP to suggest a PO)</span></p>
-          <div className="grid gap-3 sm:max-w-xl sm:grid-cols-[1fr_9rem]">
-            <label className={f}>Supplier
-              <select value={v.supplierId} onChange={set("supplierId")} className={inp}><option value="">— none yet —</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
-            </label>
-            <label className={f}>Buying price (₹)<input value={v.price} onChange={set("price")} type="number" min="0" step="any" disabled={!v.supplierId} className={inp} /></label>
+            {type.bought && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-ink-3">Who you buy it from <span className="font-normal">(optional, but needed for MRP to suggest a PO)</span></p>
+                <div className="grid gap-3 sm:max-w-xl sm:grid-cols-[1fr_9rem]">
+                  <label className={f}>Supplier
+                    <select value={v.supplierId} onChange={set("supplierId")} className={inp}><option value="">— none yet —</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
+                  </label>
+                  <label className={f}>Buying price (₹)<input value={v.price} onChange={set("price")} type="number" min="0" step="any" disabled={!v.supplierId} className={inp} /></label>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
+        </details>
+      ) : (
+        <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-ink-3">The admin adds its stock levels, supplier and price in Masters. It goes on their list as soon as you create it.</p>
       )}
 
       {error && <p role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-[13px] text-danger">{error}</p>}

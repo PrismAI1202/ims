@@ -37,7 +37,10 @@ export async function returnableLots(db: Db = defaultDb, now = new Date()): Prom
   return out;
 }
 
-export interface ReturnMaterialInput { lotNumber: string; locationCode: string; qty: number; note?: string; userId?: string }
+export interface ReturnMaterialInput { lotNumber: string; locationCode: string; qty: number; note?: string; userId?: string;
+  /** The issue slip it came out on, so it comes off that slip and not another one with the same lot. */
+  slip?: string;
+}
 
 export async function returnMaterial(input: ReturnMaterialInput, db: Db = defaultDb) {
   if (!(input.qty > 0)) throw new DomainError("Quantity must be positive.");
@@ -62,7 +65,7 @@ export async function returnMaterial(input: ReturnMaterialInput, db: Db = defaul
       update: { qty: { increment: input.qty } }, create: { lotId: lot.id, locationId: loc.id, qty: input.qty },
     });
     await tx.stockTransaction.create({
-      data: { type: "RETURN", lotId: lot.id, locationId: loc.id, qty: input.qty, refType: MACHINE_RETURN, userId: input.userId, note: input.note?.trim() || undefined },
+      data: { type: "RETURN", lotId: lot.id, locationId: loc.id, qty: input.qty, refType: MACHINE_RETURN, refId: input.slip || undefined, userId: input.userId, note: input.note?.trim() || undefined },
     });
   });
 }

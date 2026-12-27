@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { orderByDate, replenishment, roundUp, runMrp, type MrpBom, type MrpDemand, type MrpItem } from "./mrp-engine";
+import { orderByDate, replenishBeside, replenishment, roundUp, runMrp, type MrpBom, type MrpDemand, type MrpItem } from "./mrp-engine";
 
 const item = (over: Partial<MrpItem> & Pick<MrpItem, "id" | "code" | "category">): MrpItem => ({
   name: over.code, uom: "KG", minStock: 0, reorderPoint: 0, maxStock: 0, safetyStock: 0, onHand: 0, incoming: 0, ...over,
@@ -166,5 +166,16 @@ describe("runMrp", () => {
     const rows = runMrp({ items, boms: [bom], demand: [d(5000)], horizonEnd: horizon });
     const firstZero = rows.findIndex((r) => r.suggested === 0);
     expect(rows.slice(0, firstZero).every((r) => r.suggested > 0)).toBe(true);
+  });
+});
+
+describe("replenishBeside: parts being made for stock", () => {
+  const level = { minStock: 0, reorderPoint: 100, maxStock: 300, safetyStock: 0 };
+  it("never covers an order that is short", () => expect(replenishBeside("ROP", -50, 1000, level)).toBe(50));
+  it("counts towards refilling the stock", () => {
+    expect(replenishBeside("ROP", 40, 0, level)).toBe(260);
+    expect(replenishBeside("ROP", 40, 200, level)).toBe(0); // 240 is above the reorder point
+    expect(replenishBeside("ROP", 40, 20, level)).toBe(240);
+    expect(replenishBeside("ROP", -50, 80, level)).toBe(50 + 220);
   });
 });

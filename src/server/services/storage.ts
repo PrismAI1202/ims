@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { get, put } from "@vercel/blob";
 import { DomainError } from "./inventory";
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_MB } from "@/lib/uploads";
 
 // Uploaded certificates live outside the web root and are only served through an authenticated route.
 // Two backends: local disk (UPLOAD_DIR, a persistent volume in Docker) or, when BLOB_READ_WRITE_TOKEN is set (Vercel),
@@ -14,7 +15,7 @@ export const uploadDir = () => path.resolve(/*turbopackIgnore: true*/ process.en
 const blobEnabled = () => !!process.env.BLOB_READ_WRITE_TOKEN;
 const blobPath = (name: string) => `uploads/${name}`;
 
-export const MAX_FILE_BYTES = 5 * 1024 * 1024;
+export const MAX_FILE_BYTES = MAX_UPLOAD_BYTES;
 const NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|png|jpg)$/;
 
 const TYPES: Record<string, { ext: string; mime: string; magic: number[] }> = {
@@ -35,7 +36,7 @@ export function detectType(fileName: string, bytes: Uint8Array) {
 // Returns a reference to store on the record: "file:<generated name>".
 export async function saveUpload(file: { name: string; bytes: Uint8Array }): Promise<string> {
   if (file.bytes.length === 0) throw new DomainError("The file is empty.");
-  if (file.bytes.length > MAX_FILE_BYTES) throw new DomainError("File is larger than 5 MB.");
+  if (file.bytes.length > MAX_FILE_BYTES) throw new DomainError(`The file is larger than ${MAX_UPLOAD_MB} MB. Upload a smaller scan, or type the certificate reference instead.`);
   const t = detectType(file.name, file.bytes);
   const name = `${randomUUID()}.${t.ext}`;
   if (blobEnabled()) {

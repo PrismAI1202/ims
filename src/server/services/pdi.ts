@@ -5,7 +5,8 @@ import { DomainError } from "./inventory";
 type Db = PrismaClient;
 
 // Final inspection (PDI): production books a finished-goods lot as PENDING, QA samples it and releases it or puts it on
-// hold, and dispatch only loads boxes from released lots. Packing and labelling are allowed meanwhile.
+// hold. Only released lots can be packed (services/fg.ts), and dispatch only loads boxes from released lots: a lot can still be put on
+// hold after it was packed.
 
 export const NOT_SHIPPABLE = ["PENDING", "HOLD"] as const;
 
@@ -17,7 +18,7 @@ export interface PdiLot {
 /** FG lots waiting for a final-inspection decision (or held), oldest first. */
 export async function pdiQueue(db: Db = defaultDb): Promise<PdiLot[]> {
   const lots = await db.lot.findMany({
-    where: { pdiStatus: { in: [...NOT_SHIPPABLE] }, balances: { some: { qty: { gt: 0 } } } }, orderBy: { receivedAt: "asc" },
+    where: { pdiStatus: { in: [...NOT_SHIPPABLE] }, qcStatus: { not: "PENDING_QC" }, balances: { some: { qty: { gt: 0 }, location: { type: { not: "ASSEMBLY" } } } } }, orderBy: { receivedAt: "asc" },
     include: { item: true, balances: true, boxes: { where: { status: "IN_STOCK" } } },
   });
   return lots.map((l) => ({

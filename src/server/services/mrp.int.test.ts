@@ -174,6 +174,10 @@ describe("planMrp: what is behind each row", () => {
     expect(ins.partDrivers[0]).toMatchObject({ code: "FG-CLIP", customers: ["Ind Co"] });
     expect(ins.partDrivers[0].qty).toBe(ins.gross);
     expect(ins.demandLines).toEqual([]);
+    // Why it is needed: the orders behind it, adding up to the need.
+    expect(ins.why[0]).toMatchObject({ code: "FG-CLIP", customer: "Ind Co", kind: "order", due: "2026-10-25" });
+    expect(ins.why.reduce((a, u) => a + u.qty, 0)).toBeCloseTo(ins.gross, 6);
+    expect(fg.why).toEqual([]);
   });
 
   it("plans only what is still to ship: a completed order drops out and a part-shipped one counts what is left", async () => {
@@ -213,12 +217,19 @@ describe("planMrp: what is behind each row", () => {
 
     const machine = await db.machine.create({ data: { code: "M1", name: "Press 1" } });
     await db.mould.update({ where: { id: ids.mouldId }, data: { idealCycleSec: 20 } });
-    await db.planSlot.create({ data: { machineId: machine.id, day: new Date("2026-10-22"), kind: "JOB", mouldId: ids.mouldId, fgItemId: ids.fg } });
+    await db.planSlot.create({ data: { machineId: machine.id, startAt: new Date("2026-10-22T00:00:00Z"), endAt: new Date("2026-10-22T10:00:00Z"), setupMin: 60, qty: 6000, kind: "JOB", mouldId: ids.mouldId, fgItemId: ids.fg } });
     const after = (await planMrp(opts, db)).rows.find((r) => r.code === "FG-CLIP")!;
     expect(after.plannedDays).toBe(1);
-    expect(after.inProduction).toBeGreaterThan(5000); // one machine-day on a 4-cavity mould at a 20 s cycle
+    expect(after.inProduction).toBe(6000); // what the job is planned to make
     expect(after.suggested).toBeLessThan(before.suggested);
     expect(after.incoming).toBe(after.inProduction);
+
+    // the same job made for stock: the order is still made in full, and the job only counts towards refilling the stock
+    await db.planSlot.updateMany({ data: { forStock: true } });
+    const stock = (await planMrp(opts, db)).rows.find((r) => r.code === "FG-CLIP")!;
+    expect(stock).toMatchObject({ inProduction: 0, forStock: 6000, incoming: 0, projected: before.projected });
+    expect(stock.suggested).toBeGreaterThanOrEqual(-before.projected);
+    expect(stock.suggested).toBeLessThan(before.suggested);
   });
 
   it("lists the open POs for a material and the stock waiting for QC", async () => {

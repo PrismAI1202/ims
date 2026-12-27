@@ -1,32 +1,33 @@
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { auth } from "@/auth";
-import { BottomNav } from "@/components/bottom-nav";
-import { SideNav } from "@/components/side-nav";
-import { navFor, tabsFor } from "@/components/nav-data";
-import { SignOutButton } from "@/components/sign-out";
+import { navFor, ownScreens, tabsFor } from "@/components/nav-data";
+import { signOutAction } from "@/components/sign-out";
+import { AppShell } from "@/components/ui/app-shell";
+import { can } from "@/server/auth/permissions";
+import { requestsToIssue } from "@/server/services/issue-desk";
 
 export const instant = false;
+
+const LABELS = {
+  plant: "Plant", home: "My work", search: "Scan or search PO, lot, box, heat no.", scanTitle: "Scan a label",
+  scanHint: "Point the camera at a lot tag, box label or bin label.", scanLabel: "Scan",
+  notifications: "Notifications", account: "Account", theme: "Theme", menu: "Main menu", signOut: "Sign out",
+  themes: { system: "System", light: "Light", dark: "Dark" },
+};
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await connection(); // session reads are request-time; opt out of prerendering
   const session = await auth();
   if (!session?.user) redirect("/login");
-  const { views, roleName } = session.user;
-
+  const { views, roleName, name } = session.user;
+  // MR slips the store can issue now, for whoever issues them. Those waiting for stock aren't counted.
+  const mr = views.includes("requests") && can(session.user, "stock.issue") ? (await requestsToIssue()).length : 0;
+  const own = ownScreens(session.user);
   return (
-    <div className="min-h-screen bg-canvas md:flex">
-      <aside className="hidden bg-shell p-4 text-on-shell md:sticky md:top-0 md:block md:h-screen md:w-64 md:flex-none md:overflow-y-auto print:hidden">
-        <div className="font-mono text-xs tracking-[0.06em] text-on-shell-2">PLANT 2 · MOULDING SHOP</div>
-        <div className="font-display text-xl font-extrabold">IMS · Moulding</div>
-        <div className="mt-1 text-xs text-on-shell-2">{roleName}</div>
-        <SideNav groups={navFor(views)} />
-      </aside>
-      <main className="relative min-w-0 flex-1 p-4 pb-28 md:p-8 md:pb-8 print:p-0">
-        <div className="absolute right-4 top-2 z-20 md:right-8 print:hidden"><SignOutButton /></div>
-        {children}
-      </main>
-      <BottomNav tabs={tabsFor(views)} />
-    </div>
+    <AppShell plantName={process.env.PLANT_NAME ?? "Plant 2 · Moulding shop"} user={{ name: name ?? "", roleName }}
+      groups={navFor(views, { requests: mr }, own)} tabs={tabsFor(views, own)} signOutAction={signOutAction} labels={LABELS}>
+      {children}
+    </AppShell>
   );
 }

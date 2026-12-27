@@ -13,6 +13,7 @@ export const ITEM_TYPES: Record<string, ItemTypeStyle> = {
   PACKAGING: { tag: "PKG", group: "PKG", name: "Packaging", color: "#1D4ED8" },
   REGRIND: { tag: "RG", group: "RG", name: "Regrind", color: "#B7791F" },
   RETURNABLE: { tag: "RET", group: "PKG", name: "Returnable crate", color: "#585C63" },
+  CONSUMABLE: { tag: "CON", group: "CON", name: "Consumable", color: "#4D7C0F" },
 };
 
 export const itemType = (category: string): ItemTypeStyle =>
@@ -21,5 +22,5 @@ export const itemType = (category: string): ItemTypeStyle =>
 /** The filter chips, in the order a planner thinks about them. */
 export const TYPE_GROUPS: { key: string; label: string }[] = [
   { key: "FG", label: "FG · finished goods" }, { key: "RM", label: "RM · resin" }, { key: "MB", label: "MB · masterbatch" },
-  { key: "BOP", label: "BOP · inserts" }, { key: "PKG", label: "PKG · packaging" }, { key: "RG", label: "RG · regrind" },
+  { key: "BOP", label: "BOP · inserts" }, { key: "PKG", label: "PKG · packaging" }, { key: "RG", label: "RG · regrind" }, { key: "CON", label: "CON · consumables" },
 ];
