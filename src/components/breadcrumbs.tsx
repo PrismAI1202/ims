@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { createContext, use, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, ChevronRight, House } from "lucide-react";
-import { parentOf, trailFor, type Crumb, type CrumbMenu } from "@/lib/breadcrumbs";
+import { parentOf, tabTitle, trailFor, type Crumb, type CrumbMenu } from "@/lib/breadcrumbs";
 import { cn } from "@/components/ui/cn";
 
 type Own = { path: string; tail: Crumb[] } | null;
@@ -27,13 +27,17 @@ export function CrumbTail({ items }: { items: Crumb[] }) {
   return null;
 }
 
-/** The breadcrumb bar: Back, then the way here. On a phone, only the last two steps, so it stays on one line. */
+/** The breadcrumb bar, and the browser tab's title from the same trail: Back, then the way here. On a phone, only the last two steps, so it stays on one line. */
 export function Breadcrumbs({ menu, home, className }: { menu: CrumbMenu[]; home: string; className?: string }) {
   const path = usePathname(), params = useSearchParams(), { own } = use(Tail);
   const trail = trailFor(path, new URLSearchParams(params), menu, home, own?.path === path ? own.tail : null);
   const parent = parentOf(trail);
-  if (!parent) return null;
+  // The browser tab says the same as the bar. React puts <title> in the head; the root layout sets none, or there would be two.
+  const title = <title>{tabTitle(trail, home)}</title>;
+  if (!parent) return title;
   return (
+    <>
+    {title}
     <nav aria-label="Breadcrumb" className={cn("flex h-11 items-center gap-2 border-t border-line bg-surface-sunken px-3 text-[15px] print:hidden", className)}>
       <Link href={parent.href!} aria-label={`Back to ${parent.label}`} title={`Back to ${parent.label}`}
         className="inline-flex h-8 flex-none items-center gap-1.5 rounded-md border border-border-strong bg-surface px-2.5 text-sm font-semibold text-ink hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-focus">
@@ -54,5 +58,6 @@ export function Breadcrumbs({ menu, home, className }: { menu: CrumbMenu[]; home
         })}
       </ol>
     </nav>
+    </>
   );
 }

@@ -106,5 +106,8 @@ export function trailFor(path: string, params: URLSearchParams, menu: readonly C
   return all.map((c, i) => (i === all.length - 1 ? { label: c.label, ...(c.tab && { tab: true }) } : c));
 }
 
+/** The browser tab's title for a trail: the open record or view first, then the screens above it, so tabs stay apart when the browser cuts them short. */
+export const tabTitle = (trail: readonly Crumb[], home: string) => [...(trail.length > 1 ? trail.slice(1).reverse() : [{ label: home }]).map((c) => c.label), "IMS"].join(" · ");
+
 /** Where "Back" goes: the nearest step above this one that opens. From a tab of a screen that is out of the screen: going "up" would open the same page again. */
 export const parentOf = (trail: readonly Crumb[]): Crumb | undefined => (trail.at(-1)?.tab ? trail[0] : trail.slice(0, -1).findLast((c) => c.href));

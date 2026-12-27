@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parentOf, trailFor, type Crumb } from "./breadcrumbs";
+import { parentOf, tabTitle, trailFor, type Crumb } from "./breadcrumbs";
 import { VIEWS } from "./views";
 
 const all = VIEWS.map((v) => ({ href: v.href, name: v.name }));
@@ -51,4 +51,15 @@ describe("trailFor", () => {
     expect(pages.length).toBeGreaterThan(35);
     expect(pages.filter((p) => !["/dashboard", "/ui"].includes(p) && at(p).length < 2)).toEqual([]);
   });
+});
+
+describe("tabTitle", () => {
+  const tab = (url: string, own?: Crumb[]) => tabTitle(at(url, all, own), "My work");
+  it("names the view first, then the screens above it", () => {
+    expect(tab("/dashboard")).toBe("My work · IMS");
+    expect(tab("/trace")).toBe("Traceability · IMS");
+    expect(tab("/stock?store=wip&view=bins")).toBe("Bins · WIP store · Stores · IMS");
+  });
+  it("names the open record", () => expect(tab("/purchase/abc", [{ label: "Supplier POs", href: "/orders?dir=buy" }, { label: "PO-1" }])).toBe("PO-1 · Supplier POs · Orders · IMS"));
+  it("follows the name the menu gives a screen", () => expect(tabTitle(at("/masters", [{ href: "/masters", name: "Admin · Renamed" }]), "My work")).toBe("Renamed · IMS"));
 });
