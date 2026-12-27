@@ -80,7 +80,7 @@ export async function CratesTab({ q }: { q?: string }) {
           {recent.filter((r) => matches(q, r.customer.name, r.item.code, r.move, r.dispatch?.dcNumber, r.note)).map((r) => (
             <tr key={r.id}>
               <td><Mono className="text-xs">{r.createdAt.toISOString().slice(0, 16).replace("T", " ")}</Mono></td><td>{r.customer.name}</td><td>{r.item.code}</td>
-              <td><Badge tone={r.move === "RETURNED" ? "ok" : "warn"}>{r.move}</Badge></td><td className="text-right"><Mono>{r.qty}</Mono></td><td>{r.dispatch?.dcNumber ?? r.note ?? "—"}</td>
+              <td><Badge tone={r.move === "RETURNED" ? "ok" : "warn"}>{r.move === "RETURNED" ? "Returned" : "Issued"}</Badge></td><td className="text-right"><Mono>{r.qty}</Mono></td><td>{r.dispatch?.dcNumber ?? r.note ?? "—"}</td>
             </tr>
           ))}
           {recent.length === 0 && <tr><td className="text-ink-3" colSpan={6}>Nothing yet.</td></tr>}

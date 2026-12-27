@@ -30,7 +30,7 @@ export function SupplierTable({ rows }: { rows: SupplierDefect[] }) {
     { key: "supplier", header: "Supplier", card: "title", cell: (r) => <span className="font-semibold">{r.supplier}</span> },
     { ...parts("lots", "Lots received"), cell: (r) => <Fig l="Lots">{n(r.lots)}</Fig> },
     { ...parts("rejected", "Rejected"), cell: (r) => <Fig l="Rejected">{n(r.rejected)}</Fig> },
-    { ...parts("deviated", "On deviation"), cell: (r) => <Fig l="On deviation">{n(r.deviated)}</Fig> },
+    { ...parts("deviated", "Passed on deviation"), cell: (r) => <Fig l="Passed on deviation">{n(r.deviated)}</Fig> },
     { ...parts("pct", "Failed IQC"), card: "badge", cell: (r) => <Pct v={r.failPct} /> },
     { ...parts("returns", "Sent back"), cell: (r) => <Fig l="Sent back">{n(r.returns)}</Fig> },
     { key: "last", header: "Latest problem", card: "meta", cell: (r) => (r.lastAt ? <Long>{r.lastIssue ?? "No remarks"}</Long> : "None") },

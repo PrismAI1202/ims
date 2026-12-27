@@ -12,7 +12,7 @@ const STATUS = { PENDING: ["warn", "With QA"], PASSED: ["ok", "Passed"], FAILED:
 /** QA's check before loading (PDIR), on a load's own screen: which lots to lay out, how each one stands, and sending more to QA. */
 export function DispatchCheck({ id, check: c, loading, action }: { id: string; check: LoadCheck; loading: boolean; action: FormAction }) {
   const failed = c.lots.some((l) => l.status === "FAILED"), waiting = c.lots.some((l) => l.status === "PENDING"), short = c.toSend.length > 0;
-  const state = !c.lots.length ? (["neutral", "Not sent to QA yet"] as const) : short ? (["warn", "More lots needed"] as const) : waiting ? (["warn", "With QA"] as const) : (["ok", "Passed"] as const);
+  const state = !c.lots.length ? (["neutral", "Not sent to QA"] as const) : short ? (["warn", "More lots needed"] as const) : waiting ? (["warn", "With QA"] as const) : (["ok", "Passed"] as const);
   return (
     <Card className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">

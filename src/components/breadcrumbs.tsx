@@ -1,5 +1,6 @@
 "use client";
 
+import { HelpButton } from "@/components/help-panel";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { createContext, use, useEffect, useMemo, useState } from "react";
@@ -57,6 +58,7 @@ export function Breadcrumbs({ menu, home, className }: { menu: CrumbMenu[]; home
           );
         })}
       </ol>
+      <HelpButton className="ml-auto" />
     </nav>
     </>
   );

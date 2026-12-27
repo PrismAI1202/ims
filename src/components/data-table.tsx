@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ExplainHeads } from "@/components/info-tip";
 import { sortRows, textValues, type SortState } from "@/lib/sort";
 
 const heads = (table: HTMLTableElement) => [...table.querySelectorAll<HTMLTableCellElement>("thead tr:last-child th")];
@@ -90,6 +91,7 @@ function ColumnSortTable({ children, className, stack }: { children: React.React
       <table ref={ref} className={className} onClick={(e) => click(e.target)} onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && e.target instanceof HTMLTableCellElement && click(e.target)) e.preventDefault(); }}>
         {children}
       </table>
+      <ExplainHeads heads={() => (ref.current ? heads(ref.current) : [])} />
     </>
   );
 }

@@ -16,7 +16,7 @@ It handles automotive customers (strict lot traceability, COA before GRN, Kanban
 | **Traceability** | Box → machine/shift/mould → resin heat lot → supplier GRN/COA/QC, and recall search from a heat number to every customer reached (regrind chained). |
 | **Scanner PWA** | Mobile screens for issue, bin transfer and dispatch loading with an offline queue that syncs safely. |
 | **Reports** | Excel/CSV export of stock, variance, returnables, MRP plan and demand; print-to-PDF from the browser. |
-| **Hardware** | ZPL output for Zebra-compatible printers (download or send to a network printer); weighing-scale input via Web Serial. |
+| **Hardware** | ZPL output for Zebra-compatible printers (download or send to a network printer). Weights are typed in by hand. |
 | **Task flow** | Each role's Home is built from widgets an admin chooses (Needs you, Stock health, My machines, Today's shipments, QC queue, Plant overview, Approvals). Orders (supplier POs, dispatches, customer orders) are one filterable list; POs and pick lists are built from any number of lines, and orders raised in another tool can be imported from CSV or Excel. Hand-overs create the next person's task, with a push notification to their phone. Also: stock count with approval (a tab of Stores), return unused material to stores (part of Material requests), return to supplier with a debit note, final inspection (PDI) before dispatch, first-off approval before a run. |
 | **Admin** | Settings · Roles & users: create roles, choose the screens and actions each gets, and manage the people in each role (add users, change roles, reset passwords). Seven built-in roles (the five from SRS §5, Planner, and a full-access Demo). Each role lands on a Home inbox of its own tasks with a trimmed menu. Sessions are re-checked on every request, so deactivation and role edits take effect immediately. |
 
@@ -68,5 +68,5 @@ DATABASE_URL="postgresql://ims:ims@localhost:5433/ims_test?schema=public" npx pr
 - E-way bill data is produced as a JSON file; it is not sent to the government portal.
 - Variance compares issued material with BOM-expected use, less anything returned to stores; material at a machine that is neither used nor returned still shows as variance.
 - Push notifications need HTTPS and the `VAPID_*` keys. An iPhone only receives them once IMS is added to the home screen. There is no email or WhatsApp.
-- Hardware paths (handheld/camera scanning, weighing scale, ZPL printer) are unit-tested but untested on physical devices.
+- Hardware paths (handheld/camera scanning, ZPL printer) are unit-tested but untested on physical devices.
 - No native mobile app yet; the PWA covers scanning.

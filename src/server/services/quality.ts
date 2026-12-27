@@ -60,7 +60,7 @@ export async function iqcQueue(db: Db = defaultDb): Promise<QcRow[]> {
     ...pending.map((l): QcRow => ({
       key: l.lotNumber, kind: "inspect", lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: sum(l.balances),
       from: l.grnLine?.poLine.po.supplier.name ?? (l.returnSource ? "Returned" : "—"), ref: l.grnLine?.grn.grnNumber ?? l.reportRef ?? null,
-      since: l.receivedAt, status: "To inspect", tone: "warn", automotive: l.grnLine?.poLine.po.segment === "AUTOMOTIVE",
+      since: l.receivedAt, status: "Waiting for QC", tone: "warn", automotive: l.grnLine?.poLine.po.segment === "AUTOMOTIVE",
     })),
     ...rejected.map((l): QcRow => ({
       key: l.lotNumber, kind: "rejected", lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: sum(l.balances),
@@ -82,7 +82,7 @@ export async function firstQcQueue(db: Db = defaultDb): Promise<QcRow[]> {
       const b = byLot.get(l.id);
       return {
         key: l.lotNumber, kind: "inspect", lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: sum(l.balances),
-        from: b ? `${b.machine.code} · shift ${b.shift}` : "—", ref: b?.bookingNumber ?? l.supplierLotNo, since: l.receivedAt, status: "To inspect", tone: "warn",
+        from: b ? `${b.machine.code} · shift ${b.shift}` : "—", ref: b?.bookingNumber ?? l.supplierLotNo, since: l.receivedAt, status: "Waiting for QC", tone: "warn",
       };
     }),
     ...press.map((p): QcRow => ({

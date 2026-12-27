@@ -18,7 +18,7 @@ import { cn } from "@/components/ui/cn";
 
 type Row = DayJob<JobLine>;
 /** What the row says once the slip is with the store. */
-const MR_TEXT: Record<JobState, string> = { ask: "", more: "", waiting: "MR with store", part: "MR part given", given: "MR given" };
+const MR_TEXT: Record<JobState, string> = { ask: "", more: "", waiting: "MR with store", part: "MR partly issued", given: "MR issued" };
 const n = (x: number) => x.toLocaleString("en-IN");
 const GRID = "md:grid md:grid-cols-[8.5rem_minmax(9rem,1.4fr)_minmax(7rem,1fr)_8.5rem_9.5rem_6.5rem_7.5rem] md:items-center md:gap-x-4 2xl:grid-cols-[8.5rem_minmax(9rem,1.4fr)_minmax(7rem,1fr)_8.5rem_9.5rem_6.5rem_15rem]";
 const COLUMNS = [["time", "Time"], ["job", "Job"], ["po", "For PO"], ["parts", "Parts that day"], ["made", "Made so far"], ["status", "Status"]] as const;

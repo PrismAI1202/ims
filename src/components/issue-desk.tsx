@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { FormAction } from "@/lib/action-result";
@@ -29,7 +30,7 @@ function StoreChip({ store }: { store: StoreKind }) {
 }
 
 const STATUS: Record<MrSlipRow["status"], { label: string; tone: "warn" | "info" | "ok" }> = {
-  OPEN: { label: "To issue", tone: "warn" }, PARTIAL: { label: "Part issued", tone: "info" }, ISSUED: { label: "Issued", tone: "ok" },
+  OPEN: { label: "To issue", tone: "warn" }, PARTIAL: { label: "Partly issued", tone: "info" }, ISSUED: { label: "Issued", tone: "ok" },
 };
 
 const time = (iso: string) => new Date(iso).getTime();
@@ -72,7 +73,7 @@ export function MrSlipTable({ rows, canIssue }: { rows: MrSlipRow[]; canIssue: b
             {r.lines.length} item{r.lines.length === 1 ? "" : "s"}: {r.lines.slice(0, 2).map((l) => l.code).join(", ")}{r.lines.length > 2 ? ` +${r.lines.length - 2}` : ""}
           </span>
           {r.lines.filter((l) => l.short > 0).map((l) => (
-            <span key={l.code} className="text-xs font-semibold text-danger-ink">{l.code}: needs {n(l.qty - l.issued)} {l.uom}, {l.have > 0 ? `only ${n(l.have)} in store` : "none in store"}</span>
+            <span key={l.code} className="whitespace-normal text-xs font-semibold text-danger-ink">{l.code}: needs {n(l.qty - l.issued)} {l.uom}, {l.have > 0 ? `only ${n(l.have)} in store` : "none in store"}</span>
           ))}
           <span className="flex gap-1">{[...new Set(r.lines.map((l) => l.store))].map((st) => <StoreChip key={st} store={st} />)}</span>
         </span>
@@ -136,9 +137,9 @@ export function ReturnForm({ row, action }: { row: ReturnRow; action: FormAction
       <input type="hidden" name="lot" value={row.lotNumber} />
       <input type="hidden" name="slip" value={row.slipNumber} />
       <dl className="grid grid-cols-3 gap-3 rounded-xl border border-line bg-surface p-3 text-sm">
-        <div><dt className="text-xs text-ink-3">Issued</dt><dd className="font-mono">{n(row.issued)} {row.uom}</dd></div>
-        <div><dt className="text-xs text-ink-3">Returned so far</dt><dd className="font-mono">{n(row.returned)} {row.uom}</dd></div>
-        <div><dt className="text-xs text-ink-3">To return</dt><dd className="font-mono font-semibold">{n(row.out)} {row.uom}</dd></div>
+        <div><dt className="text-xs text-ink-3">Issued <Explain word="Issued" /></dt><dd className="font-mono">{n(row.issued)} {row.uom}</dd></div>
+        <div><dt className="text-xs text-ink-3">Returned so far <Explain word="Returned so far" /></dt><dd className="font-mono">{n(row.returned)} {row.uom}</dd></div>
+        <div><dt className="text-xs text-ink-3">To return <Explain word="To return" /></dt><dd className="font-mono font-semibold">{n(row.out)} {row.uom}</dd></div>
       </dl>
       {row.bags.length > 0 && <p className="text-sm">Went out as bag <Mono>{row.bags.join(", ")}</Mono> on {row.slipNumber}. Check the tag on what comes back.</p>}
       <div className="grid gap-3 md:grid-cols-2">

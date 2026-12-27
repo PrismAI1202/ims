@@ -10,7 +10,7 @@ verified recipe).
 |---|---|
 | PostgreSQL 14+ | All data. Take regular backups. |
 | `AUTH_SECRET` | Signs login sessions. Generate with `openssl rand -base64 32`; keep it secret; changing it logs everyone out. |
-| HTTPS in front of the app | The phone-camera scanner and the weighing-scale connection only work over HTTPS. |
+| HTTPS in front of the app | The phone-camera scanner only works over HTTPS. |
 | A persistent volume for `UPLOAD_DIR` | Uploaded COA certificates are files, not database rows. |
 | `COMPANY_NAME`, `COMPANY_GSTIN`, `COMPANY_ADDRESS` | Printed on delivery challans and used for e-way bill data. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` (optional) | Switch on push notifications to phones. Generate the pair once with `npx web-push generate-vapid-keys`; `VAPID_SUBJECT` is a `mailto:` address. Without them nothing is sent. Needs HTTPS. |
@@ -80,7 +80,6 @@ These are built and unit-tested, but have **not** been run against physical devi
 
 - Handheld (keyboard-wedge) scanners: they type the code and press Enter, which the scan fields handle. Check your model is set to send Enter.
 - Phone-camera scanning of the printed QR codes.
-- The weighing scale: output formats for common scales are parsed, but confirm yours sends a unit (kg/g) on each line and set the baud rate to match.
 - ZPL output on your printer model and label size (labels are laid out for 100 × 75 mm at 203 dpi; adjust `src/server/services/zpl.ts` for other sizes).
 
 ## Not included

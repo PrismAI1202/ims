@@ -80,7 +80,7 @@ export async function decideInward(formData: FormData) {
     });
     const saved = `Report ${lot.reportNumber} saved.`;
     if (decision !== "REJECTED") {
-      message = `${lot.lotNumber} ${decision === "DEVIATED" ? "accepted on deviation" : "approved"}. It is in staging for the store to count, label and bin. ${saved}`;
+      message = `${lot.lotNumber} ${decision === "DEVIATED" ? "passed on deviation" : "approved"}. It is in staging for the store to count, label and bin. ${saved}`;
       tellStore(user.id, lot.lotNumber, "rm");
     } else if (reject === "SCRAP") {
       message = `${lot.lotNumber} rejected and scrapped. ${saved}`;

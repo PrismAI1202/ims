@@ -18,10 +18,10 @@ export const LOOK: Record<Urgency, { title: string; hint: string; bar: string; e
   now: { title: "Running without a request", hint: "The machine needs this now.", bar: "border-danger-ink/60 bg-danger-bg text-danger-ink", edge: "border-l-danger" },
   soon: { title: "Starts in the next 24 hours", hint: "Ask now so it is at the machine in time.", bar: "border-warn-ink/50 bg-warn-bg text-warn-ink", edge: "border-l-warn-ink" },
   later: { title: "Later this week", hint: "No hurry. Plans can still move.", bar: "border-border-strong bg-surface text-ink-2", edge: "border-l-border-strong" },
-  waiting: { title: "Waiting for the store", hint: "Asked for, not all given yet.", bar: "border-primary/40 bg-primary-soft text-primary-ink", edge: "border-l-primary" },
-  given: { title: "Given", hint: "The store has given everything asked for.", bar: "border-ok-ink/40 bg-ok-bg text-ok-ink", edge: "border-l-ok" },
+  waiting: { title: "Waiting for the store", hint: "Asked for, not all issued yet.", bar: "border-primary/40 bg-primary-soft text-primary-ink", edge: "border-l-primary" },
+  given: { title: "Issued", hint: "The store has issued everything asked for.", bar: "border-ok-ink/40 bg-ok-bg text-ok-ink", edge: "border-l-ok" },
 };
-export const LEGEND: [Urgency, string][] = [["now", "Running, not asked"], ["soon", "Starts in 24 hours, not asked"], ["later", "Later, not asked"], ["waiting", "Waiting for the store"], ["given", "Given"]];
+export const LEGEND: [Urgency, string][] = [["now", "Running, not asked"], ["soon", "Starts in 24 hours, not asked"], ["later", "Later, not asked"], ["waiting", "Waiting for the store"], ["given", "Issued"]];
 
 const jobs = (n: number) => (n === 1 ? "1 job" : `${num(n)} jobs`);
 /** Why each suggestion is made, in words. */
@@ -41,4 +41,4 @@ export function purposeOf(lines: Pick<RequestLine, "stage" | "qty" | "extra">[])
 }
 
 /** How a request reads to whoever asked for it. */
-export const REQUEST_STATUS = { OPEN: ["warn", "Waiting"], PARTIAL: ["info", "Partly given"], ISSUED: ["ok", "Given"], CANCELLED: ["neutral", "Cancelled"] } as const;
+export const REQUEST_STATUS = { OPEN: ["warn", "Waiting"], PARTIAL: ["info", "Partly issued"], ISSUED: ["ok", "Issued"], CANCELLED: ["neutral", "Cancelled"] } as const;

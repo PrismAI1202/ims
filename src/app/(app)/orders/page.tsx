@@ -138,7 +138,7 @@ function PoRowView({ o, today }: { o: OrderRow; today: Date }) {
         {o.amendedUnseen && <Badge tone="warn">Amended</Badge>}
         {o.expedite && <span title="The supplier has been asked to expedite" className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-bold uppercase text-warn-ink"><Zap size={11} aria-hidden /> Expedite</span>}
         {o.stage && <Badge tone={o.stage.startsWith("Accepted") ? "ok" : "neutral"}>{o.stage}</Badge>}
-        {o.state === "closed" || o.status === "PARTIAL" || o.status === "WAITING FOR APPROVAL" || late ? <Badge tone={o.tone}>{late ? "Late" : statusWord(o.status)}</Badge> : null}
+        {o.state === "closed" || o.status === "PARTIAL" || o.status === "WAITING FOR APPROVAL" || late ? <Badge tone={o.tone}>{late ? "Overdue" : statusWord(o.status)}</Badge> : null}
       </span>
     </Link>
   );
@@ -280,10 +280,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   // The red number is what this user can act on (workOfOrders, the same as in the menu); its parts are spelled out under the name.
   const waits = (parts: [number, string][], mine: number) => {
     const list = parts.filter(([k]) => k > 0).map(([k, what]) => `${k.toLocaleString("en-IN")} ${what}`);
-    return list.length ? { note: list.join(", "), urgent: true, badge: mine || undefined } : { note: "None late" };
+    return list.length ? { note: list.join(", "), urgent: true, badge: mine || undefined } : { note: "None overdue" };
   };
   const rail: RailItem[] = [
-    { key: "in", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...waits([[latePo, "late"], [toApprove, "to approve"]], work.late + toApprove) },
+    { key: "in", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...waits([[latePo, "overdue"], [toApprove, "to approve"]], work.late + toApprove) },
     { key: "pos", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...waits([[customerPos.overdue, "overdue"], [customerPos["at-risk"], "at risk"]], work.overdue + work.atRisk) },
     { key: "dispatches", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
   ];
@@ -293,7 +293,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     <RailFrame name="Orders" items={rail} open={openKey}>
       <PageHeader title={rail.find((r) => r.key === openKey)!.title}
         subtitle={side === "in"
-          ? `${nActive} open, ${nOverdue} late${nAmended ? `, ${nAmended} amended and not yet seen` : ""}`
+          ? `${nActive} open, ${nOverdue} overdue${nAmended ? `, ${nAmended} amended and not yet seen` : ""}`
           : track ? `${track.counts.open.toLocaleString()} open, ${track.counts.overdue.toLocaleString()} overdue` : nActive > 0 ? `${nActive} loading now` : undefined}
         right={side === "in" ? (canPo || toApprove > 0) && <>
           {toApprove > 0 && <Link href="/purchase/approvals" className={btnLink2}>Orders to approve<CountPill n={toApprove} /></Link>}
@@ -314,7 +314,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
             <div className="-mx-1 flex w-full gap-2 overflow-x-auto px-1 [scrollbar-width:none] md:w-auto">
               {seg([
                 { href: u({ state: undefined, po: undefined }), label: side === "in" ? "Open" : "Loading", n: nActive, active: state === "active" && !amended },
-                ...(side === "in" ? [{ href: u({ state: "overdue", po: undefined }), label: "Late", n: nOverdue, active: state === "overdue" && !amended }] : []),
+                ...(side === "in" ? [{ href: u({ state: "overdue", po: undefined }), label: "Overdue", n: nOverdue, active: state === "overdue" && !amended }] : []),
                 { href: u({ state: "closed", po: undefined }), label: side === "in" ? "Closed" : "Done", n: nClosed, active: state === "closed" && !amended },
                 { href: u({ state: "all", po: undefined }), label: "All", n: noState.length, active: !state && !amended },
                 ...(side === "in" && nAmended > 0 ? [{ href: u({ state: "all", po: "amended" }), label: "Amended", n: nAmended, active: amended }] : []),

@@ -7,7 +7,7 @@ import { cn } from "./cn";
 import { isThemedRoute } from "./themed-routes";
 
 /** An overlay is drawn at the end of the page, outside the app frame, so it has to be kept light itself on a page that is. */
-const useKeptLight = () => { const path = usePathname(); return path && !isThemedRoute(path) ? { "data-theme": "light" } : {}; };
+export const useKeptLight = () => { const path = usePathname(); return path && !isThemedRoute(path) ? { "data-theme": "light" } : {}; };
 
 export function Dialog({ open, onOpenChange, title, description, children, actions, wide = false }: {
   open: boolean; onOpenChange: (o: boolean) => void; title: string; description?: React.ReactNode; children?: React.ReactNode; actions: React.ReactNode;
@@ -42,7 +42,7 @@ export function Drawer({ open, onOpenChange, overline, title, children, footer, 
       <D.Portal>
         <div {...light} className="text-ink">
           <D.Overlay className="fixed inset-0 z-40 hidden bg-scrim md:block" />
-          <D.Content aria-describedby={undefined}
+          <D.Content aria-describedby={undefined} onEscapeKeyDown={(e) => e.stopPropagation()} // Escape closes only this, not a panel under it
             className="fixed inset-0 z-50 flex flex-col bg-surface text-ink shadow-md md:inset-y-0 md:left-auto md:right-0 md:w-[min(440px,92vw)]">
             <div className="flex items-start justify-between gap-3 border-b border-line p-4">
               <div className="min-w-0">

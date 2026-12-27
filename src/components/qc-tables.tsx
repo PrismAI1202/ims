@@ -44,7 +44,7 @@ export function QcQueueTable({ rows, base, fromLabel, refLabel, now }: { rows: Q
 const WENT: Record<string, string> = { RETURN: "Return to supplier", SCRAP: "Scrap", REGRIND: "Regrind" };
 /** "30 regrind, 10 scrap" when the failed parts were split, else the one place they went. */
 const wentTo = (r: Pick<QcReport, "regrind" | "scrap" | "action">) => (r.regrind > 0 && r.scrap > 0 ? `${n(r.regrind)} regrind, ${n(r.scrap)} scrap` : r.action ? WENT[r.action] : null);
-const outcome = (r: QcReport) => r.edited ? "Edited" : r.decision === "DEVIATED" ? "On deviation" : r.decision === "REJECTED" ? "Failed" : r.fail ? "Part failed" : "Passed";
+const outcome = (r: QcReport) => r.edited ? "Edited" : r.decision === "DEVIATED" ? "Passed on deviation" : r.decision === "REJECTED" ? "Rejected" : r.fail ? "Part failed" : "Passed";
 
 const REPORT_SORT: SortBy<QcReport> = {
   report: { of: (r) => r.reportNumber, first: "desc" }, when: { of: (r) => new Date(r.at).getTime(), first: "desc" }, lot: { of: (r) => r.lotNumber, first: "asc" }, item: { of: (r) => r.code, first: "asc" },

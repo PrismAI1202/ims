@@ -47,7 +47,7 @@ export async function StagingSection({ user, store, sp }: {
   const items: StagingItem[] = rows.map((r) => {
     const stage = stageOf(store.kind, { qc: r.qc, count: r.count, returned: !!r.returnSource });
     const next: StagingItem["next"] =
-      r.qc === "PENDING_QC" ? (mayCheck(r) ? { kind: "qc", label: "Do QC", href: inQuality(checkOf(r), r.lotNumber) } : { kind: "wait", label: "With QA" })
+      r.qc === "PENDING_QC" ? (mayCheck(r) ? { kind: "qc", label: "Do QC", href: inQuality(checkOf(r), r.lotNumber) } : { kind: "wait", label: "Waiting for QC" })
       : r.qc === "REJECTED" ? (canRtv ? { kind: "rtv", label: "Send back", href: inQuality("inward", r.lotNumber) } : { kind: "rtv", label: "Rejected" })
       : r.count === "SUBMITTED" ? (canApprove ? { kind: "approve", label: "Confirm count", href: `/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(r.locationCode)}` } : { kind: "wait", label: "Count to confirm" })
       : { kind: "count", label: store.kind === "REGRIND" ? "Weigh & label" : "Count & label" };
@@ -118,7 +118,7 @@ export async function StagingSection({ user, store, sp }: {
         <DetailView back={base} backLabel="Back to staging list" accent title={`QA · ${qaRow.lotNumber}`} subtitle={`${qaRow.itemCode} ${qaRow.itemName} · ${n(qaRow.qty)} ${qaRow.uom}`}>
           {qaRow.qc === "PENDING_QC" ? (
             <div className="space-y-3 rounded-[14px] bg-white p-4">
-              <div className="flex items-center justify-between gap-2"><span className="font-semibold">Waiting for {checkOf(qaRow) === "firstqc" ? "First QC" : "IQC"}</span><Badge tone="warn">With QA</Badge></div>
+              <div className="flex items-center justify-between gap-2"><span className="font-semibold">Waiting for {checkOf(qaRow) === "firstqc" ? "First QC" : "IQC"}</span><Badge tone="warn">Waiting for QC</Badge></div>
               {/* The button sits bottom right, on a bar, as in Count & label. */}
               <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
                 <p className="mr-auto text-sm text-ink-2">QA hasn&apos;t decided on this lot yet. It has waited {qaItem.waiting.label}. Once QA passes it, it can be counted, labelled and put away here.</p>
@@ -129,7 +129,7 @@ export async function StagingSection({ user, store, sp }: {
             <div className="space-y-3 rounded-[14px] bg-white p-4">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold">{STAGE_LABEL[qaRef!.stage]} report <Mono>{qaReport.reportNumber ?? ""}</Mono></span>
-                <Badge tone={qaReport.decision === "REJECTED" ? "danger" : qaReport.decision === "DEVIATED" || qaReport.fail ? "warn" : "ok"}>{qaReport.decision === "REJECTED" ? "Failed" : qaReport.decision === "DEVIATED" ? "On deviation" : qaReport.fail ? "Part failed" : "Passed"}</Badge>
+                <Badge tone={qaReport.decision === "REJECTED" ? "danger" : qaReport.decision === "DEVIATED" || qaReport.fail ? "warn" : "ok"}>{qaReport.decision === "REJECTED" ? "Rejected" : qaReport.decision === "DEVIATED" ? "Passed on deviation" : qaReport.fail ? "Part failed" : "Passed"}</Badge>
               </div>
               <Facts items={[
                 ["Checked on", qaReport.at.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })], ["Inspector", qaReport.inspector],

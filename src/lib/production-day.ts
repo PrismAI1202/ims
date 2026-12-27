@@ -7,7 +7,7 @@ import { DAY, dayStart, HOUR, MIN, plantDay } from "./plant-time";
 export type JobResult = "DONE" | "NOT_DONE";
 export type JobStatus = "over" | "behind" | "running" | "notStarted" | "waiting" | "done" | "notDone";
 export const STATUS: Record<JobStatus, { label: string; tone: "danger" | "warn" | "ok" | "info" | "neutral"; rank: number }> = {
-  behind: { label: "Behind", tone: "warn", rank: 0 }, running: { label: "Running", tone: "info", rank: 1 }, over: { label: "Time over", tone: "danger", rank: 2 },
+  behind: { label: "Behind", tone: "warn", rank: 0 }, running: { label: "Running", tone: "info", rank: 1 }, over: { label: "Needs an answer", tone: "danger", rank: 2 },
   notStarted: { label: "Not started", tone: "warn", rank: 3 }, waiting: { label: "Waiting", tone: "neutral", rank: 4 }, notDone: { label: "Not done", tone: "danger", rank: 5 }, done: { label: "Done", tone: "ok", rank: 6 },
 };
 
@@ -52,6 +52,14 @@ export function jobStatus(r: Pick<PlanRun, "start" | "end" | "setupMin" | "qty">
   if (r.start > now) return "waiting";
   if (!hasStarted(r.start, startedAt, made)) return "notStarted";
   return made < qtyBetween(r, r.start, now - shiftMin * MIN) * 0.9 ? "behind" : "running";
+}
+
+/** The same job on the planner's side. Maintenance and trials have nothing to book, so once their time has passed they have just ended. */
+export function planBadge(r: Pick<PlanRun, "kind" | "start" | "end" | "qty">, job: { result: JobResult | null; made: number; started: boolean } | undefined, now: number): Pick<(typeof STATUS)[JobStatus], "label" | "tone"> {
+  if (job?.result) return job.result === "DONE" ? STATUS.done : STATUS.notDone;
+  if (r.end <= now) return r.kind !== "JOB" ? { label: "Ended", tone: "neutral" } : r.qty && (job?.made ?? 0) >= r.qty ? STATUS.done : STATUS.over;
+  if (r.start >= now) return STATUS.waiting;
+  return r.kind === "JOB" && !job?.started ? STATUS.notStarted : { label: "Running now", tone: "info" };
 }
 
 export const RANGES = { past: "Last 7 days", today: "Today", tomorrow: "Tomorrow", week: "Next 7 days" } as const;

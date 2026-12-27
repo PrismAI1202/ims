@@ -264,7 +264,7 @@ async function main() {
       await form.locator('input[name="shots"]').fill(String(shots));
       await form.locator('input[name="goodParts"]').fill(String(good));
       await form.locator('input[name="rejectParts"]').fill(String(rejects));
-      await caption(page, "production", `${shots} shots: ${good} good parts, ${rejects} rejects. The runner weight can come straight from the scale.`);
+      await caption(page, "production", `${shots} shots: ${good} good parts, ${rejects} rejects.`);
       for (const [i, f] of fed.entries()) {
         await typeInto(form.locator(`input[name="lot_${i}"]`), f.lotNumber);
         await form.locator(`input[name="lotqty_${i}"]`).fill(String(f.qty));

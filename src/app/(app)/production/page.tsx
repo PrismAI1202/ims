@@ -17,7 +17,6 @@ import { MachinePlan } from "@/components/production/machine-plan";
 import { Card, DataTable, PageHeader, StatTile } from "@/components/ui";
 import { TONE_CLASS } from "@/components/ui/tones";
 import { Chips } from "@/components/ui/nav";
-import { WeightInput } from "@/components/weight-input";
 import { RANGES, shiftAt, type Range } from "@/lib/production-day";
 import { fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { href, matches } from "@/lib/url";
@@ -86,7 +85,7 @@ async function Plan({ range, open, mr, now, plan, material, demandLink, canStart
       </div>
       <Chips label="Days shown" items={(Object.keys(RANGES) as Range[]).map((r) => ({ href: href("/production", { range: r === "today" ? undefined : r }), label: RANGES[r], active: r === range }))} />
       {unanswered > 0 && (range === "past"
-        ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "is" : "are"} marked Time over. Book the production, then say if each one is done.</p>
+        ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "needs" : "need"} an answer. Book the production, then say if each one is done.</p>
         : <p className="text-sm text-ink-2">{n(unanswered)} past job{unanswered === 1 ? " is" : "s are"} not marked done or not done. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See them</Link></p>)}
       <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} canRequest={!!material} start={canStart ? startAction : undefined} />
       {slip && <JobRequestPanel job={slip} today={material!.today} back={base} demandLink={demandLink} />}
@@ -161,7 +160,7 @@ async function ExtraWork({ machines, shift }: { machines: { id: string; code: st
         <label className={label}>Good parts<input name="goodParts" type="number" min="0" step="1" required className={inputCls} /></label>
         <label className={label}>Rejected parts<input name="rejectParts" type="number" min="0" step="1" defaultValue={0} className={inputCls} /></label>
         <label className={label}>Shots<input name="shots" type="number" min="1" step="1" required className={inputCls} /></label>
-        <div className={label}><div>Runner weighed (kg)</div><WeightInput name="runnerKg" placeholder="Worked out from the mould" className={inputCls} /></div>
+        <label className={label}>Runner weighed (kg)<input name="runnerKg" type="number" step="any" min="0" placeholder="Worked out from the mould" className={inputCls} /></label>
         <div className="space-y-2 md:col-span-4">
           <div className="text-[13px] font-semibold">Material lots used <span className="font-normal text-ink-3">(scan the lot tag of every resin, masterbatch and regrind)</span></div>
           {Array.from({ length: LOT_ROWS }, (_, i) => (

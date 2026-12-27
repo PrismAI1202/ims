@@ -75,7 +75,7 @@ export function SupplierTable({ rows, days, query, costs }: { costs: boolean; ro
     { key: "usual", header: "Usually takes", card: "meta", align: "right", cell: (r) => <><On>Usually</On><UsualDays usual={r.usual} agreed={r.agreedDays} /></> },
     { key: "ontime", header: "On time", card: "meta", align: "right", cell: (r) => <><On>On time</On><OnTimeCell v={r.onTime} /></> },
     { key: "ordered", header: `Ordered, ${days} d`, card: "meta", align: "right", cell: (r) => r.orderedPos ? <><On>Ordered</On>{plural(r.orderedPos, "PO")}{costs && `, ${shortRupees(r.orderedValue)}`}</> : <><On>Ordered</On><None /></> },
-    { key: "late", header: "Open POs", card: "badge", align: "right", cell: (r) => r.latePos ? <Badge tone="danger">{r.latePos} late of {r.openPos}</Badge> : r.openPos ? <Badge tone="info">{r.openPos} open</Badge> : <Muted>None</Muted> },
+    { key: "late", header: "Open POs", card: "badge", align: "right", cell: (r) => r.latePos ? <Badge tone="danger">{r.latePos} overdue of {r.openPos}</Badge> : r.openPos ? <Badge tone="info">{r.openPos} open</Badge> : <Muted>None</Muted> },
   ];
   const sortBy: SortBy<SupplierRow> = {
     name: { of: (r) => r.code, first: "asc" }, items: { of: (r) => r.items.length, first: "desc" }, agreed: { of: (r) => r.agreedDays, first: "desc" }, usual: { of: (r) => r.usual.days, first: "desc" },

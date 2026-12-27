@@ -80,7 +80,7 @@ export async function supplierIssues(supplierId: string, days = 90, db: Db = def
     supplier: supplier?.name ?? "Unknown supplier",
     lots: lots.filter((l) => l.qcStatus === "REJECTED" || l.qcStatus === "DEVIATED").map((l) => ({
       lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: Number(l.receivedQty), at: l.inspections[0]?.inspectedAt ?? l.receivedAt,
-      status: l.qcStatus === "REJECTED" ? "Rejected" : "On deviation", remarks: l.inspections[0]?.remarks ?? null, report: l.inspections[0]?.reportNumber ?? null, action: l.inspections[0]?.rejectAction ?? null,
+      status: l.qcStatus === "REJECTED" ? "Rejected" : "Passed on deviation", remarks: l.inspections[0]?.remarks ?? null, report: l.inspections[0]?.reportNumber ?? null, action: l.inspections[0]?.rejectAction ?? null,
     })),
   };
 }
