@@ -7,8 +7,8 @@ import type { BomItem } from "@/components/bom-form";
 
 // "Not in the list?": adds a new part or material from inside the BOM editor. It is deliberately not a <form> (it sits inside the
 // BOM form) and its inputs have no names, so nothing here posts with the BOM. Creating it calls /api/v1/items. Only the code and name are
-// needed: stock levels and the supplier price are optional (and only offered to Masters users). An item left without them goes on the
-// admin's list to complete in Masters.
+// needed: stock levels and the supplier price are optional (and only offered to Materials users). An item left without them goes on the
+// admin's list to complete in Materials.
 
 export const NEW_TYPES = [
   { cat: "RM_RESIN", label: "Resin", uom: "KG", bought: true },
@@ -22,7 +22,7 @@ export const NEW_TYPES = [
 export function NewItemCard({ cat: startCat, lockType, suppliers, onCreated, onCancel, canSetup = true, forPart }: {
   cat: string; lockType?: boolean; suppliers: { id: string; name: string }[];
   onCreated: (item: BomItem, setupNeeded: boolean) => void; onCancel: () => void;
-  canSetup?: boolean; // may set stock levels and the supplier price now (Masters); else the admin does, from their list
+  canSetup?: boolean; // may set stock levels and the supplier price now (Materials); else the admin does, from their list
   forPart?: string; // the BOM's part code, for the admin's note
 }) {
   const [cat, setCat] = useState(startCat);
@@ -76,7 +76,7 @@ export function NewItemCard({ cat: startCat, lockType, suppliers, onCreated, onC
 
       {canSetup ? (
         <details className="group rounded-lg bg-canvas px-3 py-2">
-          <summary className="cursor-pointer text-xs font-semibold text-ink-2">Stock levels and supplier price <span className="font-normal text-ink-3">(optional: leave them for later and the item goes on the admin&apos;s list to complete in Masters)</span></summary>
+          <summary className="cursor-pointer text-xs font-semibold text-ink-2">Stock levels and supplier price <span className="font-normal text-ink-3">(optional: leave them for later and the item goes on the admin&apos;s list to complete in Materials)</span></summary>
           <div className="mt-3 space-y-3">
             <div className="space-y-1.5">
               <p className="text-xs font-semibold text-ink-3">Stock levels: Stores flags it red below Min, and suggests a PO at the reorder point</p>
@@ -101,7 +101,7 @@ export function NewItemCard({ cat: startCat, lockType, suppliers, onCreated, onC
           </div>
         </details>
       ) : (
-        <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-ink-3">The admin adds its stock levels, supplier and price in Masters. It goes on their list as soon as you create it.</p>
+        <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-ink-3">The admin adds its stock levels, supplier and price in Materials. It goes on their list as soon as you create it.</p>
       )}
 
       {error && <p role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-[13px] text-danger">{error}</p>}

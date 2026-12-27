@@ -1,3 +1,4 @@
+import { missingDetails } from "@/lib/partner-gaps";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { completionDates, daysTaken, isoDay, onTimeRate, usualDays, type LineTiming, type OnTime, type Usual } from "@/lib/partner-stats";
@@ -17,6 +18,12 @@ export interface Contact { contactName: string | null; phone: string | null; ema
 const startOf = (days: number, now: Date) => new Date(now.getTime() - days * DAY);
 const todayOf = (now: Date) => new Date(`${isoDay(now)}T00:00:00.000Z`);
 const isOpen = (s: string) => s === "APPROVED" || s === "PARTIAL";
+
+/** How many active suppliers and customers still have details missing, each counted once. */
+export async function partnersToComplete(db: Db = defaultDb) {
+  const [suppliers, customers] = await Promise.all([db.supplier.findMany({ where: { active: true }, include: { _count: { select: { prices: true } } } }), db.customer.findMany({ where: { active: true } })]);
+  return { suppliers: suppliers.filter((s) => missingDetails({ ...s, items: s._count.prices }).length > 0).length, customers: customers.filter((c) => missingDetails(c).length > 0).length };
+}
 
 // ───────── Suppliers ─────────
 
@@ -51,6 +58,7 @@ const lastYear = (lines: BuyLine[], now: Date) => lines.filter((l) => l.orderedA
 const distinct = <T>(xs: T[]) => new Set(xs).size;
 
 export interface SupplierRow {
+  missing: string[]; // details still to fill in (lib/partner-gaps.ts)
   id: string; code: string; name: string; active: boolean; phone: string | null; contactName: string | null;
   items: string[]; agreedDays: number; usual: Usual; onTime: OnTime; orderedPos: number; orderedValue: number; openPos: number; latePos: number; everOrdered: boolean;
 }
@@ -64,7 +72,7 @@ export async function supplierRows(days: number, db: Db = defaultDb, now = new D
   return suppliers.map((s) => {
     const lines = by.get(s.id) ?? [], recent = lines.filter((l) => l.raisedAt >= from);
     return {
-      id: s.id, code: s.code, name: s.name, active: s.active, phone: s.phone, contactName: s.contactName, items: s.prices.map((p) => p.item.code), agreedDays: s.leadTimeDays,
+      id: s.id, code: s.code, name: s.name, active: s.active, phone: s.phone, contactName: s.contactName, items: s.prices.map((p) => p.item.code), agreedDays: s.leadTimeDays, missing: missingDetails({ ...s, items: s.prices.length }),
       usual: usualDays(lastYear(lines, now)), onTime: onTimeRate(judged(lines), from, now),
       orderedPos: distinct(recent.map((l) => l.poId)), orderedValue: recent.reduce((a, l) => a + l.qty * l.price, 0),
       openPos: distinct(lines.filter((l) => l.toCome > 0).map((l) => l.poId)), latePos: distinct(lines.filter((l) => l.late).map((l) => l.poId)), everOrdered: lines.length > 0,
@@ -170,6 +178,7 @@ function customerOnTime(side: SellSide, from: Date, now: Date): OnTime {
 }
 
 export interface CustomerRow {
+  missing: string[];
   id: string; code: string; name: string; active: boolean; automotive: boolean; phone: string | null; contactName: string | null;
   toShip: number; overdueQty: number; overdueLines: number; nextDue: string | null; shippedQty: number; shippedValue: number; trips: number; onTime: OnTime; everOrdered: boolean;
 }
@@ -188,7 +197,7 @@ export async function customerRows(days: number, db: Db = defaultDb, now = new D
   const [customers, side] = await Promise.all([db.customer.findMany({ orderBy: { code: "asc" } }), sellSide(db)]);
   const lines = Map.groupBy(side.lines, (l) => l.customerId), shipped = Map.groupBy(side.shipped, (s) => s.customerId), from = startOf(days, now);
   return customers.map((c) => ({
-    id: c.id, code: c.code, name: c.name, active: c.active, automotive: c.segment === "AUTOMOTIVE", phone: c.phone, contactName: c.contactName,
+    id: c.id, code: c.code, name: c.name, active: c.active, automotive: c.segment === "AUTOMOTIVE", phone: c.phone, contactName: c.contactName, missing: missingDetails(c),
     ...totals({ lines: lines.get(c.id) ?? [], shipped: shipped.get(c.id) ?? [] }, from, now),
   }));
 }

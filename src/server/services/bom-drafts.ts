@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DomainError } from "./inventory";
+import { partRequests } from "./part-requests";
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
@@ -25,7 +26,16 @@ export const saveBomDraft = (input: DraftInput, db: Db = defaultDb) => saveBomDr
 /** Drafts to finish, newest first. */
 export async function bomDrafts(db: Db = defaultDb) {
   const rows = await db.bomDraft.findMany({ orderBy: { updatedAt: "desc" } });
-  return rows.map((d) => ({ id: d.id, kind: d.kind as DraftKind, fgItemId: d.fgItemId, code: d.code, name: d.name, note: d.note, by: d.createdBy, updatedAt: d.updatedAt }));
+  return rows.map((d) => ({ id: d.id, kind: d.kind as DraftKind, fgItemId: d.fgItemId, code: d.code, name: d.name, note: d.note, by: d.createdBy, updatedAt: d.updatedAt, requestId: requestOf(d.data) }));
+}
+/** The planner's request a draft was started from. */
+const requestOf = (data: Prisma.JsonValue) => { const id = data && typeof data === "object" && !Array.isArray(data) ? data.requestId : null; return typeof id === "string" ? id : null; };
+
+/** BOMs still to be made: drafts to finish, and what the planner asked for. A request with a draft (`draftId`) is that draft, so it counts once. */
+export async function bomsToFinish(db: Db = defaultDb) {
+  const [drafts, asked] = await Promise.all([bomDrafts(db), partRequests(db)]);
+  const requests = asked.map((r) => ({ ...r, draftId: drafts.find((d) => d.requestId === r.id)?.id ?? null }));
+  return { drafts, requests, count: drafts.length + requests.filter((r) => !r.draftId).length };
 }
 
 export const bomDraft = (id: string, db: Db = defaultDb) => db.bomDraft.findUnique({ where: { id } });

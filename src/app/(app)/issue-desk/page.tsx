@@ -54,7 +54,7 @@ export default async function IssueDeskPage({ searchParams }: {
   const retRow = sp.ret && returner ? returns.find((r) => r.key === sp.ret) : undefined;
 
   const rail = seeReturns ? [
-    { key: "slips", label: "MR slips", title: "MR slips", href: "/issue-desk", count: now.length, note: fresh.length ? `${fresh.length} to issue${late ? `, ${late} late` : ""}` : "None new", urgent: issuer && fresh.length > 0 },
+    { key: "slips", label: "MR slips", title: "MR slips", href: "/issue-desk", count: now.length, badge: issuer ? fresh.length : 0, note: fresh.length ? `${fresh.length} to issue${late ? `, ${late} late` : ""}` : "None new", urgent: issuer && fresh.length > 0 },
     { key: "returns", label: "Returns", title: "Returns", href: "/issue-desk?tab=returns", count: returns.length, note: returns.length ? "To take back" : "Nothing to take back" },
   ] : [];
 

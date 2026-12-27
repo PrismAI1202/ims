@@ -1,6 +1,7 @@
 import { CrumbTail } from "@/components/breadcrumbs";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
+import { workOfQuality } from "@/server/services/work-counts";
 import { pendingCounts, QUEUES, qcReports } from "@/server/services/quality";
 import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, returnTo, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 import { matches } from "@/lib/url";
@@ -36,10 +37,10 @@ export default async function Quality({ searchParams }: {
   // Every tab shows, with or without data. Someone who doesn't decide at a check sees what waits and its QC log, and nothing to press.
   const active = asked ?? allowed[0] ?? "inward";
   const mayCheck = active === "inward" ? can(user, "qc.inspect") : allowed.includes(active);
-  const [pending, toLoad] = await Promise.all([pendingCounts(), pdirWaiting()]);
+  const [pending, toLoad, work] = await Promise.all([pendingCounts(), pdirWaiting(), workOfQuality(user)]);
   const rail = QUALITY_TABS.map((t) => {
-    const n = t === "pdir" ? toLoad : pending[TAB_STAGE[t]], mine = t === "inward" ? can(user, "qc.inspect") : allowed.includes(t);
-    return { key: t, label: t === "pdir" ? "Loading" : QUALITY_TAB_LABEL[t], title: QUALITY_TAB_LABEL[t], href: qualityHref(t), count: n, note: n > 0 ? "Waiting to be checked" : "Nothing waiting", urgent: mine && n > 0 };
+    const n = t === "pdir" ? toLoad : pending[TAB_STAGE[t]], badge = work[t], sends = t === "inward" && !can(user, "qc.inspect");
+    return { key: t, label: t === "pdir" ? "Loading" : QUALITY_TAB_LABEL[t], title: QUALITY_TAB_LABEL[t], href: qualityHref(t), count: n, badge, note: badge > 0 && sends ? "Rejected, to send back" : n > 0 ? "Waiting to be checked" : "Nothing waiting", urgent: badge > 0 };
   });
   const log = show === "log";
   const head = (
@@ -75,7 +76,7 @@ export default async function Quality({ searchParams }: {
   return (
     <RailFrame name="Quality" items={rail} open={active}>
       {head}
-      <RailTabs label={QUALITY_TAB_LABEL[active]} tabs={[{ key: "check", href, label: "To check", active: !log }, { key: "log", href: `${href}&show=log`, label: "QC log", active: log }]} />
+      <RailTabs label={QUALITY_TAB_LABEL[active]} tabs={[{ key: "check", href, label: "To check", active: !log, n: work[active] }, { key: "log", href: `${href}&show=log`, label: "QC log", active: log }]} />
       {!lot && !report && look}
       {await list()}
     </RailFrame>

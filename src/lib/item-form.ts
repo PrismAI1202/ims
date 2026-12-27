@@ -1,6 +1,6 @@
 import { ITEM_CATEGORIES } from "@/lib/schemas/masters";
 
-// Which boxes the item form (Masters) shows for each category. Code, name, unit, min, reorder point, max and
+// Which boxes the item form (Materials) shows for each category. Code, name, unit, min, reorder point, max and
 // the COA tick are on every form.
 // To change what a category asks for, edit FIELDS; nothing else needs to change.
 

@@ -173,7 +173,7 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
     const regrindInBom = isRegrind && fgItemId ? { ok: !!jobBom?.alternates.some((b) => b.kind === "REGRIND" && b.itemId === l.itemId), bomFor: jobBom?.fgItem.code ?? "this part" } : null;
     const own = regrindInBom && !regrindInBom.ok ? [] : sortForPicking(await pickableLots(l.itemId, db));
     const reg = rule ? (await Promise.all(rule.regrindItemIds.filter((id) => !ownLines.has(id)).map((id) => pickableLots(id, db)))).flat() : [];
-    // Approved grades that are Masters items of their own: their lots may stand in on this line (for a job, only those its BOM lists).
+    // Approved grades that are Materials items of their own: their lots may stand in on this line (for a job, only those its BOM lists).
     const itemGrades = isRegrind ? [] : await db.equivalentGrade.findMany({ where: { group: { itemId: l.itemId }, itemId: { not: null }, status: "APPROVED" }, select: { id: true, itemId: true, gradeName: true, item: { select: { code: true } } } });
     const altLots = await Promise.all(itemGrades.map(async (g) => ({ g, lots: sortForPicking(await pickableLots(g.itemId!, db)) })));
     const lotIds = [...own, ...reg, ...altLots.flatMap((a) => a.lots)].map((x) => x.lotId);

@@ -18,7 +18,7 @@ export async function DayCountSection({ user, error, ok }: Props) {
     <div className="space-y-4">
       <Flash error={error} ok={ok} />
       <p className="max-w-3xl text-sm text-ink-2">Count what is left at the end of the day. Anything missing is taken as used. Leave a box empty if you didn&apos;t count that item.{rows.length > 0 && <b> {left === 0 ? "All counted today." : `${left} of ${rows.length} still to count today.`}</b>}</p>
-      {rows.length === 0 ? <Card><p className="text-sm text-ink-3">No consumables yet. Add them under Masters with the type Consumable.</p></Card> : (
+      {rows.length === 0 ? <Card><p className="text-sm text-ink-3">No consumables yet. Add them under Materials with the type Consumable.</p></Card> : (
         <Form action={dayCountAction} className="space-y-3">
           <DataTable>
             <thead><tr><th data-sort-default="asc">Item</th><th className="text-right">In the system</th><th className="w-44">Counted now</th><th>Last counted</th></tr></thead>

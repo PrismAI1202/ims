@@ -1,4 +1,4 @@
-import type { StoreKind } from "@/lib/stores";
+import type { StoreDef, StoreKind } from "@/lib/stores";
 import type { WhyUse } from "@/lib/mrp-why";
 
 // What a store holds, item by item, and whether each needs attention. Pure: shared by the Stores page, its left panel and the item panel.
@@ -76,11 +76,19 @@ export function levelBar(i: Pick<ShelfItem, "have" | "need" | "min" | "rop" | "m
   return { min: pct(i.min), rop: Math.max(pct(i.rop), pct(i.min)), left: pct(i.have - i.need) };
 }
 
+/** What waits in one store: lots passed by QA to count and store, items short or low, and consumables not counted today. */
+export interface StoreWork { toStore: number; attention: number; toCount: number; total: number }
+export function storeWork(store: Pick<StoreDef, "kind" | "sections">, shelf: { items: ShelfItem[]; toStore: number }, toCount = 0): StoreWork {
+  const toStore = store.sections.includes("staging") ? shelf.toStore : 0, attention = shelf.items.filter((i) => needsAttention(shelfState(store.kind, i))).length;
+  return { toStore, attention, toCount, total: toStore + attention + toCount };
+}
+
 /** The small line under a store's name in the left panel. */
-export function storeNote(s: { items: number; toStore: number; attention: number }): { text: string; urgent: boolean } {
+export function storeNote(s: { items: number; toStore: number; attention: number; toCount?: number }): { text: string; urgent: boolean } {
   const bits = [
     s.toStore > 0 && `${s.toStore} lot${s.toStore === 1 ? "" : "s"} to store`,
     s.attention > 0 && `${s.attention} item${s.attention === 1 ? " needs" : "s need"} attention`,
+    !!s.toCount && `${s.toCount} to count today`,
   ].filter(Boolean);
   return bits.length ? { text: bits.join(", "), urgent: true } : { text: s.items ? "All fine" : "Nothing kept here yet", urgent: false };
 }

@@ -8,13 +8,13 @@ import { importBoms, parseBomRows, type BomImportResult } from "@/server/service
 import { MAX_UPLOAD_BYTES, readSpreadsheet } from "@/server/services/demand-import";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { BomForm } from "@/components/bom-form";
-import { openPartRequest, partRequests, rejectPartRequest } from "@/server/services/part-requests";
+import { openPartRequest, rejectPartRequest } from "@/server/services/part-requests";
 import { tellPoPlanner } from "@/server/part-request-push";
 import { BomRequests } from "@/components/bom/bom-requests";
 import { DetailView } from "@/components/detail-view";
 import { approvedGrades } from "@/server/services/equivalents";
 import { removeDraftAction, saveBomAction, saveBomDraftAction, saveMasterAction, saveMasterDraftAction } from "./actions";
-import { bomDraft, bomDrafts } from "@/server/services/bom-drafts";
+import { bomDraft, bomsToFinish } from "@/server/services/bom-drafts";
 import { masterBomRows, masterFormOptions } from "@/server/services/master-bom";
 import { BomDrafts } from "@/components/bom/bom-drafts";
 import { MasterTable } from "@/components/bom/master-table";
@@ -57,7 +57,7 @@ function importSummary(r: BomImportResult) {
     msg += ` Added ${r.newItems.length} new item${r.newItems.length === 1 ? "" : "s"} to the item master (${r.newItems.map((i) => i.code).slice(0, 6).join(", ")}${r.newItems.length > 6 ? "…" : ""}).`;
     const noLevels = r.newItems.filter((i) => !i.levelsSet).length;
     const noSupplier = r.newItems.filter((i) => i.category !== "FG" && !i.supplierSet).length;
-    if (noLevels) msg += ` ${noLevels} ${noLevels === 1 ? "has" : "have"} no stock levels yet: set Min and Reorder point on the item (Masters → Items) so Stores can flag low stock.`;
+    if (noLevels) msg += ` ${noLevels} ${noLevels === 1 ? "has" : "have"} no stock levels yet: set Min and Reorder point on the item (Materials) so Stores can flag low stock.`;
     if (noSupplier) msg += ` ${noSupplier} ${noSupplier === 1 ? "has" : "have"} no supplier price: add one on the item so MRP can suggest a PO.`;
   }
   return msg;
@@ -72,7 +72,7 @@ async function importFile(formData: FormData) {
     if (!(file instanceof File) || file.size === 0) throw new DomainError("Choose a .csv or .xlsx file first.", ["file"]);
     if (file.size > MAX_UPLOAD_BYTES) throw new DomainError("File is larger than 5 MB.");
     const createMissing = formData.get("createMissing") === "on";
-    if (createMissing && !can(user, "masters.manage")) throw new DomainError("Creating new parts and materials needs access to Masters. Untick that option, or ask an admin.");
+    if (createMissing && !can(user, "masters.manage")) throw new DomainError("Creating new parts and materials needs access to Materials. Untick that option, or ask an admin.");
     let rows;
     try {
       rows = await readSpreadsheet(Buffer.from(await file.arrayBuffer()), file.name);
@@ -123,14 +123,14 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
   const closeHref = href("/bom", params), at = (n: number) => href("/bom", { q, show: "all", page: String(n) });
   const short = planned.filter((b) => b.plan!.short.length > 0).length;
 
-  const requests = canEdit ? await partRequests() : [];
   // A draft opens the editor it was saved from, where it stopped (a BOM a planner asked for keeps its request).
   const draft = canEdit && draftId ? await bomDraft(draftId) : null;
   const draftData = (draft?.data ?? {}) as Record<string, unknown>;
   const requestId = request ?? (draft?.kind === "PART" && typeof draftData.requestId === "string" ? draftData.requestId : undefined);
   const requested = canEdit && requestId ? await openPartRequest(requestId) : null;
   const panel = !canEdit ? null : requested ? "new" : isNew || draft?.kind === "PART" ? "new" : master || draft?.kind === "MASTER" ? "master" : isImport ? "import" : null;
-  const [drafts, masters] = await Promise.all([canEdit && !panel ? bomDrafts() : [], panel ? [] : masterBomRows()]);
+  const [{ drafts, requests }, masters] = await Promise.all([canEdit && !panel ? bomsToFinish() : { drafts: [], requests: [] }, panel ? [] : masterBomRows()]);
+  const foundDrafts = drafts.filter((d) => matches(q, d.code, d.name));
   const foundMasters = masters.filter((m) => matches(q, m.code, m.name, m.title, ...m.customers.map((c) => c.name), ...m.parts.flatMap((p) => [p.code, p.name]), ...m.materials.flatMap((x) => [x.code, x.name])));
   const masterOptions = panel === "master" ? await masterFormOptions() : null;
   const [fgItems, items, moulds, suppliers, grades, customers, prices] = panel === "new" ? await formOptions() : [[], [], [], [], [], [], []];
@@ -164,7 +164,7 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
               </label>
               <label className="flex items-start gap-2 text-[13px]">
                 <input name="createMissing" type="checkbox" disabled={!canAddItems} className="mt-0.5 size-5 accent-[#c2410c]" />
-                <span>Create parts and materials that aren&apos;t in the system yet. <span className="text-ink-3">{canAddItems ? "They are added to the item master with the stock levels and supplier price from the file, so Stores tracks them and they can be put on a PO." : "This needs access to Masters; ask an admin."}</span></span>
+                <span>Create parts and materials that aren&apos;t in the system yet. <span className="text-ink-3">{canAddItems ? "They are added to the item master with the stock levels and supplier price from the file, so Stores tracks them and they can be put on a PO." : "This needs access to Materials; ask an admin."}</span></span>
               </label>
               <button className={`${btnCls} w-full md:w-auto`}>Upload &amp; import</button>
             </Form>
@@ -215,11 +215,11 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
       )}
 
       {!panel && <>
-      <BomDrafts remove={removeDraftAction} rows={drafts.map((d) => ({
+      <BomDrafts remove={removeDraftAction} total={drafts.length} rows={foundDrafts.map((d) => ({
         id: d.id, kind: d.kind, code: d.code, name: d.name, note: d.note, by: d.by, on: d.updatedAt.toISOString(),
         href: `/bom?draft=${d.id}`,
       }))} />
-      <BomRequests rows={requests.map((r) => ({ id: r.id, code: r.code, name: r.name, note: r.note, by: r.requestedBy, on: r.createdAt.toISOString(), po: r.customerPo?.poNumber ?? null, customer: r.customerPo?.customer.name ?? null }))} refuse={refuse} />
+      <BomRequests rows={requests.map((r) => ({ id: r.id, code: r.code, name: r.name, note: r.note, by: r.requestedBy, on: r.createdAt.toISOString(), po: r.customerPo?.poNumber ?? null, customer: r.customerPo?.customer.name ?? null, draftId: r.draftId }))} refuse={refuse} />
 
       <SearchBar q={q} scan={{ title: "Scan a part or material" }} placeholder="Search every part by name, code, mould or material" clearHref="/bom" />
       <div className="flex flex-wrap items-center justify-between gap-2">

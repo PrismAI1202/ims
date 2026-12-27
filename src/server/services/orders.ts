@@ -38,6 +38,15 @@ export type OrderRow = {
 
 const startOfToday = () => new Date(new Date().toDateString());
 
+const lineLate = (l: { expectedDate: Date | null; receivedQty: unknown; qty: unknown }, today: Date) => !!l.expectedDate && l.expectedDate < today && Number(l.receivedQty) < Number(l.qty);
+
+/** Supplier POs with something past its expected date and not all here: "Late" in the list. */
+export async function latePoCount(db: Db = defaultDb) {
+  const today = startOfToday();
+  const lines = await db.purchaseOrderLine.findMany({ where: { expectedDate: { lt: today }, po: { status: { in: ["APPROVED", "PARTIAL"] } } }, select: { poId: true, expectedDate: true, receivedQty: true, qty: true } });
+  return new Set(lines.filter((l) => lineLate(l, today)).map((l) => l.poId)).size;
+}
+
 /**
  * One list of everything the plant has bought or sold. Buy = supplier POs. Sell = firm and spot customer demand
  * plus dispatches. Forecast demand is left out because it is not an order. Demand lines have no link to the
@@ -65,7 +74,7 @@ export async function listOrders(db: Db = defaultDb): Promise<OrderRow[]> {
   for (const p of pos) {
     const active = p.status === "APPROVED" || p.status === "PARTIAL";
     const waiting = p.status === "PENDING_APPROVAL";
-    const late = active && p.lines.some((l) => l.expectedDate && l.expectedDate < today && Number(l.receivedQty) < Number(l.qty));
+    const late = active && p.lines.some((l) => lineLate(l, today));
     rows.push({
       key: `po-${p.id}`, id: p.id, type: "PO", expedite: p.expedite && active, partyId: p.supplierId, segment: p.segment, searchText: [p.externalRef, p.segment === "AUTOMOTIVE" ? "automotive" : "non-automotive"].filter(Boolean).join(" "), ref: p.externalRef ?? undefined,
       stage: supplierStage(p), amendedUnseen: p.amendments.length > 0,

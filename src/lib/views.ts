@@ -68,7 +68,7 @@ export const VIEWS: ViewDef[] = [
   { key: "orders", href: "/orders", name: "Orders", what: "Supplier POs, dispatches and customer orders in one filterable list; raise POs and pick lists", group: "OVERVIEW", bar: "#1D4ED8", actions: ["po.manage", "po.approve", "dispatch.manage"] },
   { key: "metrics", href: "/metrics", name: "Metrics", what: "OEE, downtime, rejects, regrind and maintenance KPIs", group: "OVERVIEW", bar: "#1E7A46" },
 
-  { key: "masters", href: "/masters", name: "Admin · Masters", what: "Parts and materials: stock levels, supplier prices, stock rules", group: "SET UP", bar: "#0F5C5C", requires: "masters.manage" },
+  { key: "masters", href: "/masters", name: "Materials", what: "Parts and materials: stock levels, supplier prices, stock rules", group: "SET UP", bar: "#0F5C5C", requires: "masters.manage" },
   { key: "settings", href: "/settings", name: "Settings · Roles & users", what: "Roles and what each can see and do, plus the people in each role: add users, reset passwords", group: "SET UP", bar: "#0F5C5C", requires: "users.manage" },
   { key: "partners", href: "/partners", name: "Customers & suppliers", what: "Who supplies what, how fast they deliver and what they charge; what each customer buys, is owed and pays", group: "SET UP", bar: "#1D4ED8",
     actions: ["customers.view", "price.buy", "price.sell", "price.approve"], levels: [

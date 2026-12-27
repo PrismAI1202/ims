@@ -127,10 +127,10 @@ export interface SystemRole extends RoleRecord { key: string; name: string; desc
 // admins can change them under Settings, and "Reset to default" puts these values back.
 export const SYSTEM_ROLES: SystemRole[] = [
   {
-    key: "ADMIN", name: "Admin", allAccess: false,
-    description: "Plant head and system owner: set-up, users and roles, exceptions and KPIs.",
-    views: ["orders", "metrics", "masters", "settings", "partners", "bom", "maintenance", "trace", "stock", "demand", "mrp"],
-    permissions: ["reorder.view", "bom.manage", "equivalents.manage", "reports.view", "stock.transfer", "stock.adjust", "bins.manage", "partners.manage", "equipment.manage", "customers.view", "price.approve"],
+    // Everything, including what is added later: the owner can step in for any role.
+    key: "ADMIN", name: "Admin", allAccess: true,
+    description: "Plant head and system owner: every screen and action, set-up, users and roles, exceptions and KPIs.",
+    views: [], permissions: [],
     home: ["admin-kpis", "admin-actions"],
   },
   {

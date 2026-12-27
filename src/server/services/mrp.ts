@@ -60,6 +60,8 @@ export interface RejectedRequest { poId: string | null; poNumber: string; reason
 export interface IdleItem { itemId: string; code: string; name: string; uom: string; category: string; onHand: number; pendingQc: number; onOrder: number; waiting: number; projected: number }
 
 const DAY_MS = 86_400_000;
+/** Scrap allowed for unless somebody says otherwise. */
+export const SCRAP_PCT = 2;
 
 async function loadInputs(db: Db, today: Date, maxDays: number) {
   const startOfToday = new Date(today.toISOString().slice(0, 10));
@@ -228,6 +230,9 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
   });
   return { rows: planned, idle, horizonEnd: main.horizonEnd, demandLines: main.demand.length, demandSpread: spreadOf(inp, { lines: later._count, parts: later._sum.qty ?? 0 }) };
 }
+
+/** How many materials to buy, as Materials to buy opens: to the end of next month, with the usual scrap. */
+export const toBuyCount = async (db: Db = defaultDb, today = new Date()) => (await planMrp({ horizonDays: nextMonthDays(today), scrapPct: SCRAP_PCT, today }, db)).rows.filter((r) => r.buyable).length;
 
 /** Settles each item's supplier (the cheapest unless one was chosen) and price. A supplier needs a price on file for the item, and a different price needs a reason. */
 export function supplierLines(items: { itemId: string; code: string; policy: "KANBAN" | "ROP"; options: SupplierChoice[]; supplierId?: string; qty: number; price?: number; expectedDate?: Date }[], priceReason?: string) {

@@ -82,7 +82,7 @@ async function approveScrapIn(tx: Tx, input: ApproveScrapInput) {
     throw new DomainError("These parts contain inserts (metal or other bought-out parts), so they can't be reground. Scrap them as waste.");
   }
   const regrindItemId = await findRegrindItemId(tx as Db, booking.bom.lines, booking.bom.alternates);
-  if (!regrindItemId) throw new DomainError("There is no regrind item for this resin grade. Add one in Masters first.");
+  if (!regrindItemId) throw new DomainError("There is no regrind item for this resin grade. Add one in Materials first.");
   const bin = input.regrindLocationCode
     ? await tx.location.findFirst({ where: { code: input.regrindLocationCode, active: true } })
     : await defaultBin(tx as Db, ["REGRIND"]);

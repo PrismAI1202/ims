@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronRight, Search } from "lucide-react";
@@ -178,7 +179,8 @@ function others(weeks: PlanPoWeek[] = [], cust: string[]) {
 }
 
 /** The parts still to plan, earliest due first. A picked one opens to its quantity, how long it takes, and the best machines for it. */
-export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, ctx, poWeeks, stock, demandLink, manage, picked, qty, what, busy, onPick, onQty, onWhat, onPlace, onPreview, free, materials }: {
+export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, ctx, poWeeks, stock, demandLink, manage, picked, qty, what, busy, onPick, onQty, onWhat, onPlace, onPreview, free, materials, noBom }: {
+  noBom: number; // parts ordered that have no BOM yet, so they aren't in `jobs`
   free: Free; materials: PlanMaterials; // stock and accepted deliveries no planned job needs, and what each part takes
   jobs: PlanJob[]; found: { j: PlanJob; next?: PlanPoWeek }[]; filtering: boolean; cust: string[]; onClear: () => void; today: string; weekOk: (w: PlanPoWeek) => boolean;
   ctx: PlanContext; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; demandLink: boolean; manage: boolean; picked: string | null; qty: string; what: string; busy: boolean;
@@ -222,7 +224,8 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
     <Card className={cn("flex min-w-0 flex-col gap-3", jobs.length > 0 && "lg:h-full")}>
       <div>
         <h2 className="text-[17px] font-semibold">To plan <span className="font-normal text-ink-3">{found.length === jobs.length ? jobs.length : `${found.length} of ${jobs.length}`}</span></h2>
-        <p className="text-[13px] text-ink-3">{jobs.length ? "Ordered, and not covered by stock or the plan. Earliest due first." : "Every open order is covered by stock or the plan."}</p>
+        <p className="text-[13px] text-ink-3">{jobs.length ? "Ordered, and not covered by stock or the plan. Earliest due first." : noBom ? "Everything with a BOM is covered by stock or the plan." : "Every open order is covered by stock or the plan."}</p>
+        {noBom > 0 && <p className="mt-1 text-[13px] font-semibold text-danger-ink">{noBom === 1 ? "1 ordered part has no finished BOM, so it can't be planned yet." : `${noBom} ordered parts have no finished BOM, so they can't be planned yet.`} <Link href="/bom" className="text-accent hover:underline">Open BOMs</Link></p>}
       </div>
       <ul className="@container -mx-1 min-h-0 space-y-2 overflow-y-auto px-1 pb-1" aria-label="Parts to plan">
         {shown.map(({ j, next }) => {

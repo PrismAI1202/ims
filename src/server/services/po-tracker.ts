@@ -1,9 +1,11 @@
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
-import { allocatePart, poStatus, type LineProgress, type PartPools, type PoState, type StagePools } from "@/lib/po-progress";
+import { completionDates } from "@/lib/partner-stats";
+import { allocatePart, deliveryState, poStatus, type DeliveryState, type LineProgress, type PartPools, type PoState, type StagePools } from "@/lib/po-progress";
 import { storeOfLocation } from "@/lib/stores";
 import { qtyByDay } from "@/lib/machine-plan";
 import { dayStart, plantDay } from "@/lib/plant-time";
+import { hasStarted } from "@/lib/production-day";
 import { basePo, poKeyOf } from "@/lib/po-key";
 import { runOf } from "./planning";
 import { podPos } from "./pod";
@@ -20,7 +22,7 @@ export interface PartRow { fgItemId: string; code: string; name: string; qty: nu
 export interface PoRow {
   key: string; poNumber: string | null; customer: string; customerId: string; customerPoId: string | null; poDate: string | null; closeDate: string | null; notes: string | null;
   status: PoState; qty: number; delivered: number; packed: number; qcPassed: number; waitingQc: number; assembly: number; wip: number; planned: number; notPlanned: number;
-  nextDue: string | null; firstDue: string; lastDue: string; mouldingNow: string[]; parts: PartRow[]; forecast: number;
+  nextDue: string | null; firstDue: string; lastDue: string; mouldingNow: string[]; parts: PartRow[]; forecast: number; amendments: number;
 }
 /** A PO in the list: figures only. Its parts (there can be a hundred) are fetched when it is opened, see poParts. */
 export interface PoSummary extends Omit<PoRow, "parts" | "mouldingNow" | "packed" | "qcPassed"> { parts: number; partsLeft: number; left: number; ready: number; machines: string[] }
@@ -45,7 +47,7 @@ async function poolsFor(db: Db, partIds: string[], now: Date): Promise<Map<strin
     }),
     db.fgBox.findMany({ where: { status: "IN_STOCK", lot: { itemId: { in: partIds } } }, select: { qty: true, customerId: true, demandLineId: true, location: { select: { type: true, rack: true, store: true } }, lot: { select: { itemId: true, demandLineId: true, pdiStatus: true } } } }),
     db.planSlot.findMany({
-      where: { kind: "JOB", forStock: false, fgItemId: { in: partIds }, endAt: { gt: now } }, orderBy: { startAt: "asc" }, include: { machine: { select: { code: true } } },
+      where: { kind: "JOB", forStock: false, fgItemId: { in: partIds }, endAt: { gt: now } }, orderBy: { startAt: "asc" }, include: { machine: { select: { code: true } }, bookings: { select: { goodParts: true } } },
     }),
   ]);
   const pools = new Map<string, PartPools>();
@@ -75,7 +77,7 @@ async function poolsFor(db: Db, partIds: string[], now: Date): Promise<Map<strin
   }
   for (const s of slots) {
     if (!s.fgItemId) continue;
-    for (const d of qtyByDay(runOf(s), now.getTime(), plantDay, dayStart)) pool(s.fgItemId, s.demandLineId).planned.push({ ...d, machine: s.machine.code });
+    for (const d of qtyByDay(runOf(s), now.getTime(), plantDay, dayStart)) pool(s.fgItemId, s.demandLineId).planned.push({ ...d, machine: s.machine.code, started: hasStarted(s.startAt.getTime(), s.startedAt?.getTime() ?? null, s.bookings.reduce((a, b) => a + b.goodParts, 0)) });
   }
   return pools;
 }
@@ -92,12 +94,12 @@ export async function poTracker(opts: { filter?: TrackerFilter; q?: string; cust
     select: {
       id: true, customerId: true, fgItemId: true, dueDate: true, qty: true, shippedQty: true, type: true, customerRef: true, customerPoId: true,
       customer: { select: { name: true } }, fgItem: { select: { code: true, name: true } },
-      customerPo: { select: { poNumber: true, poDate: true, closeDate: true, notes: true } },
+      customerPo: { select: { poNumber: true, poDate: true, closeDate: true, notes: true, _count: { select: { amendments: true } } } },
     },
   });
   const open = all.filter((l) => l.type !== "FORECAST" && l.shippedQty < l.qty);
-  // A PO is shown when it has open work, or delivered work in the last 90 days.
-  const liveKeys = new Set(all.filter((l) => l.type !== "FORECAST" && (l.shippedQty < l.qty || l.dueDate >= since)).map(poKeyOf));
+  // A PO is shown when it has open work, or delivered work in the last 90 days. One asked for by its key always is.
+  const liveKeys = new Set(all.filter((l) => l.type !== "FORECAST" && (opts.key || l.shippedQty < l.qty || l.dueDate >= since)).map(poKeyOf));
   const lines = all.filter((l) => liveKeys.has(poKeyOf(l)) && (!opts.key || poKeyOf(l) === opts.key));
 
   const pools = await poolsFor(db, [...new Set(open.map((l) => l.fgItemId))], now);
@@ -138,7 +140,7 @@ export async function poTracker(opts: { filter?: TrackerFilter; q?: string; cust
       qty: sum("qty"), delivered: sum("delivered"), packed: sum("packed"), qcPassed: sum("qcPassed"), waitingQc: sum("waitingQc"), assembly: sum("assembly"), wip: sum("wip"), planned: sum("planned"), notPlanned: sum("notPlanned"),
       nextDue: weeks.filter((w) => w.delivered < w.qty).map((w) => w.dueDate).sort()[0] ?? null,
       firstDue: dues[0], lastDue: dues[dues.length - 1],
-      mouldingNow: [...new Set(weeks.flatMap((w) => w.mouldingNow))], parts, forecast: parts.reduce((a, p) => a + p.forecast, 0),
+      mouldingNow: [...new Set(weeks.flatMap((w) => w.mouldingNow))], parts, forecast: parts.reduce((a, p) => a + p.forecast, 0), amendments: head.customerPo?._count.amendments ?? 0,
     });
   }
 
@@ -160,6 +162,30 @@ export async function poTracker(opts: { filter?: TrackerFilter; q?: string; cust
 /** One PO's parts with their delivery dates, for the opened row. */
 export async function poParts(key: string, db: Db = defaultDb, now = new Date()): Promise<PartRow[] | null> {
   return (await poTracker({ filter: "all", key }, db, now)).rows[0]?.parts ?? null;
+}
+
+/** One delivery of a PO, as Traceability lists it. `due` is a day (2026-12-31). */
+export interface PoDelivery extends DeliveryState { id: string; fgItemId: string; code: string; name: string; due: string; qty: number; delivered: number; /** Stock, parts in process or packed boxes cover what is still to send: no job is needed. */ covered: boolean }
+
+/** Every delivery of a PO, part by part, with whether it was or will be on time. Forecast is left out. */
+export async function poDeliveries(key: string, db: Db = defaultDb, now = new Date()): Promise<PoDelivery[]> {
+  const po = (await poTracker({ filter: "all", key }, db, now)).rows[0];
+  if (!po) return [];
+  // Orders don't store when they were completed: the customer's loads of each part are credited again, oldest due first.
+  const itemIds = po.parts.map((p) => p.fgItemId);
+  const [lines, loads] = await Promise.all([
+    db.demandLine.findMany({ where: { customerId: po.customerId, fgItemId: { in: itemIds }, type: { in: ["FIRM", "SPOT"] } }, select: { id: true, fgItemId: true, dueDate: true, createdAt: true, qty: true, shippedQty: true } }),
+    db.dispatchLine.findMany({ where: { itemId: { in: itemIds }, dispatch: { customerId: po.customerId, status: "DISPATCHED", dispatchedAt: { not: null } } }, select: { itemId: true, qty: true, dispatch: { select: { dispatchedAt: true } } } }),
+  ]);
+  const sent = new Map(itemIds.flatMap((id) => [...completionDates(
+    lines.filter((l) => l.fgItemId === id).map((l) => ({ id: l.id, due: l.dueDate, createdAt: l.createdAt, qty: l.qty, shipped: l.shippedQty })),
+    loads.filter((l) => l.itemId === id).map((l) => ({ at: l.dispatch.dispatchedAt!, qty: l.qty })),
+  )]));
+  const today = plantDay(now.getTime());
+  return po.parts.flatMap((p) => p.weeks.map((w) => {
+    const at = sent.get(w.id);
+    return { id: w.id, fgItemId: p.fgItemId, code: p.code, name: p.name, due: w.dueDate, qty: w.qty, delivered: w.delivered, covered: w.toDo > 0 && w.planned === 0 && w.notPlanned === 0, ...deliveryState(w, today, at ? plantDay(at.getTime()) : null) };
+  }));
 }
 
 const RANK: Record<PoState, number> = { overdue: 0, "at-risk": 1, "on-track": 2, "not-started": 3, delivered: 4, closed: 5 };

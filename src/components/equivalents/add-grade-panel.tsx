@@ -38,7 +38,7 @@ function DocField({ name, label, required }: { name: string; label: string; requ
   );
 }
 
-/** Another grade for the group: a material kept in Masters, or a supplier's own name for the same material. Both forms stay, so switching loses nothing. */
+/** Another grade for the group: a material kept in Materials, or a supplier's own name for the same material. Both forms stay, so switching loses nothing. */
 export function AddGradeForm({ groupId, itemCode, items, category, exclude, suppliers }: {
   groupId: string; itemCode: string; items: PickItem[]; category: string; exclude: string[]; suppliers: { id: string; name: string }[];
 }) {
@@ -47,7 +47,7 @@ export function AddGradeForm({ groupId, itemCode, items, category, exclude, supp
     <>
       <div role="radiogroup" aria-labelledby="grade-way" className="flex flex-col gap-2 px-5 pt-5">
         <p id="grade-way" className="text-sm font-medium text-ink-2">Where does it come from?</p>
-        <RadioCard name="way" value="masters" checked={!own} onPick={() => setOwn(false)} title="From Masters" text="A material you already keep" />
+        <RadioCard name="way" value="masters" checked={!own} onPick={() => setOwn(false)} title="From Materials" text="A material you already keep" />
         <RadioCard name="way" value="supplier" checked={own} onPick={() => setOwn(true)} title="A supplier's own grade" text={`${itemCode} under another name`} />
       </div>
       <div inert={own} className={own ? "hidden" : "flex flex-1 flex-col"}>
@@ -55,7 +55,7 @@ export function AddGradeForm({ groupId, itemCode, items, category, exclude, supp
           <input type="hidden" name="groupId" value={groupId} />
           <PanelBody>
             <GradeItemsField items={items} category={category} exclude={exclude} />
-            <p className="text-sm text-ink-2">The cheapest supplier on file is used. Masters holds the details, so no datasheet is asked for.</p>
+            <p className="text-sm text-ink-2">The cheapest supplier on file is used. Materials holds the details, so no datasheet is asked for.</p>
           </PanelBody>
           <PanelFoot busy="Sending…">Send to QA</PanelFoot>
         </Form>
