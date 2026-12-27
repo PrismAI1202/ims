@@ -8,6 +8,7 @@ const nextConfig: NextConfig = {
   // Screens that were merged into others keep working from old bookmarks, notifications and printed links.
   async redirects() {
     return [
+      { source: "/process", destination: "/dashboard", permanent: false },
       { source: "/sync", destination: "/account", permanent: false },
       { source: "/users", destination: "/settings?tab=people", permanent: false },
       { source: "/purchase", destination: "/orders?kind=po", permanent: false },

@@ -31,9 +31,11 @@ export function readTab(v: string | undefined): QualityTab | undefined {
   return Object.hasOwn(QUALITY_TAB_LABEL, v) ? (v as QualityTab) : Object.hasOwn(MERGED, v) ? MERGED[v] : undefined;
 }
 
-/** Where a tab lives, for links from Home, the inbox, notifications and Process. */
+/** Where a tab lives, for links from Home, the inbox and notifications. */
 export const qualityHref = (tab: QualityTab) => `/quality?tab=${tab}`;
 /** One lot waiting at a check, opened. */
 export const checkHref = (tab: QualityTab, lotNumber: string) => `${qualityHref(tab)}&lot=${encodeURIComponent(lotNumber)}`;
+/** Where a check opened from another screen goes back to: only Stores and Traceability are taken. */
+export const returnTo = (from: string | null | undefined): string | undefined => (from?.startsWith("/stock?") || from?.startsWith("/trace?") ? from : undefined);
 /** One QC report, opened from the tab's log (by report number or id). */
 export const reportHref = (stage: string, id: string) => `${qualityHref(tabOfStage(stage))}&show=log&report=${encodeURIComponent(id)}`;

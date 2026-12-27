@@ -10,6 +10,7 @@ import { CustomerPoDrafts } from "@/components/customer-po-drafts";
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash } from "@/components/flash";
 import { PageHeader } from "@/components/ui";
+import { nameOf } from "@/server/names";
 
 export const instant = false;
 
@@ -37,9 +38,10 @@ async function confirm(formData: FormData) {
 async function saveDraft(formData: FormData) {
   "use server";
   const user = await requirePermission("mrp.plan");
-  let id = "";
-  return runAction(() => `/demand/po/new?draft=${id}&saved=1`, "Draft saved. Nothing is planned or bought for it until you confirm it.", async () => {
-    id = (await saveDraftPo(readInput(formData, user.id))).id;
+  let id = "", no = "";
+  return runAction(() => `/demand/po/new?draft=${id}&saved=1`, () => `Draft of customer PO ${no} saved.`, async () => {
+    const po = await saveDraftPo(readInput(formData, user.id));
+    id = po.id; no = po.poNumber;
   }, "/demand/po/new");
 }
 
@@ -57,7 +59,8 @@ async function ask(formData: FormData) {
 async function removeDraft(formData: FormData) {
   "use server";
   await requirePermission("mrp.plan");
-  return runAction("/demand", "Draft deleted.", async () => { await deleteDraftPo(String(formData.get("id"))); });
+  const no = await nameOf.customerPo(formData.get("id"));
+  return runAction("/demand", `Draft of customer PO ${no} deleted.`, async () => { await deleteDraftPo(String(formData.get("id"))); });
 }
 
 export default async function NewCustomerPoPage({ searchParams }: { searchParams: Promise<{ draft?: string; saved?: string; error?: string; ok?: string }> }) {
@@ -75,12 +78,13 @@ export default async function NewCustomerPoPage({ searchParams }: { searchParams
       {draft && <CrumbTail items={[{ label: `Customer PO ${draft.poNumber} (draft)` }]} />}
       <PageHeader title={draft ? `Customer PO ${draft.poNumber} (draft)` : "New Customer PO"}
         subtitle="Log the customer's PO: paste the table from their email, upload the Excel template, or type it in" />
-      {draft && sp.saved && sp.ok ? (
+      {draft && sp.saved ? (
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-ok-bg px-4 py-3 text-sm font-medium text-ok-ink">
-          <span className="min-w-0 flex-1 basis-64">{sp.ok}</span>
+          <span className="min-w-0 flex-1 basis-64">This draft is saved. Nothing is planned or bought for it until you confirm it.</span>
           <span className="flex flex-wrap gap-2"><Link href={orders} className={btnCls}>Back to orders</Link><Link href="/demand/po/new" className={btnSecondaryCls}>New customer PO</Link></span>
         </div>
-      ) : <Flash error={sp.error} ok={sp.ok} />}
+      ) : null}
+      <Flash error={sp.error} />
       {sp.draft && !draft && <Flash error="That draft is gone: it was confirmed or deleted." />}
       {!sp.draft && <CustomerPoDrafts drafts={drafts} />}
 

@@ -1,16 +1,18 @@
 import { CrumbTail } from "@/components/breadcrumbs";
-import { RailFrame } from "@/components/rail-frame";
 import Link from "next/link";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { isBlend, type BomLineKind } from "@/server/services/bom-math";
-import { can } from "@/server/auth/permissions";
+import { can, canView } from "@/server/auth/permissions";
 import { productionPlan } from "@/server/services/job-run";
 import { DOWNTIME_LABEL } from "@/server/services/oee";
 import { btnCls, Flash, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { SearchBar } from "@/components/search-bar";
 import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
+import { asksForMaterial, ProductionFrame } from "@/components/production/production-frame";
+import { JobRequestPanel } from "@/components/requests/job-request-panel";
+import { findRun, jobMaterials, loadPlan } from "@/server/services/job-materials";
 import { MachinePlan } from "@/components/production/machine-plan";
 import { Card, DataTable, PageHeader, StatTile } from "@/components/ui";
 import { TONE_CLASS } from "@/components/ui/tones";
@@ -19,8 +21,9 @@ import { WeightInput } from "@/components/weight-input";
 import { RANGES, shiftAt, type Range } from "@/lib/production-day";
 import { fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { href, matches } from "@/lib/url";
-import { extraWorkAction, logStopAction, undoBookingAction } from "./actions";
+import { startAction, extraWorkAction, logStopAction, undoBookingAction } from "./actions";
 import { TakeBack } from "@/components/production/take-back";
+import { Assembly } from "./assembly";
 import { JobPanel } from "./job-panel";
 
 export const instant = false;
@@ -35,55 +38,60 @@ function blendOf(lines: { kind: BomLineKind; pct: { toNumber(): number } | null;
   return regrind > 0 ? `${blend} · regrind up to ${regrind}%` : blend;
 }
 
-type Search = { error?: string; ok?: string; q?: string; open?: string; view?: string; range?: string; job?: string };
+type Search = { error?: string; ok?: string; q?: string; open?: string; view?: string; range?: string; job?: string; /** The job whose MR slip is open. */ mr?: string };
 
-/** Production: the Planner's jobs for today, to add parts to and mark done or not done. What was made before is under History. */
+/** Production: the Planner's jobs for today, to book production on and mark done or not done. What was made before is under History. */
 export default async function ProductionPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireView("production");
   const sp = await searchParams, q = sp.q?.trim() || undefined, now = new Date();
-  const history = sp.view === "history" || (!!q && !sp.view), range: Range = sp.range && sp.range in RANGES ? (sp.range as Range) : "today";
+  const assembly = sp.view === "assembly", history = sp.view === "history" || (!!q && !sp.view), range: Range = sp.range && sp.range in RANGES ? (sp.range as Range) : "today";
   const canLog = can(user, "downtime.log");
-  const [machines, moulds] = await Promise.all([
+  const plan = await loadPlan(db, now);
+  const [machines, moulds, material] = await Promise.all([
     db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" } }),
+    asksForMaterial(user) ? jobMaterials(plan) : null,
   ]);
   return (
     <CreateProvider defaultOpen={(sp.open === "extra" && "extra") || (sp.open === "stop" && "downtime")}>
-      <RailFrame name="Production" open={history ? "history" : "plan"} items={[
-        { key: "plan", label: "Plan", title: "Plan", href: "/production", note: "Jobs to run and mark done" },
-        { key: "history", label: "History", title: "History", href: "/production?view=history", note: "What was made, and stops" },
-      ]}>
-        <CrumbTail items={[{ label: history ? "History" : "Plan", tab: true }]} />
-        <PageHeader title={history ? "Production history" : "Production plan"} subtitle={history ? "What was made, and when machines stopped" : "Add the parts made, and say if each job is done"}
+      <ProductionFrame user={user} open={assembly ? "assembly" : history ? "history" : "plan"} jobs={material?.jobs ?? []}>
+        <CrumbTail items={[{ label: assembly ? "Assembly" : history ? "History" : "Plan", tab: true }]} />
+        <PageHeader title={assembly ? "Assembly" : history ? "Production history" : "Scheduled Production"} subtitle={assembly ? "Say when parts sent for assembly are finished. QA checks them next" : history ? "What was made, and when machines stopped" : "Book production, and say if each job is done"}
           right={<div className="flex flex-wrap justify-end gap-2">{canLog && <CreateButton id="downtime" label="Log a stop" />}<CreateButton id="extra" label="Work not on the plan" /></div>} />
         <Flash error={sp.error} ok={sp.ok} />
         <div className="empty:hidden">
         <CreatePanel id="extra"><ExtraWork machines={machines} shift={shiftAt(now.getTime())} /></CreatePanel>
         {canLog && <CreatePanel id="downtime"><StopForm machines={machines} moulds={moulds} today={plantDay(now.getTime())} shift={shiftAt(now.getTime())} /></CreatePanel>}
         </div>
-        {history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} now={now} />}
-      </RailFrame>
+        {assembly ? <Assembly /> : history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} mr={sp.mr} now={now} plan={plan} material={material} demandLink={canView(user, "demand")} canStart={can(user, "production.book")} />}
+      </ProductionFrame>
     </CreateProvider>
   );
 }
 
-async function Plan({ range, open, now }: { range: Range; open?: string; now: Date }) {
-  const { jobs, today, unanswered, idle } = await productionPlan(range, db, now);
+async function Plan({ range, open, mr, now, plan, material, demandLink, canStart }: {
+  canStart: boolean;
+  range: Range; open?: string; mr?: string; now: Date; plan: Awaited<ReturnType<typeof loadPlan>>; /** Null for someone who doesn't ask for material. */ material: Awaited<ReturnType<typeof jobMaterials>> | null; demandLink: boolean;
+}) {
+  const { jobs, today, unanswered, idle } = await productionPlan(range, db, now, plan);
   const base = href("/production", { range: range === "today" ? undefined : range }), job = jobs.find((j) => j.id === open);
+  const asks = Object.fromEntries((material?.jobs ?? []).map((j) => [j.id, j.state])), slip = material ? await findRun(plan, material.jobs, mr) : undefined;
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <StatTile n={today.running + today.behind} label="Running now" className={TONE_CLASS.info} />
+        <StatTile n={today.notStarted} label="Not started on time" className={TONE_CLASS[today.notStarted ? "warn" : "neutral"]} />
         <StatTile n={today.behind} label="Behind the plan" className={TONE_CLASS[today.behind ? "danger" : "neutral"]} />
         <StatTile n={today.done} label="Done today" className={TONE_CLASS[today.done ? "ok" : "neutral"]} />
         <StatTile n={today.notDone} label="Not done today" className={TONE_CLASS[today.notDone ? "warn" : "neutral"]} />
       </div>
       <Chips label="Days shown" items={(Object.keys(RANGES) as Range[]).map((r) => ({ href: href("/production", { range: r === "today" ? undefined : r }), label: RANGES[r], active: r === range }))} />
       {unanswered > 0 && (range === "past"
-        ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "is" : "are"} marked Time over. Add the parts made, then say if each one is done.</p>
+        ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "is" : "are"} marked Time over. Book the production, then say if each one is done.</p>
         : <p className="text-sm text-ink-2">{n(unanswered)} past job{unanswered === 1 ? " is" : "s are"} not marked done or not done. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See them</Link></p>)}
-      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} />
+      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} canRequest={!!material} start={canStart ? startAction : undefined} />
+      {slip && <JobRequestPanel job={slip} today={material!.today} back={base} demandLink={demandLink} />}
       {job && <JobPanel key={job.id} job={job} range={range} closeHref={base} now={now.getTime()} />}
-      {open && !job && <p role="status" className="text-sm text-ink-3">That job is not in this list any more. <Link href={base} scroll={false} className="font-semibold text-accent">Close</Link></p>}
+      {((open && !job) || (mr && !slip)) && <p role="status" className="text-sm text-ink-3">That job is not in this list any more. <Link href={base} scroll={false} className="font-semibold text-accent">Close</Link></p>}
     </div>
   );
 }
@@ -100,7 +108,7 @@ async function History({ q, canBook }: { q?: string; canBook: boolean }) {
     <div className="space-y-4">
       <SearchBar q={q} keep={{ view: "history" }} placeholder="Search entry, part or machine" clearHref="/production?view=history" />
       <h2 className="font-semibold">Parts made</h2>
-      {rows.length === 0 ? <Card><p className="text-sm text-ink-3">{q ? "Nothing matches that search." : "No parts added yet."}</p></Card> : (
+      {rows.length === 0 ? <Card><p className="text-sm text-ink-3">{q ? "Nothing matches that search." : "No production booked yet."}</p></Card> : (
         <DataTable scroll>
           <thead><tr><th>Entry</th><th>When</th><th>Machine</th><th>Part</th><th>Shift</th><th className="text-right">Good</th><th className="text-right">Rejected</th><th className="text-right">Shots</th><th className="text-right">Runner (kg)</th><th>Note</th>{canBook && <th><span className="sr-only">Take back</span></th>}</tr></thead>
           <tbody>
@@ -165,7 +173,7 @@ async function ExtraWork({ machines, shift }: { machines: { id: string; code: st
         </div>
         <label className={label}>Regrind bin<select name="regrindBin" className={inputCls}><option value="">First storage bin</option>{bins.map((b) => <option key={b.id} value={b.code}>{b.code}</option>)}</select></label>
         <label className={`${label} md:col-span-3`}>Why is it not on the plan?<input name="note" required maxLength={300} className={inputCls} /></label>
-        <div className="md:col-span-4"><button className={`${btnCls} w-full md:w-auto`}>Save parts</button></div>
+        <div className="md:col-span-4"><button className={`${btnCls} w-full md:w-auto`}>Book production</button></div>
       </Form>
     </Card>
   );

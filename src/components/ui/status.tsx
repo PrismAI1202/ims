@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Clock, FileText, Info, XCircle, AlertTriangle, type LucideIcon } from "lucide-react";
 import { cn } from "./cn";
 
@@ -29,26 +28,6 @@ export function Alert({ tone, title, children, action, icon }: { tone: Exclude<T
       <Icon size={20} aria-hidden className="mt-0.5 flex-none" />
       <div className="min-w-0 flex-1"><b className="block">{title}</b>{children}</div>
       {action && <div className="flex-none font-semibold underline">{action}</div>}
-    </div>
-  );
-}
-
-/** Confirms an action for a few seconds. Bottom of the screen on phone (above the tab bar), bottom-right on laptop. */
-export function Toast({ message, action, durationMs = 5000, onDone }: { message: React.ReactNode; action?: { label: string; onClick: () => void }; durationMs?: number; onDone?: () => void }) {
-  const [shown, setShown] = useState(true);
-  const done = useRef(onDone);
-  useEffect(() => { done.current = onDone; });
-  useEffect(() => {
-    // The timer starts once; a parent re-render (a new onDone function) must not restart it.
-    const t = setTimeout(() => { setShown(false); done.current?.(); }, durationMs);
-    return () => clearTimeout(t);
-  }, [durationMs]);
-  if (!shown) return null;
-  return (
-    <div role="status" className="fixed inset-x-4 bottom-24 z-50 flex items-center gap-3 rounded-[10px] bg-ink px-4 py-3 text-[15px] text-surface shadow-md md:inset-x-auto md:bottom-6 md:right-6 md:max-w-md">
-      <CheckCircle2 size={20} aria-hidden className="flex-none" />
-      <span className="min-w-0 flex-1">{message}</span>
-      {action && <button type="button" onClick={action.onClick} className="font-semibold underline">{action.label}</button>}
     </div>
   );
 }

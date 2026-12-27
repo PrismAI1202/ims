@@ -11,6 +11,7 @@ import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { SortTable } from "@/components/data-table";
 import { Badge, Card, Mono, PageHeader, ScrollArea } from "@/components/ui";
+import { nameOf } from "@/server/names";
 
 export const instant = false;
 
@@ -36,7 +37,8 @@ async function approve(formData: FormData) {
 async function reject(formData: FormData) {
   "use server";
   const user = await requirePermission("po.approve");
-  return runAction(BACK, "Rejected. The planner has been told why.", async () => {
+  const what = await nameOf.po(formData.get("id"));
+  return runAction(BACK, `${what} rejected. The planner has been told why.`, async () => {
     const id = String(formData.get("id")), reason = String(formData.get("reason") ?? "");
     await rejectPoRequest(id, reason, { id: user.id, name: user.name });
     tellPlanner(await db.purchaseOrder.findUniqueOrThrow({ where: { id }, select: { poNumber: true } }), { rejected: reason }, user);

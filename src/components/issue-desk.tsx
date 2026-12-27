@@ -46,7 +46,7 @@ const RETURN_SORT: SortBy<ReturnRow> = {
   item: { of: (r) => r.itemCode, first: "asc" },
   to: { of: (r) => storeByKind(r.store).label, first: "asc" },
   issued: { of: (r) => r.issued, first: "desc" },
-  used: { of: (r) => r.issued - r.out, first: "desc" },
+  returned: { of: (r) => r.returned, first: "desc" },
   out: { of: (r) => r.out, first: "desc" },
 };
 
@@ -110,7 +110,7 @@ export function ReturnsTable({ rows, canTake }: { rows: ReturnRow[]; canTake: bo
     { key: "item", header: "Item", card: "title", cell: (r) => <span className="flex flex-col"><span className="font-semibold">{r.itemCode}</span><span className="text-xs text-ink-3"><Mono>{r.lotNumber}</Mono>{r.bags.length > 0 && <> · bag {r.bags.join(", ")}</>}</span></span> },
     { key: "to", header: "Return to", card: "meta", cell: (r) => <span className="inline-flex items-center gap-1.5"><StoreChip store={r.store} />{r.from && <span className="text-xs text-ink-3">{r.from}</span>}</span> },
     { key: "issued", header: "Issued", align: "right", card: "meta", cell: (r) => <><span className="text-ink-3 md:hidden">Issued </span>{n(r.issued)} {r.uom}<span className="block text-xs text-ink-3">{day(r.issuedAt)}</span></> },
-    { key: "used", header: "Used", align: "right", card: "meta", cell: (r) => <><span className="text-ink-3 md:hidden">Used </span>{n(r.issued - r.out)}</> },
+    { key: "returned", header: "Returned", align: "right", card: "meta", cell: (r) => <><span className="text-ink-3 md:hidden">Returned </span>{n(r.returned)}</> },
     { key: "out", header: "To return", align: "right", card: "badge", cell: (r) => <b className="font-mono">{n(r.out)} {r.uom}</b> },
     { key: "act", header: "", align: "right", cell: () => (canTake ? <span className={cn(btnCls, "min-h-9! px-3! text-[13px]")}>Check &amp; put away</span> : null) },
   ];
@@ -120,7 +120,7 @@ export function ReturnsTable({ rows, canTake }: { rows: ReturnRow[]; canTake: bo
     {t.picker}
     <DataTable rows={t.sorted} rowId={(r) => r.key} columns={t.columns} sort={t.sort} caption="Returns to check" onOpen={canTake ? (r) => router.push(`/issue-desk?tab=returns&ret=${encodeURIComponent(r.key)}`, { scroll: false }) : undefined}
       labels={{ selected: (k) => `${k} selected`, clear: "Clear", selectAll: "Select all", selectRow: (id) => `Select ${id}` }}
-      empty={<p className="p-6 text-center text-sm text-ink-3">Nothing is out on an issue slip. Opened sacks and unused parts show here until they come back.</p>} />
+      empty={<p className="p-6 text-center text-sm text-ink-3">Nothing to take back. Anything given beyond what a job needs shows here until it is returned.</p>} />
     </>
   );
 }
@@ -137,13 +137,13 @@ export function ReturnForm({ row, action }: { row: ReturnRow; action: FormAction
       <input type="hidden" name="slip" value={row.slipNumber} />
       <dl className="grid grid-cols-3 gap-3 rounded-xl border border-line bg-surface p-3 text-sm">
         <div><dt className="text-xs text-ink-3">Issued</dt><dd className="font-mono">{n(row.issued)} {row.uom}</dd></div>
-        <div><dt className="text-xs text-ink-3">Used</dt><dd className="font-mono">{n(row.issued - row.out)} {row.uom}</dd></div>
-        <div><dt className="text-xs text-ink-3">Expected back</dt><dd className="font-mono font-semibold">{n(row.out)} {row.uom}</dd></div>
+        <div><dt className="text-xs text-ink-3">Returned so far</dt><dd className="font-mono">{n(row.returned)} {row.uom}</dd></div>
+        <div><dt className="text-xs text-ink-3">To return</dt><dd className="font-mono font-semibold">{n(row.out)} {row.uom}</dd></div>
       </dl>
       {row.bags.length > 0 && <p className="text-sm">Went out as bag <Mono>{row.bags.join(", ")}</Mono> on {row.slipNumber}. Check the tag on what comes back.</p>}
       <div className="grid gap-3 md:grid-cols-2">
         <label className="text-[13px] font-semibold">Weighed / counted ({row.uom})
-          <input name="qty" type="number" min="0.001" max={row.out} step="any" required value={qty} onChange={(e) => setQty(e.target.value)} className={`${inputCls} font-mono`} />
+          <input name="qty" type="number" min="0.001" max={row.left} step="any" required value={qty} onChange={(e) => setQty(e.target.value)} className={`${inputCls} font-mono`} />
         </label>
         <label className="text-[13px] font-semibold">Put away in
           <select name="bin" required defaultValue={row.bins[0]?.code} className={inputCls}>
@@ -153,7 +153,7 @@ export function ReturnForm({ row, action }: { row: ReturnRow; action: FormAction
       </div>
       {off && (
         <div className="space-y-2 rounded-[10px] bg-warn-bg px-3 py-2 text-warn-ink">
-          <p className="text-[13px] font-semibold">{diff < 0 ? `${n(-diff)} ${row.uom} less than expected` : `${n(diff)} ${row.uom} more than expected`}. The rest stays open on the slip.</p>
+          <p className="text-[13px] font-semibold">{diff < 0 ? `${n(-diff)} ${row.uom} less than expected. The rest stays open on the slip.` : `${n(diff)} ${row.uom} more than expected.`}</p>
           <label className="block text-[13px] font-semibold">Reason
             <select name="reason" required value={reason} onChange={(e) => setReason(e.target.value)} className={`${inputCls} bg-surface font-normal`}>
               <option value="" disabled>Pick one</option>

@@ -89,7 +89,8 @@ export function StoreItemPanel({ item: i, state, store, can, flag, onClose }: {
         <div className="space-y-0.5 text-[13px] text-ink-2">
           {i.staged > 0 && <p>{amount(i.staged)} {i.uom} of it is still in staging, <Link href={sectionHref(store.key, "staging")} className="font-semibold text-accent">give it a bin</Link>.</p>}
           {i.atQc > 0 && <p>{amount(i.atQc)} {i.uom} more is with QA and not counted here.</p>}
-          {i.pdi > 0 && <p>{amount(i.pdi)} {i.uom} of it is waiting for the pre-dispatch inspection.</p>}
+          {store.kind === "WIP" && <p>Release it to FG or send it for assembly. The pre-dispatch inspection comes after packing.</p>}
+          {i.pdi > 0 && store.kind !== "WIP" && <p>{amount(i.pdi)} {i.uom} of it is waiting for the pre-dispatch inspection.</p>}
           {i.today > 0 && <p>Today&apos;s machine plan takes {amount(i.today)} {i.uom}, which leaves {amount(i.have - i.today)}.</p>}
           {bought && i.max > 0 && <p>Minimum {amount(i.min)}, reorder at {amount(i.rop)}, maximum {amount(i.max)}.</p>}
         </div>

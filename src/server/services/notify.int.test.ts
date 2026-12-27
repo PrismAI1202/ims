@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { SYSTEM_ROLES } from "@/server/auth/permissions";
-import { audience, notifyView, removeSubscription, saveSubscription, type PushPayload, type PushSender, type PushTarget } from "./notify";
+import { audience, markNotificationsRead, notificationsOf, notifyView, removeSubscription, saveSubscription, type PushPayload, type PushSender, type PushTarget } from "./notify";
 import { resetRole } from "./roles";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
@@ -62,9 +62,36 @@ describe("who gets a notification", () => {
     expect((await audience({ view: "quality" }, db)).sort()).toEqual([u.qa, u.qa2, u.store].sort());
   });
 
-  it("skips users with no subscribed device", async () => {
+  it("tells users with no subscribed device too: they have the bell", async () => {
     await db.pushSubscription.deleteMany({ where: { userId: u.qa2 } });
-    expect(await audience({ view: "quality", perm: "qc.inspect" }, db)).toEqual([u.qa]);
+    expect((await audience({ view: "quality", perm: "qc.inspect" }, db)).sort()).toEqual([u.qa, u.qa2].sort());
+  });
+});
+
+describe("the bell", () => {
+  const to = { view: "quality", perm: "qc.inspect" } as const;
+  it("lists what each person was told, newest first, without needing a phone or push keys", async () => {
+    await db.pushSubscription.deleteMany();
+    await notifyView(to, payload, db);
+    await notifyView({ ...to, exceptUserId: u.qa }, { ...payload, title: "Second" }, db);
+    expect((await notificationsOf(u.qa, db)).items.map((i) => i.title)).toEqual(["Lots waiting for QC"]);
+    const two = await notificationsOf(u.qa2, db);
+    expect(two.items.map((i) => i.title)).toEqual(["Second", "Lots waiting for QC"]);
+    expect(two.unread).toBe(2);
+    expect((await notificationsOf(u.store, db)).items).toEqual([]);
+  });
+  it("counts as seen only what was there when it was opened, and only for that person", async () => {
+    await notifyView(to, payload, db, fakeSender().send);
+    const shown = (await notificationsOf(u.qa, db)).items[0].createdAt;
+    await db.notification.create({ data: { userId: u.qa, title: "Later", body: "", url: "/", createdAt: new Date(shown.getTime() + 1000) } });
+    await markNotificationsRead(u.qa, shown, db);
+    expect((await notificationsOf(u.qa, db)).unread).toBe(1);
+    expect((await notificationsOf(u.qa2, db)).unread).toBe(1);
+  });
+  it("drops what is older than 30 days", async () => {
+    await db.notification.create({ data: { userId: u.qa, title: "Old", body: "", url: "/", createdAt: new Date(Date.now() - 31 * 86_400_000) } });
+    await notifyView(to, payload, db, fakeSender().send);
+    expect((await notificationsOf(u.qa, db)).items.map((i) => i.title)).toEqual(["Lots waiting for QC"]);
   });
 });
 

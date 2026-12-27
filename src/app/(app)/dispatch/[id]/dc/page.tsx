@@ -1,3 +1,4 @@
+import { PrintButton } from "@/components/print-button";
 import { CrumbTail } from "@/components/breadcrumbs";
 import { notFound } from "next/navigation";
 import { db } from "@/server/db";
@@ -12,11 +13,12 @@ export default async function ChallanPage({ params }: { params: Promise<{ id: st
   await requireViewWith("orders", "dispatch.manage");
   const { id } = await params;
   if (!(await db.dispatch.findUnique({ where: { id }, select: { id: true } }))) notFound();
-  const { dispatch: d, date, items, eway, company } = await challanData(id);
+  const { dispatch: d, date, items, eway, company, pos, poOf } = await challanData(id);
 
   return (
     <div className="max-w-4xl space-y-5 rounded-lg border bg-white p-6 text-sm text-black print:border-0 print:p-0">
       <CrumbTail items={[{ label: "Dispatches", href: "/orders?kind=dispatch" }, { label: d.dcNumber, href: `/dispatch/${d.id}` }, { label: "Delivery challan" }]} />
+      <div className="flex justify-end print:hidden"><PrintButton>Print challan</PrintButton></div>
       <div className="flex justify-between border-b pb-3">
         <div>
           <div className="text-lg font-bold">{company.name}</div>
@@ -27,7 +29,8 @@ export default async function ChallanPage({ params }: { params: Promise<{ id: st
           <div className="text-lg font-bold">DELIVERY CHALLAN</div>
           <div>No: <b>{d.dcNumber}</b></div>
           <div>Date: {date.toISOString().slice(0, 10)}</div>
-          {d.status !== "DISPATCHED" && <div className="font-semibold text-red-700">DRAFT — {d.status}</div>}
+          {pos.length > 0 && <div>Your PO: <b>{pos.join(", ")}</b></div>}
+          {d.status !== "DISPATCHED" && <div className="font-semibold text-red-700">{d.status === "CANCELLED" ? "Cancelled" : "Draft, not sent yet"}</div>}
         </div>
       </div>
 
@@ -60,13 +63,13 @@ export default async function ChallanPage({ params }: { params: Promise<{ id: st
       <div>
         <div className="mb-1 text-xs font-semibold uppercase text-slate-500">Packing list — {d.boxes.length} box{d.boxes.length === 1 ? "" : "es"}</div>
         <table className="w-full">
-          <thead className="border-y text-left"><tr><th className="py-1">Box</th><th>Part</th><th>Batch</th><th className="text-right">Qty</th></tr></thead>
+          <thead className="border-y text-left"><tr><th className="py-1">Box</th><th>Part</th><th>Your PO</th><th>Batch</th><th className="text-right">Qty</th></tr></thead>
           <tbody>
             {d.boxes.map((b) => (
-              <tr key={b.id} className="border-b"><td className="py-1">{b.boxCode}</td><td>{b.lot.item.code}</td><td>{b.batchCode ?? "—"}</td><td className="text-right">{b.qty.toLocaleString()}</td></tr>
+              <tr key={b.id} className="border-b"><td className="py-1">{b.boxCode}</td><td>{b.lot.item.code}</td><td>{poOf(b) ?? "—"}</td><td>{b.batchCode ?? "—"}</td><td className="text-right">{b.qty.toLocaleString()}</td></tr>
             ))}
           </tbody>
-          <tfoot><tr><td colSpan={3} className="py-1 text-right font-semibold">Total parts</td><td className="text-right font-semibold">{d.boxes.reduce((s, b) => s + b.qty, 0).toLocaleString()}</td></tr></tfoot>
+          <tfoot><tr><td colSpan={4} className="py-1 text-right font-semibold">Total parts</td><td className="text-right font-semibold">{d.boxes.reduce((s, b) => s + b.qty, 0).toLocaleString()}</td></tr></tfoot>
         </table>
       </div>
 

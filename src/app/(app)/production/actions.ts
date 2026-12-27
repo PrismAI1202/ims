@@ -4,15 +4,18 @@ import type { DowntimeReason } from "@prisma/client";
 import { db } from "@/server/db";
 import { requirePermission, runAction } from "@/server/auth/guard";
 import { pushAfter } from "@/server/push";
+import { finishAssembly, undoFinish } from "@/server/services/assembly";
 import { logDowntime } from "@/server/services/downtime";
 import { DomainError } from "@/server/services/inventory";
-import { closeJob, editJob, giveMoreTime, reopenJob, undoBooking, type PlanNews } from "@/server/services/job-run";
+import { closeJob, editJob, giveMoreTime, reopenJob, startJob, undoBooking, undoStart, type PlanNews } from "@/server/services/job-run";
 import { mouldRows, pmStatus } from "@/server/services/maintenance";
 import { bookProduction, type BookProductionInput } from "@/server/services/production";
 import { fromInput } from "@/lib/plant-time";
 import { href } from "@/lib/url";
 import { RANGES } from "@/lib/production-day";
+import { nameOf, num } from "@/server/names";
 
+const ASSEMBLY_TAB = "/production?view=assembly";
 const LOT_ROWS = 12; // more rows than any form has
 const text = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const optNum = (v: FormDataEntryValue | null) => (v === null || v === "" ? undefined : Number(v));
@@ -53,7 +56,8 @@ async function book(f: FormData, userId: string, job: Pick<BookProductionInput, 
       title: mould.state === "OVERDUE" ? "Mould overdue for PM" : "Mould due for PM", body: `${mould.code} has run ${mould.shots.toLocaleString()} shots.`, url: "/maintenance", tag: `pm-${mould.code}`,
     });
   }
-  return `${r.jobDone ? "Parts saved. All parts are made, so the job is marked done." : "Parts saved."}${r.regrindSkipped ? " No regrind item exists for this resin grade, so the runners were logged but not added to stock." : ""}`;
+  const made = `${num(b.goodParts)} good parts booked${b.rejectParts > 0 ? `, ${num(b.rejectParts)} rejected` : ""} (${b.bookingNumber}).`;
+  return `${r.jobDone ? `${made} All parts are made, so the job is marked done.` : made}${r.regrindSkipped ? " No regrind item exists for this resin grade, so the runners were logged but not added to stock." : ""}${r.partsShort.length ? ` These parts took more than the store gave the job: ${r.partsShort.map((s) => `${num(s.short)} ${s.code}`).join(", ")}. Ask the store to issue them.` : ""}`;
 }
 
 /** A rule about material lots: say which lot boxes it is about, so the form comes back with them highlighted. */
@@ -80,9 +84,26 @@ export async function extraWorkAction(f: FormData) {
   });
 }
 
+export async function startAction(f: FormData) {
+  const user = await requirePermission("production.book");
+  const what = await nameOf.job(text(f, "job"));
+  let early = false;
+  return runAction(back(f), () => `Started: ${what}.${early ? " It was planned for later, so the plan moved up and the planner will see it." : ""}`, async () => {
+    const news = await startJob(text(f, "job"), user.id);
+    early = !!news;
+    tellPlanner(news, user.id);
+  });
+}
+export async function undoStartAction(f: FormData) {
+  await requirePermission("production.book");
+  const what = await nameOf.job(text(f, "job"));
+  return runAction(back(f), `Not started: ${what}.`, async () => { await undoStart(text(f, "job")); });
+}
+
 async function close(f: FormData, result: "DONE" | "NOT_DONE") {
   const user = await requirePermission("production.book");
-  return runAction(back(f), result === "DONE" ? "Job marked done." : "Job marked not done. The planner will see why.", async () => {
+  const what = await nameOf.job(text(f, "job"));
+  return runAction(back(f), result === "DONE" ? `Marked done: ${what}.` : `Marked not done: ${what}. The planner will see why.`, async () => {
     tellPlanner(await closeJob(text(f, "job"), { result, reason: text(f, "reason"), userId: user.id }), user.id);
   });
 }
@@ -91,7 +112,8 @@ export async function notDoneAction(f: FormData) { return close(f, "NOT_DONE"); 
 
 export async function reopenAction(f: FormData) {
   const user = await requirePermission("production.book");
-  return runAction(back(f), "The job is open again.", async () => { tellPlanner(await reopenJob(text(f, "job"), user.id), user.id); });
+  const what = await nameOf.job(text(f, "job"));
+  return runAction(back(f), `Open again: ${what}.`, async () => { tellPlanner(await reopenJob(text(f, "job"), user.id), user.id); });
 }
 
 /** A time from a form; null when the form has none. */
@@ -102,13 +124,16 @@ function momentOf(f: FormData, k: string): number | null {
 }
 export async function editJobAction(f: FormData) {
   const user = await requirePermission("production.book");
-  return runAction(back(f), "Job changed. The planner will see it.", async () => {
+  let what = "";
+  return runAction(back(f), () => `Job changed: ${what}. The planner will see it.`, async () => {
     tellPlanner(await editJob({ id: text(f, "job"), machineId: text(f, "machineId"), start: momentOf(f, "start"), qty: Number(f.get("qty")), reason: text(f, "reason"), userId: user.id }), user.id);
+    what = await nameOf.job(text(f, "job"));
   });
 }
 export async function moreTimeAction(f: FormData) {
   const user = await requirePermission("production.book");
-  return runAction(back(f), "The job has more time. The planner will see it.", async () => {
+  const what = await nameOf.job(text(f, "job"));
+  return runAction(back(f), `More time given: ${what}. The planner will see it.`, async () => {
     const end = momentOf(f, "end");
     if (end === null) throw new DomainError("Choose when it will finish.", ["end"]);
     tellPlanner(await giveMoreTime({ id: text(f, "job"), end, reason: text(f, "reason"), userId: user.id }), user.id);
@@ -117,12 +142,27 @@ export async function moreTimeAction(f: FormData) {
 
 export async function logStopAction(f: FormData) {
   const user = await requirePermission("downtime.log");
-  return runAction(back(f), "Stop logged. It is in History.", async () => {
+  const what = await nameOf.machine(text(f, "machineId"));
+  return runAction(back(f), `Stop of ${Number(f.get("minutes"))} minutes logged on ${what}. It is in History.`, async () => {
     await logDowntime({
       machineId: text(f, "machineId"), mouldId: text(f, "mouldId") || undefined, day: text(f, "day"), shift: text(f, "shift") as "A" | "B" | "C",
       reason: text(f, "reason") as DowntimeReason, minutes: Number(f.get("minutes")), note: text(f, "note") || undefined, userId: user.id,
     });
   });
+}
+
+/** The parts are assembled (all, or as many as typed): they go to QA's Final QC list. */
+export async function assemblyFinishedAction(f: FormData) {
+  const user = await requirePermission("production.book"), lot = text(f, "lotLabel");
+  let done = 0;
+  return runAction(ASSEMBLY_TAB, () => `${num(done)} of ${lot} assembled. QA checks them next.`, async () => {
+    done = await finishAssembly({ lotNumbers: f.getAll("lotNumber").map(String), qty: Number(f.get("qty") || 0), userId: user.id });
+    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Assembled parts to check", body: `${num(done)} of ${lot} are assembled and wait for Final QC.`, url: "/quality?tab=finalqc", tag: "assembly" });
+  });
+}
+export async function assemblyNotFinishedAction(f: FormData) {
+  await requirePermission("production.book");
+  return runAction(ASSEMBLY_TAB, `${text(f, "lotLabel")} is being assembled again.`, async () => { await undoFinish(f.getAll("lotNumber").map(String)); });
 }
 
 /** Takes back a booking made by mistake, from the job panel (back to the same job) or from History. */
@@ -131,7 +171,8 @@ export async function undoBookingAction(f: FormData) {
   const r = text(f, "range");
   const to = text(f, "from") === "history" ? "/production?view=history"
     : href("/production", { range: r in RANGES && r !== "today" ? r : undefined, job: text(f, "job") || undefined });
-  return runAction(to, "Entry taken back. Its parts and regrind are off the stock.", async () => {
+  const what = await nameOf.booking(text(f, "bookingId"));
+  return runAction(to, `Entry ${what} taken back. Its parts and regrind are off the stock.`, async () => {
     tellPlanner(await undoBooking({ bookingId: text(f, "bookingId"), reason: text(f, "reason"), userId: user.id }), user.id);
   });
 }

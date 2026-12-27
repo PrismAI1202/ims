@@ -104,16 +104,31 @@ enum RequestStatus {
 // ───────── Users & API tokens ─────────
 
 model User {
-  id           String             @id @default(cuid())
-  email        String             @unique
-  name         String
-  passwordHash String
-  role         String // AccessRole.key
-  access       AccessRole         @relation(fields: [role], references: [key])
-  active       Boolean            @default(true)
-  createdAt    DateTime           @default(now())
-  tokens       ApiToken[]
-  pushes       PushSubscription[]
+  id            String             @id @default(cuid())
+  email         String             @unique
+  name          String
+  passwordHash  String
+  role          String // AccessRole.key
+  access        AccessRole         @relation(fields: [role], references: [key])
+  active        Boolean            @default(true)
+  createdAt     DateTime           @default(now())
+  tokens        ApiToken[]
+  pushes        PushSubscription[]
+  recentTraces  RecentTrace[]
+  notifications Notification[]
+}
+
+/// What a user searched on Traceability, newest first, so their recent searches follow them to every device.
+model RecentTrace {
+  id     String   @id @default(cuid())
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code   String
+  type   String // what it was, as the suggestions name it: "FG lot", "GRN"
+  at     DateTime @default(now())
+
+  @@unique([userId, code])
+  @@index([userId, at])
 }
 
 // A role is a named set of screens (views) and actions (permissions); see src/lib/views.ts and
@@ -165,6 +180,7 @@ model Customer {
   bomCustomers       BomCustomer[]
   masterBomCustomers MasterBomCustomer[]
   pdirRequired       Boolean             @default(false) // QA checks every load before it goes on the truck (automotive customers by default)
+  proofs             ProofOfDelivery[]
 }
 
 model Supplier {
@@ -311,17 +327,17 @@ model Location {
 }
 
 model Machine {
-  id        String              @id @default(cuid())
-  code      String              @unique
-  name      String
-  tonnage   Int?
-  active    Boolean             @default(true) // false: retired, but kept because bookings, stops and plans point at it
-  moulds    Mould[]
-  bookings  ProductionBooking[]
-  downtimes Downtime[]
-  planSlots PlanSlot[]
-  firstOffs FirstOff[]
-  runTimes  MouldMachine[]
+  id           String              @id @default(cuid())
+  code         String              @unique
+  name         String
+  tonnage      Int?
+  active       Boolean             @default(true) // false: retired, but kept because bookings, stops and plans point at it
+  moulds       Mould[]
+  bookings     ProductionBooking[]
+  downtimes    Downtime[]
+  planSlots    PlanSlot[]
+  firstOffs    FirstOff[]
+  runTimes     MouldMachine[]
   // Preventive maintenance of the press: due every pmEveryDays and/or every pmEveryHours of running (jobs on the plan), counted from
   // the last MachinePm, else from pmSince (when the plan was set). pmChecks: the checklist, one step per line.
   pmEveryDays  Int?
@@ -825,12 +841,15 @@ enum RejectAction {
 // ───────── Stock ─────────
 
 model StockBalance {
-  id         String   @id @default(cuid())
-  lotId      String
-  lot        Lot      @relation(fields: [lotId], references: [id])
-  locationId String
-  location   Location @relation(fields: [locationId], references: [id])
-  qty        Decimal  @db.Decimal(14, 3)
+  id            String    @id @default(cuid())
+  lotId         String
+  lot           Lot       @relation(fields: [lotId], references: [id])
+  locationId    String
+  location      Location  @relation(fields: [locationId], references: [id])
+  qty           Decimal   @db.Decimal(14, 3)
+  assembledQty  Decimal   @default(0) @db.Decimal(14, 3) // at assembly only: how many of `qty` are assembled, so QA can check them
+  assembledAt   DateTime? // when the last of them were marked finished
+  assembledById String?
 
   @@unique([lotId, locationId])
 }
@@ -864,7 +883,7 @@ model MaterialRequest {
   planSlotId    String? // the planned job the material is for; null = the job was taken off the plan, or a request from before jobs
   planSlot      PlanSlot?             @relation(fields: [planSlotId], references: [id], onDelete: SetNull)
   fgItemId      String? // the part that job makes, kept if the job goes
-  parts         Int? // parts covered once this request and the job's earlier ones are met; null = an extra request
+  parts         Int? // parts covered once this request and the job's earlier ones are met; null = nothing on it is the job's own need, all is extra
   jobQty        Int? // the job's planned quantity when this was asked: a different quantity now means the plan changed
   poNumbers     String[]              @default([]) // the customer POs the job was for when this was asked; empty = made for stock
   reason        String? // why, for material beyond what a planned job needs
@@ -882,6 +901,8 @@ model MaterialRequestLine {
   item      Item            @relation(fields: [itemId], references: [id])
   qty       Decimal         @db.Decimal(14, 3)
   issuedQty Decimal         @default(0) @db.Decimal(14, 3)
+  stage     BomStage? // what it is for on the job's BOM; null = not in the BOM (purge), or a request with no job
+  extraQty  Decimal         @default(0) @db.Decimal(14, 3) // the part of qty beyond what the BOM needs (spillage, start-up scrap); the request has a reason
   issues    IssueLine[]
 }
 
@@ -967,6 +988,42 @@ model Dispatch {
   returnables   ReturnableLedger[]
   pdirRequired  Boolean            @default(false) // the customer's setting when the load was made
   pdir          Pdir?
+  proofs        ProofOfDelivery[]
+}
+
+/// A customer PO closed with a note though not all of it was sent. Its lines' quantities are cut to what was sent, so nothing more is
+/// planned, made or bought for them; `lines` keeps what was cut, to put back when it is reopened (services/pod.ts).
+model PoShortClose {
+  id           String    @id @default(cuid())
+  poKey        String // as ProofOfDelivery.poKey
+  note         String
+  lines        Json // [{ id, code, qty }]: the order line, its part, and how many were not sent
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  reopenedAt   DateTime?
+  reopenedById String?
+
+  @@index([poKey])
+}
+
+/// The customer's signed proof (POD) that deliveries of one PO arrived. A PO is closed once all of it is sent and every delivery has
+/// one (services/pod.ts); nothing stores "closed", so taking a wrong POD off opens the order again.
+model ProofOfDelivery {
+  id          String     @id @default(cuid())
+  poKey       String // lib/po-key.ts: the CustomerPo id, or "customerId|PO number" for older lines
+  customerId  String
+  customer    Customer   @relation(fields: [customerId], references: [id])
+  dispatches  Dispatch[] // the deliveries it proves; empty for goods sent before dispatches were recorded
+  number      String? // the customer's receipt or gate entry number
+  receivedOn  DateTime   @db.Date // when the customer received the goods
+  fileRef     String
+  note        String?
+  createdById String?
+  createdAt   DateTime   @default(now())
+  removedAt   DateTime? // uploaded by mistake; the file is kept
+  removedById String?
+
+  @@index([poKey])
 }
 
 /// The pre-dispatch check (PDIR) of one load. See services/pdir.ts.
@@ -1213,6 +1270,7 @@ model EquivalentGrade {
   requestedById String?
   approvedById  String?
   approvedAt    DateTime?
+  decisionNote  String? // why QA rejected it, or why the decision was reopened
   createdAt     DateTime        @default(now())
   bomAlternates BomAlternate[]
 
@@ -1296,6 +1354,7 @@ enum PlanKind {
 // One run on a machine: from startAt to endAt, with the mould change inside it (lib/machine-plan.ts works the times out).
 model PlanSlot {
   id           String      @id @default(cuid())
+  runNo        Int         @unique @default(autoincrement()) // the run's number, shown as RUN-42
   machineId    String
   machine      Machine     @relation(fields: [machineId], references: [id])
   startAt      DateTime
@@ -1319,6 +1378,10 @@ model PlanSlot {
   resultNote String? // why it is not done, or was finished with fewer parts
   closedAt   DateTime?
   closedById String?
+
+  // When someone at the machine pressed Start, and who. Null with parts booked = it ran, nobody pressed Start.
+  startedAt   DateTime?
+  startedById String?
 
   materialRequests MaterialRequest[]
   bookings         ProductionBooking[]
@@ -1471,4 +1534,18 @@ model PushSubscription {
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+/// What the bell in the header lists: one row per person told (services/notify.ts), kept for 30 days.
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String
+  body      String
+  url       String
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+
+  @@index([userId, createdAt])
 }

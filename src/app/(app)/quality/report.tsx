@@ -21,16 +21,16 @@ const effectOf = (stage: QcStageKey, r: { press: boolean; fail: number | null; p
   !r.press && (r.fail ?? 0) > 0 && r.action !== "RETURN" && "Parts that were scrapped or sent to regrind come back into stock.",
 ].filter(Boolean).join(" ");
 
-/** One QC report from the log: what was checked, the values recorded, and where the failed part went. */
-export async function ReportDetail({ stage, id, back, canReturn, canEdit }: { stage: QcStageKey; id: string; back: string; canReturn: boolean; canEdit: boolean }) {
+/** One QC report, from the log or a stage in Traceability: what was checked, the values recorded, and where the failed part went. */
+export async function ReportDetail({ stage, id, back, backLabel = "Back to the QC log", canReturn, canEdit }: { stage: QcStageKey; id: string; back: string; backLabel?: string; canReturn: boolean; canEdit: boolean }) {
   const r = (await qcReports(stage, { id }))[0];
-  if (!r) return <DetailView back={back} backLabel="Back to the QC log" title="Report not found"><p className="text-sm text-ink-2">There is no such report at this check.</p></DetailView>;
+  if (!r) return <DetailView back={back} backLabel={backLabel} title="Report not found"><p className="text-sm text-ink-2">There is no such report at this check.</p></DetailView>;
   const returns = stage === "IQC" ? await db.returnToVendor.findMany({ where: { lot: { lotNumber: r.lotNumber } }, orderBy: { createdAt: "desc" } }) : [];
   const locked = canEdit && !r.edited ? await whyNotReopen({ stage, id: r.id, press: r.press }) : null;
   const tests: [string, React.ReactNode][] = ([["MFI", r.mfi, "g/10min"], ["Moisture", r.moisturePct, "%"], ["Density", r.density, "g/cm³"], ["Tensile", r.tensile, "MPa"]] as const)
     .map(([k, v, u]) => [k, v === null ? "Not recorded" : `${v} ${u}`]);
   return (
-    <DetailView back={back} backLabel="Back to the QC log" title={<>{STAGE_LABEL[stage]} report <Mono>{r.reportNumber ?? r.lotNumber}</Mono></>} subtitle={`${r.code} ${r.name}`}
+    <DetailView back={back} backLabel={backLabel} title={<>{STAGE_LABEL[stage]} report <Mono>{r.reportNumber ?? r.lotNumber}</Mono></>} subtitle={`${r.code} ${r.name}`}
       right={<Badge tone={r.edited ? "neutral" : r.decision === "REJECTED" ? "danger" : r.decision === "DEVIATED" || r.fail ? "warn" : "ok"}>{r.edited ? "Edited" : r.decision === "REJECTED" ? "Failed" : r.decision === "DEVIATED" ? "On deviation" : r.fail ? "Part failed" : "Passed"}</Badge>}>
       <Facts items={[
         ["Lot or booking", <Mono key="l">{r.lotNumber}</Mono>], ["Checked on", when(r.at)], ["Inspector", r.inspector],

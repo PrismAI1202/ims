@@ -93,13 +93,14 @@ async function issuable(db: Db, itemIds: string[]): Promise<Map<string, number>>
 }
 
 /** The job each slip was asked for, when production asked from the machine plan: "CAP-38 · CPO-77, starts 22 Dec, 14:00". */
-async function plannedJobs(db: Db, reqs: { id: string; planSlotId: string | null; machineId: string | null; poNumbers: string[]; reason: string | null }[], now: Date): Promise<Map<string, { text: string; start: number | null }>> {
+async function plannedJobs(db: Db, reqs: { id: string; planSlotId: string | null; machineId: string | null; poNumbers: string[]; reason: string | null; lines: { stage: string | null }[] }[], now: Date): Promise<Map<string, { text: string; start: number | null }>> {
   const asked = reqs.filter((r) => r.planSlotId || r.poNumbers.length > 0);
   if (asked.length === 0) return new Map();
   const labels = await jobLabels(await loadPlan(db, now), asked, db);
   return new Map(asked.flatMap((r) => {
     const job = r.planSlotId ? labels.get(r.planSlotId) : undefined;
-    const what = job ? `${job.part} · ${job.po === "stock" ? "For stock" : job.po}, ${job.start <= now.getTime() ? "running" : `starts ${fmtMoment(job.start)}`}` : r.poNumbers.join(", ");
+    const stages = r.lines.map((l) => l.stage), after = stages.includes("MOULDING") ? "" : stages.includes("ASSEMBLY") ? ", for assembly" : stages.includes("PACKING") ? ", for packing" : "";
+    const what = job ? `${job.run} · ${job.part} · ${job.po === "stock" ? "For stock" : job.po}, ${job.end <= now.getTime() ? "ended" : job.start <= now.getTime() ? "planned for now" : `starts ${fmtMoment(job.start)}`}${after}` : r.poNumbers.join(", ");
     return what ? [[r.id, { text: r.reason ? `${what} (${r.reason})` : what, start: job?.start ?? null }] as const] : [];
   }));
 }
@@ -244,13 +245,15 @@ export async function issueLotsOnSlip(picks: LotPick[], db: Db = defaultDb) {
 
 export interface ReturnRow {
   key: string; slipNumber: string; requestNumber: string; machine: string | null; issuedAt: string;
-  lotNumber: string; itemCode: string; category: string; store: StoreKind; uom: string; issued: number; out: number;
+  lotNumber: string; itemCode: string; category: string; store: StoreKind; uom: string; issued: number; returned: number;
+  out: number; // to come back: more than the job needs, less what is back already
+  left: number; // everything not used and not back: the most that can be returned
   bins: { code: string; label: string }[]; // bins of the store it goes back to, the one it came from first
   from: string | null; // the bin it was issued from
   bags: string[]; // bags scanned or typed when it went out
 }
 
-/** Material still out on issue slips (the rest of a sack, unused inserts), with the bins of the store it goes back to. */
+/** Material given beyond what the job needs and not back yet (the rest of a sack, spare inserts), with the bins of the store it goes back to. */
 export async function returnsToCheck(db: Db = defaultDb, now = new Date()): Promise<ReturnRow[]> {
   const slips = await openIssueSlips(db, now);
   const rows = slips.flatMap((s) => s.lines.filter((l) => l.out > 1e-9).map((l) => ({ s, l })));
@@ -268,7 +271,7 @@ export async function returnsToCheck(db: Db = defaultDb, now = new Date()): Prom
     const ordered = [...mine.filter((b) => b.code === came), ...mine.filter((b) => b.code !== came)];
     return {
       key: `${s.slipNumber}|${l.lotNumber}`, slipNumber: s.slipNumber, requestNumber: s.requestNumber, machine: s.machine, issuedAt: s.issuedAt.toISOString(),
-      lotNumber: l.lotNumber, itemCode: l.itemCode, category: l.category, store, uom: l.uom, issued: l.issued, out: l.out, from: came, bags: l.bags,
+      lotNumber: l.lotNumber, itemCode: l.itemCode, category: l.category, store, uom: l.uom, issued: l.issued, returned: l.returned, out: l.out, left: l.left, from: came, bags: l.bags,
       bins: ordered.map((b) => ({ code: b.code, label: `${b.code} · ${b.balances[0]?.lot.item.code ?? "empty"}${b.code === came ? " (issued from)" : ""}` })),
     };
   });

@@ -27,7 +27,7 @@ export function needsFor(b: BomSpec, parts: number): Need[] {
   });
   return b.lines.map((line, i) => {
     const step = isBlend(line.kind) || !counted(line.uom) ? 100 : 1;
-    const qty = Math.ceil(uses[i].expectedQty * step - 1e-6) / step;
+    const qty = Math.max(0, Math.ceil(uses[i].expectedQty * step - 1e-6)) / step;
     return { line, qty, packs: roundToPacks(qty, line.packSize).packs };
   });
 }

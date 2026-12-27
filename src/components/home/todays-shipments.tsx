@@ -8,8 +8,8 @@ export async function TodaysShipments() {
     <Card className="space-y-3">
       <div className="flex items-baseline justify-between gap-2">
         <span>
-          <SectionTitle>Today&apos;s shipments</SectionTitle>
-          <span className="block text-xs text-ink-3">Firm and spot demand due in 7 days · {s.readyBoxes} boxes ready to ship</span>
+          <SectionTitle>Shipments, next 7 days</SectionTitle>
+          <span className="block text-xs text-ink-3">What is due to customers · {s.readyBoxes} boxes ready to ship</span>
         </span>
         <Link href="/orders?kind=dispatch&state=active" className="text-[13px] font-semibold text-accent">Dispatches</Link>
       </div>
@@ -26,7 +26,7 @@ export async function TodaysShipments() {
         </ul>
       )}
       {s.rows.length === 0 ? (
-        <p className="text-sm text-ink-3">No firm or spot demand due in the next 7 days.</p>
+        <p className="text-sm text-ink-3">Nothing is due to customers in the next 7 days.</p>
       ) : (
         <ul className="divide-y divide-line rounded-xl border border-line">
           {s.rows.map((r, i) => {
@@ -36,7 +36,7 @@ export async function TodaysShipments() {
                 <span className="min-w-0"><b>{r.part}</b> <span className="text-ink-3">· {r.customer} · due {r.due}</span></span>
                 <span className="flex flex-none items-center gap-2">
                   <Mono className="text-xs">{r.ready.toLocaleString()} / {r.qty.toLocaleString()}</Mono>
-                  <Badge tone={short <= 0 ? "ok" : r.ready > 0 ? "warn" : "danger"}>{short <= 0 ? "Ready" : `${short.toLocaleString()} short`}</Badge>
+                  <Badge tone={short <= 0 ? "ok" : r.ready > 0 ? "warn" : "danger"}>{short <= 0 ? "Ready" : `${short.toLocaleString("en-IN")} not ready yet`}</Badge>
                 </span>
               </li>
             );

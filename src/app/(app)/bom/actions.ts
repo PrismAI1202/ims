@@ -14,6 +14,7 @@ import { removeBomDraft, saveBomDraft } from "@/server/services/bom-drafts";
 import { duplicateBom, type CopyTarget } from "@/server/services/bom-copy";
 import { saveMasterBom, type SaveMasterInput } from "@/server/services/master-bom";
 import type { MasterPayload } from "@/components/bom/master-bom-form";
+import { count, nameOf } from "@/server/names";
 
 // Saving a BOM from the editor (components/bom-form.tsx), new or edited, with its alternates. On success it opens the BOM.
 
@@ -57,7 +58,10 @@ export async function saveBomAction(formData: FormData) {
       id = made.bomId;
       msg = `BOM saved for ${made.code}. The planner can confirm the customer PO now.`;
       tellPoPlanner(made.code, {}, user);
-    } else id = (await saveBom({ ...bom, fgItemId: String(formData.get("fgItemId")) })).id;
+    } else {
+      id = (await saveBom({ ...bom, fgItemId: String(formData.get("fgItemId")) })).id;
+      msg = `BOM saved for ${await nameOf.item(formData.get("fgItemId"))}: ${count(lines.length, "material")}.`;
+    }
     const draftId = String(formData.get("draftId") ?? "");
     if (draftId) await db.bomDraft.deleteMany({ where: { id: draftId } });
   }, backTo(formData.get("back"), "/bom?new=1"));
@@ -81,11 +85,13 @@ function readDraft(f: FormData) {
 /** "Save as draft" in the BOM editor: keeps what is typed, to finish later from the drafts on the BOMs list. */
 export async function saveBomDraftAction(formData: FormData) {
   const user = await requirePermission("bom.manage");
-  return runAction("/bom", "Draft saved. Finish it from Drafts on this list.", async () => {
+  let what = "";
+  return runAction("/bom", () => `Draft of ${what || "a BOM"} saved. Finish it from Drafts on this list.`, async () => {
     const data = readDraft(formData);
     const fg = data.fgItemId ? await db.item.findUnique({ where: { id: data.fgItemId } }) : null;
     const request = data.requestId ? await db.partRequest.findUnique({ where: { id: data.requestId } }) : null;
     const code = fg?.code ?? request?.code ?? "", name = fg?.name ?? (String(formData.get("partName") ?? "") || request?.name || "");
+    what = code || name;
     await saveBomDraft({ id: String(formData.get("draftId") ?? "") || undefined, kind: "PART", fgItemId: fg?.id ?? null, code, name, data, createdBy: user.name });
   }, backTo(formData.get("back"), "/bom?new=1"));
 }
@@ -111,10 +117,11 @@ function readMaster(f: FormData): { payload: MasterPayload; input: SaveMasterInp
 
 export async function saveMasterAction(formData: FormData) {
   const user = await requirePermission("bom.manage");
-  let id = "";
-  return runAction(() => `/bom/master/${id}`, "Master BOM saved.", async () => {
+  let id = "", what = "";
+  return runAction(() => `/bom/master/${id}`, () => `Master BOM saved for ${what}.`, async () => {
     const { input } = readMaster(formData);
-    id = (await saveMasterBom({ ...input, userName: user.name })).id;
+    const saved = await saveMasterBom({ ...input, userName: user.name });
+    id = saved.id; what = await nameOf.item(saved.fgItemId);
     const draftId = String(formData.get("draftId") ?? "");
     if (draftId) await db.bomDraft.deleteMany({ where: { id: draftId } });
   }, backTo(formData.get("back"), "/bom?master=new"));
@@ -122,17 +129,20 @@ export async function saveMasterAction(formData: FormData) {
 
 export async function saveMasterDraftAction(formData: FormData) {
   const user = await requirePermission("bom.manage");
-  return runAction("/bom", "Draft saved. Finish it from Drafts on this list.", async () => {
+  let what = "";
+  return runAction("/bom", () => `Draft of ${what || "a master BOM"} saved. Finish it from Drafts on this list.`, async () => {
     const { payload } = readMaster(formData);
     const fg = !payload.newAssembly && payload.fgItemId ? await db.item.findUnique({ where: { id: payload.fgItemId } }) : null;
     const code = fg?.code ?? payload.newAssembly?.code ?? "", name = fg?.name ?? payload.newAssembly?.name ?? "";
+    what = code || name;
     await saveBomDraft({ id: String(formData.get("draftId") ?? "") || undefined, kind: "MASTER", fgItemId: fg?.id ?? null, code, name, data: payload as never, note: "Master BOM", createdBy: user.name });
   }, backTo(formData.get("back"), "/bom?master=new"));
 }
 
 export async function removeDraftAction(formData: FormData) {
   await requirePermission("bom.manage");
-  return runAction("/bom", "Draft deleted.", () => removeBomDraft(String(formData.get("id"))));
+  const what = await nameOf.bomDraft(formData.get("id"));
+  return runAction("/bom", `Draft of ${what || "the BOM"} deleted.`, () => removeBomDraft(String(formData.get("id"))));
 }
 
 /** "Duplicate" on a BOM: a draft copy of it for each part picked or named (colour and customer variants), to change and save. */

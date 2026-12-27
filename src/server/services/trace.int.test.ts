@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
+import { addProof, podPos } from "./pod";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { completeDispatch, createDispatch, scanBox } from "./dispatch";
 import { packBoxes } from "./fg";
@@ -234,6 +236,40 @@ describe("the sequence from PO to POD", () => {
     }
   });
 
+  it("gives each QC report, and a lot still waiting for First QC, as an answer to open in its stage", async () => {
+    const { lot } = await story();
+    const report = await db.qcInspection.create({ data: { lotId: lot.id, stage: "FIRST_QC", decision: "APPROVED", reportNumber: "QR-T-1", passQty: 1500, failQty: 0 } });
+    const qa = (t: ChainView) => t.stages.find((x) => x.name === "First QC")!.facts.flatMap((f) => (f.qa ? [f.qa] : []));
+    expect(qa(await chain(lot.lotNumber))).toEqual([{ stage: "FIRST_QC", id: report.id }]);
+    await db.lot.update({ where: { id: lot.id }, data: { qcStatus: "PENDING_QC" } });
+    expect(qa(await chain(lot.lotNumber))).toEqual([{ stage: "FIRST_QC", id: lot.lotNumber, waits: true }]);
+  });
+
+  it("lists the bins the material was put in, and what is there now", async () => {
+    const { pp } = await story(), item = await db.item.findUniqueOrThrow({ where: { id: pp.itemId } }), wh = await db.warehouse.findFirstOrThrow();
+    const mine = async () => (await chain("MR-5521")).stages[3].binned?.filter((b) => b.code === item.code);
+    const before = await mine(), other = await db.location.create({ data: { warehouseId: wh.id, code: "Z-09-09", rack: "Z", shelf: "09", bin: "09", type: "STORAGE" } });
+    await db.stockTransaction.create({ data: { type: "TRANSFER", lotId: pp.id, locationId: other.id, qty: 25 } });
+    await db.stockTransaction.create({ data: { type: "ADJUST", refType: "STOCK_COUNT", lotId: pp.id, locationId: other.id, qty: 3 } }); // found in a count, not put away
+    await db.stockBalance.create({ data: { lotId: pp.id, locationId: other.id, qty: 28 } });
+    expect(await mine()).toEqual([...(before ?? []), { code: item.code, name: item.name, uom: item.uom, bin: "Z-09-09", putIn: 25, now: 28 }]);
+  });
+
+  it("lists what the slip issued and what is still to come back", async () => {
+    const { pp } = await story();
+    const issued = async () => (await chain("MR-5521")).stages[4].issued;
+    expect(await issued()).toMatchObject([{ issued: 30, returned: 0, withProduction: 0, toReturn: 0 }]); // the run used all 30
+    const line = await db.issueLine.findFirstOrThrow({ where: { lotId: pp.id } });
+    await db.issueLine.update({ where: { id: line.id }, data: { qty: 50 } });
+    expect(await issued()).toMatchObject([{ issued: 50, returned: 0, toReturn: 20 }]);
+    await db.stockTransaction.create({ data: { type: "RETURN", refType: "MACHINE_RETURN", refId: "IS-1", lotId: pp.id, qty: 15 } });
+    expect(await issued()).toMatchObject([{ issued: 50, returned: 15, toReturn: 5 }]);
+    // Something on the same slip that the run never recorded is listed too.
+    const extra = await receivedLot(ids.mb, "HEAT-MB-9");
+    await db.issueLine.create({ data: { requestLineId: line.requestLineId, lotId: extra.id, qty: 4, slipNumber: "IS-1" } });
+    expect(await issued()).toMatchObject([{ issued: 50, toReturn: 5 }, { issued: 4, returned: 0, toReturn: 4 }]);
+  });
+
   it("works out the PO by shipping order, and says so", async () => {
     const { lot } = await story();
     const t = await chain(lot.lotNumber);
@@ -242,7 +278,8 @@ describe("the sequence from PO to POD", () => {
     expect(t.stages[10]).toMatchObject({ state: "active" });
     expect(t.stages[4].notes.some((n) => n.text.includes("Older sack torn"))).toBe(true);
     expect(t.stages[2].materials.map((m) => m.source)).toEqual(["HEAT-MB-1", "HEAT-PP-1"]);
-    expect(t.qty.find((q) => q.label === "Dispatched")!.value).toBe("1,000");
+    expect(t.flow.find((f) => f.key === "shipped")!.qty).toBe(1000);
+    expect(t.flow.map((f) => [f.key, f.qty])).toEqual([["shipped", 1000], ["process", 2800], ["rejected", 100]]); // its bin is not in the FG store; a part-shipped run with rejects adds up to the 3,900 made
   });
 
   it("never claims a delivery it has no proof of", async () => {
@@ -250,6 +287,15 @@ describe("the sequence from PO to POD", () => {
     const pod = (await chain(lot.lotNumber)).stages[11];
     expect(pod.state).not.toBe("done");
     expect(pod.doc).toBe("No proof of delivery recorded");
+  });
+
+  it("shows the proof of delivery on the load it was signed for", async () => {
+    const { lot, d } = await story(), [po] = (await podPos(db)).filter((p) => p.poNumber === "CPO-0871");
+    await addProof({ poKey: po.key, dispatchIds: [d.id], number: "R-77", receivedOn: new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10), fileRef: `file:${randomUUID()}.pdf` }, db);
+    const t = await chain(lot.lotNumber);
+    expect(t.stages[11]).toMatchObject({ doc: "R-77", state: "active" }); // the rest of the run is still here
+    expect(t.stages[11].facts[0].href).toMatch(/^\/api\/v1\/files\//);
+    expect(t.stages[11].notes).toEqual([]);
   });
 
   it("shows an order nothing was made for, with the stages to come", async () => {

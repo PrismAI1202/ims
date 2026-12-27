@@ -37,7 +37,7 @@ export interface StoreKpiInputs {
   rm: RmItem[];                       // every active item of the RM, consumables and packaging stores
   todayNeed: Map<string, number>;     // material today's machine plan needs, by item
   wipPos: number;                     // customer POs due in 7 days whose parts are in WIP and short in FG
-  slipsOut: number;                   // issue slips with material still at the machines
+  slipsOut: number;                   // issue slips with material to come back
   staging: { qc: number; store: number; rejected: number };
   slipsOutBy?: { label: string; n: number }[]; // lines still out, by store ("RM", "PKG")
   stagingBy?: { key: string; label: string; n: number }[]; // lots in staging, by store
@@ -71,9 +71,9 @@ export function buildStoreKpis(inp: StoreKpiInputs): StoreKpi[] {
       tone: inp.wipPos ? "danger" : "ok", needsYou: inp.wipPos > 0,
     },
     {
-      key: "slips", label: "Material out at machines", value: n(inp.slipsOut), href: "/issue-desk?tab=returns",
-      sub: !inp.slipsOut ? "Nothing out at the machines"
-        : inp.slipsOutBy?.length ? `${inp.slipsOutBy.map((b) => `${n(b.n)} ${b.label}`).join(" · ")} · to check & put away` : "Material still at the machines (open sacks, leftovers)",
+      key: "slips", label: "Slips with returns due", value: n(inp.slipsOut), href: "/issue-desk?tab=returns",
+      sub: !inp.slipsOut ? "Nothing to take back"
+        : inp.slipsOutBy?.length ? `${inp.slipsOutBy.map((b) => `${n(b.n)} ${b.label}`).join(" · ")} · to check & put away` : "More than the jobs need (open sacks, leftovers)",
       tone: inp.slipsOut ? "warn" : "ok", needsYou: false,
     },
     {

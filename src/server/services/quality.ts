@@ -91,15 +91,16 @@ export async function firstQcQueue(db: Db = defaultDb): Promise<QcRow[]> {
 
 export async function finalQcQueue(db: Db = defaultDb): Promise<QcRow[]> {
   // Parts QA passed wait at assembly for the store (WIP Release section), not for QA. Packs of one lot are one row, checked as that lot.
+  // Parts still being assembled aren't here yet: production says when they are finished.
   const lots = new Map<string, { lotNumber: string; code: string; name: string; qty: number; since: Date; hold: boolean; packs: number }>();
-  for (const r of (await atAssembly(db)).filter((x) => !x.passed)) {
+  for (const r of (await atAssembly(db)).filter((x) => !x.passed && x.assembled > 0)) {
     const name = r.parent ?? r.lotNumber;
-    const l = lots.get(name) ?? lots.set(name, { lotNumber: name, code: r.code, name: r.name, qty: 0, since: r.since, hold: false, packs: 0 }).get(name)!;
-    l.qty += r.qty; l.hold ||= r.hold; if (r.since < l.since) l.since = r.since; if (r.parent) l.packs++;
+    const l = lots.get(name) ?? lots.set(name, { lotNumber: name, code: r.code, name: r.name, qty: 0, since: r.assembledAt ?? r.since, hold: false, packs: 0 }).get(name)!;
+    l.qty += r.assembled; l.hold ||= r.hold; if ((r.assembledAt ?? r.since) < l.since) l.since = r.assembledAt ?? r.since; if (r.parent) l.packs++;
   }
   return [...lots.values()].map((r) => ({
     key: r.lotNumber, kind: "assembly", lotNumber: r.lotNumber, code: r.code, name: r.name, uom: "NOS", qty: r.qty,
-    from: "Assembly", ref: null, since: r.since, status: r.hold ? "On hold" : `Back from assembly${r.packs > 1 ? `, ${r.packs} packs` : ""}`, tone: r.hold ? "danger" : "warn",
+    from: "Assembly", ref: null, since: r.since, status: r.hold ? "On hold" : `Assembled${r.packs > 1 ? `, ${r.packs} packs` : ""}`, tone: r.hold ? "danger" : "warn",
   }));
 }
 

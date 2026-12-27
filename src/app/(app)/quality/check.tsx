@@ -7,7 +7,7 @@ import { boxSizeOf } from "@/server/services/fg";
 import { canRegrind } from "@/server/services/rejects";
 import { pendingScrap } from "@/server/services/scrap";
 import { rejectedLots } from "@/server/services/rtv";
-import { checkHref, qualityHref, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
+import { checkHref, qualityHref, returnTo, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 import { btnCls, btnDangerCls, btnOkCls, btnWarnCls, inputCls } from "@/components/flash";
 import { CoaRef } from "@/components/coa-ref";
 import { DetailView } from "@/components/detail-view";
@@ -23,11 +23,10 @@ const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 })
 const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 /** Label and value pairs: what the inspector needs to know about the lot before deciding. */
-/** Back to Stores staging when the check was opened there, else to the check's own list. */
-const fromStores = (back: string) => back.startsWith("/stock?");
-const labelOf = (back: string, own: string) => (fromStores(back) ? "Back to staging" : own);
-/** Sends the save back to Stores staging when the check was opened there. */
-const FromField = ({ back }: { back: string }) => (fromStores(back) ? <input type="hidden" name="from" value={back} /> : null);
+/** Back to Stores staging or Traceability when the check was opened there, else to the check's own list. */
+const labelOf = (back: string, own: string) => (returnTo(back) ? (back.startsWith("/trace?") ? "Back to Traceability" : "Back to staging") : own);
+/** Sends the save back to Stores staging or Traceability when the check was opened there. */
+const FromField = ({ back }: { back: string }) => (returnTo(back) ? <input type="hidden" name="from" value={back} /> : null);
 
 export function Facts({ items }: { items: [string, React.ReactNode][] }) {
   return (
@@ -223,7 +222,7 @@ async function Parts({ row, tab, back, mayCheck }: { row: QcRow; tab: Exclude<Ch
         : !mayCheck ? <WithQa />
         : tab === "pdi" ? <PdiSample key={lot.id} action={t.action} hold={holdAtPdi} lotNumber={lot.lotNumber} qty={row.qty} noRegrind={regrind.ok ? undefined : regrind.why}
           boxes={boxes.map((b) => ({ code: b.boxCode, qty: b.qty, bin: b.location.code }))} />
-        : <PartsCheck key={lot.id} from={fromStores(back) ? back : undefined} action={t.action} lotNumber={lot.lotNumber} qty={row.qty} partial={tab === "finalqc"} noRegrind={regrind.ok ? undefined : regrind.why} passTo={t.passTo} size={size} />}
+        : <PartsCheck key={lot.id} from={returnTo(back)} action={t.action} lotNumber={lot.lotNumber} qty={row.qty} partial={tab === "finalqc"} noRegrind={regrind.ok ? undefined : regrind.why} passTo={t.passTo} size={size} />}
     </DetailView>
   );
 }

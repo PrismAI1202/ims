@@ -12,6 +12,7 @@ import { CatalogueRows } from "@/components/catalogue-rows";
 import { SidePanel } from "@/components/side-panel";
 import { TypeTag } from "@/components/mrp-table";
 import { href, matches } from "@/lib/url";
+import { isBought } from "@/lib/item-form";
 import { itemType, TYPE_GROUPS } from "@/lib/item-types";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
 import { addItem, saveItem, toggleActive } from "./actions";
@@ -21,11 +22,10 @@ export const instant = false;
 
 type Search = { by?: string; q?: string; type?: string; status?: string; sup?: string; setup?: string; item?: string; new?: string; error?: string; ok?: string };
 
-const BOUGHT = (category: string) => category !== "FG" && category !== "REGRIND";
-// Customer-owned returnables (stock not tracked) are never bought, so they have no supplier to list.
-const BUYS = (i: { category: string; stockTracked: boolean }) => BOUGHT(i.category) && (i.category !== "RETURNABLE" || i.stockTracked);
+// Customer-owned returnables (stock not tracked) are never bought, so they have no supplier to list. The flag means nothing on other items.
+const BUYS = (i: { category: string; stockTracked: boolean }) => isBought(i.category) && (i.category !== "RETURNABLE" || i.stockTracked);
 const money = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
-const rowCls = "grid items-center gap-x-4 gap-y-1.5 p-3 md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_minmax(0,1.7fr)_auto]";
+const rowCls = "grid items-center gap-x-4 gap-y-1.5 p-3 md:grid-cols-[minmax(0,2.2fr)_minmax(0,0.9fr)_minmax(0,1.1fr)_minmax(0,1.7fr)_7rem]";
 
 export default async function MastersPage({ searchParams }: { searchParams: Promise<Search> }) {
   await requireView("masters");
@@ -117,9 +117,9 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
 
       {/* The list is the only part that scrolls; the header row stays pinned to its top. */}
       <div role="region" aria-label="Items" tabIndex={0} className="min-h-0 overflow-y-auto overscroll-contain rounded-[14px] bg-white [scrollbar-gutter:stable] focus-visible:outline-2 focus-visible:outline-accent md:flex-1">
-        <div className={`sticky top-0 z-10 hidden bg-canvas px-0 text-xs font-semibold text-ink-3 md:grid ${rowCls}`}>
+        <div className={`sticky top-0 z-10 hidden bg-canvas text-xs font-semibold text-ink-3 md:grid ${rowCls}`}>
           {[["item", "Item"], ["unit", "Unit"], ["stock", "Stock levels"], ["suppliers", "Suppliers"], ["status", "Status"]].map(([k, label]) => (
-            <SortLink key={k} label={label} col={k} now={by} by={listSort} hrefFor={(sort) => u({ by: sort })} className={k === "status" ? "md:justify-self-end" : "justify-self-start"} />
+            <SortLink key={k} label={label} col={k} now={by} by={listSort} hrefFor={(sort) => u({ by: sort })} className="justify-self-start" />
           ))}
         </div>
         <ul className="divide-y divide-line">
@@ -143,10 +143,11 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
                           <span className="block truncate text-ink-3">{i.prices.map((p) => p.supplier.name).join(", ")}</span>
                         </>}
                   </span>
-                  <span className="flex items-center gap-1.5 md:justify-end">
-                    {i.active && i.setupNeeded && <span title={i.setupNote ?? "Added from a BOM"} className="rounded bg-warn-bg px-1.5 py-0.5 text-[10px] font-bold uppercase text-warn-ink">To complete</span>}
-                    {i.requiresCoa && <span title="COA required at GRN" className="rounded bg-info-bg px-1.5 py-0.5 text-[10px] font-bold uppercase text-info-ink">COA</span>}
+                  {/* Up to three tags, one under the other: Active or Inactive first on every row, so they line up down the column. */}
+                  <span className="flex flex-wrap items-center gap-1 md:flex-col md:flex-nowrap md:items-start">
                     <Badge tone={i.active ? "ok" : "neutral"}>{i.active ? "Active" : "Inactive"}</Badge>
+                    {i.requiresCoa && <span title="COA required at GRN"><Badge tone="info">COA</Badge></span>}
+                    {i.active && i.setupNeeded && <span title={i.setupNote ?? "Added from a BOM"} className="whitespace-nowrap"><Badge tone="warn">To complete</Badge></span>}
                   </span>
                 </Link>
               </li>
@@ -156,26 +157,25 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
         </ul>
       </div>
 
-      {/* Adding an item, and opening one, each get a panel of their own over the list. */}
+      {/* Adding an item, and opening one, each get a pop-up of their own over the list. */}
       {sp.new === "1" && (
-        <SidePanel title="New item" subtitle="A part, material, insert or packaging item. A bought one can have several suppliers" closeHref={closeHref}>
+        <SidePanel title="New item" subtitle="A part, material, insert or packaging item. A bought one can have several suppliers" closeHref={closeHref} popup>
           <Flash error={sp.error} />
           <Form action={addItem} className="space-y-4">
             <input type="hidden" name="back" value={closeHref} />
-            <Card className="space-y-3"><Eyebrow>ITEM</Eyebrow><ItemFields /></Card>
+            <ItemFields submit={<button className={`${btnCls} w-full md:w-auto`}>Create item</button>} suppliers={
             <Card className="space-y-3">
               <div>
                 <Eyebrow>WHO SUPPLIES IT</Eyebrow>
-                <p className="mt-1 max-w-2xl text-sm text-ink-2">Add every supplier you can buy it from, with each one&apos;s price. MRP suggests the cheapest and the buyer can pick another. Not for finished goods or regrind, which are made here.</p>
+                <p className="mt-1 max-w-2xl text-sm text-ink-2">Add every supplier you can buy it from, with each one&apos;s price. MRP suggests the cheapest and the buyer can pick another.</p>
               </div>
               <CatalogueRows kind="supplier" options={supplierOptions} initial={[]} emptyNote="No supplier yet. The item is tracked in Stores but has to be ordered by hand until one is added." />
-            </Card>
-            <button className={`${btnCls} w-full md:w-auto`}>Create item</button>
+            </Card>} />
           </Form>
         </SidePanel>
       )}
       {open && (
-        <SidePanel title={open.code} subtitle={`${open.name} · ${itemType(open.category).name}`} closeHref={closeHref}>
+        <SidePanel title={open.code} subtitle={`${open.name} · ${itemType(open.category).name}`} closeHref={closeHref} popup>
           <Flash error={sp.error} />
           {open.setupNeeded && (
             <p className="mb-4 rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn-ink">
@@ -185,18 +185,14 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
           <Form action={saveItem} className="space-y-4" key={open.id}>
             <input type="hidden" name="id" value={open.id} />
             <input type="hidden" name="back" value={closeHref} />
-            <Card className="space-y-3">
-              <Eyebrow>DETAILS</Eyebrow>
-              <ItemFields d={{
+            <ItemFields submit={<button className={`${btnCls} w-full md:w-auto`}>Save changes</button>} d={{
                 code: open.code, name: open.name, category: open.category, uom: open.uom, polymerGrade: open.polymerGrade,
                 minStock: Number(open.minStock), reorderPoint: Number(open.reorderPoint), maxStock: Number(open.maxStock),
                 safetyStock: Number(open.safetyStock), shelfLifeDays: open.shelfLifeDays, requiresCoa: open.requiresCoa,
                 maxRegrindPct: open.maxRegrindPct === null ? null : Number(open.maxRegrindPct),
                 stockTracked: open.stockTracked, hsnCode: open.hsnCode, unitPrice: open.unitPrice === null ? null : Number(open.unitPrice),
                 packSize: open.packSize === null ? null : Number(open.packSize),
-              }} />
-            </Card>
-            {BOUGHT(open.category) && (
+              }} suppliers={
               <Card className="space-y-3">
                 <input type="hidden" name="suppliers" value="1" />
                 <div>
@@ -205,9 +201,7 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
                 </div>
                 <CatalogueRows kind="supplier" unit={open.uom} options={supplierOptions} initial={open.prices.map((p) => ({ id: p.supplierId, price: String(Number(p.price)) }))}
                   emptyNote="No supplier yet: MRP can't suggest a PO for this item. The item is still tracked in Stores." />
-              </Card>
-            )}
-            <button className={`${btnCls} w-full md:w-auto`}>Save changes</button>
+              </Card>} />
           </Form>
           <Card className="flex flex-wrap items-center justify-between gap-3">
             <div>

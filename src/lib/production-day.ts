@@ -5,10 +5,10 @@ import { DAY, dayStart, HOUR, MIN, plantDay } from "./plant-time";
 // server/services/job-run.ts.
 
 export type JobResult = "DONE" | "NOT_DONE";
-export type JobStatus = "over" | "behind" | "running" | "waiting" | "done" | "notDone";
+export type JobStatus = "over" | "behind" | "running" | "notStarted" | "waiting" | "done" | "notDone";
 export const STATUS: Record<JobStatus, { label: string; tone: "danger" | "warn" | "ok" | "info" | "neutral"; rank: number }> = {
   behind: { label: "Behind", tone: "warn", rank: 0 }, running: { label: "Running", tone: "info", rank: 1 }, over: { label: "Time over", tone: "danger", rank: 2 },
-  waiting: { label: "Waiting", tone: "neutral", rank: 3 }, notDone: { label: "Not done", tone: "danger", rank: 4 }, done: { label: "Done", tone: "ok", rank: 5 },
+  notStarted: { label: "Not started", tone: "warn", rank: 3 }, waiting: { label: "Waiting", tone: "neutral", rank: 4 }, notDone: { label: "Not done", tone: "danger", rank: 5 }, done: { label: "Done", tone: "ok", rank: 6 },
 };
 
 /** How far back the past jobs go: parts can still be added to them, and they are asked about until someone says if they are done. */
@@ -31,11 +31,18 @@ export function madeByRun(runs: Run[], bookings: MadeBooking[]): Map<string, num
   return out;
 }
 
-/** Parts are booked once a shift, and a little under the plan is normal: behind means a full shift's parts are missing. */
-export function jobStatus(r: Pick<PlanRun, "start" | "end" | "setupMin" | "qty">, result: JobResult | null, made: number, now: number, shiftMin: number): JobStatus {
+/** Whether a job is on its machine: someone pressed Start, or parts are booked. A Start from before the job was moved to a later time doesn't count. */
+export const hasStarted = (start: number, startedAt: number | null, made: number) => made > 0 || (startedAt !== null && startedAt >= start - MIN);
+
+/**
+ * A job runs once it has started, not just because its planned time has come. Parts are booked once a shift, and a little under the plan
+ * is normal: behind means a full shift's parts are missing.
+ */
+export function jobStatus(r: Pick<PlanRun, "start" | "end" | "setupMin" | "qty">, result: JobResult | null, made: number, now: number, shiftMin: number, startedAt: number | null = null): JobStatus {
   if (result) return result === "DONE" ? "done" : "notDone";
   if (r.end <= now) return r.qty && made >= r.qty ? "done" : "over";
   if (r.start > now) return "waiting";
+  if (!hasStarted(r.start, startedAt, made)) return "notStarted";
   return made < qtyBetween(r, r.start, now - shiftMin * MIN) * 0.9 ? "behind" : "running";
 }
 
@@ -57,19 +64,20 @@ export function inRange(r: { start: number; end: number; closedAt: number | null
 export interface PlannedJob { id: string; machineId: string; machine: string; start: number; end: number; setupMin: number; qty: number; status: JobStatus }
 /** One job on one day: the hours and parts that fall on it. `later` marks the days after today of a job that is running now. */
 export interface DayJob<T> { job: T; from: number; to: number; parts: number; later: boolean }
-export interface MachineJobs<T> { id: string; machine: string; jobs: number; now: T | null; next: T | null; behind: number; unanswered: number; days: { day: string; rows: DayJob<T>[] }[] }
+export interface MachineJobs<T> { id: string; machine: string; jobs: number; now: T | null; /** Its time has come, but nobody has started it. */ due: T | null; next: T | null; behind: number; unanswered: number; days: { day: string; rows: DayJob<T>[] }[] }
 
 /** The jobs of a range under their machine, then under each day they run on, in the order they run. The past goes back from today. */
 export function byMachine<T extends PlannedJob>(jobs: T[], range: Range, now: number): MachineJobs<T>[] {
   const { from, to } = rangeOf(range, now), groups = new Map<string, MachineJobs<T>>();
   for (const job of [...jobs].sort((a, b) => a.start - b.start || a.end - b.end)) {
-    const g = groups.get(job.machineId) ?? groups.set(job.machineId, { id: job.machineId, machine: job.machine, jobs: 0, now: null, next: null, behind: 0, unanswered: 0, days: [] }).get(job.machineId)!;
+    const g = groups.get(job.machineId) ?? groups.set(job.machineId, { id: job.machineId, machine: job.machine, jobs: 0, now: null, due: null, next: null, behind: 0, unanswered: 0, days: [] }).get(job.machineId)!;
     const add = (day: string, row: Omit<DayJob<T>, "job">) => {
       const d = g.days.find((x) => x.day === day) ?? g.days[g.days.push({ day, rows: [] }) - 1];
       d.rows.push({ job, ...row });
     };
     g.jobs++;
     if (job.status === "running" || job.status === "behind") g.now ??= job;
+    if (job.status === "notStarted") g.due ??= job;
     if (job.status === "waiting") g.next ??= job;
     if (job.status === "behind") g.behind++;
     if (job.status === "over") g.unanswered++;

@@ -129,7 +129,7 @@ export const SYSTEM_ROLES: SystemRole[] = [
   {
     key: "ADMIN", name: "Admin", allAccess: false,
     description: "Plant head and system owner: set-up, users and roles, exceptions and KPIs.",
-    views: ["process", "orders", "metrics", "masters", "settings", "partners", "bom", "maintenance", "trace", "stock", "demand", "mrp"],
+    views: ["orders", "metrics", "masters", "settings", "partners", "bom", "maintenance", "trace", "stock", "demand", "mrp"],
     permissions: ["reorder.view", "bom.manage", "equivalents.manage", "reports.view", "stock.transfer", "stock.adjust", "bins.manage", "partners.manage", "equipment.manage", "customers.view", "price.approve"],
     home: ["admin-kpis", "admin-actions"],
   },
@@ -190,6 +190,9 @@ export function can(user: Holder, permission: Permission): boolean {
 export function canView(user: Viewer, view: string): boolean {
   return !!user && isViewKey(view) && user.views.includes(view);
 }
+
+/** May add proof of delivery, which closes a customer PO: whoever keeps the customer orders, and dispatch. The store plans purchases too, but not this. */
+export const mayCloseOrders = (user: (Holder & Viewer)) => can(user, "dispatch.manage") || (canView(user, "demand") && can(user, "mrp.plan"));
 
 /** May see what we pay suppliers. The planner asks for material without it: choosing who to buy from, and for how much, is the store's. */
 export const seesCosts = (user: Holder) => (["po.manage", "po.approve", "price.buy", "price.approve", "masters.manage"] as const).some((p) => can(user, p));

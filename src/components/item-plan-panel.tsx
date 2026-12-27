@@ -93,7 +93,8 @@ function PaidCard({ r, paid, today, orders }: { r: MatRow; paid: Plan["paid"]; t
 const cellCls = "px-3 py-2 align-top", numCls = `${cellCls} text-right tabular-nums`;
 
 /** A product to make: every delivery by date with what covers it, then the raw materials the quantity takes and when any on order arrive. */
-function MakeCards({ r, make, components, today, planning, qty, onQty, loading }: { r: MatRow; make: NonNullable<Plan["make"]>; components: Map<string, MatRow>; today: string; planning: boolean; qty: number; onQty: (v: string) => void; loading: boolean }) {
+function MakeCards({ r, make, components, today, planning, qty, onQty, loading, onOpenItem, onOrderItems }: { r: MatRow; make: NonNullable<Plan["make"]>; components: Map<string, MatRow>; today: string; planning: boolean; qty: number; onQty: (v: string) => void; loading: boolean; onOpenItem: (id: string) => void; onOrderItems: (ids: string[]) => void }) {
+  const toBuy = make.materials.filter((m) => components.get(m.itemId)?.list === "buy").map((m) => m.itemId);
   const toMake = r.list === "make", first = make.deliveries.find((d) => d.left > 0 && !d.estimate);
   const startBy = first && make.minutes ? new Date(dueEnd(first.due.slice(0, 10)) - make.minutes * MIN).getTime() : null;
   return (
@@ -138,6 +139,12 @@ function MakeCards({ r, make, components, today, planning, qty, onQty, loading }
             {qty !== r.amount && <button type="button" onClick={() => onQty(String(r.amount))} className="min-h-9 cursor-pointer text-[13px] font-semibold text-accent">Back to {num(r.amount)}</button>}
             <span role="status" className="text-xs text-ink-3">{loading ? "Working it out…" : ""}</span>
           </div>
+          {toBuy.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-danger-bg px-3 py-2.5">
+              <p className="text-sm text-danger-ink">{toBuy.length === 1 ? "1 material needs" : `${toBuy.length} materials need`} to be ordered.</p>
+              <button type="button" onClick={() => onOrderItems(toBuy)} className={btnCls}>{toBuy.length === 1 ? "Order it" : `Order all ${toBuy.length}`}</button>
+            </div>
+          )}
           {make.materials.length === 0 ? <p className="text-sm text-ink-3">This product has no BOM yet, so its materials can&apos;t be worked out.</p> : (
             <div className="-mx-4 overflow-x-auto border-y border-line">
               <table className="w-full min-w-[34rem] text-[13px]">
@@ -147,11 +154,11 @@ function MakeCards({ r, make, components, today, planning, qty, onQty, loading }
                     const all = components.get(m.itemId);
                     return (
                       <tr key={m.itemId}>
-                        <th scope="row" className={`${cellCls} text-left font-semibold`}>{m.code}<span className="block max-w-56 truncate font-normal text-ink-3">{m.name}</span></th>
+                        <th scope="row" className={`${cellCls} text-left font-semibold`}>{all ? <button type="button" onClick={() => onOpenItem(m.itemId)} aria-label={`Open ${m.code}`} className="cursor-pointer text-left text-accent hover:underline">{m.code}</button> : m.code}<span className="block max-w-56 truncate font-normal text-ink-3">{m.name}</span></th>
                         <td className={numCls}>{num(roundUp(m.needs, m.uom))} {m.uom}</td>
                         <td className={`${numCls} ${m.have < m.needs ? "font-semibold text-danger-ink" : ""}`}>{num(m.have)} {m.uom}</td>
                         <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {m.uom} {c.waiting ? "asked for" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "late since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
-                        <td className={cellCls}>{all?.list === "buy" ? <Badge tone="danger">Buy {num(all.amount)} {m.uom}</Badge> : (all?.left ?? 0) < 0 ? <Badge tone="warn">Short</Badge> : <Badge tone="ok">Enough</Badge>}</td>
+                        <td className={cellCls}>{all?.list === "buy" ? <button type="button" onClick={() => onOrderItems([m.itemId])} aria-label={`Order ${m.code}`} className="cursor-pointer"><Badge tone="danger">Buy {num(all.amount)} {m.uom}</Badge></button> : (all?.left ?? 0) < 0 ? <Badge tone="warn">Short</Badge> : <Badge tone="ok">Enough</Badge>}</td>
                       </tr>
                     );
                   })}
@@ -159,16 +166,18 @@ function MakeCards({ r, make, components, today, planning, qty, onQty, loading }
               </table>
             </div>
           )}
-          <p className="text-xs text-ink-3">Starts at the quantity to make; change it to see what another quantity takes. Other products can use the same stock. The last column looks at all of them together, with what is on order.</p>
+          <p className="text-xs text-ink-3">Starts at the quantity to make; change it to see what another quantity takes. Other products can use the same stock. The last column looks at all of them together, with what is on order. Click a material to see it.</p>
         </Card>
       )}
     </>
   );
 }
 
-export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today, can, supplierId, qty, onSupplier, onQty, onClose, onOrder }: {
+export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today, can, supplierId, qty, onSupplier, onQty, onClose, onOrder, onOpenItem, onOrderItems, back }: {
   row: MatRow; components: Map<string, MatRow>; horizonDays: number; scrapPct: number; today: string; can: MatCan; supplierId: string | null; qty: string;
   onSupplier: (id: string) => void; onQty: (v: string) => void; onClose: () => void; onOrder: () => void;
+  /** Opening a material from a product: the material's panel, its order form, and the way back. */
+  onOpenItem: (id: string) => void; onOrderItems: (ids: string[]) => void; back?: { code: string; go: () => void };
 }) {
   const [plan, setPlan] = useState<Plan | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -218,6 +227,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
 
   return (
     <SidePanel narrow title={r.code} subtitle={r.name} onClose={onClose}>
+      {back && <button type="button" onClick={back.go} className="min-h-9 cursor-pointer text-sm font-semibold text-accent">Back to {back.code}</button>}
       <Card className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SectionTitle>How much we have</SectionTitle>
@@ -248,7 +258,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
       ) : (
         <>
           {!made && can.costs && <PaidCard r={r} paid={plan.paid} today={today} orders={can.orders} />}
-          {plan.make && <MakeCards r={r} make={plan.make} components={components} today={today} planning={can.planning} qty={makeQty} onQty={onQty} loading={loadedQty !== makeQty} />}
+          {plan.make && <MakeCards r={r} make={plan.make} components={components} today={today} planning={can.planning} qty={makeQty} onQty={onQty} loading={loadedQty !== makeQty} onOpenItem={onOpenItem} onOrderItems={onOrderItems} />}
           {!plan.make && r.why.length === 0 && <Card className="space-y-3">
             <SectionTitle>Where it is used</SectionTitle>
             {plan.usage.length === 0 ? <p className="text-sm text-ink-3">No customer order needs this in the next {days(horizonDays)}.</p> : (

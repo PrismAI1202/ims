@@ -36,8 +36,8 @@ const colourOf = (lines: { kind: string; item: { id: string; name: string } }[])
 };
 
 /** A saved run in the plan's own terms. */
-export const runOf = (s: { id: string; machineId: string; kind: PlanRun["kind"]; startAt: Date; endAt: Date; setupMin: number; qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; forStock: boolean; note: string | null; oeePct?: number | null }): PlanRun => ({
-  id: s.id, machineId: s.machineId, kind: s.kind, start: s.startAt.getTime(), end: s.endAt.getTime(), setupMin: s.setupMin, qty: s.qty,
+export const runOf = (s: { id: string; runNo?: number; machineId: string; kind: PlanRun["kind"]; startAt: Date; endAt: Date; setupMin: number; qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; forStock: boolean; note: string | null; oeePct?: number | null }): PlanRun => ({
+  id: s.id, runNo: s.runNo, machineId: s.machineId, kind: s.kind, start: s.startAt.getTime(), end: s.endAt.getTime(), setupMin: s.setupMin, qty: s.qty,
   fgItemId: s.fgItemId, mouldId: s.mouldId, demandLineId: s.demandLineId, forStock: s.forStock, note: s.note ?? "", oeePct: s.oeePct ?? null,
 });
 
@@ -139,7 +139,7 @@ export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promi
     }),
     db.materialRequest.findMany({
       where: { planSlot: { endAt: { gt: now } }, status: { not: "CANCELLED" }, parts: { not: null } }, orderBy: { createdAt: "asc" },
-      select: { planSlotId: true, parts: true, jobQty: true, lines: { select: { itemId: true, issuedQty: true } } },
+      select: { planSlotId: true, parts: true, jobQty: true, lines: { select: { itemId: true, qty: true, issuedQty: true, extraQty: true, stage: true } } },
     }),
     db.purchaseOrderLine.findMany({
       where: { item: { bomLines: { some: {} } }, po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, orderBy: [{ expectedDate: "asc" }, { po: { poNumber: "asc" } }],
@@ -168,9 +168,12 @@ export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promi
     if (l.request.fgItemId) buying[l.request.fgItemId] = Math.max(buying[l.request.fgItemId] ?? 0, l.request.parts ?? 0);
   }
   for (const r of requests) {
+    // Only what was asked for moulding: a later slip for assembly or packing says nothing about the press's material.
+    const lines = r.lines.filter((l) => (l.stage ?? "MOULDING") === "MOULDING" && Number(l.extraQty) < Number(l.qty));
+    if (lines.length === 0) continue;
     const a = asked[r.planSlotId!] ??= { parts: 0, jobQty: 0, given: {} };
     a.parts = r.parts ?? 0; a.jobQty = r.jobQty ?? 0; // the latest request says what is covered
-    for (const l of r.lines) a.given[l.itemId] = (a.given[l.itemId] ?? 0) + Number(l.issuedQty);
+    for (const l of lines) a.given[l.itemId] = (a.given[l.itemId] ?? 0) + Number(l.issuedQty);
   }
   return {
     stock, incoming, waiting, asked, buying,
@@ -228,7 +231,7 @@ export async function changeIn(tx: Prisma.TransactionClient, now: Date, fn: Plan
   const after = await fn(before, tx);
   const old = new Map(before.runs.map((r) => [r.id, r])), kept = new Set(after.runs.map((r) => r.id));
   const gone = before.runs.filter((r) => !kept.has(r.id)).map((r) => r.id);
-  const asked = gone.length ? await tx.materialRequest.findMany({ where: { planSlotId: { in: gone } }, select: { id: true, planSlotId: true } }) : [];
+  const asked = gone.length ? await tx.materialRequest.findMany({ where: { planSlotId: { in: gone } }, select: { id: true, planSlotId: true, planSlot: { select: { runNo: true } } } }) : [];
   if (gone.length) await tx.planSlot.deleteMany({ where: { id: { in: gone } } });
   const data = (r: PlanRun) => ({
     machineId: r.machineId, kind: r.kind, startAt: new Date(r.start), endAt: new Date(r.end), setupMin: r.setupMin, qty: r.qty,
@@ -248,9 +251,13 @@ export async function changeIn(tx: Prisma.TransactionClient, now: Date, fn: Plan
  * Suggest plan and an Excel import take jobs off and plan them again. Material already asked for goes with the part: to its new job on
  * the same machine, else the one that starts first. Otherwise it would be asked for twice.
  */
-async function carryRequests(tx: Prisma.TransactionClient, asked: { id: string; planSlotId: string | null }[], old: Map<string, PlanRun>, made: { id: string; machineId: string; fgItemId: string | null; startAt: Date }[]) {
+async function carryRequests(tx: Prisma.TransactionClient, asked: { id: string; planSlotId: string | null; planSlot: { runNo: number } | null }[], old: Map<string, PlanRun>, made: { id: string; machineId: string; fgItemId: string | null; startAt: Date }[]) {
   const to = carryTo([...new Set(asked.map((a) => a.planSlotId!))].map((id) => old.get(id)!), made.map((m) => ({ ...m, start: m.startAt.getTime() })));
-  for (const [slot, planSlotId] of to) await tx.materialRequest.updateMany({ where: { id: { in: asked.filter((a) => a.planSlotId === slot).map((a) => a.id) } }, data: { planSlotId } }); // the rest stay, without a job
+  for (const [slot, planSlotId] of to) { // the rest stay, without a job
+    const mine = asked.filter((a) => a.planSlotId === slot);
+    await tx.materialRequest.updateMany({ where: { id: { in: mine.map((a) => a.id) } }, data: { planSlotId } });
+    await tx.planSlot.update({ where: { id: planSlotId }, data: { runNo: mine[0].planSlot!.runNo } }); // the floor knows the run by the number on its MR slips
+  }
 }
 
 /** Refuses these jobs when the raw material or bought-out parts for them aren't there by their start, after every other job on the plan. */

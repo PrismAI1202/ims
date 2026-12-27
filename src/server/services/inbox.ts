@@ -1,3 +1,6 @@
+import { assemblyLots } from "@/lib/assembly-lots";
+import { atAssembly } from "./assembly";
+import { needsPod, podPos } from "./pod";
 import { requestsToIssue } from "./issue-desk";
 import { qualityHref } from "@/lib/quality-tabs";
 import { storeByKind, storeOfCategory, type StoreKind } from "@/lib/stores";
@@ -152,7 +155,15 @@ const TASKS: TaskDef[] = [
     count: (db) => pdirWaiting(db),
   },
   {
-    key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("finalqc"), title: "Parts at assembly waiting for Final QC", sub: "Good ones go back to the store, failed ones to regrind or scrap",
+    key: "pod", view: "orders", perm: "dispatch.manage", kind: "act", href: "/orders/close", title: "Orders waiting for proof of delivery", sub: "Upload the copy the customer signed to close the order",
+    count: async (db) => (await podPos(db)).filter(needsPod).length,
+  },
+  {
+    key: "assembling", view: "production", perm: "production.book", kind: "act", href: "/production?view=assembly", title: "Lots at assembly to finish", sub: "Say when they are assembled, so QA can check them",
+    count: async (db) => assemblyLots((await atAssembly(db)).filter((r) => !r.passed && !r.hold)).filter((l) => l.qty > l.assembled).length,
+  },
+  {
+    key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("finalqc"), title: "Assembled parts waiting for Final QC", sub: "Good ones go back to the store, failed ones to regrind or scrap",
     count: async (db) => (await pendingCounts(db)).FINAL_QC,
   },
   {
@@ -168,7 +179,7 @@ const TASKS: TaskDef[] = [
     count: async (db) => (await pendingCounts(db)).FIRST_QC,
   },
   {
-    key: "grades", view: "bom", perm: "qc.inspect", kind: "act", href: "/bom/groups", title: "Alternate grades to approve", sub: "Added by purchase, waiting on QA",
+    key: "grades", view: "bom", perm: "qc.inspect", kind: "act", href: "/bom/groups?show=waiting", title: "Alternate grades to approve", sub: "Waiting for QA",
     count: (db) => db.equivalentGrade.count({ where: { status: "PENDING_QA" } }),
   },
   {
@@ -188,11 +199,7 @@ const TASKS: TaskDef[] = [
     count: (db) => db.fgBox.count({ where: { status: "IN_STOCK", lot: { pdiStatus: { notIn: ["PENDING", "HOLD"] } } } }),
   },
   {
-    key: "fifo-overrides", view: "process", kind: "watch", href: "/process", title: "FIFO overrides this week", sub: "Lots issued out of order, with a reason",
-    count: (db, { now }) => db.issueLine.count({ where: { fifoOverrideReason: { not: null }, issuedAt: { gte: new Date(now.getTime() - WEEK) } } }),
-  },
-  {
-    key: "deviations", view: "process", kind: "watch", href: "/process", title: "QC deviations this week", sub: "Lots accepted on deviation",
+    key: "deviations", view: "quality", kind: "watch", href: "/quality?tab=inward&show=log", title: "QC deviations this week", sub: "Lots accepted on deviation",
     count: (db, { now }) => db.qcInspection.count({ where: { decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   },
 ];

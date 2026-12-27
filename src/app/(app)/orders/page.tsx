@@ -1,3 +1,4 @@
+import { statusWord } from "@/lib/status-words";
 import { redirect } from "next/navigation";
 import { ScanSearch } from "@/components/scan-search";
 import { Form } from "@/components/form";
@@ -29,7 +30,8 @@ import type { RailItem } from "@/components/side-rail";
 import { SidePanel } from "@/components/side-panel";
 import { href } from "@/lib/url";
 import { DownloadLink } from "@/components/download-link";
-import { NewPickListForm, type LineOption, type Suggestion } from "@/components/order-lines";
+import { NewPickListForm, type LineOption } from "@/components/order-lines";
+import { pickSuggestions } from "@/lib/pick-suggest";
 import { Badge, Card, Mono, PageHeader, ProgressBar } from "@/components/ui";
 
 export const instant = false;
@@ -37,13 +39,13 @@ export const instant = false;
 async function createPickList(formData: FormData) {
   "use server";
   const user = await requirePermission("dispatch.manage");
-  let id = "", check = false;
-  return runAction(() => `/dispatch/${id}`, () => (check ? "Pick list created. Send it to QA before loading." : "Pick list created. Scan the boxes to load."), async () => {
+  let id = "", no = "", check = false;
+  return runAction(() => `/dispatch/${id}`, () => `Pick list ${no} created. ${check ? "Send it to QA before loading." : "Scan the boxes to load."}`, async () => {
     const d = await createDispatch({
       customerId: String(formData.get("customerId")),
       lines: readLines(formData).map((l) => ({ itemId: l.itemId, qty: l.qty })), userId: user.id,
     });
-    id = d.id; check = d.pdirRequired;
+    id = d.id; no = d.dcNumber; check = d.pdirRequired;
   }, "/orders?dir=sell&view=dispatches&new=dispatch");
 }
 
@@ -135,7 +137,7 @@ function PoRowView({ o, today }: { o: OrderRow; today: Date }) {
         {o.amendedUnseen && <Badge tone="warn">Amended</Badge>}
         {o.expedite && <span title="The supplier has been asked to expedite" className="inline-flex items-center gap-1 rounded-full bg-warn-bg px-2 py-0.5 text-[11px] font-bold uppercase text-warn-ink"><Zap size={11} aria-hidden /> Expedite</span>}
         {o.stage && <Badge tone={o.stage.startsWith("Accepted") ? "ok" : "neutral"}>{o.stage}</Badge>}
-        {o.state === "closed" || o.status === "PARTIAL" || o.status === "WAITING FOR APPROVAL" || late ? <Badge tone={o.tone}>{late ? "LATE" : o.status}</Badge> : null}
+        {o.state === "closed" || o.status === "PARTIAL" || o.status === "WAITING FOR APPROVAL" || late ? <Badge tone={o.tone}>{late ? "Late" : statusWord(o.status)}</Badge> : null}
       </span>
     </Link>
   );
@@ -160,7 +162,7 @@ function DispatchRow({ o, linkable }: { o: OrderRow; linkable: boolean }) {
         )}
         {done !== undefined && <ProgressBar value={done} max={Math.max(total, 1)} color={done >= total ? "#1E7A46" : "#1D4ED8"} />}
       </span>
-      <span className="md:justify-self-end"><Badge tone={o.tone}>{o.status}</Badge></span>
+      <span className="md:justify-self-end"><Badge tone={o.tone}>{statusWord(o.status)}</Badge></span>
     </>
   );
   return linkable && o.href ? <Link href={o.href} className={`${cls} hover:bg-canvas`}>{body}</Link> : <div className={cls}>{body}</div>;
@@ -218,7 +220,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const parties = orderParties(sideRows);
 
   // Customer POs: the same tracker as Customer demand, so a PO opens into its parts and weeks.
-  const trackFilter = (TRACKER_FILTERS.find(([k]) => k === sp.state)?.[0] ?? (sp.state === "closed" ? "delivered" : "open")) as TrackerFilter;
+  const trackFilter = (TRACKER_FILTERS.find(([k]) => k === sp.state)?.[0] ?? "open") as TrackerFilter;
   const track = side === "out" && outView === "pos" ? await poTracker({ filter: trackFilter, q: sp.q?.trim() || undefined, customerId: sp.party || undefined }) : null;
   const customers = side === "out" && outView === "pos" ? await db.customer.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
   const drafts = track && canCustomer && !sp.q && !sp.party ? await draftPos() : [];
@@ -231,17 +233,15 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     db.customer.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
     db.item.findMany({ where: { category: "FG", active: true }, orderBy: { code: "asc" } }),
     db.fgBox.findMany({ where: { status: "IN_STOCK", dispatchId: null, lot: { pdiStatus: { notIn: ["PENDING", "HOLD"] } } }, select: { customerId: true, qty: true, lot: { select: { itemId: true } } } }),
-    db.demandLine.findMany({ where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { gte: today, lte: new Date(today.getTime() + 14 * 86_400_000) } }, orderBy: { dueDate: "asc" }, take: 200 }),
+    db.demandLine.findMany({ where: { type: { in: ["FIRM", "SPOT"] }, shippedQty: { lt: db.demandLine.fields.qty } }, orderBy: { dueDate: "asc" }, take: 2000 }),
   ]) : null;
   const dcParts: LineOption[] = dcData ? dcData[1].map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom })) : [];
   const ready: Record<string, Record<string, number>> = {};
   for (const b of dcData?.[2] ?? []) { const m = (ready[b.customerId] ??= {}); m[b.lot.itemId] = (m[b.lot.itemId] ?? 0) + b.qty; }
-  const wants = new Map<string, Suggestion>();
-  for (const d of dcData?.[3] ?? []) {
-    const k = `${d.customerId}:${d.fgItemId}`;
-    const w = wants.get(k);
-    if (w) w.qty += d.qty; else wants.set(k, { customerId: d.customerId, itemId: d.fgItemId, qty: d.qty, due: day(d.dueDate) });
-  }
+  const suggestions = dcData ? pickSuggestions(
+    dcData[3].map((d) => ({ customerId: d.customerId, itemId: d.fgItemId, open: d.qty - d.shippedQty, due: day(d.dueDate), soon: d.dueDate.getTime() <= today.getTime() + 14 * 86_400_000 })),
+    dcData[2].map((b) => ({ customerId: b.customerId, itemId: b.lot.itemId, qty: b.qty })),
+  ) : [];
   const closeHref = side === "in" ? u({}) : outView === "dispatches" ? u({}) : t({});
 
   const btnLink = "flex min-h-10 flex-none items-center gap-1.5 whitespace-nowrap rounded-[10px] bg-accent px-3.5 text-[13px] font-semibold text-white hover:bg-accent-hover";
@@ -418,7 +418,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <SidePanel title="New pick list" subtitle="Choose the customer, then the parts to load" closeHref={closeHref}>
           <Flash error={sp.error} />
           <Card className="space-y-3">
-            <NewPickListForm action={createPickList} first={sp.customer} customers={dcData[0].map((c) => ({ id: c.id, name: c.name }))} parts={dcParts} ready={ready} suggestions={[...wants.values()]} />
+            <NewPickListForm action={createPickList} first={sp.customer} customers={dcData[0].map((c) => ({ id: c.id, name: c.name }))} parts={dcParts} ready={ready} suggestions={suggestions} />
           </Card>
         </SidePanel>
       )}

@@ -16,6 +16,7 @@ import { SearchBar } from "@/components/search-bar";
 import { matches } from "@/lib/url";
 import { ViewAccessRow } from "@/components/view-access-row";
 import { HubAccessRow } from "@/components/hub-access-row";
+import { nameOf } from "@/server/names";
 
 export const instant = false;
 
@@ -63,15 +64,15 @@ async function saveRules(formData: FormData) {
 async function create(formData: FormData) {
   "use server";
   await requirePermission("users.manage");
-  let key = "";
-  return runAction(() => at(key), "Role created. Tick the screens it needs, then save.", async () => {
+  let key = "", what = "";
+  return runAction(() => at(key), () => `Role ${what} created. Tick the screens it needs, then save.`, async () => {
     // "Start from" copies another role's screens so a new role is a small edit rather than a blank sheet.
     const from = (await listRoles()).find((r) => r.key === String(formData.get("from") || ""));
     const role = await createRole({
       ...read(formData), allAccess: false,
       views: from ? resolveAccess(from).views : ["trace"], permissions: from?.permissions ?? [], home: from?.home ?? ["needs-you"],
     });
-    key = role.key;
+    key = role.key; what = role.name;
   }, "/settings");
 }
 
@@ -79,8 +80,10 @@ async function save(formData: FormData) {
   "use server";
   await requirePermission("users.manage");
   const key = String(formData.get("key"));
-  return runAction(at(key), "Role saved. Its users see the change on their next page load.", async () => {
+  let what = "";
+  return runAction(at(key), () => `Role ${what} saved. Its users see the change on their next page load.`, async () => {
     await updateRole(key, read(formData));
+    what = await nameOf.role(key);
   });
 }
 
@@ -88,7 +91,8 @@ async function reset(formData: FormData) {
   "use server";
   await requirePermission("users.manage");
   const key = String(formData.get("key"));
-  return runAction(at(key), "Role reset to its defaults.", async () => {
+  const what = await nameOf.role(key);
+  return runAction(at(key), `Role ${what} reset to its defaults.`, async () => {
     await resetRole(key);
   });
 }
@@ -97,7 +101,8 @@ async function remove(formData: FormData) {
   "use server";
   await requirePermission("users.manage");
   const key = String(formData.get("key"));
-  return runAction("/settings", "Role deleted.", async () => {
+  const what = await nameOf.role(key);
+  return runAction("/settings", `Role ${what} deleted.`, async () => {
     await deleteRole(key);
   }, at(key));
 }
@@ -107,7 +112,7 @@ async function addUser(formData: FormData) {
   "use server";
   await requirePermission("users.manage");
   const role = String(formData.get("role") || "");
-  return runAction(at(role, "people"), "User added. Share the password securely and ask them to change it from Account.", async () => {
+  return runAction(at(role, "people"), `User ${String(formData.get("name") || "").trim()} added. Share the password securely and ask them to change it from Account.`, async () => {
     await createUser({
       email: String(formData.get("email") || ""), name: String(formData.get("name") || ""),
       role, password: String(formData.get("password") || ""),
@@ -120,7 +125,7 @@ async function saveUser(formData: FormData) {
   const actor = await requirePermission("users.manage");
   const from = String(formData.get("from") || "");
   const to = String(formData.get("role") || "");
-  return runAction(at(from, "people"), to === from ? "User updated." : "User updated and moved to the other role.", async () => {
+  return runAction(at(from, "people"), `User ${String(formData.get("name") || "").trim()} ${to === from ? "updated" : "updated and moved to the other role"}.`, async () => {
     await updateUser(String(formData.get("id")), actor.id, {
       name: String(formData.get("name") || ""), role: to, active: formData.get("active") === "on",
     });
@@ -130,7 +135,8 @@ async function saveUser(formData: FormData) {
 async function resetUserPassword(formData: FormData) {
   "use server";
   await requirePermission("users.manage");
-  return runAction(at(String(formData.get("from") || ""), "people"), "Password reset. That user's scanner tokens were revoked.", async () => {
+  const who = await nameOf.user(formData.get("id"));
+  return runAction(at(String(formData.get("from") || ""), "people"), `Password reset for ${who}. Their scanner has to sign in again.`, async () => {
     await resetPassword(String(formData.get("id")), String(formData.get("password") || ""));
   });
 }

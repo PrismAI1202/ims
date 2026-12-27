@@ -17,7 +17,7 @@ export interface TodoLot { category: string; state: "qc" | "store" | "rejected";
 export interface TodoInput {
   now: Date; slips: TodoSlip[]; pos: TodoPo[]; staging: TodoLot[];
   gate: number;                              // trucks let in with no GRN yet
-  slipsOut: number;                          // issue slips with material still at the machines
+  slipsOut: number;                          // issue slips with material to come back
   toOrder: string[];                         // item codes the planner asked for
   posToApprove: number; toCount: number; toRestock: number;
   toRelease: number;                         // customer POs due in 7 days waiting on parts in WIP
@@ -79,7 +79,7 @@ export function storeTodos(inp: TodoInput): Todo[] {
   if (inp.posToApprove) add(2.6, { key: "approve", when: "now", needs: "approve", title: `Approve ${some(inp.posToApprove, "supplier order")}`, sub: "They go to the supplier once you approve", action: "Approve", href: "/purchase/approvals" });
   if (inp.toCount) add(3.5, { key: "count", when: "now", needs: "count", title: `Count ${some(inp.toCount, "consumable")}`, sub: "Today's day-end count", action: "Count", href: "/stock?store=consumables&view=count" });
   if (inp.toRestock) add(3.6, { key: "restock", when: "now", needs: "order", title: `Restock ${some(inp.toRestock, "consumable")}`, sub: "Running low for how fast they are used", action: "Restock", href: "/stock?store=consumables&view=restock" });
-  if (inp.slipsOut) add(4.5, { key: "returns", when: "next", needs: "return", title: `Take back what is left from ${some(inp.slipsOut, "issue slip")}`, sub: "Material still at the machines", action: "Check returns", href: "/issue-desk?tab=returns" });
+  if (inp.slipsOut) add(4.5, { key: "returns", when: "next", needs: "return", title: `Take back what is left from ${some(inp.slipsOut, "issue slip")}`, sub: "Given beyond what the jobs need", action: "Check returns", href: "/issue-desk?tab=returns" });
 
   // What can be done now, then what is stuck (so it is not lost at the bottom), then what is coming up. Each in the order given: jobs by their start, orders by their date.
   const group = { now: 0, blocked: 1, next: 2 };

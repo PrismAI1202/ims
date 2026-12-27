@@ -68,6 +68,7 @@ function place(path: string, p: URLSearchParams): { screen: string; tail: Crumb[
       return { screen: "/issue-desk", tail: get("ret") ? [list, { label: "Return" }] : get("slip") ? [list, { label: "MR slip" }] : [list] };
     }
     case "planning": return { screen: "/planning", tail: b === "import" ? [{ label: "Upload a plan" }] : [] };
+    case "requests": return { screen: "/production", tail: [{ label: "Material requests", tab: true }] };
     case "production": return { screen: "/production", tail: get("view") === "history" ? [{ label: "History" }] : [] };
     case "maintenance": {
       const tab = get("id") ? "moulds" : get("machine") ? "machines" : get("tab");
@@ -94,8 +95,9 @@ export function trailFor(path: string, params: URLSearchParams, menu: readonly C
   if (path === "/dashboard" || path === "/") return [];
   const at = place(path, params), mine = (href: string) => menu.find((m) => m.href === href);
   // Receiving is a tab of Stores. A role without Stores has it as a screen of its own.
-  const screen = path === "/grn" && !mine("/stock") ? "/grn" : at.screen;
-  const tail = screen === "/grn" ? [] : own ?? at.tail;
+  // Material requests is a part of Production, in the same way.
+  const alone = (path === "/grn" && !mine("/stock")) || (path === "/requests" && !mine("/production")), screen = alone ? path : at.screen;
+  const tail = alone ? [] : own ?? at.tail;
   const open = mine(screen), view = VIEWS.find((v) => v.href === screen);
   const first: Crumb = { label: open ? short(open.name) : NAMES[screen] ?? short(view?.name ?? "") };
   if (open) first.href = screen;

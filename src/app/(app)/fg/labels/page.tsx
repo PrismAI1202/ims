@@ -1,3 +1,4 @@
+import { PrintButton } from "@/components/print-button";
 import { Form } from "@/components/form";
 import { notFound, redirect } from "next/navigation";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
@@ -41,7 +42,8 @@ export default async function LabelsPage({ searchParams }: { searchParams: Promi
     <div className="space-y-4">
       <Flash error={error} ok={ok} />
       <div className="flex flex-wrap items-center gap-4 text-sm text-ink-2 print:hidden">
-        <span>{labels.length} label{labels.length > 1 ? "s" : ""}. Use your browser&apos;s Print for a normal printer.</span>
+        <span>{labels.length} label{labels.length > 1 ? "s" : ""}</span>
+        <PrintButton>Print labels</PrintButton>
         <DownloadLink href={`/api/v1/zpl?boxes=${encodeURIComponent(codes.join(","))}`}>Download ZPL for a thermal printer</DownloadLink>
         {printerFromEnv() && (
           <Form action={printToPrinter}><input type="hidden" name="boxes" value={codes.join(",")} /><button className={btnCls}>Send to label printer</button></Form>

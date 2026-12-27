@@ -77,7 +77,7 @@ export async function computeMetrics(db: Db = defaultDb, now = new Date()): Prom
       db.dispatch.count({ where: { status: "DISPATCHED", dispatchedAt: { gte: f, lt: t } } }),
       db.bookingConsumption.findMany({ where: { booking: { producedAt: { gte: f, lt: t } } }, include: { item: true } }),
     ]);
-    const rejected = lots.filter((l) => l.qcStatus === "REJECTED" || l.qcStatus === "DEVIATED").length;
+    const rejected = lots.filter((l) => l.qcStatus === "REJECTED").length, deviated = lots.filter((l) => l.qcStatus === "DEVIATED").length;
     const rate = lots.length ? rejected / lots.length : 0;
     const kg = (cats: string[]) => consumption.filter((c) => cats.includes(c.item.category)).reduce((a, c) => a + Number(c.expectedQty), 0);
     const regrind = kg(["REGRIND"]), fed = kg(["RM_RESIN", "RM_MASTERBATCH", "REGRIND"]);
@@ -88,12 +88,13 @@ export async function computeMetrics(db: Db = defaultDb, now = new Date()): Prom
     const all = aggregate(bRows.filter((b) => b.day >= cut), dRows.filter((d) => d.day >= cut), shiftMinutes, () => "plant").get("plant");
     const breaks = dRows.filter((d) => d.day >= cut && d.reason === "MACHINE_BREAKDOWN");
     const rel = reliability(all ? all.plannedMin - all.downMin : 0, breaks.length, breaks.reduce((a, d) => a + d.minutes, 0));
-    const belowMin = stock.filter((s) => s.status === "RED").length;
+    // Finished parts are made, not bought, so they are counted apart from what needs a PO.
+    const low = stock.filter((s) => s.status === "RED"), lowParts = low.filter((s) => s.category === "FG").length, belowMin = low.length - lowParts;
     const overdue = maint.filter((m) => m.state === "OVERDUE");
     const out = returnables.reduce((a, r) => a + r.balance, 0);
     return [
-      { label: "QC lot rejects", value: `${rejected} of ${lots.length}`, note: lots.length ? `${(rate * 100).toFixed(1)}% of lots` : "No lots received", tone: tone(rejected === 0, rate < 0.1), href: "/quality?tab=inward" },
-      { label: "Items below min", value: String(belowMin), note: belowMin ? "Raise POs · live count" : "All above min · live count", tone: tone(belowMin === 0), href: "/stock?status=RED" },
+      { label: "QC lot rejects", value: `${rejected} of ${lots.length}`, note: lots.length ? `${(rate * 100).toFixed(1)}% of lots${deviated ? `, ${deviated} more used on deviation` : ""}` : "No lots received", tone: tone(rejected === 0, rate < 0.1), href: "/quality?tab=inward" },
+      { label: "Bought items below min", value: String(belowMin), note: `${belowMin ? "Raise POs" : "All above min"}${lowParts ? ` · ${lowParts} finished part${lowParts === 1 ? "" : "s"} below min, to make` : ""} · live count`, tone: tone(belowMin === 0), href: "/stock?status=RED" },
       { label: "Regrind usage", value: rpct === null ? "—" : `${rpct.toFixed(1)}%`, note: "Limit 20%", tone: rpct === null ? "neutral" : tone(rpct <= 20), href: "/production" },
       { label: "Dispatches", value: String(dispatched), note: "Loads shipped", tone: "neutral", href: "/orders?kind=dispatch" },
       { label: "MTBF (plant)", value: rel.mtbfHours === null ? "—" : `${rel.mtbfHours} h`, note: "Run h ÷ breakdowns · 30 d", tone: "neutral", href: "/maintenance?tab=machines" },

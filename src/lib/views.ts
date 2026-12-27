@@ -7,7 +7,7 @@ import type { Permission } from "@/server/auth/permissions";
 // Home, Account and Sync centre are open to every signed-in user and are not listed here.
 
 export type ViewKey =
-  | "process" | "orders" | "metrics"
+  | "orders" | "metrics"
   | "masters" | "settings" | "partners" | "bom" | "demand"
   | "mrp" | "grn" | "quality"
   | "stock" | "requests" | "scan" | "production" | "fg" | "planning" | "maintenance"
@@ -65,7 +65,6 @@ export type ViewGroup = "OVERVIEW" | "SET UP" | "BUY & RECEIVE" | "STORE & SHOP 
 export const VIEW_GROUPS: ViewGroup[] = ["OVERVIEW", "SET UP", "BUY & RECEIVE", "STORE & SHOP FLOOR", "QUALITY", "SHIP", "TRACE & REPORTS"];
 
 export const VIEWS: ViewDef[] = [
-  { key: "process", href: "/process", name: "Process", what: "Live 11-step plant process with what is waiting at each step", group: "OVERVIEW", bar: "#C2410C" },
   { key: "orders", href: "/orders", name: "Orders", what: "Supplier POs, dispatches and customer orders in one filterable list; raise POs and pick lists", group: "OVERVIEW", bar: "#1D4ED8", actions: ["po.manage", "po.approve", "dispatch.manage"] },
   { key: "metrics", href: "/metrics", name: "Metrics", what: "OEE, downtime, rejects, regrind and maintenance KPIs", group: "OVERVIEW", bar: "#1E7A46" },
 
@@ -84,7 +83,7 @@ export const VIEWS: ViewDef[] = [
 
   { key: "requests", href: "/issue-desk", name: "Issue desk", what: "MR slips from the shop floor, issued FIFO from every store on one issue slip, and what comes back checked in", group: "STORE & SHOP FLOOR", bar: "#1E7A46",
     hubNote: "One flow with different owners: tick the steps this role takes part in. The screen shows only those steps.", tabs: [
-    { tab: "request", label: "Ask for material", what: "Ask the store for what the jobs on the machine plan need, on their own Material requests screen (production)", permission: "request.create" },
+    { tab: "request", label: "Ask for material", what: "Ask the store for what the jobs on the machine plan need, under Production · Material requests", permission: "request.create" },
     { tab: "issue", label: "Issue FIFO to machines", what: "Issue MR slips FIFO, with supplier and make on the slip (stores)", permission: "stock.issue" },
     { tab: "return", label: "Return unused material", what: "Check what is left of an issue slip back into its store (stores)", permission: "material.return" },
   ] },
@@ -94,7 +93,7 @@ export const VIEWS: ViewDef[] = [
     { label: "Edit layout", permissions: ["stock.transfer", "bins.manage"] },
   ] },
   { key: "scan", href: "/scan", name: "Offline scanner", what: "Scan to issue, transfer or load with no signal; reached from the steps that scan, never from the menu", group: "STORE & SHOP FLOOR", bar: "#15171A" },
-  { key: "production", href: "/production", name: "Production", what: "Hourly booking, downtime with reason codes, runner and regrind", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", requires: "production.book", actions: ["downtime.log"] },
+  { key: "production", href: "/production", name: "Production", what: "The planned jobs: ask for their material, book production, log stops", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", requires: "production.book", actions: ["downtime.log"] },
   { key: "fg", href: "/fg", name: "Finished goods", what: "Which customer POs to pack next, what waits for QA, and every box with its label; the returnable crate ledger", group: "STORE & SHOP FLOOR", bar: "#6B4FB0", tabs: [
     { tab: "pack", label: "Pack & label", what: "Pack good parts into customer boxes and print the labels", permission: "fg.pack" },
     { tab: "crates", label: "Crates", what: "Returnable crates and trolleys issued to and returned by customers", permission: "crates.manage" },

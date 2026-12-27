@@ -58,7 +58,7 @@ describe("issue slips", () => {
     const slips = await openIssueSlips(db);
     expect(slips).toHaveLength(1);
     expect(slips[0]).toMatchObject({ slipNumber, requestNumber: "MR-1" });
-    expect(slips[0].lines[0]).toMatchObject({ lotNumber: "LOT-A", issued: 75, out: 75 });
+    expect(slips[0].lines[0]).toMatchObject({ lotNumber: "LOT-A", issued: 75, left: 75, out: 15 }); // 60 is what was asked for
   });
 
   it("gives a lone issue (the offline scanner) a slip of its own, numbered on", async () => {
@@ -70,15 +70,17 @@ describe("issue slips", () => {
     expect(slips).toEqual(["001", "002"]);
   });
 
-  it("shows each slip what it gave, and takes a return off its own slip", async () => {
+  it("lists only what went out beyond what was asked, and takes returns off it", async () => {
     await lotIn("LOT-A", ids.resin, ids.rm, 200);
-    const req = await db.materialRequest.create({ data: { requestNumber: "MR-1", lines: { create: [{ itemId: ids.resin, qty: 125 }] } }, include: { lines: true } });
+    const req = await db.materialRequest.create({ data: { requestNumber: "MR-1", lines: { create: [{ itemId: ids.resin, qty: 110 }] } }, include: { lines: true } });
     const give = (qty: number) => issueOnSlip([{ requestLineId: req.lines[0].id, lotNumber: "LOT-A", locationCode: "R1-01-01", qty }], db);
     const a = await give(100), b = await give(25);
     const left = async () => Object.fromEntries((await openIssueSlips(db)).map((s) => [s.slipNumber, s.lines[0].out]));
-    expect(await left()).toEqual({ [a.slipNumber]: 100, [b.slipNumber]: 25 });
+    expect(await left()).toEqual({ [b.slipNumber]: 15 }); // the 15 over what was asked went out last, so slip a has nothing to give back
     await returnMaterial({ lotNumber: "LOT-A", locationCode: "R1-01-01", qty: 10, slip: b.slipNumber }, db);
-    expect(await left()).toEqual({ [a.slipNumber]: 100, [b.slipNumber]: 15 });
+    expect(await left()).toEqual({ [b.slipNumber]: 5 });
+    await returnMaterial({ lotNumber: "LOT-A", locationCode: "R1-01-01", qty: 5, slip: a.slipNumber }, db);
+    expect(await left()).toEqual({});
   });
 
   it("won't issue an alternate grade QA hasn't approved", async () => {

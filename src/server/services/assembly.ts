@@ -10,9 +10,11 @@ import { joinPacksIn } from "./packs";
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
 
 // Moulded parts out for assembly. They stay in stock at a place of their own (a location of type ASSEMBLY), so the plan doesn't make or
-// buy them again, and nothing can be packed or sent from there. QA checks them when they are assembled: good parts stay there, passed,
+// buy them again, and nothing can be packed or sent from there. Someone says when they are assembled (`finishAssembly`, all or part of a
+// lot: StockBalance.assembledQty), and only then does QA see them. QA checks them: good parts stay there, passed,
 // for the store to put away in WIP or move to FG (`leaveAssembly`); bad ones leave stock.
 
 /** `refType` of the moves to assembly, and of what the check after it found. */
@@ -57,6 +59,8 @@ export async function sendForAssembly(input: { lotNumber?: string; lotNumbers?: 
 
 export interface AtAssembly {
   lotNumber: string; code: string; name: string; qty: number; since: Date; note: string | null; hold: boolean;
+  /** How many of them are assembled, and so with QA; the rest are still being worked on. */
+  assembled: number; assembledAt: Date | null;
   /** QA passed these parts at Final QC; they wait for the store to put them away in WIP or move them to FG. */
   passed: boolean;
   /** Count & label packs: the lot they were split from, and their order in it. */
@@ -64,7 +68,7 @@ export interface AtAssembly {
 }
 
 /** What is out for assembly, longest out first. */
-export async function atAssembly(db: Db = defaultDb): Promise<AtAssembly[]> {
+export async function atAssembly(db: Db | Tx = defaultDb): Promise<AtAssembly[]> {
   const rows = await db.stockBalance.findMany({ where: { qty: { gt: 0 }, location: { type: "ASSEMBLY" } }, include: { lot: { include: { item: true, parentLot: { select: { lotNumber: true } } } } } });
   const ids = rows.map((r) => r.lotId);
   const [sent, checks] = await Promise.all([
@@ -76,10 +80,40 @@ export async function atAssembly(db: Db = defaultDb): Promise<AtAssembly[]> {
     const check = checks.find((c) => c.lotId === r.lotId);
     return {
       lotNumber: r.lot.lotNumber, code: r.lot.item.code, name: r.lot.item.name, qty: Number(r.qty), since: last?.createdAt ?? r.lot.receivedAt, note: last?.note ?? null,
-      hold: r.lot.pdiStatus === "HOLD", passed: !!check && (!last || check.inspectedAt >= last.createdAt),
+      hold: r.lot.pdiStatus === "HOLD", assembled: Math.min(Number(r.assembledQty), Number(r.qty)), assembledAt: r.assembledAt, passed: !!check && (!last || check.inspectedAt >= last.createdAt),
       parent: r.lot.parentLot?.lotNumber ?? null, packNo: r.lot.packNo,
     };
   }).sort((a, b) => a.since.getTime() - b.since.getTime());
+}
+
+/** The parts are assembled: QA can check them now. All that is left of the lot (or its packs) unless `qty` says fewer. Returns how many. */
+export async function finishAssembly(input: { lotNumbers: string[]; qty?: number; userId?: string }, db: Db = defaultDb): Promise<number> {
+  const names = [...new Set(input.lotNumbers.map((l) => l.trim()).filter(Boolean))];
+  if (names.length === 0) throw new DomainError("Pick a lot at assembly.");
+  if (input.qty !== undefined && (!Number.isInteger(input.qty) || input.qty <= 0)) throw new DomainError("Enter how many parts are assembled, as a whole number.", ["qty"]);
+  return db.$transaction(async (tx) => {
+    const out = (await atAssembly(tx)).filter((r) => names.includes(r.lotNumber) && !r.passed).sort((a, b) => (a.packNo ?? 0) - (b.packNo ?? 0));
+    const left = r3(out.reduce((a, r) => a + r.qty - r.assembled, 0)), qty = input.qty ?? left;
+    if (left <= 0) throw new DomainError("These parts are already marked as assembled, or are no longer at assembly. Refresh the page.");
+    if (qty > left) throw new DomainError(`Only ${left} parts are still being assembled.`, ["qty"]);
+    let need = qty;
+    for (const r of out) {
+      const take = Math.min(need, r.qty - r.assembled);
+      if (take <= 1e-9) continue;
+      await tx.stockBalance.updateMany({ where: { lot: { lotNumber: r.lotNumber }, location: { type: "ASSEMBLY" } }, data: { assembledQty: { increment: take }, assembledAt: new Date(), assembledById: input.userId } });
+      need -= take;
+    }
+    return qty;
+  });
+}
+
+/** Marked as assembled by mistake: the parts QA hasn't checked yet are being assembled again. */
+export async function undoFinish(lotNumbers: string[], db: Db = defaultDb): Promise<void> {
+  await db.$transaction(async (tx) => {
+    const out = (await atAssembly(tx)).filter((r) => lotNumbers.includes(r.lotNumber) && !r.passed && r.assembled > 0);
+    if (out.length === 0) throw new DomainError("QA has already checked these parts, or they have moved. Refresh the page.");
+    await tx.stockBalance.updateMany({ where: { lot: { lotNumber: { in: out.map((r) => r.lotNumber) } }, location: { type: "ASSEMBLY" } }, data: { assembledQty: 0, assembledAt: null, assembledById: null } });
+  });
 }
 
 /** Parts sent by mistake go back to the WIP store as they were. */
@@ -176,6 +210,8 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
     const held = await tx.stockBalance.findFirst({ where: { lotId: lot.id, location: { type: "ASSEMBLY" } } });
     const out = Number(held?.qty ?? 0);
     if (!held || good + bad > out) throw new DomainError(`Only ${out} of ${lot.lotNumber} ${out === 1 ? "is" : "are"} at assembly.`, ["good", "bad"]);
+    const done = Number(held.assembledQty);
+    if (input.finalQc && good + bad > done) throw new DomainError(done > 0 ? `Only ${done} of ${lot.lotNumber} are assembled so far. Production marks the rest as finished first.` : `${lot.lotNumber} is still being assembled. Production marks it as finished first (Production, Assembly).`, ["checked"]);
 
     const bin = good === 0 ? null : input.finalQc ? { id: held.locationId, code: (await tx.location.findUniqueOrThrow({ where: { id: held.locationId } })).code } : fgBin;
     const report = input.finalQc ? await nextNumber(tx, "QR", "qcInspection") : null;
@@ -187,6 +223,10 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
       if (took.count !== 1) throw new DomainError("These parts were just checked by someone else. Refresh the page.");
       await tx.stockTransaction.create({ data: { type: "SCRAP", lotId: lot.id, locationId: held.locationId, qty: -bad, refType: ASSEMBLY_QC, note: reason, userId: input.userId } });
     }
+
+    // What QA checked no longer waits for it; good parts that stay as this lot keep counting as assembled.
+    const staysHere = !!input.finalQc && good === out - bad;
+    if (input.finalQc) await tx.stockBalance.update({ where: { id: held.id }, data: { assembledQty: staysHere ? good : r3(done - good - bad) } });
 
     let passed = lot;
     if (bin) {
@@ -205,7 +245,7 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
             expiryDate: lot.expiryDate, qcStatus: lot.qcStatus, pdiStatus: lot.pdiStatus, demandLineId: lot.demandLineId, ...checked,
           },
         });
-        await tx.stockBalance.create({ data: { lotId: passed.id, locationId: bin.id, qty: good } });
+        await tx.stockBalance.create({ data: { lotId: passed.id, locationId: bin.id, qty: good, ...(input.finalQc && { assembledQty: good, assembledAt: held.assembledAt, assembledById: held.assembledById }) } });
         await tx.stockTransaction.createMany({ data: [
           { type: "TRANSFER", lotId: lot.id, locationId: held.locationId, qty: -good, refType: ASSEMBLY_QC, refId: passed.lotNumber, userId: input.userId },
           { type: "TRANSFER", lotId: passed.id, locationId: bin.id, qty: good, refType: ASSEMBLY_QC, refId: lot.lotNumber, userId: input.userId },

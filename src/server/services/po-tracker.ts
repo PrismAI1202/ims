@@ -6,6 +6,7 @@ import { qtyByDay } from "@/lib/machine-plan";
 import { dayStart, plantDay } from "@/lib/plant-time";
 import { basePo, poKeyOf } from "@/lib/po-key";
 import { runOf } from "./planning";
+import { podPos } from "./pod";
 
 type Db = PrismaClient;
 const DAY = 86_400_000;
@@ -26,8 +27,8 @@ export interface PoSummary extends Omit<PoRow, "parts" | "mouldingNow" | "packed
 export const summaryOf = ({ parts, mouldingNow, packed, qcPassed, ...r }: PoRow): PoSummary => ({
   ...r, parts: parts.length, partsLeft: parts.filter((p) => p.delivered < p.qty).length, left: r.qty - r.delivered, ready: packed + qcPassed, machines: mouldingNow,
 });
-export type TrackerFilter = "open" | "overdue" | "at-risk" | "delivered" | "all";
-export const TRACKER_FILTERS: [TrackerFilter, string][] = [["open", "Open"], ["overdue", "Overdue"], ["at-risk", "At risk"], ["delivered", "Delivered"], ["all", "All"]];
+export type TrackerFilter = "open" | "overdue" | "at-risk" | "delivered" | "closed" | "all";
+export const TRACKER_FILTERS: [TrackerFilter, string][] = [["open", "Open"], ["overdue", "Overdue"], ["at-risk", "At risk"], ["delivered", "Waiting for POD"], ["closed", "Closed"], ["all", "All"]];
 
 const iso = (x: Date) => x.toISOString().slice(0, 10);
 
@@ -120,6 +121,7 @@ export async function poTracker(opts: { filter?: TrackerFilter; q?: string; cust
       let part = byPart.get(l.fgItemId);
       if (!part) byPart.set(l.fgItemId, (part = { fgItemId: l.fgItemId, code: l.fgItem.code, name: l.fgItem.name, qty: 0, delivered: 0, weeks: [], forecast: 0 }));
       if (l.type === "FORECAST") { part.forecast += l.qty; continue; }
+      if (l.qty === 0) continue; // the PO was closed with a note before any of it was sent
       const p = progress.get(l.id) ?? { delivered: Math.min(l.shippedQty, l.qty), packed: 0, qcPassed: 0, waitingQc: 0, assembly: 0, wip: 0, planned: 0, notPlanned: 0, toDo: 0, linked: 0, readyBy: null, mouldingNow: [] };
       part.weeks.push({ id: l.id, dueDate: iso(l.dueDate), qty: l.qty, type: l.type, ...p });
       part.qty += l.qty; part.delivered += p.delivered;
@@ -140,6 +142,10 @@ export async function poTracker(opts: { filter?: TrackerFilter; q?: string; cust
     });
   }
 
+  // All sent: closed once every delivery has its proof.
+  const sentAll = rows.filter((r) => r.status === "delivered"), closed = new Set((await podPos(db, sentAll.map((r) => r.key))).filter((p) => p.state === "closed").map((p) => p.key));
+  for (const r of sentAll) if (closed.has(r.key)) r.status = "closed";
+
   const mine = opts.customerId ? rows.filter((r) => r.customerId === opts.customerId) : rows;
   const counts = Object.fromEntries(TRACKER_FILTERS.map(([f]) => [f, mine.filter((r) => matchFilter(r, f)).length])) as Record<TrackerFilter, number>;
   const q = opts.q?.trim().toLowerCase();
@@ -156,10 +162,10 @@ export async function poParts(key: string, db: Db = defaultDb, now = new Date())
   return (await poTracker({ filter: "all", key }, db, now)).rows[0]?.parts ?? null;
 }
 
-const RANK: Record<PoState, number> = { overdue: 0, "at-risk": 1, "on-track": 2, "not-started": 3, delivered: 4 };
+const RANK: Record<PoState, number> = { overdue: 0, "at-risk": 1, "on-track": 2, "not-started": 3, delivered: 4, closed: 5 };
 
 function matchFilter(r: PoRow, f: TrackerFilter) {
   if (f === "all") return true;
-  if (f === "open") return r.status !== "delivered";
+  if (f === "open") return r.status !== "delivered" && r.status !== "closed";
   return r.status === f;
 }

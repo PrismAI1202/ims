@@ -2,7 +2,7 @@ import { CrumbTail } from "@/components/breadcrumbs";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { pendingCounts, QUEUES, qcReports } from "@/server/services/quality";
-import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
+import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, returnTo, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 import { matches } from "@/lib/url";
 import { Flash } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
@@ -19,7 +19,7 @@ export const instant = false;
 const ABOUT: Record<CheckTab, { from: string; ref: string; what: string }> = {
   inward: { from: "Supplier", ref: "GRN", what: "Bought material in staging. What passes stays there for the store to count, label and bin." },
   firstqc: { from: "Machine", ref: "Booking", what: "Moulded parts in staging, and rejects from the press. What passes goes to the WIP store." },
-  finalqc: { from: "At", ref: "Booking", what: "Parts back from assembly. A lot split into packs is one row and is checked once. What passes stays at assembly for the store to put away in WIP or move to FG." },
+  finalqc: { from: "At", ref: "Booking", what: "Parts production has marked as assembled. A lot split into packs is one row and is checked once. What passes stays at assembly for the store to put away in WIP or move to FG." },
   pdi: { from: "Bin", ref: "Booking", what: "Packed lots in the FG store. Open a sample of the boxes, then pass or hold the whole lot. Boxes go on a truck only after their lot passes." },
 };
 
@@ -29,8 +29,8 @@ export default async function Quality({ searchParams }: {
 }) {
   const user = await requireView("quality");
   const { tab, show, q, lot, report, check, error, ok, from: rawFrom } = await searchParams;
-  // A check opened from Stores staging goes back there (its back link, and the save). Only a Stores address is taken.
-  const from = rawFrom?.startsWith("/stock?") ? rawFrom : undefined;
+  // A check opened from Stores staging or Traceability goes back there (its back link, and the save).
+  const from = returnTo(rawFrom);
   const allowed = qualityTabs(user.permissions);
   const asked = readTab(tab);
   // Every tab shows, with or without data. Someone who doesn't decide at a check sees what waits and its QC log, and nothing to press.

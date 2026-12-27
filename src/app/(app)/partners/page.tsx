@@ -1,3 +1,4 @@
+import { statusWord } from "@/lib/status-words";
 import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -88,7 +89,6 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
 }
 
 const PO_TONE: Record<string, Tone> = { CLOSED: "ok", CANCELLED: "neutral", REJECTED: "danger", PARTIAL: "warn", PENDING_APPROVAL: "warn" };
-const statusText = (s: string) => ({ APPROVED: "Open", PARTIAL: "Part received", PENDING_APPROVAL: "Waiting for approval", CLOSED: "Closed", CANCELLED: "Cancelled", REJECTED: "Rejected", LOADING: "Loading", DISPATCHED: "Sent" } as Record<string, string>)[s] ?? s;
 
 function OrderCard({ href, id, what, meta, status, tone }: { href: string; id: string; what: string; meta: string; status: string; tone: Tone }) {
   return (
@@ -109,7 +109,7 @@ async function Supplier({ user, id, days, sp }: { user: User; id: string; days: 
   const canAsk = can(user, "price.buy") && s.active;
   const unlisted = sp.panel === "ask" && canAsk ? await db.item.findMany({ where: { active: true, category: { notIn: ["FG", "REGRIND"] }, prices: { none: { supplierId: id } } }, orderBy: { code: "asc" } }) : null;
   const timeline = sp.v === "timeline";
-  const orders: TimelineOrder[] = p.orders.map((o) => ({ key: o.id, id: o.poNumber, href: `/purchase/${o.id}`, date: o.raised, until: o.due ?? undefined, what: o.what, meta: `${o.meta}, ${day(o.raised)}`, status: statusText(o.status), open: o.status === "APPROVED" || o.status === "PARTIAL" }));
+  const orders: TimelineOrder[] = p.orders.map((o) => ({ key: o.id, id: o.poNumber, href: `/purchase/${o.id}`, date: o.raised, until: o.due ?? undefined, what: o.what, meta: `${o.meta}, ${day(o.raised)}`, status: statusWord(o.status), open: o.status === "APPROVED" || o.status === "PARTIAL" }));
 
   return (
     <div className="space-y-5">
@@ -160,7 +160,7 @@ async function Supplier({ user, id, days, sp }: { user: User; id: string; days: 
         </div>
         {p.orders.length === 0 ? <p className="text-sm text-ink-3">No orders yet.</p>
           : timeline ? <PartnerTimeline orders={[...orders].sort((x, y) => x.date.localeCompare(y.date))} today={new Date().toISOString()} />
-          : <ScrollArea size="md" label="All orders"><div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">{p.orders.map((o) => <OrderCard key={o.id} href={`/purchase/${o.id}`} id={o.poNumber} what={o.what} meta={`${o.meta}, ${day(o.raised)}`} status={statusText(o.status)} tone={PO_TONE[o.status] ?? "info"} />)}</div></ScrollArea>}
+          : <ScrollArea size="md" label="All orders"><div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">{p.orders.map((o) => <OrderCard key={o.id} href={`/purchase/${o.id}`} id={o.poNumber} what={o.what} meta={`${o.meta}, ${day(o.raised)}`} status={statusWord(o.status)} tone={PO_TONE[o.status] ?? "info"} />)}</div></ScrollArea>}
       </section>
 
       {sp.panel === "edit" && canEdit && <SidePanel narrow title={`Edit ${s.name}`} closeHref={here}><PartnerForm kind="supplier" v={s} back={here} /></SidePanel>}
@@ -207,7 +207,7 @@ async function Customer({ user, id, days, sp }: { user: User; id: string; days: 
   const due = view === "timeline" ? await db.demandLine.findMany({ where: { customerId: id, type: { in: ["FIRM", "SPOT"] } }, orderBy: { dueDate: "asc" }, include: { fgItem: { select: { code: true, name: true } } } }) : [];
   const timeline: TimelineOrder[] = [
     ...due.map((d) => ({ key: d.id, id: d.fgItem.code, what: d.fgItem.name, date: d.dueDate.toISOString(), meta: `${num(d.qty)} pcs, due ${day(d.dueDate.toISOString())}`, status: d.shippedQty >= d.qty ? "Shipped" : "To ship", open: d.shippedQty < d.qty })),
-    ...(view === "timeline" ? p.dispatches : []).map((d) => ({ key: d.id, id: d.dcNumber, href: `/dispatch/${d.id}`, what: d.what, date: d.at, meta: `${num(d.qty)} pcs, ${day(d.at)}`, status: statusText(d.status), open: d.status === "LOADING" })),
+    ...(view === "timeline" ? p.dispatches : []).map((d) => ({ key: d.id, id: d.dcNumber, href: `/dispatch/${d.id}`, what: d.what, date: d.at, meta: `${num(d.qty)} pcs, ${day(d.at)}`, status: statusWord(d.status), open: d.status === "LOADING" })),
   ].sort((x, y) => x.date.localeCompare(y.date));
 
   return (
@@ -247,7 +247,7 @@ async function Customer({ user, id, days, sp }: { user: User; id: string; days: 
           </>
         )}
         {view === "dispatches" && (p.dispatches.length === 0 ? <p className="text-sm text-ink-3">No dispatches yet.</p> : (
-          <ScrollArea label="Dispatches"><div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">{p.dispatches.map((d) => <OrderCard key={d.id} href={`/dispatch/${d.id}`} id={d.dcNumber} what={d.what} meta={`${num(d.qty)} pcs, ${day(d.at)}`} status={statusText(d.status)} tone={d.status === "LOADING" ? "info" : d.status === "DISPATCHED" ? "ok" : "neutral"} />)}</div></ScrollArea>
+          <ScrollArea label="Dispatches"><div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">{p.dispatches.map((d) => <OrderCard key={d.id} href={`/dispatch/${d.id}`} id={d.dcNumber} what={d.what} meta={`${num(d.qty)} pcs, ${day(d.at)}`} status={statusWord(d.status)} tone={d.status === "LOADING" ? "info" : d.status === "DISPATCHED" ? "ok" : "neutral"} />)}</div></ScrollArea>
         ))}
         {view === "timeline" && (timeline.length ? <ScrollArea label="Timeline"><PartnerTimeline orders={timeline} today={new Date().toISOString()} /></ScrollArea> : <Card><p className="text-sm text-ink-3">No orders yet.</p></Card>)}
       </section>

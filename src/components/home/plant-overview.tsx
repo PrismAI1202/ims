@@ -22,14 +22,10 @@ export async function PlantOverview() {
         </div>
       </div>
       <ul className="divide-y divide-line rounded-xl border border-line">
-        {o.exceptions.map((e) => (
-          <li key={e.label}>
-            <Link href={e.href} className="flex min-h-11 items-center justify-between gap-2 px-3 text-sm">
-              {e.label}
-              <Badge tone={e.n ? "warn" : "ok"}>{e.n}</Badge>
-            </Link>
-          </li>
-        ))}
+        {o.exceptions.map((e) => {
+          const cls = "flex min-h-11 items-center justify-between gap-2 px-3 text-sm", body = <>{e.label}<Badge tone={e.n ? "warn" : "ok"}>{e.n}</Badge></>;
+          return <li key={e.label}>{e.href ? <Link href={e.href} className={cls}>{body}</Link> : <span className={cls}>{body}</span>}</li>;
+        })}
       </ul>
     </Card>
   );

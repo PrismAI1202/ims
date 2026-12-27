@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { coverPart, ordersOf } from "@/lib/plan-orders";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createGrn, createMaterialRequest, createPurchaseOrder, issueStock, recordQc } from "./inventory";
-import { addGrade, addItemGrades, createGroup, decideGrade, listGroups, moveGradeUp } from "./equivalents";
+import { addGrade, addItemGrades, createGroup, decideGrade, gradeItemsOf, listGroups, moveGrade, moveGradeUp, reopenGrade } from "./equivalents";
 import { completePm, logRepair, machinePmRows, machineReliability, mouldRows, PM_CHECKS, recordMachinePm } from "./maintenance";
 import { updateMachine } from "./masters";
 import { blockMachine, closePlanGaps, importPlan, machineHours, moveJob, parseDay, placeJobs, planBoard, planContext, planJobs, removeJob, setMouldChange, setPlanOee, updateJob } from "./planning";
@@ -13,7 +13,7 @@ import { dayStart, HOUR } from "@/lib/plant-time";
 import { jobsAtRisk } from "./plan-deliveries";
 import { productionPlan } from "./job-run";
 import { markPoAccepted, markPoSent } from "./purchase";
-import { askExtra, askForJob, askForJobs, cancelRequest, jobLabels, jobMaterials, loadPlan } from "./job-materials";
+import { askForJob, askForJobs, cancelRequest, editRequest, findRun, jobLabels, jobMaterials, loadPlan } from "./job-materials";
 import { logDowntime } from "./downtime";
 import { computeMetrics } from "./metrics";
 import { getShiftMinutes, setShiftMinutes } from "./settings";
@@ -87,6 +87,44 @@ describe("equivalent groups", () => {
     expect(view.grades.map((x) => x.gradeName)).toEqual(["PH-12N", "H110"]);
   });
 
+  it("moves a grade up and down, and stops at both ends", async () => {
+    const g = await createGroup({ name: "PP", itemId: ids.pp }, db), made: string[] = [];
+    for (const gradeName of ["One", "Two", "Three"]) {
+      const x = await addGrade({ groupId: g.id, gradeName, supplierId: ids.sA, datasheetRef: "f" }, db);
+      await decideGrade({ gradeId: x.id, decision: "APPROVE_ALL" }, db); made.push(x.id);
+    }
+    const order = async () => (await listGroups(db))[0].grades.map((x) => x.gradeName).join();
+    await moveGrade({ gradeId: made[0], dir: "up" }, db); expect(await order()).toBe("One,Two,Three");
+    await moveGrade({ gradeId: made[2], dir: "down" }, db); expect(await order()).toBe("One,Two,Three");
+    await moveGrade({ gradeId: made[0], dir: "down" }, db); expect(await order()).toBe("Two,One,Three");
+    await moveGrade({ gradeId: made[2], dir: "up" }, db); expect(await order()).toBe("Two,Three,One");
+  });
+
+  it("needs a reason to reject, and keeps it", async () => {
+    const g = await createGroup({ name: "PP", itemId: ids.pp }, db);
+    const x = await addGrade({ groupId: g.id, gradeName: "H110", supplierId: ids.sA, datasheetRef: "typed reference" }, db);
+    await expect(decideGrade({ gradeId: x.id, decision: "REJECT", reason: " " }, db)).rejects.toMatchObject({ message: "Say why the grade is rejected.", fields: ["reason"] });
+    await expect(decideGrade({ gradeId: x.id, decision: "" as "REJECT" }, db)).rejects.toThrow("Choose a decision.");
+    await decideGrade({ gradeId: x.id, decision: "REJECT", reason: " Too brittle " }, db);
+    expect((await listGroups(db))[0].grades[0]).toMatchObject({ status: "REJECTED", decisionNote: "Too brittle", datasheetUrl: null, inBoms: [] });
+    await expect(moveGrade({ gradeId: x.id, dir: "up" }, db)).rejects.toThrow(/Only an approved grade/);
+  });
+
+  it("lets QA reopen a decision with a reason, and decide again", async () => {
+    const g = await createGroup({ name: "PP", itemId: ids.pp }, db), one = async () => (await listGroups(db))[0].grades[0];
+    const x = await addGrade({ groupId: g.id, gradeName: "H110", supplierId: ids.sA, datasheetRef: "f" }, db);
+    await expect(reopenGrade({ gradeId: x.id, reason: "New datasheet" }, db)).rejects.toThrow(/already waiting/);
+    await decideGrade({ gradeId: x.id, decision: "APPROVE_ALL" }, db);
+    await expect(reopenGrade({ gradeId: x.id, reason: "" }, db)).rejects.toMatchObject({ fields: ["reason"] });
+    await reopenGrade({ gradeId: x.id, reason: "Failed on the line" }, db);
+    expect(await one()).toMatchObject({ status: "PENDING_QA", autoApproved: false, decisionNote: "Failed on the line" });
+    await decideGrade({ gradeId: x.id, decision: "REJECT", reason: "Too brittle" }, db);
+    await reopenGrade({ gradeId: x.id, reason: "New trial report" }, db);
+    expect(await one()).toMatchObject({ status: "PENDING_QA", decisionNote: "New trial report" });
+    await decideGrade({ gradeId: x.id, decision: "APPROVE_NON_AUTO" }, db);
+    expect(await one()).toMatchObject({ status: "APPROVED", autoApproved: false, decisionNote: null });
+  });
+
   it("derives each grade's stock from lots received from that vendor", async () => {
     const g = await createGroup({ name: "PP", itemId: ids.pp }, db);
     for (const [supplierId, gradeName] of [[ids.sA, "H110"], [ids.sB, "PH-12N"]] as const) {
@@ -134,6 +172,13 @@ describe("alternate grades picked from Masters", () => {
     await decideGrade({ gradeId: grade.id, decision: "APPROVE_ALL" }, db);
     await issueStock(issue, db);
     expect(Number((await db.stockBalance.findFirstOrThrow({ where: { lot: { lotNumber: "T-ALT" } } })).qty)).toBe(30);
+
+    // Reopened, it can't be issued or booked until QA decides again.
+    expect((await gradeItemsOf(db, [grade.id])).get(alt.id)?.forItemId).toBe(ids.pp);
+    await reopenGrade({ gradeId: grade.id, reason: "Failed on the line" }, db);
+    expect((await gradeItemsOf(db, [grade.id])).size).toBe(0);
+    await expect(issueStock(issue, db)).rejects.toThrow(/hasn't approved/);
+    await decideGrade({ gradeId: grade.id, decision: "APPROVE_ALL" }, db);
 
     // A run fed with it counts it as the BOM's PP once the BOM lists the grade.
     await stockUp("MB-BLK", 100);
@@ -490,27 +535,74 @@ describe("material for planned jobs", () => {
     const j = await job();
     const more = { lines: [{ itemId: ids.pp, qty: 50 }] };
     await expect(send(j, more)).rejects.toThrow(/Say why/);
-    await expect(send(j, { lines: [{ itemId: ids.fgB, qty: 1 }] })).rejects.toThrow(/isn't in this part's BOM/);
+    await expect(send(j, { lines: [{ itemId: ids.fgB, qty: 1 }] })).rejects.toThrow(/isn't kept in the stores/);
     await expect(send(j, { seen: { requests: 0, jobQty: 3000 } })).rejects.toThrow(/changed this job to 4,000/);
     await send(j, { ...more, reason: "start-up scrap" });
     await expect(send(j)).rejects.toThrow(/have changed/);
-    await expect(askExtra({ planSlotId: j.id, lines: [{ itemId: ids.pp, qty: 5 }], reason: " " }, db, NOW)).rejects.toThrow(/why/);
   });
 
-  it("ties an extra request to the job's product and PO, without counting it as the job's own material", async () => {
+  it("keeps what is beyond the job's need as extra on its line, with the reason and the PO, without counting it as the job's own", async () => {
     const cust = await db.customer.create({ data: { code: "C1", name: "Acme", segment: "NON_AUTOMOTIVE" } });
     await db.demandLine.create({ data: { customerId: cust.id, customerRef: "PO-77", fgItemId: ids.fgA, type: "FIRM", qty: 4000, dueDate: new Date("2026-11-30T00:00:00Z") } });
-    const j = await job(), extra = { lines: [{ itemId: ids.pp, qty: 5 }], reason: "A sack split open" };
-    await expect(askExtra({ ...extra, planSlotId: "" }, db, NOW)).rejects.toThrow(/product and PO/);
-    await expect(askExtra({ ...extra, planSlotId: j.id, lines: [{ itemId: ids.fgB, qty: 1 }] }, db, NOW)).rejects.toThrow(/isn't kept in the stores/);
-    const r = await askExtra({ ...extra, planSlotId: j.id }, db, NOW);
+    await send(await job());
+    let [j] = await list();
+    const extra = { lines: [{ itemId: ids.pp, qty: 5 }], reason: "A sack split open" };
+    await expect(send(j, { ...extra, planSlotId: "" })).rejects.toThrow(/Choose the run/);
+    await expect(send(j, { ...extra, lines: [{ itemId: ids.fgB, qty: 1 }] })).rejects.toThrow(/isn't kept in the stores/);
+    const r = await send(j, extra), line = await db.materialRequestLine.findFirstOrThrow({ where: { requestId: r.id } });
     expect(r).toMatchObject({ planSlotId: j.id, fgItemId: ids.fgA, poNumbers: ["PO-77"], parts: null });
-    expect((await list())[0]).toMatchObject({ state: "ask", requests: [], extras: [{ id: r.id, reason: "A sack split open" }] });
-    expect((await send(j)).poNumbers).toEqual(["PO-77"]);
-    await cancelRequest(r.id, db); // though the job's own request came later
+    expect([Number(line.qty), Number(line.extraQty), line.stage]).toEqual([5, 5, "MOULDING"]);
+    [j] = await list();
+    expect(j).toMatchObject({ state: "waiting", run: expect.stringMatching(/^RUN-\d+$/) });
+    expect(j.requests).toHaveLength(2);
+    expect(j.lines.find((l) => l.line.itemId === ids.pp)!.asked).toBe(23.28); // the extra 5 isn't part of the need
+    await cancelRequest(j.requests[0].id, db); // though the extra came later
     // long after the job has ended, the request still says which PO it was for
     const later = new Date(at(24 * 60)), labels = await jobLabels(await loadPlan(db, later), [{ planSlotId: j.id, machineId: null, poNumbers: r.poNumbers }], db);
     expect(labels.get(j.id)!.po).toBe("PO-77");
+  });
+
+  it("takes an extra request for a run made for stock, with no PO", async () => {
+    const j = await job();
+    expect(j).toMatchObject({ po: "stock", pos: [] });
+    expect(await send(j, { lines: [{ itemId: ids.pp, qty: 50 }], reason: "Start-up scrap" })).toMatchObject({ planSlotId: j.id, fgItemId: ids.fgA, poNumbers: [], parts: 4000 });
+  });
+
+  it("asks for assembly and packing on slips of their own, later or after the run, and never as extra", async () => {
+    const [clip, box] = [await db.item.create({ data: { code: "BOP-CLIP", name: "Clip", category: "BOP", uom: "NOS" } }), await db.item.create({ data: { code: "PKG-BOX", name: "Box", category: "PACKAGING", uom: "NOS" } })];
+    const bom = await db.bom.findFirstOrThrow({ where: { fgItemId: ids.fgA } });
+    await db.bomLine.createMany({ data: [{ bomId: bom.id, itemId: clip.id, kind: "BOP", qtyPerPart: 1, stage: "ASSEMBLY" }, { bomId: bom.id, itemId: box.id, kind: "PACKAGING", qtyPerPart: 0.01, stage: "PACKING" }] });
+    await job();
+    let [j] = await list();
+    expect(j.lines.map((l) => l.line.code)).not.toContain("BOP-CLIP");
+    expect(j.later.map((l) => [l.line.code, l.line.stage, l.ask])).toEqual([["BOP-CLIP", "ASSEMBLY", 4000], ["PKG-BOX", "PACKING", 40]]);
+    // Packing first: the run still has its moulding material to ask for.
+    const pack = await send(j, { lines: [{ itemId: box.id, stage: "PACKING", qty: 40 }] });
+    [j] = await list();
+    expect(j).toMatchObject({ state: "ask" });
+    await send(j);
+    [j] = await list();
+    expect([j.state, j.requests.length, j.later.map((l) => l.ask)]).toEqual(["waiting", 2, [4000, 0]]);
+    await cancelRequest(pack.id, db); // the later moulding slip doesn't stand in its way
+    // The run is over: its parts still go to assembly.
+    const after = new Date(at(24 * 10)), done = (await findRun(await loadPlan(db, after), [], j.id, db))!;
+    expect(done).toMatchObject({ ended: true, qty: 4000 });
+    const r = await askForJob({ planSlotId: j.id, seen: { requests: 1, jobQty: 4000 }, lines: [{ itemId: clip.id, stage: "ASSEMBLY", qty: 4000 }] }, db, after);
+    expect(Number((await db.materialRequestLine.findFirstOrThrow({ where: { requestId: r.id } })).extraQty)).toBe(0);
+  });
+
+  it("lets a slip be changed until the store has given it all, never below what was given", async () => {
+    const r = await send(await job()), pp = await db.materialRequestLine.findFirstOrThrow({ where: { requestId: r.id, itemId: ids.pp } }), mb = await db.materialRequestLine.findFirstOrThrow({ where: { requestId: r.id, NOT: { itemId: ids.pp } } });
+    const edit = (lines: { itemId: string; qty: number }[], reason?: string) => editRequest({ id: r.id, lines, reason }, db, NOW);
+    await expect(edit([{ itemId: ids.pp, qty: 60 }])).rejects.toThrow(/Say why/);
+    await edit([{ itemId: ids.pp, qty: 20 }]); // less resin, masterbatch taken off
+    expect((await db.materialRequestLine.findMany({ where: { requestId: r.id } })).map((l) => [l.itemId, Number(l.qty), Number(l.extraQty)])).toEqual([[ids.pp, 20, 0]]);
+    await edit([{ itemId: ids.pp, qty: Number(pp.qty) }, { itemId: mb.itemId, qty: Number(mb.qty) }]);
+    await db.materialRequestLine.updateMany({ where: { requestId: r.id, itemId: ids.pp }, data: { issuedQty: 10 } });
+    await expect(edit([{ itemId: ids.pp, qty: 5 }])).rejects.toThrow(/given 10/);
+    await expect(edit([{ itemId: mb.itemId, qty: 0.5 }])).rejects.toThrow(/given 10/);
+    expect(await edit([{ itemId: ids.pp, qty: 10 }])).toMatchObject({ status: "ISSUED" });
+    await expect(edit([{ itemId: ids.pp, qty: 12 }])).rejects.toThrow(/has given all/);
   });
 
   it("takes what the screen suggested for a running job, though it needs less by the minute", async () => {

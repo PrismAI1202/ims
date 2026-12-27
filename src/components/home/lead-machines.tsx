@@ -38,7 +38,7 @@ export function LeadMachinesView({ machines, planLink, askLink }: { machines: Le
             <div className="min-w-0 space-y-1">
               {!now ? <p className="text-ink-3">Nothing running</p> : (
                 <>
-                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-semibold">{now.part}</span>{now.behind && <Badge tone="danger">Behind</Badge>}{now.state && <Material id={now.id} state={now.state} link={askLink} />}</p>
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="font-semibold">{now.part}</span>{now.behind && <Badge tone="danger">Behind</Badge>}{now.notStarted && <Badge tone="warn">Not started</Badge>}{now.state && <Material id={now.id} state={now.state} link={askLink} />}</p>
                   {now.kind === "JOB" && (
                     <>
                       <ProgressBar value={now.booked} max={now.qty} color={now.behind ? "var(--danger)" : undefined} />

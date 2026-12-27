@@ -14,6 +14,7 @@ import { canRunOn, closeGaps, insertRun, mouldClashes, moveRun, whyNotOn, type P
 import { DAY, dayStart, dueEnd, fmtDay, fmtDuration, fmtMoment, fmtTime, HOUR, MIN, plantDay } from "@/lib/plant-time";
 import { freeStock, mostParts, newShorts, planNeeds, readyAt, shortFor, stopped, stopText } from "@/lib/plan-materials";
 import { coverPart } from "@/lib/plan-orders";
+import { toast } from "@/lib/toast";
 import { href } from "@/lib/url";
 import type { JobOutcome } from "@/server/services/job-run";
 import type { PlanBoardData, PlanPoWeek } from "@/server/services/planning";
@@ -56,12 +57,12 @@ const onOrient = (cb: () => void) => {
 interface Drag { id: string; machineId: string; start: number; moved: boolean; x: number; from: number }
 
 /** The machine plan: the jobs to plan beside one timeline row per machine. Times are worked out here as the planner works, then saved by the server. */
-export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flash }: { data: PlanBoardData; outcomes: Record<string, JobOutcome>; news: React.ReactNode; view: PlanView; manage: boolean; demandLink: boolean; flash: { ok?: string; error?: string } }) {
+export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flash }: { data: PlanBoardData; outcomes: Record<string, JobOutcome>; news: React.ReactNode; view: PlanView; manage: boolean; demandLink: boolean; flash: { error?: string } }) {
   const { from, days: base, jobs, poWeeks, stock, materials } = data;
   const router = useRouter();
   const [ctx, setCtx] = useOptimistic<PlanContext>(data.ctx);
   const [busy, start] = useTransition();
-  const [note, setNote] = useState<{ ok?: string; error?: string }>(flash);
+  const [note, setNote] = useState<{ error?: string }>(flash);
   const [picked, setPicked] = useState<string | null>(null), [qty, setQty] = useState(""), [what, setWhat] = useState<string>(ALL);
   const [panel, setPanel] = useState<"suggest" | "block" | "change" | { run: string } | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -112,7 +113,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
     if (guess) setCtx(guess());
     setNote({});
     // the message and the closing panel wait for the new figures, so they never disagree
-    try { const r = await action(); start(() => { setNote(r); if ("ok" in r) done?.(); }); }
+    try { const r = await action(); start(() => { if ("error" in r) return setNote(r); toast(r.ok); done?.(); }); }
     catch { setNote({ error: "Could not save. Check the connection and try again." }); }
   });
   useEffect(() => {
@@ -264,7 +265,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
           {manage && <Button size="sm" onClick={() => show("suggest")}><Wand2 size={16} aria-hidden />Suggest plan</Button>}
         </div>
       </div>
-      {!panel && <div className="empty:hidden" aria-live="polite"><Flash error={note.error} ok={note.ok} /></div>}
+      {!panel && <div className="empty:hidden" aria-live="polite"><Flash error={note.error} /></div>}
       <div className="-mb-4 empty:hidden">{news}</div>
 
       {/* Machines across need only a narrow column each, so the board takes what its machines need and the list gets the rest. */}
@@ -361,7 +362,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
           </div>
           {ctx.machines.length === 0 && <p className="text-sm text-ink-3">There are no machines yet. Add them under Moulds &amp; Machines, Machines.</p>}
           <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-ink-2" aria-label="What the colours mean">
-            {([["waiting", "Waiting"], ["running", "Running now"], ["late", "Finishes late"], ["blocked", "Maintenance or trial"], ["done", "Finished"], ["notDone", "Not done"]] as const).map(([k, t]) => <li key={k} className="flex items-center gap-1.5"><span aria-hidden className={cn("size-3.5 rounded border", STYLE[k])} />{t}</li>)}
+            {([["waiting", "Not started"], ["running", "Running now"], ["late", "Finishes late"], ["blocked", "Maintenance or trial"], ["done", "Finished"], ["notDone", "Not done"]] as const).map(([k, t]) => <li key={k} className="flex items-center gap-1.5"><span aria-hidden className={cn("size-3.5 rounded border", STYLE[k])} />{t}</li>)}
             <li className="flex items-center gap-1.5"><span aria-hidden className="h-3.5 w-5 rounded border border-border-strong text-ink-2" style={{ background: HATCH }} />Mould change</li>
             <li className="flex items-center gap-1.5"><span aria-hidden className="h-3.5 w-0.5 bg-danger" />Now</li>
             <li className="flex items-center gap-1.5"><TriangleAlert size={13} aria-hidden />Late or not enough material</li>
@@ -383,13 +384,13 @@ function Bar({ run, ctx, lines, box, vertical, pxDay, t0, late, clash, short, wa
 }) {
   const part = run.fgItemId ? ctx.parts[run.fgItemId] : undefined;
   const name = run.kind === "JOB" ? part?.code ?? "Job" : run.kind === "PM" ? "Maintenance" : "Trial";
-  const kind = outcome?.result === "NOT_DONE" ? "notDone" : run.end <= ctx.now ? "done" : run.kind !== "JOB" ? "blocked" : late || clash ? "late" : run.start < ctx.now ? "running" : "waiting";
+  const kind = outcome?.result === "NOT_DONE" ? "notDone" : run.end <= ctx.now ? "done" : run.kind !== "JOB" ? "blocked" : late || clash ? "late" : run.start < ctx.now && outcome?.started ? "running" : "waiting";
   const shown = run.end - Math.max(run.start, t0), setup = Math.max(0, run.start + run.setupMin * MIN - Math.max(run.start, t0));
   const room = vertical ? ((shown - setup) / DAY) * pxDay : Infinity; // height left for text under the mould change
   const amount = run.qty ? `${run.qty.toLocaleString("en-IN")} pcs` : run.note;
   const what = `${name}${run.qty ? ` ${run.qty.toLocaleString("en-IN")} pcs` : ""}`;
   const who = lines ? `, for ${lines[0].customer}, ${poName(lines[0])}${lines.length > 1 ? ` and ${lines.length - 1} more deliver${lines.length === 2 ? "y" : "ies"}` : ""}` : run.forStock ? ", for stock" : "";
-  const about = `${machine}, ${fmtMoment(run.start)} to ${fmtMoment(run.end)}${run.setupMin ? `, mould change ${fmtDuration(run.setupMin)}` : ""}${late ? ", finishes late" : ""}${clash ? ", mould in two places" : ""}${short ? ", not enough material" : waits ? ", waits for a delivery" : ""}${outcome ? `, ${outcome.made.toLocaleString("en-IN")} made` : ""}${kind === "notDone" ? ", not done" : ""}${who}`;
+  const about = `${machine}, ${fmtMoment(run.start)} to ${fmtMoment(run.end)}${run.setupMin ? `, mould change ${fmtDuration(run.setupMin)}` : ""}${late ? ", finishes late" : ""}${clash ? ", mould in two places" : ""}${short ? ", not enough material" : waits ? ", waits for a delivery" : ""}${outcome ? `, ${outcome.made.toLocaleString("en-IN")} made` : ""}${kind === "notDone" ? ", not done" : run.kind === "JOB" && run.start < ctx.now && run.end > ctx.now && !outcome?.started ? ", not started yet" : ""}${who}`;
   return (
     <button type="button" title={`${what}, ${about}`} aria-label={`${what}, ${about}`} onClick={onOpen}
       onPointerDown={(e) => { if (draggable && e.button === 0 && e.pointerType !== "touch") { e.preventDefault(); e.currentTarget.focus(); onGrab(vertical ? e.clientY : e.clientX); } }}

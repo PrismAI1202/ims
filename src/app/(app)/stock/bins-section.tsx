@@ -1,3 +1,4 @@
+import { qcWord } from "@/lib/status-words";
 import Link from "next/link";
 import { Check, Pencil, Plus, Printer } from "lucide-react";
 import { db } from "@/server/db";
@@ -295,7 +296,7 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
                         <div className="text-sm"><Mono className="text-[13px]">{b.lot.lotNumber}</Mono> · {b.lot.item.code}</div>
                         <div className="text-xs text-ink-3">
                           Received {b.lot.receivedAt.toISOString().slice(0, 10)}{b.lot.make ? ` · make ${b.lot.make}` : ""}{b.lot.packNo ? ` · pack ${b.lot.packNo}` : ""}
-                          {b.lot.qcStatus === "APPROVED" ? "" : ` · ${b.lot.qcStatus.replace("_", " ").toLowerCase()}`}
+                          {b.lot.qcStatus === "APPROVED" ? "" : ` · ${qcWord(b.lot.qcStatus).toLowerCase()}`}
                         </div>
                         {b.lot.qcStatus === "PENDING_QC" && (canQc
                           ? <Link href={qcHref(b.lot.lotNumber)} className="inline-block text-xs font-semibold text-accent">Do QC and count for this lot →</Link>

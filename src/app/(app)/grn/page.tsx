@@ -1,3 +1,4 @@
+import { qcWord } from "@/lib/status-words";
 import { ScanField } from "@/components/scan-button";
 import { Form } from "@/components/form";
 import { FileField } from "@/components/file-field";
@@ -15,6 +16,7 @@ import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-pane
 import { Badge, Card, DataTable, Eyebrow, Mono } from "@/components/ui";
 import { StoresFrame } from "@/components/stores/stores-frame";
 import { storeDef, STORES } from "@/lib/stores";
+import { count } from "@/server/names";
 
 export const instant = false;
 
@@ -24,7 +26,8 @@ async function receive(formData: FormData) {
   const poId = String(formData.get("poId"));
   const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { lines: true } });
   const store = STORES.find((s) => s.key === formData.get("store"))?.key;
-  return runAction(store ? `/grn?store=${store}` : "/grn", "GRN posted. Lots are in staging, pending QC.", async () => {
+  let what = "";
+  return runAction(store ? `/grn?store=${store}` : "/grn", () => `${what} in staging, pending QC.`, async () => {
     const lines = po.lines
       .map((l) => ({
         poLineId: l.id,
@@ -49,14 +52,16 @@ async function receive(formData: FormData) {
     const noLot = lines.filter((l) => !l.supplierLotNo.trim());
     if (noLot.length) throw new DomainError("Enter the manufacturer lot / heat number for each line you received.", noLot.map((l) => `lot_${l.poLineId}`));
     try {
-      await createGrn({
+      const grn = await createGrn({
         poId,
         vehicleNumber: String(formData.get("vehicleNumber")),
         invoiceNumber: String(formData.get("invoiceNumber")),
         coaUrl,
         lines,
+        overReason: String(formData.get("overReason") || ""),
         userId: user.id,
       });
+      what = `${grn.grnNumber} posted for ${po.poNumber}: ${count(lines.length, "lot")}`;
     } catch (e) {
       if (e instanceof DomainError && /COA/.test(e.message)) throw new DomainError(e.message, ["coaFile", "coaUrl"]);
       throw e;
@@ -128,13 +133,16 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
               {selected.lines.map((l) => (
                 <div key={l.id} className="grid items-end gap-3 border-t border-line pt-3 first:border-t-0 first:pt-0 md:grid-cols-5">
                   <div className="text-sm"><div className="font-semibold">{l.item.code}</div>
-                    <div className="text-ink-3">{l.item.name} · open <Mono>{Number(l.qty) - Number(l.receivedQty)}</Mono> {l.item.uom}</div></div>
+                    <div className="text-ink-3">{l.item.name} · open <Mono>{Math.max(0, Number(l.qty) - Number(l.receivedQty)).toLocaleString("en-IN")}</Mono> {l.item.uom}</div></div>
                   <div className="text-[13px]"><div>Received qty</div>{l.item.uom === "KG" ? <WeightInput name={`qty_${l.id}`} className={inputCls} /> : <input name={`qty_${l.id}`} type="number" step="any" min="0" aria-label="Received qty" className={inputCls} />}</div>
                   <ScanField label="Mfr lot / heat no." name={`lot_${l.id}`} title="Scan the supplier's lot or heat number" hint="The barcode on the supplier's bag, box or certificate." />
                   <label className="text-[13px]">Make / brand <span className="text-ink-3">(optional)</span><input name={`make_${l.id}`} maxLength={60} placeholder="if bought from a trader" className={inputCls} /></label>
                   <label className="text-[13px]">Bags<input name={`bags_${l.id}`} type="number" min="0" className={inputCls} /></label>
                 </div>
               ))}
+              <label className="block border-t border-line pt-3 text-[13px]">Why more came than was ordered <span className="text-ink-3">(only if it did)</span>
+                <input name="overReason" maxLength={200} placeholder="e.g. supplier sends full bags only" autoComplete="off" className={inputCls} />
+              </label>
             </Card>
             <button className={`${btnCls} w-full md:w-auto`}>Post GRN</button>
           </Form>
@@ -159,7 +167,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
                 <div className="flex flex-wrap gap-1">
                   {g.lines.map((l) => l.lots[0] && (
                     <Badge key={l.id} tone={l.lots[0].qcStatus === "APPROVED" ? "ok" : l.lots[0].qcStatus === "REJECTED" ? "danger" : "warn"}>
-                      {l.lots[0].lotNumber} · {l.lots[0].qcStatus}
+                      {l.lots[0].lotNumber} · {qcWord(l.lots[0].qcStatus)}
                     </Badge>
                   ))}
                 </div>

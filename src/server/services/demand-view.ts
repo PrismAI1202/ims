@@ -30,7 +30,7 @@ export async function demandLines(f: DemandFilter, db: Db = defaultDb, now = new
   const today = iso(now), since = new Date(Date.parse(`${today}T00:00:00Z`) - 90 * DAY);
   const open: Prisma.DemandLineWhereInput = { OR: [{ type: "FORECAST" }, { shippedQty: { lt: db.demandLine.fields.qty } }, ...(f.status === "ship" || f.status === "overdue" ? [] : [{ dueDate: { gte: since } }])] };
   const rows = await db.demandLine.findMany({
-    where: { AND: [open, f.type ? { type: f.type } : {}, key ? whereKey(key) : {}] }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    where: { AND: [{ qty: { gt: 0 } }, open, f.type ? { type: f.type } : {}, key ? whereKey(key) : {}] }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
     select: {
       id: true, customerId: true, customerPoId: true, customerRef: true, dueDate: true, qty: true, shippedQty: true, type: true,
       customer: { select: { name: true, segment: true } }, fgItem: { select: { code: true, name: true } }, customerPo: { select: { poNumber: true } },

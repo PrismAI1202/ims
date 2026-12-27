@@ -4,6 +4,7 @@ import { requirePermission, runAction } from "@/server/auth/guard";
 import { DomainError } from "@/server/services/inventory";
 import { createItemWithSupplier, saveItemWithSuppliers, setActive, syncSupplierCatalogue } from "@/server/services/masters";
 import { readPriceRows } from "@/server/line-form";
+import { count, nameOf } from "@/server/names";
 
 // Each action re-checks the permission itself: layout-level auth does not protect server actions.
 // Forms post the list URL they came from, so saving returns to the same filtered view.
@@ -23,7 +24,7 @@ export async function addItem(f: FormData) {
   let made = 0;
   return runAction(
     safeBack(f.get("back")),
-    () => (made ? `Item created, with ${made} supplier${made === 1 ? "" : "s"}.` : "Item created. Add a supplier so it can be ordered."),
+    () => `Item ${String(f.get("code") ?? "").trim()} created${made ? `, with ${made} supplier${made === 1 ? "" : "s"}.` : ". Add a supplier so it can be ordered."}`,
     async () => {
       const rows = readPriceRows(f, "supplierId").map((r) => ({ supplierId: r.id, price: r.price })); // inside, so a missing price is shown in the form
       await createItemWithSupplier(itemFields(f), rows);
@@ -35,7 +36,8 @@ export async function addItem(f: FormData) {
 export async function saveItem(f: FormData) {
   await requirePermission("masters.manage");
   const id = String(f.get("id"));
-  return runAction(safeBack(f.get("back")), "Item saved.", async () => {
+  const what = await nameOf.item(id);
+  return runAction(safeBack(f.get("back")), `Item ${what} saved.`, async () => {
     // Only an item that shows the supplier list (a bought one) posts it; for the rest the supplier list is left alone.
     const rows = f.get("suppliers") === "1" ? readPriceRows(f, "supplierId").map((r) => ({ supplierId: r.id, price: r.price })) : null;
     await saveItemWithSuppliers(id, itemFields(f), rows);
@@ -45,7 +47,8 @@ export async function saveItem(f: FormData) {
 export async function toggleActive(f: FormData) {
   await requirePermission("masters.manage");
   const active = f.get("active") === "true";
-  return runAction(safeBack(f.get("back")), active ? "Item activated." : "Item deactivated. It no longer appears in pickers; its history is kept.", async () => {
+  const what = await nameOf.item(f.get("id"));
+  return runAction(safeBack(f.get("back")), active ? `Item ${what} activated.` : `Item ${what} deactivated. It no longer appears in pickers; its history is kept.`, async () => {
     await setActive("item", String(f.get("id")), active);
   });
 }
@@ -56,7 +59,8 @@ export async function saveSupplierCatalogue(f: FormData) {
   const id = String(f.get("supplierId"));
   const back = String(f.get("back") || "");
   if (!back.startsWith("/partners")) throw new DomainError("Open the supplier from the list to edit its products.");
-  return runAction(back, "Products saved.", async () => {
+  const who = await nameOf.supplier(id);
+  return runAction(back, `Products of ${who} saved: ${count(f.getAll("itemId").filter(Boolean).length, "product")}.`, async () => {
     await syncSupplierCatalogue(id, readPriceRows(f, "itemId").map((r) => ({ itemId: r.id, price: r.price })));
   });
 }

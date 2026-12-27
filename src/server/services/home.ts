@@ -58,7 +58,7 @@ export async function machineCards(db: Db = defaultDb, now = new Date()): Promis
       last: last ? { number: last.bookingNumber, part: last.bom.fgItem.code, shots: last.shots, good: last.goodParts, reject: last.rejectParts, when: ago(last.producedAt, now) } : null,
       downtimeMin: stops.filter((d) => iso(d.day) === iso(today)).reduce((s, d) => s + d.minutes, 0),
       lastStop: stop ? { reason: DOWNTIME_LABEL[stop.reason] ?? stop.reason, minutes: stop.minutes, when: ago(stop.createdAt, now) } : null,
-      lots: last ? last.lotUses.map((u) => ({ lotNumber: u.lot.lotNumber, item: u.lot.item.code })) : [],
+      lots: last ? last.lotUses.filter((u) => u.lot.item.category !== "BOP" && u.lot.item.category !== "PACKAGING").map((u) => ({ lotNumber: u.lot.lotNumber, item: u.lot.item.code })) : [],
     };
   });
 }
@@ -93,7 +93,7 @@ export async function shipments(db: Db = defaultDb, now = new Date()): Promise<S
 
 export interface Overview {
   oee: number | null; label: string; topStop: { reason: string; minutes: number } | null;
-  exceptions: { label: string; n: number; href: string }[];
+  exceptions: { label: string; n: number; /** Where the list is; none when no screen lists them. */ href?: string }[];
 }
 
 /** Admin's glance: latest OEE, the biggest cause of downtime this month, and what needs a second look. */
@@ -117,8 +117,8 @@ export async function plantOverview(db: Db = defaultDb, now = new Date()): Promi
     label: at < 0 ? "No data yet" : d.labels[at],
     topStop: top ? { reason: top[0], minutes: top[1] } : null,
     exceptions: [
-      { label: "FIFO overrides this week", n: overrides, href: "/process" },
-      { label: "QC deviations this week", n: deviations, href: "/process" },
+      { label: "FIFO overrides this week", n: overrides },
+      { label: "QC deviations this week", n: deviations, href: "/quality?tab=inward&show=log" },
       { label: "Moulds overdue for PM", n: moulds.filter((x) => x.state === "OVERDUE").length, href: "/maintenance" },
     ],
   };

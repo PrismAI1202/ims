@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import {
-  expectedConsumption, KIND_CATEGORY, regrindLimit, regrindShare, round, runnerKg, splitRegrind, stageFor, forMoulding, validateAlternates, validateBomLines, validateBooking,
+  expectedConsumption, isBlend, KIND_CATEGORY, regrindLimit, regrindShare, round, runnerKg, splitRegrind, stageFor, forMoulding, validateAlternates, validateBomLines, validateBooking,
   type BomAltInput, type BomLineInput,
 } from "./bom-math";
 import { finishDrafts } from "./bom-drafts";
@@ -11,6 +11,7 @@ import { getRule } from "./settings";
 import { defaultBin } from "./store-bins";
 import { hasApprovedFirstOff } from "./firstoff";
 import { afterBooking, jobToBook } from "./job-run";
+import { countedUse } from "./lot-use";
 import { lockPlan, recalculatePlan } from "./planning";
 import { bomSecPerPart } from "@/lib/machine-plan";
 
@@ -288,7 +289,14 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
   const requirePdi = await getRule("requirePdi", db);
   const demandLineId = !fgBin ? null : job ? job.demandLineId : await plannedPoWeek(machine.id, bom.fgItemId, db);
   return db.$transaction(async (tx) => {
-    if (job) await lockPlan(tx); // before the numbers, so two bookings for one job can't both miss that it is finished
+    const counted = expected.filter((e) => !isBlend(e.kind) && e.expectedQty > 0);
+    if (job || counted.length) await lockPlan(tx); // before the numbers, so two bookings for one job can't both miss that it is finished, or use the same lot
+    // Bought-out parts come in many packs, so nobody scans them: they come off the lots the store gave the job.
+    const citedUses = cited.map((c) => { const lot = lotByNumber.get(c.lotNumber.trim())!; return { lotId: lot.id, itemId: lot.itemId, qty: c.qty }; });
+    const parts = await countedUse(tx, {
+      needs: counted.map((e) => { const { code, uom } = bom.lines.find((l) => l.itemId === e.itemId)!.item; return { itemId: e.itemId, code, uom, qty: e.expectedQty }; }),
+      cited: citedUses, at: { planSlotId: job?.id, machineId: machine.id },
+    });
     const bookingNumber = await nextNumber(tx, "PB", "productionBooking");
 
     let fgLotId: string | undefined;
@@ -332,12 +340,12 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
         shots: input.shots, goodParts: input.goodParts, rejectParts: input.rejectParts,
         runnerKg: runner, regrindLotId, fgLotId, note: input.note, userId: input.userId, planSlotId: job?.id,
         consumption: { create: expected.map((e) => ({ itemId: e.itemId, expectedQty: e.expectedQty })) },
-        lotUses: { create: cited.map((c) => ({ lotId: lotByNumber.get(c.lotNumber.trim())!.id, qty: c.qty })) },
+        lotUses: { create: [...citedUses.map(({ lotId, qty }) => ({ lotId, qty })), ...parts.uses] },
       },
       include: { consumption: true },
     });
     const jobDone = job ? await afterBooking(tx, job.id, input.userId) : false;
-    return { booking, regrindLotId, fgLotId, regrindSkipped: runner > 0 && !regrindItemId, jobDone };
+    return { booking, regrindLotId, fgLotId, regrindSkipped: runner > 0 && !regrindItemId, jobDone, partsShort: parts.short };
   }, { timeout: 30_000 });
 }
 

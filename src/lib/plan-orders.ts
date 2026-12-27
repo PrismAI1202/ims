@@ -71,7 +71,7 @@ export function ordersOf<D extends OpenDelivery & { poKey: string }>(cover: Cove
 
 /** How one delivery comes out of a plan. `overdue` was due before today, so no plan can change it; `unplanned` still has parts no job makes. */
 export type Fate = "ok" | "late" | "overdue" | "unplanned";
-export interface DeliveryFate<D> { delivery: D; fate: Fate; jobs: string[]; end: number | null } // `end`: when its last job finishes, null while parts are unplanned
+export interface DeliveryFate<D> { partId: string; delivery: D; fate: Fate; jobs: string[]; end: number | null; left: number } // `end`: when its last job finishes, null while parts are unplanned; `left`: parts no job makes
 
 /** Every delivery stock can't cover, and how the plan in `ctx` leaves it. The same deliveries whatever the plan is, so two plans can be compared. */
 export function deliveryFates<D extends OpenDelivery & { due: string }>(ctx: Pick<PlanContext, "runs" | "now">, deliveries: Record<string, D[]>, stock: Record<string, number>): DeliveryFate<D>[] {
@@ -79,6 +79,6 @@ export function deliveryFates<D extends OpenDelivery & { due: string }>(ctx: Pic
   return Object.entries(deliveries).flatMap(([id, list]) => coverPart(ctx, id, list, stock[id]).lines.filter((l) => l.delivery.open > l.stock).map((l) => {
     const done = l.left > 0 ? null : Math.max(...l.jobs.map((j) => end.get(j.id)!));
     const fate: Fate = l.delivery.due < today ? "overdue" : done === null ? "unplanned" : done > dueEnd(l.delivery.due) ? "late" : "ok";
-    return { delivery: l.delivery, fate, jobs: l.jobs.map((j) => j.id), end: done };
+    return { partId: id, delivery: l.delivery, fate, jobs: l.jobs.map((j) => j.id), end: done, left: Math.ceil(l.left) };
   }));
 }

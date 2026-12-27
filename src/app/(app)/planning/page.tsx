@@ -10,7 +10,7 @@ import { plantDay } from "@/lib/plant-time";
 export const instant = false;
 
 // The machine plan. The board is one client component: it works out times with the same functions as the server (lib/machine-plan.ts).
-export default async function PlanningPage({ searchParams }: { searchParams: Promise<{ view?: string; from?: string; ok?: string; error?: string }> }) {
+export default async function PlanningPage({ searchParams }: { searchParams: Promise<{ view?: string; from?: string; error?: string }> }) {
   const user = await requireView("planning");
   const sp = await searchParams;
   const now = new Date();
@@ -19,5 +19,5 @@ export default async function PlanningPage({ searchParams }: { searchParams: Pro
   const data = await planBoard(valid ? sp.from! : plantDay(now.getTime()), VIEWS[view].days, undefined, now);
   const manage = can(user, "plan.manage");
   const [outcomes, changes] = await Promise.all([jobOutcomes(data.ctx.runs.filter((r) => r.kind === "JOB" && r.start <= now.getTime()).map((r) => r.id)), manage ? unseenChanges() : []]);
-  return <PlanBoard data={data} outcomes={outcomes} news={<FloorChanges key="news" changes={changes} />} view={view} manage={manage} demandLink={canView(user, "demand")} flash={{ ok: sp.ok, error: sp.error }} />;
+  return <PlanBoard data={data} outcomes={outcomes} news={<FloorChanges key="news" changes={changes} />} view={view} manage={manage} demandLink={canView(user, "demand")} flash={{ error: sp.error }} />;
 }

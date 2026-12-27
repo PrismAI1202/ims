@@ -1,11 +1,12 @@
 "use client";
 
+import { toast } from "@/lib/toast";
 import { useState } from "react";
 import { Inbox, Move, Printer, Truck, Box } from "lucide-react";
 import {
   Alert, ApprovalCard, Button, Checkbox, Chips, Combobox, DataTable, DatePicker, Dialog, Drawer, EmptyState, Field, History, Input,
   InputGroup, LabelPreview, LotCard, Money, OptionCards, PageHeader, PhotoUpload, PrintSheet, ProgressBar, RadioGroup, ScanInput, Select,
-  ShiftPicker, Skeleton, StatTile, StatusBadge, Stepper, Steps, Switch, Tabs, TaskCard, Textarea, ThemeSwitch, Toast, type Column,
+  ShiftPicker, Skeleton, StatTile, StatusBadge, Stepper, Steps, Switch, Tabs, TaskCard, Textarea, ThemeSwitch, type Column,
 } from "@/components/ui/index";
 
 const LONG = "Polypropylene grey granules H110MA from Shree Polymers Private Limited, 25 kg bags";
@@ -34,7 +35,6 @@ function Section({ id, title, children }: { id: string; title: string; children:
 export function Gallery() {
   const [dialog, setDialog] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [toast, setToast] = useState(false);
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-10">
       <PageHeader crumbs={[{ href: "/dashboard", label: "Home" }]} title="UI components" subtitle="Every part of the app, with sample data"
@@ -72,7 +72,7 @@ export function Gallery() {
       <Section id="table" title="Data table">
         <DataTable caption="Lots" rows={LOTS} rowId={(r) => r.id} columns={COLS} selectable onOpen={() => setDrawer(true)}
           labels={{ selected: (n) => `${n} selected`, clear: "Clear", selectAll: "Select all", selectRow: (id) => `Select lot ${id}` }}
-          bulk={[{ label: "Move", icon: <Move size={16} />, onRun: () => setToast(true), primary: true }, { label: "Print labels", icon: <Printer size={16} />, onRun: () => {} }]}
+          bulk={[{ label: "Move", icon: <Move size={16} />, onRun: () => toast("Moved 1,500 kg to RM, bin A-03."), primary: true }, { label: "Print labels", icon: <Printer size={16} />, onRun: () => {} }]}
           toolbar={<Chips label="Store" items={[{ href: "#table", label: "RM store", active: true }, { href: "#table", label: "FG store", active: false }]} />} />
       </Section>
 
@@ -85,8 +85,7 @@ export function Gallery() {
         <Alert tone="danger" title="This lot is already issued">RM-2412-0075 went to M-04 at 10:42. Scan another lot.</Alert>
         <EmptyState icon={Inbox} title="Nothing waiting for you">New GRNs for QC will show up here.</EmptyState>
         <div className="flex flex-col gap-2"><Skeleton className="h-5 w-3/5" /><Skeleton className="h-12 w-full" /></div>
-        <Button variant="secondary" onClick={() => setToast(true)}>Show a toast</Button>
-        {toast && <Toast message="Moved 1,500 kg to RM › A-03" action={{ label: "Undo", onClick: () => setToast(false) }} onDone={() => setToast(false)} />}
+        <Button variant="secondary" onClick={() => toast("Moved 1,500 kg to RM, bin A-03.")}>Show a toast</Button>
       </Section>
 
       <Section id="data" title="Numbers">

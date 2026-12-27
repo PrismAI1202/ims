@@ -62,7 +62,7 @@ export default async function IssueDeskPage({ searchParams }: {
     <RailFrame name="Issue desk" items={rail} open={tab}>
       {(toIssue ?? slipRow) && <CrumbTail items={[{ label: "MR slips", href: "/issue-desk" }, { label: (toIssue ?? slipRow)!.number }]} />}
       {retRow && <CrumbTail items={[{ label: "Returns", href: "/issue-desk?tab=returns" }, { label: `Return ${retRow.itemCode}` }]} />}
-      <PageHeader title={!seeReturns ? "Issue desk" : tab === "slips" ? "MR slips" : "Returns"} subtitle={tab === "slips" ? subtitle : "Material that went out on a slip and was not all used. Check it back in."}
+      <PageHeader title={!seeReturns ? "Issue desk" : tab === "slips" ? "MR slips" : "Returns"} subtitle={tab === "slips" ? subtitle : "Material given beyond what the job needs. Check it back in."}
         right={raise ? <Link href="/requests" className={headerBtnCls}>Ask for material</Link> : undefined} />
       <Flash error={sp.error} ok={sp.ok} />
 

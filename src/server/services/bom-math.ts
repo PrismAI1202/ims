@@ -30,6 +30,8 @@ export const forMoulding = <T extends { kind: string; stage?: string | null }>(l
 
 const BLEND: BomLineKind[] = ["RESIN", "MASTERBATCH", "REGRIND"];
 export const isBlend = (k: BomLineKind) => BLEND.includes(k);
+/** Materials used by the piece, not by weight in the blend. */
+export const BOM_KIND_COUNTED: BomLineKind[] = ["BOP", "PACKAGING"];
 
 // Item categories each line kind may use.
 export const KIND_CATEGORY: Record<BomLineKind, string> = {

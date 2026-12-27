@@ -28,6 +28,7 @@ export interface PlanRun {
   id: string; machineId: string; kind: RunKind; start: number; end: number;
   setupMin: number;               // mould change or purge at the start of the run, inside start..end
   qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; note: string;
+  runNo?: number;                 // shown as RUN-42; none until the run is saved
   forStock?: boolean;             // made for stock: no order gets its parts
   oeePct?: number | null;         // the OEE the planner allows for on this job; null = the plant's (`PlanContext.oee`)
 }

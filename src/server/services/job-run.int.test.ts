@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { DAY, HOUR } from "@/lib/plant-time";
-import { closeJob, editJob, giveMoreTime, jobFeed, jobOutcomes, markSeen, productionPlan, reopenJob, undoBooking, unseenChanges } from "./job-run";
+import { closeJob, editJob, giveMoreTime, jobFeed, jobOutcomes, markSeen, productionPlan, reopenJob, startJob, undoBooking, undoStart, unseenChanges } from "./job-run";
 import { planJobs } from "./planning";
 import { bookProduction } from "./production";
 import { setRule } from "./settings";
@@ -43,6 +43,50 @@ const slot = (id: string) => db.planSlot.findUniqueOrThrow({ where: { id } });
 const hours = (d: Date) => (d.getTime() - NOW()) / HOUR;
 const line = async (id: string) => (await productionPlan("week", db)).jobs.find((j) => j.id === id)!;
 
+describe("starting a job", () => {
+  it("runs only after Start, and the planner isn't told about one that starts late", async () => {
+    const id = await job(-1, 5);
+    expect(await line(id)).toMatchObject({ status: "notStarted", startedAt: null });
+    expect(await startJob(id, undefined, db)).toBeNull();
+    const l = await line(id);
+    expect(l.status).toBe("running");
+    expect(l.startedAt! - NOW()).toBeGreaterThan(-60_000);
+    expect(hours((await slot(id)).startAt)).toBeCloseTo(-1, 1); // the plan keeps its time
+    await expect(startJob(id, undefined, db)).rejects.toThrow(/already started/);
+    await undoStart(id, db);
+    expect((await line(id)).status).toBe("notStarted");
+    await book(id, 100); // nobody pressed Start: the booking shows it ran
+    expect(await line(id)).toMatchObject({ status: "running", startedAt: null });
+    await expect(startJob(id, undefined, db)).rejects.toThrow(/already booked/);
+    await expect(undoStart(id, db)).rejects.toThrow(/isn't started/);
+  });
+
+  it("moves a job that starts early up to now, and tells the planner", async () => {
+    const id = await job(4, 10);
+    expect((await startJob(id, undefined, db))!.what).toMatch(/^Started early, was planned for/);
+    expect(hours((await slot(id)).startAt)).toBeCloseTo(0, 1);
+    expect((await line(id)).status).toBe("running");
+    expect(await unseenChanges(db)).toHaveLength(1);
+    expect((await book(id, 50)).jobDone).toBe(false);
+  });
+
+  it("won't start a second job on a machine that is running one", async () => {
+    const on = await job(-2, 3), next = await behind(3, 6);
+    await startJob(on, undefined, db);
+    await expect(startJob(next, undefined, db)).rejects.toThrow(/still running on M-1/);
+    await closeJob(on, { result: "NOT_DONE", reason: "Mould problem" }, db);
+    await startJob(next, undefined, db);
+    expect((await line(next)).status).toBe("running");
+  });
+
+  it("has yet to start again after it moves to another machine", async () => {
+    const id = await job(-1, 5);
+    await startJob(id, undefined, db);
+    await editJob({ id, machineId: ids.m2, start: null, qty: 5000, reason: "Machine down" }, db);
+    expect((await slot(id)).startedAt).toBeNull();
+  });
+});
+
 describe("booking against a job", () => {
   it("adds up the parts, and marks the job done when they are all made", async () => {
     const id = await job(-3, 5);
@@ -65,7 +109,7 @@ describe("booking against a job", () => {
   });
 
   it("refuses a job that hasn't started or is for something else", async () => {
-    await expect(book(await job(2, 5), 100)).rejects.toThrow(/change its start to now first/);
+    await expect(book(await job(2, 5), 100)).rejects.toThrow(/press Start first/);
     await expect(book(await behind(-2, 5), 100)).rejects.toThrow(/planner changed this job/);
   });
 });
@@ -181,7 +225,7 @@ describe("changing the job from the floor", () => {
 it("shows the planner what was made, and production which lots the store gave", async () => {
   const id = await job(-3, 5);
   await book(id, 700);
-  expect(await jobOutcomes([id], db)).toEqual({ [id]: { made: 700, result: null, note: null } });
+  expect(await jobOutcomes([id], db)).toEqual({ [id]: { made: 700, started: true, result: null, note: null } });
   const lot = await db.lot.create({ data: { lotNumber: "LOT-1", supplierLotNo: "S1", itemId: ids.pp, receivedQty: 50, qcStatus: "APPROVED" } });
   const req = await db.materialRequest.create({ data: { requestNumber: "MR-1", machineId: ids.m1, lines: { create: [{ itemId: ids.pp, qty: 50 }] } }, include: { lines: true } });
   await db.issueLine.create({ data: { requestLineId: req.lines[0].id, lotId: lot.id, qty: 50 } });

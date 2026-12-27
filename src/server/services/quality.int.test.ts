@@ -1,6 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { atAssembly, checkAssembly, leaveAssembly, sendForAssembly } from "./assembly";
+import { atAssembly, checkAssembly, finishAssembly, leaveAssembly, sendForAssembly, undoFinish } from "./assembly";
 import { recordQc } from "./inventory";
 import { bookProduction, saveBom } from "./production";
 import { decideFirstQc, decidePdiCheck, finalQcQueue, firstQcQueue, iqcQueue, latestReports, pdiCheckQueue, pendingCounts, qcReports, returnRejectedLot, scrapRejectedLot } from "./quality";
@@ -140,6 +140,7 @@ describe("Final QC and PDI", () => {
     await setRule("requireFirstQc", false, db);
     const { lot } = await book();
     await sendForAssembly({ lotNumber: lot.lotNumber, fromCode: "W1-01-01", qty: 1000 }, db);
+    await finishAssembly({ lotNumbers: [lot.lotNumber] }, db);
     const r = await checkAssembly({ lotNumber: lot.lotNumber, good: 590, bad: 10, reason: "Cracked", badRegrind: 10, finalQc: true }, db);
     expect(r).toMatchObject({ bin: "ASSEMBLY", left: 400 });
     expect(r.lotNumber).not.toBe(lot.lotNumber);
@@ -156,6 +157,27 @@ describe("Final QC and PDI", () => {
     expect(await atAssembly(db)).toEqual([]);
   });
 
+  it("gives QA only the parts that are marked as assembled", async () => {
+    await setRule("requireFirstQc", false, db);
+    const { lot } = await book(), lotNumbers = [lot.lotNumber];
+    await sendForAssembly({ lotNumbers, fromCode: "W1-01-01", qty: 1000 }, db);
+    expect(await finalQcQueue(db)).toEqual([]);
+    const check = (good: number) => checkAssembly({ lotNumber: lot.lotNumber, good, bad: 0, finalQc: true }, db);
+    await expect(check(100)).rejects.toThrow(/still being assembled/);
+    await expect(finishAssembly({ lotNumbers, qty: 1001 }, db)).rejects.toThrow(/Only 1000/);
+    await finishAssembly({ lotNumbers, qty: 600 }, db);
+    expect(await finalQcQueue(db)).toMatchObject([{ qty: 600 }]);
+    await undoFinish(lotNumbers, db);
+    expect(await finalQcQueue(db)).toEqual([]);
+    await finishAssembly({ lotNumbers, qty: 600 }, db);
+    await expect(check(601)).rejects.toThrow(/Only 600/);
+    await check(500);
+    expect(await finalQcQueue(db)).toMatchObject([{ lotNumber: lot.lotNumber, qty: 100 }]);
+    await leaveAssembly({ lotNumbers, toCode: "W1-01-01", qty: 450 }, db); // the 400 not finished go first
+    expect(await finalQcQueue(db)).toMatchObject([{ qty: 50 }]);
+    await expect(finishAssembly({ lotNumbers }, db)).rejects.toThrow(/already marked/);
+  });
+
   it("lists packs of one lot at assembly as that lot, and checks them as one", async () => {
     await setRule("requireFirstQc", false, db);
     const { lot } = await book();
@@ -168,7 +190,10 @@ describe("Final QC and PDI", () => {
       packs.push(p.lotNumber);
     }
     await sendForAssembly({ lotNumbers: packs, fromCode: "W1-01-01", qty: 1000 }, db);
-    expect((await finalQcQueue(db)).map((r) => [r.lotNumber, r.qty, r.status])).toEqual([[lot.lotNumber, 1000, "Back from assembly, 3 packs"]]);
+    expect(await finishAssembly({ lotNumbers: packs, qty: 500 }, db)).toBe(500); // packs in their order
+    expect((await atAssembly(db)).map((x) => x.assembled).sort((a, b) => a - b)).toEqual([0, 100, 400]);
+    await finishAssembly({ lotNumbers: packs }, db);
+    expect((await finalQcQueue(db)).map((r) => [r.lotNumber, r.qty, r.status])).toEqual([[lot.lotNumber, 1000, "Assembled, 3 packs"]]);
     expect((await pendingCounts(db)).FINAL_QC).toBe(1);
     const r = await checkAssembly({ lotNumber: lot.lotNumber, good: 995, bad: 5, reason: "Cracked", finalQc: true }, db);
     expect(r).toMatchObject({ lotNumber: lot.lotNumber, left: 0 });
@@ -363,12 +388,14 @@ describe("Editing a QC", () => {
     await setRule("requireFirstQc", false, db);
     const { lot } = await book();
     await sendForAssembly({ lotNumber: lot.lotNumber, fromCode: "W1-01-01", qty: 1000 }, db);
+    await finishAssembly({ lotNumbers: [lot.lotNumber] }, db);
     const place = (await db.location.findFirstOrThrow({ where: { type: "ASSEMBLY" } })).id;
     for (const good of [590, 990]) { // part of the lot, then all of it
       const r = await checkAssembly({ lotNumber: lot.lotNumber, good, bad: 10, reason: "Cracked", badRegrind: 4, finalQc: true }, db);
       expect(r.lotNumber === lot.lotNumber).toBe(good === 990);
       expect(await edit("FINAL_QC")).toBe(lot.lotNumber);
       expect([await at(lot.id, place), await at(lot.id, ids.stg), await ledger(lot.id)]).toEqual([1000, 0, 1000]);
+      expect(await finalQcQueue(db)).toMatchObject([{ lotNumber: lot.lotNumber, qty: 1000 }]); // all of it was assembled
       expect(await stagingFor("WIP", db)).toEqual([]);
       expect(await db.lot.findUniqueOrThrow({ where: { id: lot.id } })).toMatchObject({ pdiStatus: "PENDING" });
     }

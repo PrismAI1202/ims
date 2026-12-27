@@ -8,6 +8,7 @@ import { runOf } from "./planning";
 import { remainingQty } from "./demand";
 import { applyDuePrices } from "./prices";
 import { groupForPos } from "@/lib/po-groups";
+import { horizonPresets, nextMonthDays } from "@/lib/horizon";
 import { whyNeeded, type WhyProduct, type WhyUse } from "@/lib/mrp-why";
 
 type Db = PrismaClient;
@@ -29,13 +30,6 @@ export async function suppliersFor(db: Db, itemIds: string[]) {
   for (const list of by.values()) list.sort((x, y) => x.price - y.price || x.leadTimeDays - y.leadTimeDays);
   return by;
 }
-
-/** The horizons the MRP screen offers by default; a custom number of days sits beside them. */
-export const HORIZON_PRESETS = [
-  { days: 7, key: "week", label: "Next week" },
-  { days: 30, key: "month", label: "Next month" },
-  { days: 90, key: "quarter", label: "Next quarter" },
-] as const;
 
 export interface DemandDriver { customer: string; segment: string; type: string; dueDate: Date; qty: number }
 export interface PartDriver { fgItemId: string; code: string; name: string; parts: number; qty: number; bomId: string | null; customers: string[] }
@@ -153,13 +147,14 @@ export interface DemandBucket { key: string; label: string; lines: number; parts
 
 /** How the loaded customer demand is spread over time, so it is clear why a wider horizon does (or does not) add anything. */
 function spreadOf(inp: Inputs, beyond: { lines: number; parts: number }): DemandBucket[] {
+  const month = nextMonthDays(inp.startOfToday);
   const out: DemandBucket[] = [
-    ["overdue", "Overdue"], ["week", "Next 7 days"], ["month", "8 to 30 days"], ["quarter", "31 to 90 days"], ["later", "Beyond 90 days"],
+    ["overdue", "Overdue"], ["week", "Next 7 days"], ["month", `8 to ${month} days`], ["quarter", `${month + 1} to 90 days`], ["later", "Beyond 90 days"],
   ].map(([key, label]) => ({ key, label, lines: 0, parts: 0 }));
   // Upper edges are inclusive, like the horizons themselves: a line due in exactly 7 days is inside the 7-day horizon.
   for (const d of inp.demand) {
     const age = (d.dueDate.getTime() - inp.startOfToday.getTime()) / DAY_MS;
-    const i = age < 0 ? 0 : age <= 7 ? 1 : age <= 30 ? 2 : age <= 90 ? 3 : 4;
+    const i = age < 0 ? 0 : age <= 7 ? 1 : age <= month ? 2 : age <= 90 ? 3 : 4;
     out[i].lines += 1; out[i].parts += d.qty;
   }
   out[4].lines += beyond.lines; out[4].parts += beyond.parts;
@@ -169,7 +164,7 @@ function spreadOf(inp: Inputs, beyond: { lines: number; parts: number }): Demand
 export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ rows: PlanRow[]; idle: IdleItem[]; horizonEnd: Date; demandLines: number; demandSpread: DemandBucket[] }> {
   const today = opts.today ?? new Date();
   // Load once for the longest horizon shown, then run the engine for each: the preset horizons only add a "needed by" figure per row.
-  const horizons = [...new Set<number>([...HORIZON_PRESETS.map((h) => h.days), opts.horizonDays])].sort((a, b) => a - b);
+  const horizons = [...new Set<number>([...horizonPresets(today).map((h) => h.days), opts.horizonDays])].sort((a, b) => a - b);
   const inp = await loadInputs(db, today, horizons[horizons.length - 1]);
   const lastEnd = new Date(inp.startOfToday.getTime() + horizons[horizons.length - 1] * DAY_MS);
   const laterLines = (await db.demandLine.findMany({ where: { dueDate: { gt: lastEnd } }, select: { qty: true, shippedQty: true } })).filter((d) => remainingQty(d) > 0);
