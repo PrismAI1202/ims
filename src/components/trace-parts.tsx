@@ -1,29 +1,40 @@
 "use client";
 
 import { useState } from "react";
+import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { btnDangerCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
-import { Button } from "@/components/ui/button";
+import { ActionButton, actionButton } from "@/components/action-button";
 import { Dialog } from "@/components/ui/overlay";
 import { Select } from "@/components/ui/select";
 import type { FormAction } from "@/lib/action-result";
 
 /** A part of a trace that stays folded until asked for. Paper shows everything, so it is always there when printing. */
-export function Fold({ show, hide, defaultOpen = false, dashed, children }: { show: string; hide: string; defaultOpen?: boolean; dashed?: boolean; children: React.ReactNode }) {
+export function Fold({ show, hide, defaultOpen = false, children }: { show: string; hide: string; defaultOpen?: boolean; children: React.ReactNode }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <div className="flex flex-col gap-2">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className={`min-h-10 self-start rounded-md border bg-surface px-3.5 text-sm font-medium hover:bg-surface-sunken print:hidden ${dashed ? "border-dashed border-border-strong" : "border-line"}`}>{open ? hide : show}</button>
+        className={actionButton("text", "-ml-3 self-start print:hidden")}>{open ? hide : show}</button>
       <div className={open ? "" : "hidden print:block"}>{children}</div>
     </div>
   );
 }
 
+const painted = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+
 /** Prints the page, which every browser can save as a PDF; the file is named after the code. */
-export function ExportPdf({ name, children }: { name: string; children: React.ReactNode }) {
-  return <Button variant="secondary" onClick={() => { const was = document.title; document.title = name; window.print(); document.title = was; }}>{children}</Button>;
+export function ExportPdf({ name }: { name: string }) {
+  const [busy, setBusy] = useState(false);
+  async function print() {
+    flushSync(() => setBusy(true));
+    await painted(); // "Opening…" is on screen before the print window stops everything
+    const was = document.title;
+    document.title = name;
+    try { window.print(); } finally { document.title = was; setBusy(false); }
+  }
+  return <ActionButton level="main" busy={busy} busyLabel="Opening…" onClick={print}>Export report</ActionButton>;
 }
 
 export function PartPicker({ parts }: { parts: { code: string; href: string; on: boolean }[] }) {
@@ -31,15 +42,15 @@ export function PartPicker({ parts }: { parts: { code: string; href: string; on:
   return <div className="w-56 max-w-full"><Select name="part" label="Part on this PO" showLabel={false} defaultValue={parts.find((p) => p.on)?.href} options={parts.map((p) => ({ value: p.href, label: p.code }))} onChange={(href) => router.push(href)} /></div>;
 }
 
-/** "Put on QA hold" and "Hold everything not shipped": says what stops, asks why, then does it. */
-export function HoldButton({ action, label, solid, title, children, fields, options }: {
-  action: FormAction; label: string; solid?: boolean; title: string; children: React.ReactNode; fields: Record<string, string>;
+/** "Put on hold" and "Hold everything not shipped": says what stops, asks why, then does it. */
+export function HoldButton({ action, label, title, children, fields, options }: {
+  action: FormAction; label: string; title: string; children: React.ReactNode; fields: Record<string, string>;
   options?: { name: string; label: string }[];
 }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button variant={solid ? "danger" : "danger-outline"} onClick={() => setOpen(true)}>{label}</Button>
+      <ActionButton level="risk" onClick={() => setOpen(true)}>{label}</ActionButton>
       <Dialog open={open} onOpenChange={setOpen} title={title} description={children} actions={null}>
         <Form action={action} className="flex flex-col gap-3">
           {Object.entries(fields).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}

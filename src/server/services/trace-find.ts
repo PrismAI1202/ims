@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { basePo, poKeyOf } from "@/lib/po-key";
 import { codeOf } from "@/lib/scan-parse";
+import { SEARCH_FOR, type SearchFor } from "@/lib/trace";
 import type { QcStageKey } from "./quality";
 
 type Db = PrismaClient;
@@ -80,8 +81,25 @@ const join = (...xs: (string | null | undefined)[]) => xs.filter(Boolean).join("
 const num = (x: unknown) => Number(x).toLocaleString("en-IN");
 const lotType = (category: string, pack: boolean) => (category === "FG" ? "FG lot" : category === "REGRIND" ? "Regrind lot" : pack ? "RM pack" : "RM lot");
 
-/** Codes containing what was typed, a few of each kind, the ones that start with it first. */
-export async function suggestCodes(raw: string, db: Db = defaultDb): Promise<Suggestion[]> {
+/** What a found code is, in the words the suggestions use. */
+export function typeOf(f: Found): string {
+  switch (f.kind) {
+    case "box": return "Box";
+    case "lot": return lotType(f.category, /-P\d+$/.test(f.code));
+    case "run": return "Run";
+    case "report": return "QC report";
+    case "request": return f.slip ? "Issue slip" : "MR slip";
+    case "grn": return f.what === "Supplier invoice" ? "Invoice" : f.what;
+    case "supplierPo": return "Supplier PO";
+    case "dispatch": return "Dispatch";
+    case "item": return f.category === "FG" ? "FG part" : "Item";
+    case "customerPo": return "Customer PO";
+    case "heat": return "Heat lot";
+  }
+}
+
+/** Codes containing what was typed, a few of each kind, the ones that start with it first. `only` keeps the kinds one start card is about. */
+export async function suggestCodes(raw: string, db: Db = defaultDb, only?: SearchFor): Promise<Suggestion[]> {
   const q = codeOf(raw);
   if (q.length < 2 || q.length > 120) return [];
   const has = { contains: literal(q), mode: "insensitive" as const }, take = 4;
@@ -117,27 +135,7 @@ export async function suggestCodes(raw: string, db: Db = defaultDb): Promise<Sug
   ];
   const seen = new Set<string>(), lower = q.toLowerCase();
   const rank = (s: Suggestion) => { const c = s.code.toLowerCase(); return c === lower ? 0 : c.startsWith(lower) ? 1 : c.includes(lower) ? 2 : 3; };
-  return all.filter((s) => { const k = `${s.type}|${s.code}`; return seen.has(k) ? false : (seen.add(k), true); })
+  const kinds: readonly string[] | null = only ? SEARCH_FOR[only] : null; // before the cut to 10, or a card could show nothing while matches exist
+  return all.filter((s) => { if (kinds && !kinds.includes(s.type)) return false; const k = `${s.type}|${s.code}`; return seen.has(k) ? false : (seen.add(k), true); })
     .map((s, i) => ({ s, i })).sort((a, b) => rank(a.s) - rank(b.s) || a.i - b.i).slice(0, 10).map((x) => x.s);
-}
-
-/** One real code of each kind to try. They belong together: the latest shipped box, its run, and what that run was made from. */
-export async function exampleCodes(db: Db = defaultDb): Promise<{ type: string; code: string }[]> {
-  const load = await db.dispatch.findFirst({ where: { status: "DISPATCHED", boxes: { some: {} } }, orderBy: { dispatchedAt: "desc" }, include: { boxes: { take: 1, orderBy: { boxCode: "asc" }, include: { lot: { include: { item: true } } } } } });
-  const box = load?.boxes[0];
-  const include = { lotUses: { include: { lot: { include: { item: true, grnLine: { include: { grn: { include: { po: true } } } } } } } }, bom: { include: { fgItem: true } } } as const;
-  const run = (box && await db.productionBooking.findFirst({ where: { OR: [{ fgLotId: box.lotId }, { bookingNumber: box.lot.supplierLotNo }] }, include }))
-    ?? await db.productionBooking.findFirst({ orderBy: { producedAt: "desc" }, include });
-  const raw = run?.lotUses.find((u) => u.lot.grnLine)?.lot, regrind = run?.lotUses.find((u) => u.lot.item.category === "REGRIND")?.lot;
-  const [order, mr, fg] = await Promise.all([
-    box ? db.demandLine.findFirst({ where: { customerId: load!.customerId, fgItemId: box.lot.itemId, customerRef: { not: null } }, orderBy: { dueDate: "desc" } }) : null,
-    run ? db.issueLine.findFirst({ where: { lotId: { in: run.lotUses.map((u) => u.lotId) }, issuedAt: { lte: run.producedAt } }, orderBy: { issuedAt: "desc" }, include: { requestLine: { include: { request: true } } } }) : null,
-    box ? null : run?.fgLotId ? db.lot.findUnique({ where: { id: run.fgLotId } }) : null,
-  ]);
-  const out: [string, string | null | undefined][] = [
-    ["Customer PO", basePo(order?.customerRef ?? null)], ["Supplier PO", raw?.grnLine?.grn.po.poNumber], ["GRN", raw?.grnLine?.grn.grnNumber], ["RM item", raw?.item.code], ["RM lot", raw?.lotNumber],
-    ["Heat lot", raw?.supplierLotNo], ["Regrind lot", regrind?.lotNumber], ["MR slip", mr?.requestLine.request.requestNumber], ["Run", run?.bookingNumber],
-    ["FG lot", box?.lot.lotNumber ?? fg?.lotNumber], ["Box", box?.boxCode], ["Dispatch", load?.dcNumber], ["FG part", run?.bom.fgItem.code],
-  ];
-  return out.flatMap(([type, code]) => (code ? [{ type, code }] : []));
 }

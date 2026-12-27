@@ -1,15 +1,14 @@
-/** The figures at the top of a recall or a list on the Traceability screen. */
+/** The figures at the top of an item on the Traceability screen, as plain numbers. */
 export function Kpis({ rows }: { rows: { label: string; value: string; sub: string }[] }) {
   if (rows.length === 0) return null;
   return (
-    <div className="grid grid-cols-2 gap-2.5 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))]">
+    <dl className="flex flex-wrap gap-x-10 gap-y-4">
       {rows.map((k) => (
-        <div key={k.label} className="flex min-w-0 flex-col gap-0.5 rounded-[10px] border border-line px-3.5 py-3">
-          <span className="text-xs font-medium text-ink-3">{k.label}</span>
-          <span className="font-mono text-xl font-semibold [overflow-wrap:anywhere]">{k.value}</span>
-          <span className="text-xs text-ink-3">{k.sub}</span>
+        <div key={k.label} className="flex min-w-0 flex-col">
+          <dt className="text-sm text-ink-2">{k.label}</dt>
+          <dd className="flex flex-col"><span className="text-base font-semibold [overflow-wrap:anywhere] lg:text-[19px]">{k.value}</span><span className="text-sm text-ink-2">{k.sub}</span></dd>
         </div>
       ))}
-    </div>
+    </dl>
   );
 }

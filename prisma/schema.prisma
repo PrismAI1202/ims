@@ -114,7 +114,21 @@ model User {
   createdAt     DateTime           @default(now())
   tokens        ApiToken[]
   pushes        PushSubscription[]
+  recentTraces  RecentTrace[]
   notifications Notification[]
+}
+
+/// What a user searched on Traceability, newest first, so their recent searches follow them to every device.
+model RecentTrace {
+  id     String   @id @default(cuid())
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code   String
+  type   String // what it was, as the suggestions name it: "FG lot", "GRN"
+  at     DateTime @default(now())
+
+  @@unique([userId, code])
+  @@index([userId, at])
 }
 
 // A role is a named set of screens (views) and actions (permissions); see src/lib/views.ts and
@@ -1216,6 +1230,7 @@ model EquivalentGrade {
   requestedById String?
   approvedById  String?
   approvedAt    DateTime?
+  decisionNote  String? // why QA rejected it, or why the decision was reopened
   createdAt     DateTime        @default(now())
   bomAlternates BomAlternate[]
 
