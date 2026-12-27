@@ -87,7 +87,7 @@ export function flowOf(x: { made: number; rejected: number; shipped: number; inF
 /** The three things people come to check, and the kinds of code each one searches (types as `suggestCodes` names them). */
 export const SEARCH_FOR = {
   finished: ["FG lot", "Box", "Run", "FG part", "QC report", "Dispatch"],
-  material: ["RM lot", "RM pack", "Regrind lot", "Heat lot", "GRN", "Supplier PO", "Invoice", "Item", "MR slip", "Issue slip"],
+  material: ["RM lot", "RM pack", "Regrind lot", "Heat lot", "GRN", "Supplier PO", "Invoice", "Gate entry", "Item", "MR slip", "Issue slip"],
   order: ["Customer PO", "Dispatch"],
 } as const satisfies Record<string, readonly string[]>;
 export type SearchFor = keyof typeof SEARCH_FOR;
