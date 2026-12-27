@@ -215,7 +215,9 @@ function Chain({ t, who, p }: { t: ChainView; who: Who; p: Params }) {
           </>}
         </div>
       )}
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[300px_minmax(0,1fr)] lg:gap-5 print:block">
+      {/* On a laptop the list and the details share what is left of the screen, and each scrolls inside itself
+          (`relative`, or their hidden words for screen readers would stretch the page). */}
+      <div className="grid min-w-0 gap-4 lg:min-h-64 lg:flex-[1_0_0px] lg:grid-cols-[300px_minmax(0,1fr)] lg:grid-rows-[minmax(0,1fr)] lg:gap-5 print:block print:flex-none">
         <StageList stages={steps} status={t.status} />
         <StagePanels names={t.stages.map((s) => s.name)}>{t.stages.map((s, i) => qa && i === qaAt
           ? <StageOrReport key={s.name} report={<ReportFocus id={qa.id}><QaAnswer qa={qa} back={who.stageHref(qaAt)} who={who} /></ReportFocus>} stage={<Stage s={s} i={i} who={who} />} />
@@ -267,7 +269,7 @@ function Many({ t, who }: { t: ListView; who: Who }) {
     <>
       <TraceHeader code={t.code} status={t.type} line={`${t.line} · pick a code to open it`} />
       <Kpis rows={t.kpis} />
-      <div className="flex flex-col gap-8 rounded-[10px] bg-surface p-4 lg:p-6 print:p-0">
+      <div role="region" aria-label="Related codes" className="flex flex-col gap-8 rounded-[10px] bg-surface p-4 *:flex-none lg:relative lg:min-h-64 lg:flex-[1_0_0px] lg:overflow-y-auto lg:overscroll-contain lg:p-6 print:flex-none print:overflow-visible print:p-0">
         {t.groups.map((g) => (
           <section key={g.title} className="flex flex-col gap-1.5">
             <h2 className="px-2 text-base font-semibold lg:text-[19px]">{g.title}</h2>
@@ -286,7 +288,7 @@ async function Result({ p, q, who }: { p: Params; q: string; who: Who }) {
   const t = await trace(q, { lot: p.lot, part: p.part, po: p.po, recall: p.view === "recall" });
   if (t.kind === "NONE") return <TraceStart missed={t.query} />;
   return (
-    <div className="flex flex-col gap-5 lg:gap-6">
+    <div className="flex flex-col gap-5 lg:flex-auto lg:gap-4">
       {t.kind === "CHAIN" ? <Chain t={t} who={who} p={p} /> : t.kind === "RECALL" ? <Recall t={t} who={who} p={p} /> : <Many t={t} who={who} />}
     </div>
   );
@@ -303,7 +305,8 @@ export default async function TracePage({ searchParams }: { searchParams: Promis
   };
   return (
     // A code that finds nothing brings the large search and the cards back (TraceStart), so the small one gives way.
-    <div className="flex flex-col gap-5 has-data-missed:[&>form]:hidden lg:gap-6">
+    // On a laptop an answer is one screen tall, and grows past it only when the screen is too short for its smallest size.
+    <div className={cn("flex flex-col gap-5 has-data-missed:[&>form]:hidden", q ? "lg:h-[calc(100dvh-11.5rem)] lg:min-h-fit lg:gap-4 xl:h-[calc(100dvh-9.5rem)] print:h-auto!" : "lg:gap-6")}>
       <Flash ok={p.ok} error={p.error} />
       {q ? <>
         <Search q={q} />

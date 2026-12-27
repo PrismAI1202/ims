@@ -49,7 +49,7 @@ function look(s: Step) {
 
 /**
  * The twelve stages in their four groups: how each stands and its document. A click or the arrow keys open one. Beside the details on a
- * laptop, where it stays in view; on a phone one group at a time, picked from the row above it.
+ * laptop, scrolling inside itself; on a phone one group at a time, picked from the row above it.
  */
 export function StageList({ stages, status }: { stages: Step[]; status: string }) {
   const { at, dir, pick } = useContext(Picked);
@@ -71,7 +71,7 @@ export function StageList({ stages, status }: { stages: Step[]; status: string }
   }
   return (
     <nav ref={box} aria-label="Stages"
-      className="flex min-w-0 flex-col gap-3 print:hidden lg:sticky lg:top-[9.5rem] lg:max-h-[calc(100dvh-10.5rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:rounded-[10px] lg:bg-surface lg:p-2 xl:top-[7.25rem] xl:max-h-[calc(100dvh-8.25rem)]">
+      className="flex min-w-0 flex-col gap-3 print:hidden lg:relative lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:rounded-[10px] lg:bg-surface lg:p-2">
       <p className="text-sm font-semibold lg:sticky lg:-top-2 lg:z-10 lg:-mx-2 lg:-mt-2 lg:bg-surface lg:px-4 lg:pb-1.5 lg:pt-3.5">{status}</p>
       <div role="group" aria-label="Groups of stages" className="grid grid-cols-4 gap-1.5 lg:hidden">
         {STAGE_GROUPS.map((g, i) => (
@@ -112,17 +112,19 @@ export function StagePanels({ names, children }: { names: string[]; children: Re
   const { at, dir, pick } = useContext(Picked);
   const last = names.length - 1;
   // Moving to the first or last stage turns the button off, which would drop the focus: the other one takes it.
-  const foot = useRef<HTMLDivElement>(null);
+  const foot = useRef<HTMLDivElement>(null), body = useRef<HTMLDivElement>(null);
+  // A stage opens at its top, however far down the last one was read.
+  useEffect(() => { body.current?.scrollTo?.({ top: 0 }); }, [at]);
   function step(to: number) {
     flushSync(() => pick(to));
     if (to === 0 || to === last) foot.current?.querySelector<HTMLElement>("button:enabled")?.focus({ preventScroll: true });
   }
   return (
-    <section aria-label="Stage details" className="flex min-w-0 flex-col rounded-[10px] bg-surface lg:min-h-[calc(100dvh-10.5rem)] xl:min-h-[calc(100dvh-8.25rem)] print:min-h-0 print:gap-4">
-      <div className="min-w-0 flex-1 overflow-x-clip p-4 lg:p-6 print:overflow-visible print:p-0">
+    <section aria-label="Stage details" className="flex min-w-0 flex-col rounded-[10px] bg-surface lg:min-h-0 print:gap-4">
+      <div ref={body} className="relative min-w-0 flex-1 overflow-x-clip p-4 lg:overflow-y-auto lg:overscroll-contain lg:p-6 print:overflow-visible print:p-0">
         {children.map((c, i) => <div key={names[i]} className={i === at ? cn(dir > 0 && "trace-from-next", dir < 0 && "trace-from-prev") : "hidden print:mt-5 print:block"}>{c}</div>)}
       </div>
-      <div ref={foot} className="flex items-center justify-between gap-2 rounded-b-[10px] border-t border-line bg-surface px-1 py-1.5 lg:sticky lg:bottom-0 lg:z-10 lg:px-3 print:hidden">
+      <div ref={foot} className="flex items-center justify-between gap-2 rounded-b-[10px] border-t border-line bg-surface px-1 py-1.5 lg:px-3 print:hidden">
         <TraceButton level="text" disabled={at === 0} onClick={() => step(at - 1)}>← Previous</TraceButton>
         <span className="text-sm text-ink-2">{at + 1} of {names.length}</span>
         <TraceButton level="text" disabled={at === last} onClick={() => step(at + 1)}>Next →</TraceButton>

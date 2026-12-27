@@ -12,11 +12,11 @@ export function FlowBar({ parts, label = "Where the parts are" }: { parts: { key
   if (parts.length === 0) return null;
   const words = parts.map((p) => `${n(p.qty)} ${p.label}`).join(", ");
   return (
-    <div className="flex flex-col gap-2.5">
-      <div role="img" aria-label={`${label}: ${words}`} className="trace-fill flex h-3 gap-0.5 overflow-hidden rounded-full print:[print-color-adjust:exact]">
+    <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:gap-6 print:flex-col print:items-stretch">
+      <div role="img" aria-label={`${label}: ${words}`} className="trace-fill flex h-3 flex-none gap-0.5 lg:min-w-0 lg:flex-1 print:flex-none overflow-hidden rounded-full print:[print-color-adjust:exact]">
         {parts.map((p) => <span key={p.key} className={cn("min-w-1 print:[print-color-adjust:exact]", FILL[p.key])} style={{ flex: `${p.qty} 1 0` }} />)}
       </div>
-      <div aria-hidden className="flex flex-wrap gap-x-6 gap-y-1.5">
+      <div aria-hidden className="flex flex-wrap lg:max-w-[65%] gap-x-6 gap-y-1.5">
         {parts.map((p) => (
           <span key={p.key} className="inline-flex items-baseline gap-1.5">
             <span className={cn("size-3 flex-none self-center rounded-full print:[print-color-adjust:exact]", FILL[p.key])} />

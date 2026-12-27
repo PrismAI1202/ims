@@ -116,7 +116,7 @@ export function RecallList({ sources, products, lots, children }: { sources: Rec
               <input type="search" aria-label="Filter part, lot or customer" placeholder="Filter part, lot or customer" value={qTyped} onChange={(e) => setQ(e.target.value)} className="h-10 w-full min-w-0 bg-transparent text-base placeholder:text-ink-3 outline-none!" />
             </label>
           </div>
-          <div role="region" aria-label="Products" className={cn("flex flex-col gap-2", groups.length > 8 && "max-h-[min(70dvh,44rem)] overflow-y-auto overscroll-contain pr-1 print:max-h-none print:overflow-visible")}>
+          <div role="region" aria-label="Products" className={cn("flex flex-col gap-2 lg:relative lg:min-h-64 lg:flex-[1_0_0px] lg:overflow-y-auto lg:overscroll-contain print:flex-none print:overflow-visible", groups.length > 8 && "max-lg:max-h-[min(70dvh,44rem)] overflow-y-auto overscroll-contain pr-1 print:max-h-none")}>
             {groups.map((g) => {
               const on = printing || open === g.code;
               return (
