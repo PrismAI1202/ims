@@ -25,7 +25,7 @@ export async function issueSlip(formData: FormData) {
   let slip = "", left: string[] = [];
   return runAction(`${BACK}?issued=${requestId}`, () => left.length === 0
     ? `Issue slip ${slip} made. Everything asked for is issued. Anything over the request (an opened sack) is under Returns.`
-    : `Issue slip ${slip} made. Still to issue: ${left.join(", ")}. The request stays in the list as Part issued until the rest goes out.`, async () => {
+    : `Issue slip ${slip} made. Still to issue: ${left.join(", ")}. The request stays in the list as Partly issued until the rest goes out.`, async () => {
     const picks = formData.getAll("pick").map(String).flatMap((key) => {
       const qty = Number(formData.get(`q_${key}`));
       if (!(qty > 0)) return [];

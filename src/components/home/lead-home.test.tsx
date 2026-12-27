@@ -28,7 +28,7 @@ describe("Production lead's My work", () => {
     render(<LeadMachinesView machines={m} planLink askLink />);
     const rows = within(screen.getByRole("list", { name: "Machines" })).getAllByRole("listitem");
     expect(rows).toHaveLength(1);
-    expect(rows[0].textContent).toMatch(/Behind.*all given.*200 of 1,000 booked, 600 were due.*Next: Nozzle.*not asked.*Store is short/);
+    expect(rows[0].textContent).toMatch(/Behind.*all issued.*200 of 1,000 booked, 600 were due.*Next: Nozzle.*not asked.*Store is short/);
     expect(within(rows[0]).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/requests?show=all&job=a", "/requests?show=all&job=b"]);
     expect(screen.getByText("Nothing planned for 7 days: M-02")).toBeTruthy();
   });

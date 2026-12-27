@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { endRun, extendRun, type PlanContext, type PlanRun } from "./machine-plan";
-import { byMachine, inRange, jobStatus, madeByRun, shiftAt, type JobStatus, type PlannedJob } from "./production-day";
+import { planBadge, byMachine, inRange, jobStatus, madeByRun, shiftAt, type JobStatus, type PlannedJob } from "./production-day";
 import { dayStart, HOUR, MIN } from "./plant-time";
 
 const DAY0 = dayStart("2026-12-21"), NOW = DAY0 + 12 * HOUR;
@@ -102,5 +102,19 @@ describe("endRun and extendRun", () => {
   });
   it("never counts more mould change than there was time for", () => {
     expect(endRun(ctx([run("1", 11.5, 18, { setupMin: 60 })]), "1").runs[0].setupMin).toBe((0.5 * HOUR) / MIN);
+  });
+});
+
+describe("planBadge", () => {
+  const at = (kind: "JOB" | "PM" | "TRIAL", start: number, end: number, job?: { result?: "DONE" | "NOT_DONE"; made?: number; started?: boolean }) =>
+    planBadge({ kind, start, end, qty: kind === "JOB" ? 100 : null }, job && { result: null, made: 0, started: false, ...job }, 1000).label;
+  it("agrees with Production: a job nobody started is not running", () => {
+    expect([at("JOB", 2000, 3000), at("JOB", 0, 2000, {}), at("JOB", 0, 2000), at("JOB", 0, 2000, { started: true })]).toEqual(["Waiting", "Not started", "Not started", "Running now"]);
+  });
+  it("asks for an answer only on a job, once its time has passed with parts missing", () => {
+    expect([at("JOB", 0, 900, { made: 40 }), at("JOB", 0, 900, { made: 100 }), at("PM", 0, 900), at("TRIAL", 0, 900)]).toEqual(["Needs an answer", "Done", "Ended", "Ended"]);
+  });
+  it("shows the answer once there is one, and maintenance as running by the clock", () => {
+    expect([at("JOB", 0, 2000, { result: "NOT_DONE" }), at("JOB", 0, 900, { result: "DONE" }), at("PM", 0, 2000)]).toEqual(["Not done", "Done", "Running now"]);
   });
 });

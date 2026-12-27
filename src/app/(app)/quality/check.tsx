@@ -79,7 +79,7 @@ async function earlier(lotId: string, stage: "IQC" | "FIRST_QC" | "PDI") {
 }
 const Editing = ({ was }: { was: NonNullable<Awaited<ReturnType<typeof earlier>>> }) => (
   <p className="rounded-lg bg-warn-bg px-3 py-2 text-sm text-warn-ink">
-    You are editing QC {was.reportNumber}. Before: {was.decision === "REJECTED" ? "rejected" : was.decision === "DEVIATED" ? "accepted on deviation" : Number(was.failQty ?? 0) > 0 ? `${n(Number(was.passQty))} passed, ${n(Number(was.failQty))} failed` : "accepted"}{was.remarks ? ` (${was.remarks})` : ""}.
+    You are editing QC {was.reportNumber}. Before: {was.decision === "REJECTED" ? "rejected" : was.decision === "DEVIATED" ? "passed on deviation" : Number(was.failQty ?? 0) > 0 ? `${n(Number(was.passQty))} passed, ${n(Number(was.failQty))} failed` : "accepted"}{was.remarks ? ` (${was.remarks})` : ""}.
   </p>
 );
 

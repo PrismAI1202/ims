@@ -60,7 +60,7 @@ export function buildPlannerKpis(inp: KpiInputs): Kpi[] {
       tone: buy.week || buy.late ? "danger" : buy.count ? "warn" : "ok", needsYou: buy.week > 0 || buy.late > 0,
     },
     {
-      key: "late-po", label: "Late supplier POs", value: n(inp.latePos), href: "/orders?kind=po&state=overdue",
+      key: "late-po", label: "Overdue supplier POs", value: n(inp.latePos), href: "/orders?kind=po&state=overdue",
       sub: inp.latePos ? "Past expected date, not fully received" : "All on time",
       tone: inp.latePos ? "danger" : "ok", needsYou: inp.latePos > 0,
     },

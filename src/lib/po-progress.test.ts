@@ -94,12 +94,12 @@ describe("deliveryState", () => {
   const say = (over: object, sentOn: string | null = null) => { const s = deliveryState(w(over), "2026-12-16", sentOn); return `${s.status} | ${s.detail}`; };
   it("judges what has left by the day it left", () => {
     expect(say({ delivered: 100, toDo: 0 }, "2026-12-20")).toBe("On time | Sent 20 Dec");
-    expect(say({ delivered: 100, toDo: 0 }, "2026-12-22")).toBe("Late | Sent 22 Dec, 2 days late");
+    expect(say({ delivered: 100, toDo: 0 }, "2026-12-22")).toBe("Overdue | Sent 22 Dec, 2 days late");
     expect(say({ delivered: 100, toDo: 0 })).toMatch(/^Delivered/);
   });
   it("says the worst thing true of what is still to send", () => {
-    expect(say({ dueDate: "2026-12-15", packed: 100 })).toBe("Late | 100 to send, 1 day overdue");
-    expect(say({ planned: 60, notPlanned: 40, readyBy: "2026-12-23" })).toBe("Late | The plan ends 23 Dec");
+    expect(say({ dueDate: "2026-12-15", packed: 100 })).toBe("Overdue | 100 to send, 1 day overdue");
+    expect(say({ planned: 60, notPlanned: 40, readyBy: "2026-12-23" })).toBe("At risk | The plan ends 23 Dec");
     expect(say({ planned: 60, notPlanned: 40, readyBy: "2026-12-18" })).toBe("Not planned | 40 of 100 not planned");
     expect(say({ notPlanned: 100 })).toMatch(/^Not planned/);
     expect(say({ planned: 50, waitingQc: 50, readyBy: "2026-12-18", mouldingNow: ["M-1"] })).toBe("In production | On M-1 now, 50 at QA");

@@ -199,7 +199,7 @@ export function carried(mat: PlanMaterials, gone: Job[], added: Job[]): PlanMate
 
 const WHY: Record<NotCounted["why"], (due: string | null) => string> = {
   asked: () => "not ordered by the store yet", approval: () => "waiting for approval", unsent: () => "not sent to the supplier yet", sent: () => "not accepted by the supplier yet",
-  late: (due) => (due ? `late, was due ${fmtDate(due)}` : "accepted without a delivery date"),
+  late: (due) => (due ? `overdue, was due ${fmtDate(due)}` : "accepted without a delivery date"),
 };
 /** "PO-7 (Supplier A) is not accepted by the supplier yet" */
 export const orderText = (o: NotCounted) => `${o.supplier ? `${o.po} (${o.supplier})` : `request ${o.po}`} is ${WHY[o.why](o.due)}`;

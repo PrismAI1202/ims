@@ -29,7 +29,7 @@ export function AssemblyRow({ lot, back, action, wipBins, fgBins, canMove }: {
         <span className="flex flex-wrap items-center gap-2">
           <Mono className="font-semibold">{lot.lotNumber}</Mono> {lot.code}
           <span className="text-ink-3">sent {lot.since}{lot.note ? `, ${lot.note}` : ""}{lot.packs.length > 1 ? ` · ${lot.packs.length} packs` : ""}</span>
-          <Badge tone={lot.hold ? "danger" : lot.passed ? "ok" : working > 0 ? "info" : "warn"}>{lot.hold ? "On hold" : lot.passed ? "Passed QA" : working === 0 ? "Waiting for QA" : lot.assembled > 0 ? `${n(lot.assembled)} of ${n(lot.qty)} assembled` : "Being assembled"}</Badge>
+          <Badge tone={lot.hold ? "danger" : lot.passed ? "ok" : working > 0 ? "info" : "warn"}>{lot.hold ? "On hold" : lot.passed ? "Passed QA" : working === 0 ? "Waiting for QC" : lot.assembled > 0 ? `${n(lot.assembled)} of ${n(lot.qty)} assembled` : "Being assembled"}</Badge>
         </span>
         <Mono>{n(lot.qty)} pcs</Mono>
       </div>

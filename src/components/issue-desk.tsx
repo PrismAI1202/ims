@@ -30,7 +30,7 @@ function StoreChip({ store }: { store: StoreKind }) {
 }
 
 const STATUS: Record<MrSlipRow["status"], { label: string; tone: "warn" | "info" | "ok" }> = {
-  OPEN: { label: "To issue", tone: "warn" }, PARTIAL: { label: "Part issued", tone: "info" }, ISSUED: { label: "Issued", tone: "ok" },
+  OPEN: { label: "To issue", tone: "warn" }, PARTIAL: { label: "Partly issued", tone: "info" }, ISSUED: { label: "Issued", tone: "ok" },
 };
 
 const time = (iso: string) => new Date(iso).getTime();

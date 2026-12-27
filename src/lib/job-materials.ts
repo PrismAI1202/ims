@@ -23,7 +23,7 @@ export const runLabel = (runNo: number) => `RUN-${runNo}`;
 export type JobState = "ask" | "more" | "waiting" | "part" | "given";
 export const JOB_STATE: Record<JobState, { label: string; tone: Tone }> = {
   ask: { label: "Not asked", tone: "warn" }, more: { label: "Ask for more", tone: "warn" },
-  waiting: { label: "Waiting for the store", tone: "info" }, part: { label: "Partly given", tone: "info" }, given: { label: "All given", tone: "ok" },
+  waiting: { label: "Waiting for the store", tone: "info" }, part: { label: "Partly issued", tone: "info" }, given: { label: "All issued", tone: "ok" },
 };
 export interface JobLine { line: BomMaterial; need: number; asked: number; given: number; ask: number; packs: number | null }
 export interface JobNeed { state: JobState; parts: number; change: number; lines: JobLine[] }

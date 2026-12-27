@@ -24,7 +24,7 @@ const MOVE: Record<string, string> = {
   TRANSFER: "Moved", PRODUCTION_IN: "Moulded in", DISPATCH: "Dispatched", ADJUST: "Count corrected", ISSUE: "Issued", RETURN: "Returned",
   QC_RELEASE: "Released from QA", GRN_IN: "Received", REGRIND_IN: "Regrind in", SCRAP: "Scrapped", RTV_OUT: "Back to supplier",
 };
-const QC: Record<string, { label: string; tone: "warn" | "danger" | "info" }> = { DEVIATED: { label: "Passed with deviation", tone: "warn" }, REJECTED: { label: "Rejected", tone: "danger" }, PENDING_QC: { label: "With QA", tone: "info" } };
+const QC: Record<string, { label: string; tone: "warn" | "danger" | "info" }> = { DEVIATED: { label: "Passed on deviation", tone: "warn" }, REJECTED: { label: "Rejected", tone: "danger" }, PENDING_QC: { label: "Waiting for QC", tone: "info" } };
 const H = ({ children, note }: { children: React.ReactNode; note?: string }) => <h3 className="text-base font-semibold">{children}{note && <span className="font-normal text-ink-3"> {note}</span>}</h3>;
 const more = "min-h-9 cursor-pointer text-[13px] font-semibold text-accent hover:underline";
 

@@ -13,6 +13,7 @@ import type { JobOutcome } from "@/server/services/job-run";
 import type { PlanPoWeek } from "@/server/services/planning";
 import { blockAction, changeTimeAction, moveAction, planOeeAction, removeAction, updateAction, type PlanResult } from "@/app/(app)/planning/actions";
 import { runLabel } from "@/lib/job-materials";
+import { planBadge } from "@/lib/production-day";
 import type { JobNeeds } from "@/lib/plan-materials";
 import { ShortList, WaitList } from "./short-list";
 import { ALL, deliveryOption, OrdersFor, pickedFor, STOCK } from "./orders-for";
@@ -29,7 +30,7 @@ export function RunPanel({ run, needs, outcome, poWeeks, cover, late, clash, man
   const machine = ctx.machines.find((m) => m.id === run.machineId);
   const [qty, setQty] = useState(String(run.qty ?? "")), [what, setWhat] = useState(run.forStock ? STOCK : run.demandLineId ?? ALL);
   const [machineId, setMachine] = useState(run.machineId), [start, setStart] = useState(toInput(run.start));
-  const done = run.end <= ctx.now, running = !done && run.start < ctx.now;
+  const done = run.end <= ctx.now, running = !done && run.start < ctx.now, badge = planBadge(run, outcome, ctx.now);
   // The OEE this job allows for: the machine runs quantity x time per part / OEE, so stops, start-up and rejects fit in.
   const plantPct = Math.round((ctx.oee ?? PLAN_OEE) * 100), jobPct = Math.round(oeeOf(run, ctx) * 100);
   const [oee, setOee] = useState(String(jobPct));
@@ -43,7 +44,7 @@ export function RunPanel({ run, needs, outcome, poWeeks, cover, late, clash, man
       <div className="space-y-4">
         <Flash error={error ?? undefined} />
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={outcome?.result === "NOT_DONE" ? "danger" : outcome?.result === "DONE" ? "ok" : running ? "info" : "neutral"}>{outcome?.result === "NOT_DONE" ? "Not done" : outcome?.result === "DONE" ? "Done" : done ? "Time over" : running ? "Running now" : "Waiting"}</Badge>
+          <Badge tone={badge.tone}>{badge.label}</Badge>
           {late && <Badge tone="danger">Due {fmtDate(late)}, finishes late</Badge>}
           {clash && <Badge tone="danger">Mould {part?.mould} is also on {clash} then</Badge>}
           {manage && !done && <Button size="sm" variant="danger-outline" className="ml-auto" loading={busy} onClick={() => send(() => removeAction(run.id), onClose)}>Take off the plan</Button>}

@@ -20,7 +20,7 @@ export const SCREENS: Record<string, Help> = {
       ["Overdue deliveries", "Customer deliveries past their date that aren't fully sent."],
       ["Due in next 7 days", "Customer deliveries due this week that still have parts to send. Red when some ordered parts aren't on a machine yet."],
       ["Materials to buy", "Items that will run short by the date shown, after stock and everything already ordered or asked for. Red when some are needed in the next 7 days, or are late to order."],
-      ["Late supplier POs", "Supplier orders past their expected date and not fully received."],
+      ["Overdue supplier POs", "Supplier orders past their expected date and not fully received."],
       ["Machine load", "How much of the free machine time in the next 7 days has jobs on it. Maintenance and trials don't count as free."],
       ["Material to ask for", "Jobs running or starting in the next 24 hours whose material hasn't been asked for in full."],
       ["Behind the plan", "Machines with fewer parts booked than the plan expected a shift ago, or with a job nobody has started."],
@@ -57,13 +57,13 @@ export const SCREENS: Record<string, Help> = {
     steps: [
       ["Raise an order with New supplier PO, or from Materials to buy.", BUYERS],
       "Open a PO to mark it as sent, and to write down the date the supplier promises.",
-      "Look at Late first. Call the supplier, or ask them to hurry from the PO.",
+      "Look at Overdue first. Call the supplier, or ask them to hurry from the PO.",
     ],
     buttons: [
       ["New supplier PO", "Choose a supplier, a date and the items. Only items with a price from that supplier can be added.", BUYERS],
       ["Import", "Upload POs raised in another tool, from an Excel or CSV file.", BUYERS],
       ["Orders to approve", "Orders someone asked for that need your yes before they go to the supplier.", "po.approve"],
-      ["Open / Late / Closed / All", "Open: still waiting for goods. Late: the expected date has passed. Closed: received in full, or closed by hand."],
+      ["Open / Overdue / Closed / All", "Open: still waiting for goods. Overdue: the expected date has passed. Closed: received in full, or closed by hand."],
       ["Filters", "Show one supplier, one segment or a range of dates."],
     ],
     words: [
@@ -494,10 +494,10 @@ export const SCREENS: Record<string, Help> = {
       ["Behind the plan", "Fewer parts are booked than the plan expected by now."],
       ["Done today", "Jobs closed as done today."],
       ["Not done today", "Jobs closed today without all their parts."],
-      ["Time over", "The planned time has ended, but nobody said if the job is done."],
+      ["Needs an answer", "The planned time has ended, but nobody said if the job is done."],
       ["Parts that day", "How many parts the plan expects on that day."],
       ["Made so far", "Good parts booked on the job."],
-      ["Status", "Waiting: its time hasn't come. Running: started. Behind: fewer parts than planned. Time over: say if it is done. MR: how far its material is."],
+      ["Status", "Waiting: its time hasn't come. Running: started. Behind: fewer parts than planned. Needs an answer: say if it is done. MR: how far its material is."],
     ],
   },
   "production:assembly": {
@@ -505,7 +505,7 @@ export const SCREENS: Record<string, Help> = {
     about: "Moulded parts the store sent to be assembled. QA only checks them once you say they are finished.",
     steps: ["Assemble the parts.", "Enter how many are ready and press Assembly finished. QA is told."],
     buttons: [["Assembly finished", "Hands these parts to QA for Final QC. You can finish part of a lot."], ["Take it back from QA", "For a mistake, while QA hasn't checked them."]],
-    words: [["Being assembled", "Not marked as finished yet."], ["Waiting for QA", "Finished, and waiting for Final QC."], ["On hold", "QA has stopped these parts."]],
+    words: [["Being assembled", "Not marked as finished yet."], ["Waiting for QC", "Finished, and waiting for Final QC."], ["On hold", "QA has stopped these parts."]],
   },
   "production:history": {
     title: "Production history",
@@ -525,7 +525,7 @@ export const SCREENS: Record<string, Help> = {
       ["Edit / Cancel", "Changes a request, or drops it while the store hasn't given anything."],
     ],
     words: [
-      ["Given / asked for", "What the store has given, out of what was asked for."],
+      ["Issued / asked for", "What the store has issued, out of what was asked for."],
       ["Stores are short", "The stores don't have enough once earlier jobs have theirs. You can still ask; they give the rest when it comes in."],
       ["Run", "One planned job. Its number starts with RUN."],
       ["For", "The run, machine and customer PO it was asked for."],
@@ -546,7 +546,7 @@ export const SCREENS: Record<string, Help> = {
     words: [
       ["Items", "What the slip asks for. Red means there isn't enough in the stores."],
       ["Raised", "When production asked. A slip for a job turns red once the job has started."],
-      ["Status", "To issue, part issued, or waiting for stock."],
+      ["Status", "To issue, partly issued, or waiting for stock."],
       ["For", "The job and customer PO the material is for."],
       ["Off BOM", "The part's recipe doesn't list this material. It needs a reason."],
       ["Alternate", "Another grade QA approved for this material. It is never chosen for you."],
@@ -586,7 +586,7 @@ export const SCREENS: Record<string, Help> = {
     steps: ["Tick the lots QA has passed and press Count & label selected.", "Type what you counted. Nothing can be stored until you do.", "Check the pack size and the bin, then generate the labels and put them away."],
     buttons: [
       ["Count & label", "Count the lot, print labels and put it in a bin, in one step.", "stock.transfer"],
-      ["Do QC / With QA", "QA hasn't decided yet. It opens the check, or shows how long it has waited."],
+      ["Do QC / Waiting for QC", "QA hasn't decided yet. It opens the check, or shows how long it has waited."],
       ["Send back", "QA rejected it, so it goes back to the supplier."],
       ["Receive regrind", "Takes ground plastic into this store."],
     ],
@@ -782,7 +782,7 @@ export const SCREENS: Record<string, Help> = {
       ["Put away", "How much was put in that bin."], ["In the bin now", "How much of it is still there."],
       ["With production", "Needed for the job, and not booked as used yet."], ["To be returned", "Given beyond what the job needs, and not back yet."],
       ["Issued", "What the store gave out."], ["Where now", "The bin it is in, or the customer it went to."],
-      ["Status", "Where it stands: late, on time, in production, or not planned."],
+      ["Status", "Where it stands: overdue, at risk, on time, in production, or not planned."],
       ["No record", "Nothing was written down for this stage."],
     ],
   },
