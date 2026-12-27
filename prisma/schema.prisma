@@ -373,7 +373,7 @@ model Mould {
   active          Boolean        @default(true) // false: retired, but kept because PM and repair history points at it
   boms            Bom[]
   // Performance and planning: standard cycle time and the smallest press this mould can run on.
-  idealCycleSec   Decimal?       @db.Decimal(7, 2)
+  idealCycleSec   Decimal?       @db.Decimal(12, 6)
   minTonnage      Int?
   changeMin       Int? // minutes to take the old mould out and fit this one; null = the plant's default (AppSetting mouldChangeMin)
   // Maintenance: shots = openingShots + shots booked in production; a PM is due every pmIntervalShots.
@@ -396,7 +396,7 @@ model MouldMachine {
   mould     Mould    @relation(fields: [mouldId], references: [id], onDelete: Cascade)
   machineId String
   machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
-  cycleSec  Decimal  @db.Decimal(9, 3)
+  cycleSec  Decimal  @db.Decimal(12, 6)
   setupMin  Int? // null: the mould's own change time, else the plant's default
   updatedAt DateTime @updatedAt
 

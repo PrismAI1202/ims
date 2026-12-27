@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { perHourOf, showPerHour } from "@/lib/run-time";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { HOUR } from "@/lib/plant-time";
 import { placeJobs, planContext } from "./planning";
@@ -64,5 +65,16 @@ describe("run times", () => {
     await removeRunTime(row.id, db);
     expect(await db.mouldMachine.count()).toBe(0);
     await expect(removeRunTime(row.id, db)).rejects.toThrow(/already gone/);
+  });
+
+  it("gives back the parts per hour that was typed, whatever the cavities", async () => {
+    await db.mould.update({ where: { id: ids.mould }, data: { cavities: 7 } });
+    for (const typed of [1700, 1021, 333.33, 47]) {
+      for (const machineId of [null, ids.fast]) {
+        await saveRunTime({ mouldId: ids.mould, machineId, secPerPart: 3600 / typed, setupMin: null }, db);
+        const cycle = machineId ? (await db.mouldMachine.findFirstOrThrow({ where: { machineId } })).cycleSec : (await db.mould.findUniqueOrThrow({ where: { id: ids.mould } })).idealCycleSec;
+        expect(showPerHour(perHourOf(Number(cycle) / 7))).toBe(String(typed));
+      }
+    }
   });
 });

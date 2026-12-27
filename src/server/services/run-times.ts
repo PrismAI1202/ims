@@ -59,16 +59,16 @@ export async function saveRunTime(input: SaveRunTime, db: Db = defaultDb) {
   if (!mould || !mould.active) throw new DomainError("That mould is not in service.");
   const bad = runTimeProblem({ ...input, cavities: mould.cavities });
   if (bad) throw new DomainError(bad.message, bad.fields);
-  const cycle = cycleOf(input.secPerPart, mould.cavities);
+  const cycle = Math.round(cycleOf(input.secPerPart, mould.cavities) * 1e6) / 1e6; // fine enough to give back the parts per hour that was typed
   await db.$transaction(async (tx) => {
     if (input.machineId === null) {
-      await tx.mould.update({ where: { id: mould.id }, data: { idealCycleSec: Math.round(cycle * 100) / 100, changeMin: input.setupMin } });
+      await tx.mould.update({ where: { id: mould.id }, data: { idealCycleSec: cycle, changeMin: input.setupMin } });
       return;
     }
     const machine = await tx.machine.findUnique({ where: { id: input.machineId } });
     if (!machine || !machine.active) throw new DomainError("Choose a machine that is in service.", ["machineId"]);
     if (mould.minTonnage && (machine.tonnage ?? 0) < mould.minTonnage) throw new DomainError(`${machine.code} is ${machine.tonnage ?? "?"} T. ${mould.code} needs at least ${mould.minTonnage} T.`, ["machineId"]);
-    const data = { cycleSec: Math.round(cycle * 1000) / 1000, setupMin: input.setupMin };
+    const data = { cycleSec: cycle, setupMin: input.setupMin };
     await tx.mouldMachine.upsert({ where: { mouldId_machineId: { mouldId: mould.id, machineId: machine.id } }, create: { mouldId: mould.id, machineId: machine.id, ...data }, update: data });
   });
   await recalculatePlan(db);

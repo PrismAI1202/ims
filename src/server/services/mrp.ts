@@ -1,9 +1,13 @@
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DomainError, createPurchaseOrder } from "./inventory";
-import { orderByDate, runMrp, type MrpBom, type MrpRow } from "./mrp-engine";
+import { stageFor } from "./bom-math";
+import { orderByDate, runMrp, type MrpBom, type MrpJob, type MrpRow } from "./mrp-engine";
 import { stockByItem } from "./stock";
-import { qtyBetween } from "@/lib/machine-plan";
+import { runLabel, runNeed, toCome } from "@/lib/job-materials";
+import { partsLeft } from "@/lib/machine-plan";
+import { requestSelect, toRequest } from "./job-materials";
+import { idleJobs } from "./parts-made";
 import { runOf } from "./planning";
 import { remainingQty } from "./demand";
 import { applyDuePrices } from "./prices";
@@ -43,21 +47,21 @@ export interface PlanRow extends MrpRow {
   late: boolean;
   /** `incoming` split by where it comes from: open POs, and what was asked for (requests to buy and orders waiting for approval), for materials, machine-plan output for a finished good.
    *  `forStock` is planned output marked For stock: it is not in `incoming`, because it refills the stock and never covers an order. */
-  onOrder: number; waiting: number; inProduction: number; forStock: number; plannedDays: number;
+  onOrder: number; waiting: number; /** The part of `waiting` that is on the planner's requests, not ordered by the store yet. */ asked: number; inProduction: number; forStock: number; plannedDays: number;
   pendingQc: number;
   minStock: number; maxStock: number; reorderPointLevel: number; safetyStock: number;
   /** Quantity needed from demand in each preset horizon and the one being viewed, keyed by days. */
   needBy: Record<number, number>;
   demandLines: DemandDriver[]; // finished goods: the customer demand behind it
   partDrivers: PartDriver[];   // materials: the parts whose production asks for it
-  why: WhyUse[];               // materials: the customer orders behind the need, adding up to it
+  why: WhyUse[];               // materials: the planned jobs and customer orders behind the need, adding up to it
   openPos: OpenPo[]; // approved orders still to arrive, and those waiting for approval (status says which)
   /** The last request for it, when that was rejected and nothing has been ordered since. */
   rejected: RejectedRequest | null;
 }
 export interface RejectedRequest { poId: string | null; poNumber: string; reason: string; by: string | null; at: Date | null }
 
-export interface IdleItem { itemId: string; code: string; name: string; uom: string; category: string; onHand: number; pendingQc: number; onOrder: number; waiting: number; projected: number }
+export interface IdleItem { itemId: string; code: string; name: string; uom: string; category: string; onHand: number; pendingQc: number; onOrder: number; waiting: number; asked: number; projected: number }
 
 const DAY_MS = 86_400_000;
 /** Scrap allowed for unless somebody says otherwise. */
@@ -97,11 +101,36 @@ async function loadInputs(db: Db, today: Date, maxDays: number) {
   }
   // Only what is still to ship counts: a completed order has been made and sent, and must not be planned again.
   const demand = demandAll.filter((d) => remainingQty(d) > 0).map((d) => ({ ...d, qty: remainingQty(d) }));
-  return { now: today, startOfToday, stock, openPo, boms, demand, itemRows, slots, rejected, asks: asks.filter((l) => l.status === "WAITING") };
+  const [idle, slips] = await Promise.all([
+    idleJobs(slots, db, today),
+    db.materialRequest.findMany({ where: { planSlotId: { in: slots.map((s) => s.id) }, status: { not: "CANCELLED" }, parts: { not: null } }, orderBy: { createdAt: "asc" }, select: requestSelect }),
+  ]);
+  return { idle, slips, now: today, startOfToday, stock, openPo, boms, demand, itemRows, slots, rejected, asks: asks.filter((l) => l.status === "WAITING") };
 }
 type Inputs = Awaited<ReturnType<typeof loadInputs>>;
 
-/** The engine's rows for one horizon. A finished good counts what the machine plan will make in that time as already coming, except jobs marked For stock, which only refill the stock. */
+/** What each job on the plan still has to get from the stores, for every stage. Material already given has left the stock, so it isn't counted. */
+function jobTakes(inp: Inputs, scrapPct: number): (MrpJob & { start: number })[] {
+  const boms = new Map(inp.boms.map((b) => [b.fgItemId, b])), uom = new Map(inp.itemRows.map((i) => [i.id, i.uom])), auto = new Set(inp.demand.filter((d) => d.customer.segment === "AUTOMOTIVE").map((d) => d.fgItemId));
+  return inp.slots.flatMap((s) => {
+    const bom = boms.get(s.fgItemId!);
+    if (!bom || !s.qty) return [];
+    const spec = {
+      cavities: bom.mould.cavities, partWeightG: Number(bom.partWeightG), runnerWeightG: Number(bom.mould.runnerWeightG ?? 0),
+      lines: bom.lines.map((l) => ({ itemId: l.itemId, code: "", name: "", category: "", uom: uom.get(l.itemId) ?? "NOS", kind: l.kind, stage: stageFor(l.kind, l.stage), pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart), packSize: null })),
+    };
+    const left = partsLeft(runOf(s, inp.idle.has(s.id)), inp.now.getTime());
+    const need = runNeed(spec, { qty: s.qty, left, parts: s.qty }, inp.slips.filter((r) => r.planSlotId === s.id).map(toRequest));
+    const by = new Map<string, number>();
+    for (const l of [...need.lines, ...need.later]) by.set(l.line.itemId, (by.get(l.line.itemId) ?? 0) + toCome(l) / (1 - Math.min(scrapPct, 99) / 100));
+    return [{ label: runLabel(s.runNo), fgItemId: s.fgItemId!, parts: left, start: s.startAt.getTime(), at: s.startAt < inp.startOfToday ? inp.startOfToday : s.startAt, policy: auto.has(s.fgItemId!) ? "KANBAN" as const : "ROP" as const, lines: [...by].map(([itemId, qty]) => ({ itemId, qty })) }];
+  });
+}
+
+/**
+ * The engine's rows for one horizon. A finished good counts what the jobs starting in that time will make as already coming, except jobs
+ * marked For stock, which only refill the stock. Those jobs' material counts as needed: it is in the stores, but it is spoken for.
+ */
 function rowsFor(inp: Inputs, days: number, scrapPct: number) {
   const horizonEnd = new Date(inp.startOfToday.getTime() + days * DAY_MS);
   const levels = new Map(inp.itemRows.map((i) => [i.id, i]));
@@ -117,7 +146,7 @@ function rowsFor(inp: Inputs, days: number, scrapPct: number) {
   const made = new Map<string, { parts: number; forStock: number; days: number }>();
   for (const sl of inp.slots) {
     if (!sl.fgItemId || sl.startAt.getTime() >= horizonEnd.getTime() + DAY_MS) continue;
-    const parts = qtyBetween(runOf(sl), inp.now.getTime(), horizonEnd.getTime() + DAY_MS); // only what is still to be made
+    const parts = partsLeft(runOf(sl, inp.idle.has(sl.id)), inp.now.getTime()); // the whole job, as its whole material is taken
     const cur = made.get(sl.fgItemId) ?? { parts: 0, forStock: 0, days: 0 };
     cur[sl.forStock ? "forStock" : "parts"] += parts; cur.days += 1;
     made.set(sl.fgItemId, cur);
@@ -140,7 +169,7 @@ function rowsFor(inp: Inputs, days: number, scrapPct: number) {
     })),
     boms: mrpBoms,
     demand: demand.map((d) => ({ segment: d.customer.segment, fgItemId: d.fgItemId, dueDate: d.dueDate, qty: d.qty })),
-    horizonEnd,
+    horizonEnd, jobs: jobTakes(inp, scrapPct).filter((j) => j.start < horizonEnd.getTime() + DAY_MS),
   });
   return { rows, horizonEnd, demand, onOrder, waiting, made };
 }
@@ -199,6 +228,9 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
     posBy.set(l.itemId, list);
   }
 
+  const askedOf = new Map<string, number>();
+  for (const l of inp.asks) askedOf.set(l.itemId, (askedOf.get(l.itemId) ?? 0) + Number(l.qty));
+
   const planned: PlanRow[] = main.rows.map((r) => {
     const buyable = r.role !== "FG" && !r.inHouse && r.suggested > 0;
     const options = buyable ? suppliers.get(r.itemId) ?? [] : [];
@@ -208,7 +240,7 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
     const lv = levels.get(r.itemId);
     return {
       ...r, buyable, supplier, options, orderBy: ob?.orderBy ?? null, late: ob?.late ?? false,
-      onOrder: main.onOrder.get(r.itemId) ?? 0, waiting: main.waiting.get(r.itemId) ?? 0, inProduction, forStock, plannedDays: r.role === "FG" ? main.made.get(r.itemId)?.days ?? 0 : 0,
+      onOrder: main.onOrder.get(r.itemId) ?? 0, waiting: main.waiting.get(r.itemId) ?? 0, asked: askedOf.get(r.itemId) ?? 0, inProduction, forStock, plannedDays: r.role === "FG" ? main.made.get(r.itemId)?.days ?? 0 : 0,
       pendingQc: stockOf.get(r.itemId)?.pendingQc ?? 0,
       minStock: Number(lv?.minStock ?? 0), maxStock: Number(lv?.maxStock ?? 0), reorderPointLevel: Number(lv?.reorderPoint ?? 0), safetyStock: Number(lv?.safetyStock ?? 0),
       needBy: Object.fromEntries(horizons.map((h) => [h, needByHorizon.get(h)?.get(r.itemId) ?? 0])),
@@ -217,7 +249,7 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
         fgItemId: d.fgItemId, code: itemOf.get(d.fgItemId)?.code ?? "?", name: itemOf.get(d.fgItemId)?.name ?? "", parts: d.parts, qty: d.qty,
         bomId: bomOf.get(d.fgItemId) ?? null, customers: [...new Set((demandBy.get(d.fgItemId) ?? []).map((x) => x.customer))],
       })).sort((a, b) => b.qty - a.qty),
-      why: whyNeeded(r.drivers, products),
+      why: whyNeeded(r.drivers, products, r.jobs.map((j) => ({ run: j.label, code: itemOf.get(j.fgItemId)?.code ?? "?", name: itemOf.get(j.fgItemId)?.name ?? "", at: j.at.toISOString().slice(0, 10), parts: j.parts, qty: j.qty }))),
       openPos: (posBy.get(r.itemId) ?? []).sort((a, b) => (a.expected?.getTime() ?? 1e15) - (b.expected?.getTime() ?? 1e15)),
       rejected: r.suggested > 0 ? inp.rejected.get(r.itemId) ?? null : null,
     };
@@ -226,7 +258,7 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
   const inPlan = new Set(planned.map((r) => r.itemId));
   const idle = inp.stock.filter((s) => !inPlan.has(s.itemId) && s.category !== "FG" && s.category !== "RETURNABLE").map((s) => {
     const onOrder = main.onOrder.get(s.itemId) ?? 0, waiting = main.waiting.get(s.itemId) ?? 0;
-    return { itemId: s.itemId, code: s.code, name: s.name, uom: s.uom, category: s.category, onHand: s.onHand, pendingQc: s.pendingQc, onOrder, waiting, projected: s.onHand + onOrder + waiting };
+    return { itemId: s.itemId, code: s.code, name: s.name, uom: s.uom, category: s.category, onHand: s.onHand, pendingQc: s.pendingQc, onOrder, waiting, asked: askedOf.get(s.itemId) ?? 0, projected: s.onHand + onOrder + waiting };
   });
   return { rows: planned, idle, horizonEnd: main.horizonEnd, demandLines: main.demand.length, demandSpread: spreadOf(inp, { lines: later._count, parts: later._sum.qty ?? 0 }) };
 }

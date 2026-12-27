@@ -17,9 +17,9 @@ export const perHourOf = (secPerPart: number) => (secPerPart > 0 ? HOUR_SEC / se
 export const secPerPartOf = (perHour: number) => (perHour > 0 ? HOUR_SEC / perHour : 0);
 export const cycleOf = (secPerPart: number, cavities: number) => secPerPart * cavities;
 
-/** What the table shows: seconds to two places, parts an hour to one. */
+/** What the table shows: seconds to two places, parts an hour to two, so what was typed is what comes back. */
 export const showSec = (n: number | null) => (n === null || !(n > 0) ? "" : String(round(n, 2)));
-export const showPerHour = (n: number | null) => (n === null || !(n > 0) ? "" : String(round(n, 1)));
+export const showPerHour = (n: number | null) => (n === null || !(n > 0) ? "" : String(round(n, 2)));
 
 export interface RunTimeInput { cavities: number; secPerPart: number; setupMin: number | null }
 

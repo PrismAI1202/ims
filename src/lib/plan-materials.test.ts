@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BomSpec } from "./bom-need";
 import type { PlanRun } from "./machine-plan";
-import { carried, freeStock, mostParts, newShorts, planNeeds, readyAt, readyTimes, shortFor, stopped, stopText, type Incoming, type PlanMaterials } from "./plan-materials";
+import { carried, freeStock, materialTotals, mostParts, newShorts, planNeeds, readyAt, readyTimes, shortFor, stopped, stopText, type Incoming, type PlanMaterials } from "./plan-materials";
 
 const H = 3_600_000, NOW = 1000 * H;
 const line = (code: string, kind: "RESIN" | "BOP" | "PACKAGING", v: number) => ({ itemId: code, code, name: code, category: "", kind, uom: kind === "RESIN" ? "KG" : "NOS", pct: kind === "RESIN" ? v : null, qtyPerPart: kind === "RESIN" ? null : v, packSize: null });
@@ -32,7 +32,24 @@ describe("material for a new job", () => {
   });
 });
 
+describe("what to order for all the parts still to plan", () => {
+  it("counts a shared material once, after the planned jobs have theirs and less what was requested", () => {
+    const m = mat({ RM: 10, CLIP: 5000 });
+    m.waiting = { RM: [{ po: "BR-1", supplier: "", qty: 3, why: "asked", due: null }, { id: "p", po: "PO-1", supplier: "S", qty: 1, why: "sent", due: null }] };
+    // kept 6 kg for a, so 4 are free; x and y need 5 kg each. Alone each is 1 short, together 6.
+    expect(materialTotals([run("x", 2, 500), run("y", 3, 500)], [run("a", 1, 600)], m, NOW)).toEqual([
+      { itemId: "RM", code: "RM", name: "RM", uom: "KG", stock: 10, coming: 0, kept: 6, jobs: ["a"], need: 10, asked: 3, requests: ["BR-1"], ordered: 1, toOrder: 2 },
+    ]);
+  });
+  it("says nothing when there is enough", () => expect(materialTotals([run("x", 2, 100)], [], mat({ RM: 1, CLIP: 200 }), NOW)).toEqual([]));
+});
+
 describe("material for jobs on the plan", () => {
+  it("a job nobody started still needs all of its material", () => {
+    const half = run("a", -5, 1000);
+    expect(planShorts([half], mat({ RM: 5, CLIP: 1000, BAG: 500 }), NOW).size).toBe(0);
+    expect(planShorts([{ ...half, idle: true }], mat({ RM: 5, CLIP: 1000, BAG: 500 }), NOW).get("a")).toMatchObject([{ code: "RM", need: 10 }, { code: "CLIP", need: 2000 }, { code: "BAG", need: 1000 }]);
+  });
   it("serves the first to start first", () => {
     const s = planShorts([run("late", 20, 300), run("first", 1, 400)], mat({ RM: 100, CLIP: 1000, BAG: 1000 }), NOW);
     expect([...s]).toMatchObject([["late", [{ code: "CLIP", need: 600, have: 200 }]]]);

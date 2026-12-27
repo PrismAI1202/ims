@@ -8,6 +8,7 @@ import { qtyBetween } from "@/lib/machine-plan";
 import { dayStart, plantDay } from "@/lib/plant-time";
 import { toOrderCount } from "./buy-requests";
 import { consumableRows } from "./consumables";
+import { idleJobs } from "./parts-made";
 import { runOf } from "./planning";
 import { stockByItem, supplyByItem } from "./stock";
 import { openIssueSlips, stagingCounts, stagingTasks } from "./stores";
@@ -143,13 +144,15 @@ export async function planNeeds(db: Db = defaultDb, now = new Date()): Promise<P
     cavities: b.mould.cavities, partWeightG: Number(b.partWeightG), runnerWeightG: Number(b.mould.runnerWeightG ?? 0),
     lines: b.lines.map((l) => ({ itemId: l.itemId, kind: l.kind, pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart) })),
   });
+  const idle = await idleJobs(slots, db, now);
   const endOfToday = dayStart(plantDay(now.getTime())) + DAY;
   const planned = new Map<string, number>();
   const todayNeed = new Map<string, number>(), weekNeed = new Map<string, number>();
   const forParts = new Map<string, Set<string>>();
   for (const s of slots) {
-    const parts = qtyBetween(runOf(s), now.getTime(), end.getTime());
-    const partsToday = qtyBetween(runOf(s), now.getTime(), endOfToday);
+    const from = idle.has(s.id) ? s.startAt.getTime() : now.getTime(); // nobody started it: the parts it should have made are still to come
+    const parts = qtyBetween(runOf(s), from, end.getTime());
+    const partsToday = qtyBetween(runOf(s), from, endOfToday);
     if (!s.fgItemId || parts <= 0) continue;
     planned.set(s.fgItemId, (planned.get(s.fgItemId) ?? 0) + parts);
     const bom = bomOf.get(s.fgItemId);

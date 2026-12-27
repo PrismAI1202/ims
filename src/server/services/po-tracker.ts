@@ -7,6 +7,7 @@ import { qtyByDay } from "@/lib/machine-plan";
 import { dayStart, plantDay } from "@/lib/plant-time";
 import { hasStarted } from "@/lib/production-day";
 import { basePo, poKeyOf } from "@/lib/po-key";
+import { idleJobs } from "./parts-made";
 import { runOf } from "./planning";
 import { podPos } from "./pod";
 
@@ -50,6 +51,7 @@ async function poolsFor(db: Db, partIds: string[], now: Date): Promise<Map<strin
       where: { kind: "JOB", forStock: false, fgItemId: { in: partIds }, endAt: { gt: now } }, orderBy: { startAt: "asc" }, include: { machine: { select: { code: true } }, bookings: { select: { goodParts: true } } },
     }),
   ]);
+  const idle = await idleJobs(slots, db, now), today = plantDay(now.getTime());
   const pools = new Map<string, PartPools>();
   const empty = (): StagePools => ({ packed: new Map(), qcPassed: 0, waitingQc: 0, assembly: 0, wip: 0, planned: [] });
   const pool = (id: string, lineId: string | null = null): StagePools => {
@@ -77,7 +79,9 @@ async function poolsFor(db: Db, partIds: string[], now: Date): Promise<Map<strin
   }
   for (const s of slots) {
     if (!s.fgItemId) continue;
-    for (const d of qtyByDay(runOf(s), now.getTime(), plantDay, dayStart)) pool(s.fgItemId, s.demandLineId).planned.push({ ...d, machine: s.machine.code, started: hasStarted(s.startAt.getTime(), s.startedAt?.getTime() ?? null, s.bookings.reduce((a, b) => a + b.goodParts, 0)) });
+    const started = hasStarted(s.startAt.getTime(), s.startedAt?.getTime() ?? null, s.bookings.reduce((a, b) => a + b.goodParts, 0));
+    // Nobody started it: the parts it should have made by now are still to come, today at the earliest.
+    for (const d of qtyByDay(runOf(s), idle.has(s.id) ? s.startAt.getTime() : now.getTime(), plantDay, dayStart)) pool(s.fgItemId, s.demandLineId).planned.push({ ...d, day: d.day < today ? today : d.day, machine: s.machine.code, started });
   }
   return pools;
 }

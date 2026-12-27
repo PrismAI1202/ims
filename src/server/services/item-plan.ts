@@ -6,6 +6,7 @@ import { materialFor } from "./mrp-engine";
 import { basePo } from "@/lib/po-key";
 import { changeOn, fastestSec, mouldingMin, secOn, secPerPart } from "@/lib/machine-plan";
 import { coverOrders, jobsOf } from "@/lib/plan-orders";
+import { idleJobs } from "./parts-made";
 import { runOf } from "./planning";
 import { getMouldChangeMin } from "./settings";
 import { stockByItem } from "./stock";
@@ -119,9 +120,10 @@ async function makePlan(itemId: string, horizonEnd: Date, qty: number, scrapPct:
     db.bom.findUnique({ where: { fgItemId: itemId }, include: { mould: { include: { runTimes: true } }, lines: { include: { item: true } } } }),
     getMouldChangeMin(db),
   ]);
+  const idle = await idleJobs(slots, db, now);
   // the same rule as the machine plan (lib/plan-orders.ts), so both screens say the same
   const open = demand.map((d) => ({ d, id: d.id, open: remainingQty(d) })).filter((x) => x.open > 0);
-  const cover = coverOrders(open.filter((x) => x.d.type !== "FORECAST"), stock.reduce((a, b) => a + Number(b.qty), 0), jobsOf(slots.map(runOf), itemId, now.getTime()));
+  const cover = coverOrders(open.filter((x) => x.d.type !== "FORECAST"), stock.reduce((a, b) => a + Number(b.qty), 0), jobsOf(slots.map((s) => runOf(s, idle.has(s.id))), itemId, now.getTime()));
   const lineOf = new Map(cover.lines.map((l) => [l.delivery.id, l])), endOf = new Map(slots.map((s) => [s.id, s.endAt.getTime()]));
   const deliveries = open.map(({ d, id, open: qtyOpen }): MakeDelivery => {
     const l = lineOf.get(id);
