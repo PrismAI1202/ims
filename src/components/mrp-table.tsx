@@ -353,7 +353,7 @@ function PlanFor({ horizonDays, scrapPct, presets, keep }: { horizonDays: number
   );
 }
 
-const STATUS = { WAITING: { tone: "warn", label: "Waiting for approval" }, REJECTED: { tone: "danger", label: "Rejected" }, APPROVED: { tone: "ok", label: "Approved" } } as const;
+const STATUS = { WAITING: { tone: "warn", label: "Waiting for approval" }, REJECTED: { tone: "danger", label: "Rejected" }, APPROVED: { tone: "ok", label: "Open" } } as const;
 
 /** Where an item that was asked for stands, up to the supplier's delivery date. */
 export function askStage(l: AskedRow["lines"][number]): [string, "warn" | "danger" | "info" | "ok" | "neutral"] {

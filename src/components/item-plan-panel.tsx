@@ -157,7 +157,7 @@ function MakeCards({ r, make, components, today, planning, qty, onQty, loading, 
                         <th scope="row" className={`${cellCls} text-left font-semibold`}>{all ? <button type="button" onClick={() => onOpenItem(m.itemId)} aria-label={`Open ${m.code}`} className="cursor-pointer text-left text-accent hover:underline">{m.code}</button> : m.code}<span className="block max-w-56 truncate font-normal text-ink-3">{m.name}</span></th>
                         <td className={numCls}>{num(roundUp(m.needs, m.uom))} {m.uom}</td>
                         <td className={`${numCls} ${m.have < m.needs ? "font-semibold text-danger-ink" : ""}`}>{num(m.have)} {m.uom}</td>
-                        <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {m.uom} {c.waiting ? "asked for" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "late since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
+                        <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {m.uom} {c.waiting ? "asked for" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "overdue since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
                         <td className={cellCls}>{all?.list === "buy" ? <button type="button" onClick={() => onOrderItems([m.itemId])} aria-label={`Order ${m.code}`} className="cursor-pointer"><Badge tone="danger">Buy {num(all.amount)} {m.uom}</Badge></button> : (all?.left ?? 0) < 0 ? <Badge tone="warn">Short</Badge> : <Badge tone="ok">Enough</Badge>}</td>
                       </tr>
                     );
@@ -272,7 +272,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
                       </span>
                       <span className="flex-none text-right">
                         <Mono className="font-semibold">{use(u.uses)} {r.uom}</Mono>
-                        <span className={`block text-xs ${u.firstDue.slice(0, 10) < today ? "font-semibold text-danger" : "text-ink-3"}`}>{u.firstDue.slice(0, 10) < today ? "Late since" : "From"} {shortDay(u.firstDue)}</span>
+                        <span className={`block text-xs ${u.firstDue.slice(0, 10) < today ? "font-semibold text-danger" : "text-ink-3"}`}>{u.firstDue.slice(0, 10) < today ? "Overdue since" : "From"} {shortDay(u.firstDue)}</span>
                       </span>
                     </li>
                   ))}

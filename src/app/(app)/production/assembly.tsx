@@ -22,7 +22,7 @@ function Lot({ lot }: { lot: AssemblyLot }) {
       <Card className="space-y-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-semibold">{lot.code}</span><span className="text-sm text-ink-2">{lot.name}</span>
-          <Badge tone={lot.hold ? "danger" : left > 0 ? "info" : "warn"}>{lot.hold ? "On hold" : left === 0 ? "Waiting for QA" : lot.assembled > 0 ? `${n(lot.assembled)} of ${n(lot.qty)} assembled` : "Being assembled"}</Badge>
+          <Badge tone={lot.hold ? "danger" : left > 0 ? "info" : "warn"}>{lot.hold ? "On hold" : left === 0 ? "Waiting for QC" : lot.assembled > 0 ? `${n(lot.assembled)} of ${n(lot.qty)} assembled` : "Being assembled"}</Badge>
           <span className="ml-auto tabular-nums"><b className="font-semibold">{n(lot.qty)}</b> parts</span>
         </div>
         <p className="text-[13px] text-ink-3"><Mono>{lot.lotNumber}</Mono>, sent {lot.since}{lot.note && `, ${lot.note}`}</p>

@@ -106,7 +106,7 @@ function Warning({ x, i, who }: { x: Note; i: number; who: Who }) {
   );
 }
 
-const DELIVERY_TONE = { Late: "danger", "On time": "ok", "In production": "info", "Not planned": "warn", Delivered: "neutral" } as const satisfies Record<TracedDelivery["status"], string>;
+const DELIVERY_TONE = { Overdue: "danger", Late: "danger", "On time": "ok", "In production": "info", "Not planned": "warn", Delivered: "neutral" } as const satisfies Record<TracedDelivery["status"], string>;
 
 /** Everything on the customer's PO: what is due when, what has left, and whether it is on time. */
 function Deliveries({ rows }: { rows: TracedDelivery[] }) {
@@ -191,7 +191,7 @@ function Stage({ s, i, who }: { s: StageView; i: number; who: Who }) {
 function QaAnswer({ qa, back, who }: { qa: FactQa; back: string; who: Who }) {
   if (!qa.waits) return <ReportDetail stage={qa.stage} id={qa.id} back={back} backLabel="Back to the stage" canReturn={false} canEdit={false} />;
   return (
-    <DetailView back={back} backLabel="Back to the stage" title={<>First QC · <span className="font-mono">{qa.id}</span></>} right={<Badge tone="warn">With QA</Badge>}>
+    <DetailView back={back} backLabel="Back to the stage" title={<>First QC · <span className="font-mono">{qa.id}</span></>} right={<Badge tone="warn">Waiting for QC</Badge>}>
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p className="mr-auto text-[15px] text-ink-2">QA hasn&apos;t decided on this lot yet. Its report shows here once they have.</p>
         {who.firstQc && <Link href={`${checkHref("firstqc", qa.id)}&from=${encodeURIComponent(back)}`} className={actionButton("soft")}>Do the check in Quality</Link>}

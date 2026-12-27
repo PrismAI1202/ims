@@ -151,7 +151,7 @@ function NeedFlyout({ id, rect, ctx, weeks, stock, cust, today, onEnter, onLeave
               <li key={w.id}>
                 <button type="button" disabled={left <= 0} onClick={() => onPickDelivery(w.id, left)} title={left > 0 ? "Plan just this delivery" : undefined}
                   className={cn("flex w-full items-baseline justify-between gap-3 rounded-md px-2 py-1.5 text-left", left > 0 ? "cursor-pointer hover:bg-primary-soft" : "cursor-default opacity-70")}>
-                  <span className="min-w-0"><span className={cn("block font-semibold", w.due < today && "text-danger-ink")}>{fmtDate(w.due)}{w.due < today ? " (late)" : ""}</span>
+                  <span className="min-w-0"><span className={cn("block font-semibold", w.due < today && "text-danger-ink")}>{fmtDate(w.due)}{w.due < today ? " (overdue)" : ""}</span>
                     <span className="block text-ink-3">{w.of > 1 ? `Delivery ${w.nth} of ${w.of}` : "One delivery"}, {n(w.open)} still to send</span></span>
                   <span className="flex-none text-right tabular-nums">{left > 0 ? <><b className="font-semibold">{n(left)}</b><span className="block text-xs text-primary-ink">Plan this one</span></> : <span className="text-ink-3">covered</span>}</span>
                 </button>
@@ -207,7 +207,7 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
             <div className="px-3 py-2.5">
               <span className="flex items-center justify-between gap-2">
                 <span className="min-w-0 truncate text-[17px] font-semibold">{pickedPart.name}</span>
-                <span className="flex-none whitespace-nowrap"><Badge tone={late ? "danger" : "neutral"}>{late ? "Late, due" : "Due"} {fmtDate(due)}</Badge></span>
+                <span className="flex-none whitespace-nowrap"><Badge tone={late ? "danger" : "neutral"}>{late ? "Overdue, due" : "Due"} {fmtDate(due)}</Badge></span>
               </span>
               <span className="mt-0.5 block text-[13px] text-ink-3">{pickedPart.code} · Mould {pickedPart.mould}{pickedPart.minTonnage ? `, ${pickedPart.minTonnage} T or bigger` : ""} · {pickedPart.colour}</span>
               <span className="block truncate text-[13px] text-ink-2">{n(pickedJob.qty)} pcs to plan, for {who(pickedJob, poWeeks[pickedJob.fgItemId], cust)}</span>
@@ -241,7 +241,7 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
                 {/* narrow: stacked with the date at the top right; wide: name and customers, quantity, date in columns */}
                 <span className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @min-[34rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_7rem]">
                   <span className="truncate font-semibold">{part.name}</span>
-                  <span className="whitespace-nowrap text-right @min-[34rem]:col-start-3 @min-[34rem]:row-span-2"><Badge tone={late ? "danger" : "neutral"}>{late ? "Late, due" : "Due"} {fmtDate(due)}</Badge></span>
+                  <span className="whitespace-nowrap text-right @min-[34rem]:col-start-3 @min-[34rem]:row-span-2"><Badge tone={late ? "danger" : "neutral"}>{late ? "Overdue, due" : "Due"} {fmtDate(due)}</Badge></span>
                   <span className="col-span-2 mt-0.5 truncate text-[13px] text-ink-2 @min-[34rem]:col-span-1 @min-[34rem]:col-start-2 @min-[34rem]:row-span-2 @min-[34rem]:row-start-1 @min-[34rem]:mt-0 @min-[34rem]:text-sm">{n(j.qty)} pcs{fastestSec(part) ? `, about ${fmtDuration(mouldingMin(j.qty, fastestSec(part)!, ctx.oee))}` : ""}</span>
                   <span className="col-span-2 truncate text-[13px] text-ink-3 @min-[34rem]:col-span-1 @min-[34rem]:col-start-1 @min-[34rem]:row-start-2">{who(j, poWeeks[j.fgItemId], cust)}</span>
                 </span>

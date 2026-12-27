@@ -59,7 +59,7 @@ export function buildPlannerKpis(inp: KpiInputs): Kpi[] {
       tone: inp.short.runOut ? "danger" : inp.short.count ? "warn" : "ok", needsYou: inp.short.runOut > 0,
     },
     {
-      key: "late-po", label: "Late supplier POs", value: n(inp.latePos), href: "/orders?kind=po&state=overdue",
+      key: "late-po", label: "Overdue supplier POs", value: n(inp.latePos), href: "/orders?kind=po&state=overdue",
       sub: inp.latePos ? "Past expected date, not fully received" : "All on time",
       tone: inp.latePos ? "danger" : "ok", needsYou: inp.latePos > 0,
     },

@@ -31,7 +31,7 @@ export async function ReportDetail({ stage, id, back, backLabel = "Back to the Q
     .map(([k, v, u]) => [k, v === null ? "Not recorded" : `${v} ${u}`]);
   return (
     <DetailView back={back} backLabel={backLabel} title={<>{STAGE_LABEL[stage]} report <Mono>{r.reportNumber ?? r.lotNumber}</Mono></>} subtitle={`${r.code} ${r.name}`}
-      right={<Badge tone={r.edited ? "neutral" : r.decision === "REJECTED" ? "danger" : r.decision === "DEVIATED" || r.fail ? "warn" : "ok"}>{r.edited ? "Edited" : r.decision === "REJECTED" ? "Failed" : r.decision === "DEVIATED" ? "On deviation" : r.fail ? "Part failed" : "Passed"}</Badge>}>
+      right={<Badge tone={r.edited ? "neutral" : r.decision === "REJECTED" ? "danger" : r.decision === "DEVIATED" || r.fail ? "warn" : "ok"}>{r.edited ? "Edited" : r.decision === "REJECTED" ? "Rejected" : r.decision === "DEVIATED" ? "Passed on deviation" : r.fail ? "Part failed" : "Passed"}</Badge>}>
       <Facts items={[
         ["Lot or booking", <Mono key="l">{r.lotNumber}</Mono>], ["Checked on", when(r.at)], ["Inspector", r.inspector],
         ["Passed", r.pass === null ? "Not recorded" : `${n(r.pass)} ${r.uom}`], ["Failed", r.fail === null ? "Not recorded" : `${n(r.fail)} ${r.uom}`],

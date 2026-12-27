@@ -40,7 +40,7 @@ const startOfToday = () => new Date(new Date().toDateString());
 
 const lineLate = (l: { expectedDate: Date | null; receivedQty: unknown; qty: unknown }, today: Date) => !!l.expectedDate && l.expectedDate < today && Number(l.receivedQty) < Number(l.qty);
 
-/** Supplier POs with something past its expected date and not all here: "Late" in the list. */
+/** Supplier POs with something past its expected date and not all here: "Overdue" in the list. */
 export async function latePoCount(db: Db = defaultDb) {
   const today = startOfToday();
   const lines = await db.purchaseOrderLine.findMany({ where: { expectedDate: { lt: today }, po: { status: { in: ["APPROVED", "PARTIAL"] } } }, select: { poId: true, expectedDate: true, receivedQty: true, qty: true } });
@@ -82,7 +82,7 @@ export async function listOrders(db: Db = defaultDb): Promise<OrderRow[]> {
       actions: p.status === "PARTIAL" ? ["closeShort"] : p.status === "APPROVED" && p.lines.every((l) => Number(l.receivedQty) === 0) ? ["edit", "cancel"] : waiting ? ["cancel"] : [],
       direction: "BUY", number: p.poNumber, party: p.supplier.name,
       kind: p.segment === "AUTOMOTIVE" ? "Automotive PO" : "PO",
-      status: late ? "LATE" : waiting ? "WAITING FOR APPROVAL" : p.status, state: waiting ? "open" : !active ? "closed" : late ? "overdue" : "open",
+      status: late ? "OVERDUE" : waiting ? "WAITING FOR APPROVAL" : p.status, state: waiting ? "open" : !active ? "closed" : late ? "overdue" : "open",
       tone: p.status === "CLOSED" ? "ok" : p.status === "CANCELLED" || p.status === "REJECTED" ? "danger" : late || waiting || p.status === "PARTIAL" ? "warn" : "info",
       date: p.createdAt, href: `/purchase/${p.id}`,
       lines: p.lines.map((l) => ({ label: l.item.code, sub: l.item.name, done: Number(l.receivedQty), total: Number(l.qty), uom: l.item.uom })),
@@ -113,7 +113,7 @@ export async function listOrders(db: Db = defaultDb): Promise<OrderRow[]> {
       key: `dc-${x.id}`, id: x.id, type: "DISPATCH", partyId: x.customerId, segment: x.customer.segment, actions: [],
       searchText: [x.vehicleNumber, x.driverName, x.customer.segment === "AUTOMOTIVE" ? "automotive" : "non-automotive"].filter(Boolean).join(" "),
       direction: "SELL", number: x.dcNumber, party: x.customer.name, kind: "Dispatch",
-      status: x.status !== "LOADING" || !x.pdirRequired ? x.status : !x.pdir ? "SEND TO QA" : x.pdir.lots.some((l) => l.status === "PENDING") ? "WITH QA" : x.status, state: x.status === "LOADING" ? "open" : "closed",
+      status: x.status !== "LOADING" || !x.pdirRequired ? x.status : !x.pdir ? "NOT SENT TO QA" : x.pdir.lots.some((l) => l.status === "PENDING") ? "WITH QA" : x.status, state: x.status === "LOADING" ? "open" : "closed",
       tone: x.status === "DISPATCHED" ? "ok" : x.status === "CANCELLED" ? "danger" : "warn",
       date: x.createdAt, href: `/dispatch/${x.id}`,
       lines: x.lines.map((l) => ({

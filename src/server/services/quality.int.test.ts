@@ -282,7 +282,7 @@ describe("IQC", () => {
     await recordQc({ lotId: a.id, decision: "REJECTED", rejectAction: "SCRAP", remarks: "Contaminated" }, db);
     expect([await at(a.id, ids.stg), await ledger(a.id)]).toEqual([0, -100]);
     await recordQc({ lotId: b.id, decision: "REJECTED", rejectAction: "RETURN", remarks: "MFI out of spec" }, db);
-    expect((await iqcQueue(db)).map((r) => [r.key, r.status])).toEqual([["L-C", "To inspect"], ["L-B", "To send back"]]);
+    expect((await iqcQueue(db)).map((r) => [r.key, r.status])).toEqual([["L-C", "Waiting for QC"], ["L-B", "To send back"]]);
     expect((await pendingCounts(db)).IQC).toBe(1); // the return is the store's job now
     // the menu's numbers: QA has L-C to inspect, the store L-B to send back, and someone who does both sees each once
     const iqc = async (...permissions: string[]) => (await workOfQuality({ views: ["quality"], permissions }, db)).inward;
@@ -347,7 +347,7 @@ describe("Editing a QC", () => {
     await recordQc({ lotId: lot.id, decision: "REJECTED", rejectAction: "SCRAP", remarks: "By mistake", coaUrl: "COA-1" }, db);
     expect(await edit("IQC")).toBe("L-A");
     expect([await at(lot.id, ids.stg), await ledger(lot.id)]).toEqual([100, 0]); // -100 and +100
-    expect(await iqcQueue(db)).toMatchObject([{ key: "L-A", status: "To inspect", qty: 100 }]);
+    expect(await iqcQueue(db)).toMatchObject([{ key: "L-A", status: "Waiting for QC", qty: 100 }]);
     await recordQc({ lotId: lot.id, decision: "APPROVED" }, db);
     expect((await last("IQC")).coaUrl).toBe("COA-1"); // the certificate is kept
     await edit("IQC");
