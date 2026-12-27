@@ -10,9 +10,9 @@ export interface KpiInputs {
   now: Date;
   demand: KpiDemand[];           // customer demand lines, any due date
   unplannedParts: number;        // parts with firm demand not yet covered by planned machine days
-  shortMaterials: number;        // materials the next 7 days of demand and plan need more of than stock + open POs
+  short: { count: number; runOut: number }; // materials to buy for the next 7 days, as the list lists them; how many of them stock + open POs run out of (the rest go below their safe level)
   latePos: number;               // supplier POs with a line past its expected date and not fully received
-  toBuy: { count: number; belowMin: number }; // at or below reorder point even after open POs and QC; how many below Min
+  toBuy: { count: number; late: number }; // materials to buy as Materials to buy opens (the menu's number); how many are late to order
   machines: MachineWeek[];       // the next 7 days, per active machine
 }
 
@@ -54,9 +54,9 @@ export function buildPlannerKpis(inp: KpiInputs): Kpi[] {
       tone: inp.unplannedParts ? "danger" : "neutral", needsYou: inp.unplannedParts > 0,
     },
     {
-      key: "short", label: "Material short (7 days)", value: n(inp.shortMaterials), href: "/mrp?horizon=7&action=1",
-      sub: inp.shortMaterials ? "Stock + open POs won't cover the orders due" : "Stock + open POs cover the orders due",
-      tone: inp.shortMaterials ? "danger" : "ok", needsYou: inp.shortMaterials > 0,
+      key: "short", label: "Material short (7 days)", value: n(inp.short.count), href: "/mrp?horizon=7",
+      sub: [inp.short.runOut && `${n(inp.short.runOut)} will run out`, inp.short.count > inp.short.runOut && `${n(inp.short.count - inp.short.runOut)} below the safe level`].filter(Boolean).join(", ") || "Stock + open POs cover the orders due",
+      tone: inp.short.runOut ? "danger" : inp.short.count ? "warn" : "ok", needsYou: inp.short.runOut > 0,
     },
     {
       key: "late-po", label: "Late supplier POs", value: n(inp.latePos), href: "/orders?kind=po&state=overdue",
@@ -65,8 +65,8 @@ export function buildPlannerKpis(inp: KpiInputs): Kpi[] {
     },
     {
       key: "to-buy", label: "Items to buy", value: n(inp.toBuy.count), href: "/mrp",
-      sub: inp.toBuy.belowMin ? `${n(inp.toBuy.belowMin)} below Min` : inp.toBuy.count ? "At reorder point" : "Stock above reorder point",
-      tone: inp.toBuy.belowMin ? "danger" : inp.toBuy.count ? "warn" : "ok", needsYou: inp.toBuy.belowMin > 0,
+      sub: inp.toBuy.late ? `To the end of next month, ${n(inp.toBuy.late)} late to order` : inp.toBuy.count ? "To the end of next month, none late" : "Stock + open POs cover the plan",
+      tone: inp.toBuy.late ? "danger" : inp.toBuy.count ? "warn" : "ok", needsYou: inp.toBuy.late > 0,
     },
     {
       key: "machines", label: "Machine load, next 7 days", value: `${load.pct}%`, href: "/planning",

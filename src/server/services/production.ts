@@ -12,7 +12,7 @@ import { defaultBin } from "./store-bins";
 import { hasApprovedFirstOff } from "./firstoff";
 import { afterBooking, jobToBook } from "./job-run";
 import { countedUse } from "./lot-use";
-import { lockPlan, recalculatePlan } from "./planning";
+import { lockPlan, planRates, recalculatePlan } from "./planning";
 import { bomSecPerPart } from "@/lib/machine-plan";
 
 type Db = PrismaClient;
@@ -151,9 +151,9 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
 
 export async function saveBom(input: SaveBomInput, db: Db = defaultDb) {
   const timeOf = async () => { const b = await db.bom.findUnique({ where: { fgItemId: input.fgItemId }, include: { mould: true } }); return b && bomSecPerPart(b); };
-  const before = await timeOf();
+  const before = await timeOf(), was = before === null ? null : await planRates(db);
   const saved = await db.$transaction((tx) => saveBomIn(tx, input));
-  if (before !== null && before !== (await timeOf())) await recalculatePlan(db); // its planned jobs get their new length
+  if (was && before !== (await timeOf())) await recalculatePlan(was, db); // its planned jobs get their new length
   return saved;
 }
 
@@ -223,7 +223,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
     ? await db.lot.findMany({ where: { lotNumber: { in: cited.map((c) => c.lotNumber.trim()) } }, include: { item: true } })
     : [];
   const lotByNumber = new Map(citedLots.map((l) => [l.lotNumber, l]));
-  // Approved grades are lots of the BOM's own items, or a Masters item of their own standing in for one; regrind the BOM allows is an item of its own.
+  // Approved grades are lots of the BOM's own items, or a Materials item of their own standing in for one; regrind the BOM allows is an item of its own.
   const regrindAlts = bom.alternates.filter((a) => a.kind === "REGRIND" && a.itemId);
   const gradeItems = await gradeItemsOf(db, bom.alternates.flatMap((a) => (a.kind === "GRADE" && a.gradeId ? [a.gradeId] : [])));
   /** The BOM material a cited item counts as: itself, or the default an alternate-grade item replaces. */

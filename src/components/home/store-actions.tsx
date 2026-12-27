@@ -10,7 +10,7 @@ import type { HomeProps } from "./types";
 // The store incharge's key actions, as the Planner's (same card): order what the planner asked for, approve the supplier orders the planner asks for, count and store what QA released,
 // and move moulded parts out of WIP (to assembly, or to the FG store for dispatch).
 const ACTIONS: { key: string; href: string; label: string; sub: string; view: ViewKey; perm?: Permission; icon: LucideIcon }[] = [
-  { key: "order", href: "/purchase/to-order", label: "Materials to order", sub: "What the planner asked for, added up per item", view: "orders", perm: "po.manage", icon: ShoppingCart },
+  { key: "order", href: "/mrp?tab=asked", label: "Materials to buy", sub: "What the planner asked for, added up per item", view: "mrp", perm: "po.manage", icon: ShoppingCart },
   { key: "approve", href: "/purchase/approvals", label: "Approve POs", sub: "Supplier orders the planner asked for", view: "orders", perm: "po.approve", icon: ClipboardCheck },
   { key: "store", href: "/stock?store=rm&view=staging", label: "Count & store", sub: "Count, label and bin what staging holds", view: "stock", perm: "stock.transfer", icon: PackageCheck },
   { key: "assembly", href: "/stock?store=wip&view=send#assembly", label: "Send for assembly", sub: "Moulded parts out of the WIP store", view: "stock", perm: "stock.transfer", icon: Wrench },

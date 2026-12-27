@@ -10,7 +10,7 @@ export interface Crumb { label: string; href?: string; tab?: boolean }
 /** The screens in this user's menu, under the names the menu gives them. */
 export interface CrumbMenu { href: string; name: string }
 
-const short = (name: string) => name.split(" · ").pop()!; // "Admin · Masters" -> "Masters"
+const short = (name: string) => name.split(" · ").pop()!;
 const SECTIONS = Object.keys(SECTION_LABEL) as StoreSection[];
 
 const SUPPLIER_POS: Crumb = { label: "Supplier POs", href: "/orders?dir=buy", tab: true };
@@ -34,7 +34,7 @@ function place(path: string, p: URLSearchParams): { screen: string; tail: Crumb[
       if (get("kind") === "dispatch" || get("view") === "dispatches" || get("new") === "dispatch") return { screen: "/orders", tail: [DISPATCHES] };
       return { screen: "/orders", tail: [get("dir") === "sell" || get("kind") === "demand" ? CUSTOMER_POS : SUPPLIER_POS] };
     case "purchase":
-      return { screen: "/orders", tail: [SUPPLIER_POS, { label: b === "to-order" ? "Materials to order" : b === "approvals" ? "Orders to approve" : "Supplier PO" }] };
+      return { screen: "/orders", tail: [SUPPLIER_POS, { label: b === "approvals" ? "Orders to approve" : "Supplier PO" }] };
     case "dispatch":
       return { screen: "/orders", tail: [DISPATCHES, { label: "Dispatch", href: `/dispatch/${b}` }, ...(c === "dc" ? [{ label: "Delivery challan" }] : c === "pdir" ? [{ label: "Inspection report" }] : [])] };
     case "demand":
@@ -105,6 +105,9 @@ export function trailFor(path: string, params: URLSearchParams, menu: readonly C
   const all = [{ label: home, href: "/dashboard" }, ...(first.label ? [first] : []), ...tail.map(reach)];
   return all.map((c, i) => (i === all.length - 1 ? { label: c.label, ...(c.tab && { tab: true }) } : c));
 }
+
+/** The browser tab's title: only the page the user is on, the last step of the trail. Home has no trail, so it goes by its own name. */
+export const tabTitle = (trail: readonly Crumb[], home: string) => trail.at(-1)?.label ?? home;
 
 /** Where "Back" goes: the nearest step above this one that opens. From a tab of a screen that is out of the screen: going "up" would open the same page again. */
 export const parentOf = (trail: readonly Crumb[]): Crumb | undefined => (trail.at(-1)?.tab ? trail[0] : trail.slice(0, -1).findLast((c) => c.href));

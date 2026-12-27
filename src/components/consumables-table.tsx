@@ -34,7 +34,7 @@ export function ConsumablesTable({ rows, canOrder, initialSort }: { rows: Consum
     <div>
       {rows.length > 1 && t.picker}
       <DataTable rows={t.sorted} rowId={(r) => r.itemId} columns={t.columns} sort={t.sort} caption="Consumables" labels={LABELS}
-        empty={<p className="p-6 text-center text-sm text-ink-3">No consumables yet. Add them under Masters with the type Consumable.</p>} />
+        empty={<p className="p-6 text-center text-sm text-ink-3">No consumables yet. Add them under Materials with the type Consumable.</p>} />
     </div>
   );
 }

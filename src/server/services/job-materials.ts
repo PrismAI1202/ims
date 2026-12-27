@@ -9,7 +9,7 @@ import { DAY, HOUR, plantDay } from "@/lib/plant-time";
 import { basePo } from "@/lib/po-key";
 import { bomRows, PLAN_DAYS, type BomRow } from "./bom-view";
 import { DomainError, nextNumber } from "./inventory";
-import { partsMade } from "./parts-made";
+import { idleJobs, partsMade } from "./parts-made";
 import { lockPlan, planContext, planJobs, runOf, type PlanPoWeek } from "./planning";
 
 type Db = PrismaClient;
@@ -18,11 +18,11 @@ type Db = PrismaClient;
 // sends each request; nothing is asked for on its own, because plans move. lib/job-materials.ts works out the quantities. A run can have
 // several slips: moulding first, then assembly and packing as the parts get there (`JobRow.later`).
 
-const requestSelect = {
+export const requestSelect = {
   id: true, requestNumber: true, status: true, parts: true, jobQty: true, machineId: true, planSlotId: true, reason: true, poNumbers: true,
   lines: { select: { itemId: true, qty: true, issuedQty: true, extraQty: true, stage: true, item: { select: { code: true, name: true, uom: true, category: true } } } },
 } satisfies Prisma.MaterialRequestSelect;
-const toRequest = (r: Prisma.MaterialRequestGetPayload<{ select: typeof requestSelect }>): JobRequest => ({
+export const toRequest = (r: Prisma.MaterialRequestGetPayload<{ select: typeof requestSelect }>): JobRequest => ({
   id: r.id, number: r.requestNumber, status: r.status as JobRequest["status"], parts: r.parts ?? 0, jobQty: r.jobQty ?? 0, reason: r.reason ?? "",
   lines: r.lines.map((l) => ({ itemId: l.itemId, qty: Number(l.qty), issued: Number(l.issuedQty), extra: Number(l.extraQty), stage: l.stage, ...l.item })),
 });
@@ -177,7 +177,8 @@ async function openJob(tx: Prisma.TransactionClient, input: { planSlotId: string
       pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart), packSize: l.item.packSize === null ? null : Number(l.item.packSize),
     })),
   };
-  const needAt = (ms: number) => runNeed(spec, { qty: slot.qty!, left: partsLeft(runOf(slot), ms), parts }, requests);
+  const run = runOf(slot, (await idleJobs([slot], tx, now)).has(slot.id));
+  const needAt = (ms: number) => runNeed(spec, { qty: slot.qty!, left: partsLeft(run, ms), parts }, requests);
   return { slot: { id: slot.id, machineId: slot.machineId, fgItemId: slot.fgItemId, qty: slot.qty }, requests, need: needAt(now.getTime()), limit: needAt(now.getTime() - SEEN_FOR) };
 }
 type OpenJob = Awaited<ReturnType<typeof openJob>>;

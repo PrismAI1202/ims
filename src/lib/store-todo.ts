@@ -75,7 +75,7 @@ export function storeTodos(inp: TodoInput): Todo[] {
   if (bad) add(3.4, { key: "rtv", when: "now", needs: "rtv", title: `Send back ${some(bad, "rejected lot")}`, sub: "In staging, rejected by QA", action: "Open", href: "/quality?tab=inward" });
 
   if (inp.toRelease) add(1.8, { key: "release", when: "now", needs: "release", title: `Move parts for ${some(inp.toRelease, "customer PO")} from WIP to FG`, sub: "Due within 7 days, and the parts are still in WIP", action: "Release", href: "/stock?store=wip&view=send" });
-  if (inp.toOrder.length) add(2.5, { key: "order", when: "now", needs: "order", title: `Order ${some(inp.toOrder.length, "item")} the planner asked for`, sub: first(inp.toOrder), action: "Order", href: "/purchase/to-order" });
+  if (inp.toOrder.length) add(2.5, { key: "order", when: "now", needs: "order", title: `Order ${some(inp.toOrder.length, "item")} the planner asked for`, sub: first(inp.toOrder), action: "Order", href: "/mrp?tab=asked" });
   if (inp.posToApprove) add(2.6, { key: "approve", when: "now", needs: "approve", title: `Approve ${some(inp.posToApprove, "supplier order")}`, sub: "They go to the supplier once you approve", action: "Approve", href: "/purchase/approvals" });
   if (inp.toCount) add(3.5, { key: "count", when: "now", needs: "count", title: `Count ${some(inp.toCount, "consumable")}`, sub: "Today's day-end count", action: "Count", href: "/stock?store=consumables&view=count" });
   if (inp.toRestock) add(3.6, { key: "restock", when: "now", needs: "order", title: `Restock ${some(inp.toRestock, "consumable")}`, sub: "Running low for how fast they are used", action: "Restock", href: "/stock?store=consumables&view=restock" });

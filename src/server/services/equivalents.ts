@@ -7,7 +7,7 @@ type Db = PrismaClient;
 
 export interface GradeView {
   id: string; gradeName: string; supplierId: string; supplierName: string;
-  /** The Masters item this grade is, when it was picked from Masters; null = the group's own item from this supplier. */
+  /** The Materials item this grade is, when it was picked from Materials; null = the group's own item from this supplier. */
   itemId: string | null; itemCode: string | null;
   status: "PENDING_QA" | "APPROVED" | "REJECTED"; autoApproved: boolean; priority: number; rank: number | null;
   stock: number; leadTimeDays: number | null; price: number | null;
@@ -68,7 +68,7 @@ export async function listGroups(db: Db = defaultDb): Promise<GroupView[]> {
       const sid = b.lot.grnLine?.grn.po.supplierId;
       if (sid) bySupplier.set(sid, (bySupplier.get(sid) ?? 0) + Number(b.qty));
     }
-    // A grade that is its own Masters item has that item's stock and price; otherwise the group item's, from that supplier.
+    // A grade that is its own Materials item has that item's stock and price; otherwise the group item's, from that supplier.
     const itemStock = (id: string) => balances.filter((b) => b.lot.itemId === id).reduce((a, b) => a + Number(b.qty), 0);
     const grades = rankGrades(g.grades.map((x) => ({
       id: x.id, gradeName: x.gradeName, supplierId: x.supplierId, supplierName: x.supplier.name, status: x.status,
@@ -109,8 +109,8 @@ export async function createGroup(input: { name: string; itemId: string; spec?: 
 }
 
 /**
- * Alternate grades picked from Masters: each item becomes a grade of the group, from its cheapest supplier on the price list, waiting
- * for QA like any other grade. The item is the datasheet's subject (Masters holds it), so none is asked for here. It must be the same
+ * Alternate grades picked from Materials: each item becomes a grade of the group, from its cheapest supplier on the price list, waiting
+ * for QA like any other grade. The item is the datasheet's subject (Materials holds it), so none is asked for here. It must be the same
  * kind of material as the group's item, not that item itself, and in service with a supplier on file.
  */
 export async function addItemGrades(input: { groupId: string; itemIds: string[]; userId?: string }, db: Db = defaultDb) {
@@ -119,28 +119,28 @@ export async function addItemGrades(input: { groupId: string; itemIds: string[];
 
 async function addItemGradesIn(tx: Prisma.TransactionClient, input: { groupId: string; itemIds: string[]; userId?: string }) {
   const ids = [...new Set(input.itemIds.filter(Boolean))];
-  if (ids.length === 0) throw new DomainError("Pick at least one material from Masters.");
+  if (ids.length === 0) throw new DomainError("Pick at least one material.");
   const group = await tx.equivalentGroup.findUnique({ where: { id: input.groupId }, include: { item: true, grades: { select: { itemId: true } } } });
   if (!group) throw new DomainError("Unknown group.");
   const items = await tx.item.findMany({ where: { id: { in: ids } }, include: { prices: { include: { supplier: true }, orderBy: { price: "asc" } } } });
-  if (items.length !== ids.length) throw new DomainError("One of the materials isn't in Masters.");
+  if (items.length !== ids.length) throw new DomainError("One of the materials isn't in Materials.");
   const last = await tx.equivalentGrade.aggregate({ where: { groupId: group.id }, _max: { priority: true } });
   let priority = last._max.priority ?? 0;
   for (const it of items) {
     if (it.id === group.itemId) throw new DomainError(`${it.code} is the group's own material; pick its alternates.`);
-    if (!it.active) throw new DomainError(`${it.code} is deactivated in Masters.`);
+    if (!it.active) throw new DomainError(`${it.code} is deactivated in Materials.`);
     if (it.category !== group.item.category) throw new DomainError(`${it.code} isn't the same kind of material as ${group.item.code}.`);
     if (group.grades.some((x) => x.itemId === it.id)) throw new DomainError(`${it.code} is already a grade of this group.`);
     const sup = it.prices.find((p) => p.supplier.active);
-    if (!sup) throw new DomainError(`${it.code} has no supplier on file. Add one on its Masters page first.`);
+    if (!sup) throw new DomainError(`${it.code} has no supplier on file. Add one on its page in Materials first.`);
     priority += 10;
     await tx.equivalentGrade.create({
-      data: { groupId: group.id, itemId: it.id, gradeName: it.name, supplierId: sup.supplierId, priority, requestedById: input.userId, note: `From Masters: ${it.code}` },
+      data: { groupId: group.id, itemId: it.id, gradeName: it.name, supplierId: sup.supplierId, priority, requestedById: input.userId, note: `From Materials: ${it.code}` },
     });
   }
 }
 
-/** The Masters items a BOM's approved grade alternates stand for, and the default material each replaces. */
+/** The Materials items a BOM's approved grade alternates stand for, and the default material each replaces. */
 export async function gradeItemsOf(db: Db | Prisma.TransactionClient, gradeIds: string[]): Promise<Map<string, { gradeId: string; forItemId: string }>> {
   if (gradeIds.length === 0) return new Map();
   const grades = await db.equivalentGrade.findMany({ where: { id: { in: gradeIds }, itemId: { not: null }, status: "APPROVED" }, select: { id: true, itemId: true, group: { select: { itemId: true } } } });

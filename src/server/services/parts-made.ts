@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DAY } from "@/lib/plant-time";
-import { madeByRun, type MadeBooking } from "@/lib/production-day";
+import { hasStarted, madeByRun, type MadeBooking } from "@/lib/production-day";
 
 const bookingSelect = { planSlotId: true, machineId: true, producedAt: true, goodParts: true, bom: { select: { fgItemId: true } } } satisfies Prisma.ProductionBookingSelect;
 const toMade = (b: Prisma.ProductionBookingGetPayload<{ select: typeof bookingSelect }>): MadeBooking => ({ planSlotId: b.planSlotId, machineId: b.machineId, fgItemId: b.bom.fgItemId, at: b.producedAt.getTime(), good: b.goodParts });
@@ -18,4 +18,11 @@ export async function partsMade(slots: { id: string; machineId: string; fgItemId
   ]);
   const all = new Map([...slots, ...near].map((s) => [s.id, { id: s.id, machineId: s.machineId, fgItemId: s.fgItemId, start: s.startAt.getTime(), end: s.endAt.getTime() }]));
   return madeByRun([...all.values()], bookings.map(toMade));
+}
+
+/** Jobs whose time has come but that nobody started, with nothing booked. The clock says nothing about them: they still have every part to make. */
+export async function idleJobs(slots: { id: string; kind: string; machineId: string; fgItemId: string | null; startAt: Date; endAt: Date; startedAt: Date | null }[], db: PrismaClient | Prisma.TransactionClient = defaultDb, now = new Date()): Promise<Set<string>> {
+  const due = slots.filter((s) => s.kind === "JOB" && s.fgItemId && s.startAt < now && s.endAt > now && !hasStarted(s.startAt.getTime(), s.startedAt?.getTime() ?? null, 0));
+  const made = await partsMade(due, db);
+  return new Set(due.filter((s) => !(made.get(s.id)! > 0)).map((s) => s.id));
 }

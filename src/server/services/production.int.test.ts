@@ -297,7 +297,7 @@ describe("bomRows", () => {
     const lot = (lotNumber: string, qcStatus: "APPROVED" | "PENDING_QC", qty: number) => db.lot.create({ data: { lotNumber, supplierLotNo: lotNumber, itemId: ids.pp, qcStatus, receivedQty: qty, balances: { create: { locationId: ids.bin, qty } } } });
     await lot("L1", "APPROVED", 60);
     await lot("L2", "PENDING_QC", 500); // not usable yet
-    const run = (fgItemId: string, from: number, to: number) => db.planSlot.create({ data: { machineId: ids.machine, mouldId: ids.mould, fgItemId, kind: "JOB", qty: 4000, startAt: at(from), endAt: at(to) } });
+    const run = (fgItemId: string, from: number, to: number) => db.planSlot.create({ data: { machineId: ids.machine, mouldId: ids.mould, fgItemId, kind: "JOB", qty: 4000, startAt: at(from), endAt: at(to), startedAt: from < 0 ? at(from) : null } });
     await run(other, 10, 20); await run(ids.fg, -5, 5); await run(idle, 24 * 8, 24 * 9); // the last is past the week
     const { all, planned } = await bomRows(db, NOW);
     expect(all.map((r) => r.code)).toEqual(["FG-CAP", "FG-CLIP", "FG-IDLE"]);

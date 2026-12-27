@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { ScanSearch } from "@/components/scan-search";
 import { Form } from "@/components/form";
 import Link from "next/link";
-import { toOrderCount } from "@/server/services/buy-requests";
+import { workOfOrders } from "@/server/services/work-counts";
 import { ChevronLeft, ChevronRight, Plus, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
 import { db } from "@/server/db";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
@@ -27,6 +27,7 @@ import { parseSort, sortParam, sortRows, type SortBy } from "@/lib/sort";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { RailFrame } from "@/components/rail-frame";
 import type { RailItem } from "@/components/side-rail";
+import { CountPill } from "@/components/ui/count-pill";
 import { SidePanel } from "@/components/side-panel";
 import { href } from "@/lib/url";
 import { DownloadLink } from "@/components/download-link";
@@ -184,7 +185,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const outView: "pos" | "dispatches" = sp.view === "dispatches" || sp.kind === "dispatch" || sp.new === "dispatch" ? "dispatches" : "pos";
   const sideHref = (s: "in" | "out") => (s === "in" ? "/orders" : "/orders?dir=sell");
 
-  const [all, toOrder] = await Promise.all([listOrders(), canPo ? toOrderCount() : 0]);
+  const [all, work] = await Promise.all([listOrders(), workOfOrders(user)]);
+  const { toApprove } = work;
   const today = new Date(new Date().toDateString());
 
   // Supplier POs and dispatches share the plain list filters. Status defaults to "active" so the list opens on what still needs doing.
@@ -275,11 +277,15 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const buying = filterOrders(all, { kind: "po" }), sending = filterOrders(all, { kind: "dispatch", state: "active" }).length;
   const openPo = buying.filter((o) => o.state !== "closed").length, latePo = buying.filter((o) => o.state === "overdue").length;
   const customerPos = (track && !sp.q && !sp.party ? track : await poTracker({ filter: "open" })).counts;
-  const lateNote = (late: number) => (late > 0 ? { note: `${late.toLocaleString("en-IN")} late`, urgent: true } : { note: "None late" });
+  // The red number is what this user can act on (workOfOrders, the same as in the menu); its parts are spelled out under the name.
+  const waits = (parts: [number, string][], mine: number) => {
+    const list = parts.filter(([k]) => k > 0).map(([k, what]) => `${k.toLocaleString("en-IN")} ${what}`);
+    return list.length ? { note: list.join(", "), urgent: true, badge: mine || undefined } : { note: "None late" };
+  };
   const rail: RailItem[] = [
-    { key: "in", group: "In, what we buy", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...lateNote(latePo) },
-    { key: "pos", group: "Out, what customers order", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...lateNote(customerPos.overdue) },
-    { key: "dispatches", group: "Out, what customers order", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
+    { key: "in", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...waits([[latePo, "late"], [toApprove, "to approve"]], work.late + toApprove) },
+    { key: "pos", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...waits([[customerPos.overdue, "overdue"], [customerPos["at-risk"], "at risk"]], work.overdue + work.atRisk) },
+    { key: "dispatches", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
   ];
   const openKey = side === "in" ? "in" : outView;
 
@@ -289,10 +295,11 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         subtitle={side === "in"
           ? `${nActive} open, ${nOverdue} late${nAmended ? `, ${nAmended} amended and not yet seen` : ""}`
           : track ? `${track.counts.open.toLocaleString()} open, ${track.counts.overdue.toLocaleString()} overdue` : nActive > 0 ? `${nActive} loading now` : undefined}
-        right={side === "in" ? canPo && <>
+        right={side === "in" ? (canPo || toApprove > 0) && <>
+          {toApprove > 0 && <Link href="/purchase/approvals" className={btnLink2}>Orders to approve<CountPill n={toApprove} /></Link>}
+          {canPo && <>
           <Link href={u({ new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import</Link>
-          <Link href="/orders/po/new" className={btnLink2}><Plus size={16} aria-hidden /> New supplier PO</Link>
-          <Link href="/purchase/to-order" className={btnLink}>Materials to order{toOrder > 0 && <span className="ml-1.5 rounded-full bg-warn-bg px-2 text-xs font-bold leading-5 text-warn-ink">{toOrder}</span>}</Link>
+          <Link href="/orders/po/new" className={btnLink}><Plus size={16} aria-hidden /> New supplier PO</Link></>}
         </> : outView === "pos" ? canCustomer && <>
           <Link href={href("/orders", { dir: "sell", new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import</Link>
           <Link href="/demand/po/new" className={btnLink}><Plus size={16} aria-hidden /> New customer PO</Link>
@@ -394,12 +401,12 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
         <>
           <section aria-label="Filters" className="flex flex-wrap items-center gap-2">
             {searchBox("Search customer PO no., customer or part…", { dir: "sell", party: trackParams.party, state: trackParams.state }, t({ q: undefined }))}
-            <form method="get" action="/orders" className="flex flex-none items-center gap-1.5">
+            <form method="get" action="/orders" className="flex min-w-0 max-w-full items-center gap-1.5">
               <input type="hidden" name="dir" value="sell" />
               {trackParams.q && <input type="hidden" name="q" value={trackParams.q} />}
               {trackParams.state && <input type="hidden" name="state" value={trackParams.state} />}
               <label className="sr-only" htmlFor="orders-customer">Customer</label>
-              <select id="orders-customer" name="party" defaultValue={sp.party ?? ""} className="min-h-11 rounded-xl border border-border bg-white px-3 text-sm">
+              <select id="orders-customer" name="party" defaultValue={sp.party ?? ""} className="min-h-11 min-w-0 max-w-full rounded-xl border border-border bg-white px-3 text-sm">
                 <option value="">All customers</option>
                 {customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>

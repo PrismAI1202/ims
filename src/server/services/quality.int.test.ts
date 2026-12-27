@@ -1,4 +1,5 @@
 import { PrismaClient } from "@prisma/client";
+import { workOfQuality } from "./work-counts";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { atAssembly, checkAssembly, finishAssembly, leaveAssembly, sendForAssembly, undoFinish } from "./assembly";
 import { recordQc } from "./inventory";
@@ -283,6 +284,9 @@ describe("IQC", () => {
     await recordQc({ lotId: b.id, decision: "REJECTED", rejectAction: "RETURN", remarks: "MFI out of spec" }, db);
     expect((await iqcQueue(db)).map((r) => [r.key, r.status])).toEqual([["L-C", "To inspect"], ["L-B", "To send back"]]);
     expect((await pendingCounts(db)).IQC).toBe(1); // the return is the store's job now
+    // the menu's numbers: QA has L-C to inspect, the store L-B to send back, and someone who does both sees each once
+    const iqc = async (...permissions: string[]) => (await workOfQuality({ views: ["quality"], permissions }, db)).inward;
+    expect([await iqc("qc.inspect"), await iqc("rtv.manage"), await iqc("qc.inspect", "rtv.manage"), await iqc("pdi.release")]).toEqual([1, 1, 2, 0]);
     await returnToVendor({ lotNumber: "L-B", qty: 100, reason: "MFI out of spec" }, db);
     expect((await iqcQueue(db)).map((r) => r.key)).toEqual(["L-C"]);
     await recordQc({ lotId: c.id, decision: "REJECTED", remarks: "Wet" }, db); // an undecided reject, as older ones are

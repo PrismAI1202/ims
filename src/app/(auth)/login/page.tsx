@@ -1,9 +1,11 @@
+import type { Metadata } from "next";
 import { AuthError } from "next-auth";
 import { redirect } from "next/navigation";
 import { Layers } from "lucide-react";
 import { signIn } from "@/auth";
 
 export const instant = false;
+export const metadata: Metadata = { title: "Sign in" };
 
 async function login(formData: FormData) {
   "use server";

@@ -21,6 +21,9 @@ export interface MrpDemand {
   fgItemId: string; dueDate: Date; qty: number;
 }
 
+/** A job on the machine plan and what the stores still have to hand over for it. Its parts count as coming, so its material is spoken for. */
+export interface MrpJob { label: string; fgItemId: string; parts: number; at: Date; policy: Policy; lines: { itemId: string; qty: number }[] }
+
 export interface MrpRow {
   itemId: string; code: string; name: string; uom: string; category: string;
   role: "FG" | "COMPONENT" | "STOCK";
@@ -32,6 +35,8 @@ export interface MrpRow {
   reason: string;
   /** For a component: which parts' production asks for it, how many parts, and how much of this material that is. */
   drivers: { fgItemId: string; parts: number; qty: number }[];
+  /** For a component: the jobs already on the machine plan that still take it from the stores. With `drivers` they add up to `gross`. */
+  jobs: { label: string; fgItemId: string; parts: number; qty: number; at: Date }[];
 }
 
 const COMPONENT_CATEGORIES = new Set(["RM_RESIN", "RM_MASTERBATCH", "RM_ADDITIVE", "RM_FILLER", "BOP", "PACKAGING"]);
@@ -81,13 +86,14 @@ export function orderByDate(earliestDue: Date | null, leadTimeDays: number, toda
   return { orderBy, late: orderBy.getTime() < startOfToday.getTime() };
 }
 
-export function runMrp(input: { items: MrpItem[]; boms: MrpBom[]; demand: MrpDemand[]; horizonEnd: Date }): MrpRow[] {
+export function runMrp(input: { items: MrpItem[]; boms: MrpBom[]; demand: MrpDemand[]; horizonEnd: Date; jobs?: MrpJob[] }): MrpRow[] {
   const items = new Map(input.items.map((i) => [i.id, i]));
   const bomByFg = new Map(input.boms.map((b) => [b.fgItemId, b]));
   const demand = input.demand.filter((d) => d.dueDate.getTime() <= input.horizonEnd.getTime() && d.qty > 0);
 
   const rows = new Map<string, MrpRow>();
-  const earliest = (a: Date | null, b: Date | null) => (a && b ? (a < b ? a : b) : a ?? b);
+  const uses = new Map<string, { at: Date; qty: number }[]>(); // each component's needs, by the day
+  const take = (r: MrpRow, at: Date, qty: number) => { r.gross += qty; uses.set(r.itemId, [...(uses.get(r.itemId) ?? []), { at, qty }]); };
 
   const row = (id: string, role: MrpRow["role"]): MrpRow => {
     let r = rows.get(id);
@@ -96,7 +102,7 @@ export function runMrp(input: { items: MrpItem[]; boms: MrpBom[]; demand: MrpDem
       r = {
         itemId: id, code: it.code, name: it.name, uom: it.uom, category: it.category, role, policy: "ROP",
         gross: 0, onHand: it.onHand, incoming: it.incoming, projected: it.onHand + it.incoming,
-        suggested: 0, inHouse: it.category === "REGRIND", earliestDue: null, reason: "", drivers: [],
+        suggested: 0, inHouse: it.category === "REGRIND", earliestDue: null, reason: "", drivers: [], jobs: [],
       };
       rows.set(id, r);
     }
@@ -129,7 +135,14 @@ export function runMrp(input: { items: MrpItem[]; boms: MrpBom[]; demand: MrpDem
     if (r.suggested > 0) toMake.push({ fgItemId: fgId, parts: r.suggested, due: d.due, policy: r.policy });
   }
 
-  // 2. Components: what making those parts consumes, through the BOM.
+  // 2. Components: what the jobs already planned still take, and what making the rest consumes, through the BOM.
+  for (const j of input.jobs ?? []) for (const l of j.lines) {
+    if (!items.has(l.itemId) || !(l.qty > 0)) continue;
+    const r = row(l.itemId, "COMPONENT");
+    take(r, j.at, l.qty);
+    r.jobs.push({ label: j.label, fgItemId: j.fgItemId, parts: j.parts, qty: l.qty, at: j.at });
+    if (j.policy === "KANBAN") r.policy = "KANBAN";
+  }
   for (const m of toMake) {
     const bom = bomByFg.get(m.fgItemId);
     if (!bom) {
@@ -141,8 +154,7 @@ export function runMrp(input: { items: MrpItem[]; boms: MrpBom[]; demand: MrpDem
       if (!items.has(l.itemId)) continue;
       const qty = qtyOf(l);
       const r = row(l.itemId, "COMPONENT");
-      r.gross += qty;
-      r.earliestDue = earliest(r.earliestDue, m.due);
+      take(r, m.due, qty);
       const prior = r.drivers.find((d) => d.fgItemId === m.fgItemId);
       if (prior) { prior.parts += parts; prior.qty += qty; } else r.drivers.push({ fgItemId: m.fgItemId, parts, qty });
       if (m.policy === "KANBAN") r.policy = "KANBAN";
@@ -152,6 +164,10 @@ export function runMrp(input: { items: MrpItem[]; boms: MrpBom[]; demand: MrpDem
     if (r.role !== "COMPONENT") continue;
     const it = items.get(r.itemId)!;
     r.projected = it.onHand + it.incoming - r.gross;
+    // It is needed on the day stock and orders run out, not on the day the first job takes some; failing that, the day it drops below its level.
+    const needs = uses.get(r.itemId)!.sort((a, b) => a.at.getTime() - b.at.getTime()), level = Math.max(it.safetyStock, r.policy === "KANBAN" ? it.minStock : it.reorderPoint);
+    const under = (floor: number) => { let left = it.onHand + it.incoming; return needs.find((n) => (left -= n.qty) < floor - 1e-6)?.at; };
+    r.earliestDue = under(0) ?? under(level) ?? needs[0].at;
     r.suggested = roundUp(replenishment(r.policy, r.projected, it), it.uom);
     r.reason = r.suggested > 0
       ? r.projected < 0 ? `Needs ${roundUp(r.gross, it.uom)}, only ${it.onHand + it.incoming} on hand/ordered` : "Would fall below the stock policy level"
@@ -167,7 +183,7 @@ export function runMrp(input: { items: MrpItem[]; boms: MrpBom[]; demand: MrpDem
       rows.set(it.id, {
         itemId: it.id, code: it.code, name: it.name, uom: it.uom, category: it.category, role: "STOCK", policy: "ROP",
         gross: 0, onHand: it.onHand, incoming: it.incoming, projected, suggested, inHouse: false, earliestDue: null,
-        reason: "At or below reorder point", drivers: [],
+        reason: "At or below reorder point", drivers: [], jobs: [],
       });
     }
   }

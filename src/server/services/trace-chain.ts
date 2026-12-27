@@ -4,10 +4,11 @@ import { poKeyOf, basePo } from "@/lib/po-key";
 import { fmtTime } from "@/lib/plant-time";
 import { storeOfLocation } from "@/lib/stores";
 import { checkHref, type QualityTab } from "@/lib/quality-tabs";
+import { runLabel } from "@/lib/job-materials";
 import { AT, creditShipments, flowOf, resolveStages, STAGES, statusLine, traceHref, type FlowPart, type RawState, type StageState } from "@/lib/trace";
 import { bookingOf } from "./fg";
 import { fileUrl } from "./storage";
-import { whereKey } from "./po-tracker";
+import { poDeliveries, whereKey, type PoDelivery } from "./po-tracker";
 import { recallView, type RecallView, type Tone } from "./trace-recall";
 import { findCode, type Found } from "./trace-find";
 import type { QcStageKey } from "./quality";
@@ -29,7 +30,9 @@ export interface MaterialCard {
   /** Regrind is made here: the run it came from, one step at a time. */
   regrind: { run: string; steps: { name: string; text: string; links: { code: string; text: string }[] }[] } | null;
 }
-export interface StageView { name: string; state: StageState; chip: string; doc: string; docQ?: string; who: string; when: string; facts: Fact[]; notes: Note[]; materials: MaterialCard[]; /** What went out on the issue slips, item by item. */ issued?: IssuedItem[]; /** Which bins the material went into, item by item. */ binned?: BinnedItem[]; here: boolean }
+export interface StageView { name: string; state: StageState; chip: string; doc: string; docQ?: string; who: string; when: string; facts: Fact[]; notes: Note[]; materials: MaterialCard[]; /** What went out on the issue slips, item by item. */ issued?: IssuedItem[]; /** Which bins the material went into, item by item. */ binned?: BinnedItem[]; /** Every delivery of the whole PO, not only of the part traced. */ deliveries?: TracedDelivery[]; here: boolean }
+/** `on`: the delivery this trace is about. */
+export interface TracedDelivery extends PoDelivery { on: boolean }
 export interface BinnedItem { code: string; name: string; uom: string; bin: string; /** What came into the bin, from staging or another bin. */ putIn: number; /** What is there now. */ now: number }
 /** `withProduction`: for the job, not booked as used. `toReturn`: given beyond what the job needs and not back yet. Both null for consumables, which don't come back. */
 export interface IssuedItem { code: string; name: string; uom: string; issued: number; returned: number; withProduction: number | null; toReturn: number | null }
@@ -307,19 +310,32 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
   const ordered = lines.reduce((a, l) => a + l.qty, 0), shipped = lines.reduce((a, l) => a + l.shippedQty, 0);
   const poNo = po ? po.lines[0]?.customerPo?.poNumber ?? basePo(po.lines[0]?.customerRef ?? null) : null;
   const due = (po?.lineIds.size ? lines.filter((l) => po!.lineIds.has(l.id)) : lines.filter((l) => l.shippedQty < l.qty)).concat(lines)[0];
+  const all = po && firm.length ? await poDeliveries(po.key, db) : [], fgs = uniq(all.map((d) => d.fgItemId)).length;
+  const deliveries = all.map((d): TracedDelivery => ({ ...d, on: po!.lineIds.size ? po!.lineIds.has(d.id) : fgs > 1 && d.fgItemId === po!.lines[0].fgItemId }));
   if (po && po.lines.length) put("done", {
     doc: poNo ?? "No PO number", docQ: poNo ?? undefined, who: po.lines[0].customer.name, when: po.lines[0].customerPo ? dueDay(po.lines[0].customerPo.poDate) : day(po.lines[0].createdAt),
-    facts: [{ label: "Customer", value: po.lines[0].customer.name }, { label: "Part", value: po.lines[0].fgItem.code, q: po.lines[0].fgItem.code }, { label: firm.length ? "Ordered" : "Forecast", value: `${fmt(ordered)} parts${lines.length > 1 ? ` in ${lines.length} deliveries` : ""}` }, { label: "Due", value: dueDay(due.dueDate) }, { label: "Sent on this PO", value: `${fmt(shipped)} parts` }],
+    deliveries,
+    facts: deliveries.length ? [{ label: "Customer", value: po.lines[0].customer.name }, { label: "Distinct FG ordered", value: fmt(fgs) }] : [{ label: "Customer", value: po.lines[0].customer.name }, { label: "Part", value: po.lines[0].fgItem.code, q: po.lines[0].fgItem.code }, { label: firm.length ? "Ordered" : "Forecast", value: `${fmt(ordered)} parts${lines.length > 1 ? ` in ${lines.length} deliveries` : ""}` }, { label: "Due", value: dueDay(due.dueDate) }, { label: "Sent on this PO", value: `${fmt(shipped)} parts` }],
     notes: po.basis && po.basis !== "Set in the machine plan" ? [{ tone: po.basis.startsWith("Expected") ? "warn" : "info", text: `${po.basis}.` }] : [],
   });
   else put("todo", { doc: "No customer PO", who: made ? "Made to stock, or the order isn't in the system" : "Not tied to an order yet" });
 
-  // 2 · Plan
-  if (slot) put(run || slot.endAt < new Date() ? "done" : slot.startAt < new Date() ? "active" : "done", {
-    doc: `${slot.machine.code} · ${when(slot.startAt)}`, who: name(slot.userId) ?? "Planner", when: day(slot.createdAt),
-    facts: [{ label: "Machine", value: slot.machine.code }, { label: "Mould", value: slot.mould?.code ?? "—" }, { label: "Planned", value: slot.qty ? `${fmt(slot.qty)} parts` : "—" }, { label: "Runs until", value: when(slot.endAt) }],
+  // 2 · Plan. Parts that no job made for this PO were picked from what was in stock: say so, rather than "no record".
+  const jobPo = slot?.demandLine ? { key: poKeyOf(slot.demandLine), no: slot.demandLine.customerPo?.poNumber ?? basePo(slot.demandLine.customerRef) } : null;
+  const forThisPo = !!po && !!main?.demandLineId && po.lines.some((l) => l.id === main.demandLineId); // the job may be off the plan since
+  const picked = made && !!po && !forThisPo && (!slot || slot.forStock || (!!jobPo && jobPo.key !== po.key)), expected = !!po?.basis.startsWith("Expected");
+  const jobFacts: Fact[] = slot ? [{ label: "Machine", value: slot.machine.code }, { label: "Mould", value: slot.mould?.code ?? "—" }, { label: "Planned", value: slot.qty ? `${fmt(slot.qty)} parts` : "—" }, { label: "Runs until", value: when(slot.endAt) }, { label: "Job", value: runLabel(slot.runNo) }] : [];
+  const madeIn: Fact[] = run ? [{ label: "Made in run", value: run.bookingNumber, q: run.bookingNumber }, { label: "Made on", value: `${day(run.producedAt)} on ${run.machine.code}` }] : [];
+  if (picked) put("done", {
+    doc: expected ? "In available stock" : "Picked from available stock", when: run ? day(run.producedAt) : "",
+    facts: [...madeIn, ...(slot ? [{ label: "That run was planned for", value: slot.forStock ? "Stock" : jobPo?.no ?? "Another order", ...(jobPo?.no && !slot.forStock ? { q: jobPo.no } : {}) }, { label: "Job", value: `${runLabel(slot.runNo)} on ${slot.machine.code}` }] : [])],
+    notes: [{ tone: "info", text: `${expected ? `These parts are in available stock and can go to ${poNo ?? "this order"}.` : `These parts were picked from available stock.`} No production run was planned specifically for ${poNo ?? "this order"}.` }],
   });
-  else put("todo", { doc: run ? "Not on the machine plan" : "Not planned yet", who: "Planner", facts: run ? [{ label: "BOM", value: `${run.bom.fgItem.code} on ${run.bom.mould.code}`, href: `/bom/${run.bomId}` }] : [] });
+  else if (slot) put(run || slot.endAt < new Date() ? "done" : slot.startAt < new Date() ? "active" : "done", { doc: `${slot.machine.code} · ${when(slot.startAt)}`, who: name(slot.userId) ?? "Planner", when: day(slot.createdAt), facts: jobFacts });
+  else if (!made && deliveries.some((d) => d.covered && d.fgItemId === po!.lines[0].fgItemId)) put("todo", {
+    doc: "Available stock covers it", notes: [{ tone: "info", text: `Available stock covers what is still to send. No production run is planned specifically for ${poNo ?? "this order"}.` }],
+  });
+  else put("todo", { doc: forThisPo ? "Planned for this PO, job no longer on the plan" : run ? "Not on the machine plan" : "Not planned yet", who: "Planner", facts: run ? [{ label: "BOM", value: `${run.bom.fgItem.code} on ${run.bom.mould.code}`, href: `/bom/${run.bomId}` }] : [] });
 
   // 3 · Receipt & IQC
   const bought = rows.filter((l) => l.grnLine), waits = rows.some((l) => l.qcStatus === "PENDING_QC");
@@ -467,12 +483,13 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
 
 const issueInclude = { lot: { include: { item: true } }, requestLine: { include: { item: true, request: true } } } satisfies Prisma.IssueLineInclude;
 
-/** The job on the machine plan this run was: the one running then, else the last that ended in the day before (as booking does). */
-async function planOf(db: Db, run: { machineId: string; producedAt: Date; bom: { fgItemId: string } } | null, lot: FgLot | null, want: Scope["po"], po: PoLink | null) {
-  const include = { machine: true, mould: true } as const;
+/** The job on the machine plan this run was: the one it was booked on. Bookings from before that was kept: the one running then, else the last that ended in the day before (as booking does). */
+async function planOf(db: Db, run: { machineId: string; producedAt: Date; planSlotId: string | null; bom: { fgItemId: string } } | null, lot: FgLot | null, want: Scope["po"], po: PoLink | null) {
+  const include = { machine: true, mould: true, demandLine: { include: { customerPo: true } } } as const;
+  if (run?.planSlotId) return db.planSlot.findUnique({ where: { id: run.planSlotId }, include });
   if (run) return db.planSlot.findFirst({ where: { machineId: run.machineId, fgItemId: run.bom.fgItemId, kind: "JOB", startAt: { lte: run.producedAt }, endAt: { gt: new Date(run.producedAt.getTime() - 86_400_000) } }, orderBy: { startAt: "desc" }, include });
   if (lot?.demandLineId) return db.planSlot.findFirst({ where: { demandLineId: lot.demandLineId }, orderBy: { startAt: "desc" }, include });
-  if (!lot && want && po) return db.planSlot.findFirst({ where: { kind: "JOB", fgItemId: want.itemId, OR: [{ demandLineId: { in: po.lines.map((l) => l.id) } }, { demandLineId: null, endAt: { gt: new Date() } }] }, orderBy: { startAt: "asc" }, include });
+  if (!lot && want && po) return db.planSlot.findFirst({ where: { kind: "JOB", fgItemId: want.itemId, OR: [{ demandLineId: { in: po.lines.map((l) => l.id) } }, { demandLineId: null, forStock: false, endAt: { gt: new Date() } }] }, orderBy: { startAt: "asc" }, include });
   return null;
 }
 

@@ -144,7 +144,7 @@ describe("equivalent groups", () => {
   });
 });
 
-describe("alternate grades picked from Masters", () => {
+describe("alternate grades picked from Materials", () => {
   it("makes each item a grade from its cheapest supplier, and lets it stand in for the material once QA approves it", async () => {
     const alt = await db.item.create({ data: { code: "RM-PP2", name: "PP Homo H-200", category: "RM_RESIN", polymerGrade: "PP" } });
     const bare = await db.item.create({ data: { code: "RM-PP3", name: "PP with no supplier", category: "RM_RESIN" } });
@@ -606,7 +606,9 @@ describe("material for planned jobs", () => {
   });
 
   it("takes what the screen suggested for a running job, though it needs less by the minute", async () => {
-    const j = await job(), [open] = await list(new Date(at(4))), later = new Date(at(4) + 30 * 60_000);
+    const j = await job();
+    await db.planSlot.update({ where: { id: j.id }, data: { startedAt: new Date(j.start) } });
+    const [open] = await list(new Date(at(4))), later = new Date(at(4) + 30 * 60_000);
     const lines = open.lines.map((l) => ({ itemId: l.line.itemId, qty: l.ask })), seen = { requests: 0, jobQty: j.qty };
     expect(lines.length).toBeGreaterThan(0);
     await expect(askForJob({ planSlotId: j.id, seen, lines }, db, new Date(at(6)))).rejects.toThrow(/Say why/);

@@ -11,6 +11,7 @@ import type { ViewKey } from "@/lib/views";
 import { draftPos } from "./customer-po";
 import { toOrderCount } from "./buy-requests";
 import { consumableRows } from "./consumables";
+import { itemsToComplete } from "./masters";
 import { machinesDueForPm, mouldRows } from "./maintenance";
 import { planJobs } from "./planning";
 import { pendingCounts } from "./quality";
@@ -64,8 +65,8 @@ const TASKS: TaskDef[] = [
   })),
   {
     key: "items-setup", view: "masters", perm: "masters.manage", kind: "act", href: "/masters?setup=1", title: "New items to complete",
-    sub: "Added from a BOM without stock levels or a supplier price; saving each in Masters takes it off the list",
-    count: (db) => db.item.count({ where: { setupNeeded: true, active: true } }),
+    sub: "Added from a BOM without stock levels or a supplier price; filling these in takes each off the list",
+    count: (db) => itemsToComplete(db),
   },
   {
     key: "part-requests", view: "bom", perm: "bom.manage", kind: "act", href: "/bom", title: "Products that need a BOM", sub: "A customer PO waits for each; the planner asked",
@@ -76,7 +77,7 @@ const TASKS: TaskDef[] = [
     count: async (db) => (await draftPos(db)).filter((d) => d.rejected.length > 0 || (d.asked && d.ready)).length,
   },
   {
-    key: "to-order", view: "orders", perm: "po.manage", kind: "act", href: "/purchase/to-order", title: "Materials to order",
+    key: "to-order", view: "mrp", perm: "po.manage", kind: "act", href: "/mrp?tab=asked", title: "Requested by planner",
     sub: "Asked for by the planner; choose the supplier and raise the order",
     count: (db) => toOrderCount(db),
   },

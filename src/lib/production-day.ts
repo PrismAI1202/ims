@@ -34,6 +34,14 @@ export function madeByRun(runs: Run[], bookings: MadeBooking[]): Map<string, num
 /** Whether a job is on its machine: someone pressed Start, or parts are booked. A Start from before the job was moved to a later time doesn't count. */
 export const hasStarted = (start: number, startedAt: number | null, made: number) => made > 0 || (startedAt !== null && startedAt >= start - MIN);
 
+/** One material a job is moulded from: what the whole job needs, and what the store has given for it. */
+export interface StartMaterial { code: string; name: string; uom: string; need: number; given: number }
+/** Why a job can't start, or have parts booked, yet: the materials the store has given nothing of. Null when it can. */
+export const notGivenText = (material: StartMaterial[], doing: "start" | "book" = "start"): string | null => {
+  const none = material.filter((m) => m.given <= 0).map((m) => m.code);
+  return none.length ? `The store hasn't given ${none.join(", ").replace(/, ([^,]+)$/, " and $1")} for this job yet. ${doing === "start" ? "It can start" : "Production can be booked"} once the material is given.` : null;
+};
+
 /**
  * A job runs once it has started, not just because its planned time has come. Parts are booked once a shift, and a little under the plan
  * is normal: behind means a full shift's parts are missing.

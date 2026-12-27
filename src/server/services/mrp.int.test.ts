@@ -233,6 +233,33 @@ describe("planMrp: what is behind each row", () => {
     expect(stock.suggested).toBeLessThan(before.suggested);
   });
 
+  it("counts the material of jobs already planned as needed, and says which job", async () => {
+    await doImport([demand({ qty: 5000, due_date: "2026-10-25" })]);
+    const ppOf = async () => (await planMrp(opts, db)).rows.find((r) => r.code === "RM-PP");
+    const before = (await ppOf())!;
+    const machine = await db.machine.create({ data: { code: "M1", name: "Press 1" } });
+    const slot = await db.planSlot.create({ data: { machineId: machine.id, startAt: new Date("2026-10-22T00:00:00Z"), endAt: new Date("2026-10-22T10:00:00Z"), qty: 6000, kind: "JOB", mouldId: ids.mouldId, fgItemId: ids.fg } });
+    const after = (await ppOf())!;
+    const job = after.why.find((w) => w.kind === "job")!;
+    expect(job).toMatchObject({ run: `RUN-${slot.runNo}`, code: "FG-CLIP", parts: 6000, due: "2026-10-22" });
+    expect(job.qty).toBeGreaterThan(0);
+    expect(after.why.reduce((a, w) => a + w.qty, 0)).toBeCloseTo(after.gross, 1);
+    expect(after.gross).toBeCloseTo(before.gross, 0); // planning a part moves its material from "to plan" to the job; it isn't counted twice, or lost
+    // what the store gave for the job has left the stock, so it isn't needed again
+    await db.materialRequest.create({ data: { requestNumber: "MR-T-1", planSlotId: slot.id, parts: 6000, jobQty: 6000, status: "ISSUED", lines: { create: [{ itemId: ids.pp, qty: job.qty, issuedQty: job.qty, stage: "MOULDING" }] } } });
+    expect((await ppOf())!.why.some((w) => w.kind === "job")).toBe(false);
+  });
+
+  it("keeps counting every part of a job nobody started, until it is started", async () => {
+    await doImport([demand({ qty: 5000, due_date: "2026-10-25" })]);
+    const machine = await db.machine.create({ data: { code: "M1", name: "Press 1" } });
+    await db.planSlot.create({ data: { machineId: machine.id, startAt: new Date(TODAY.getTime() - 5 * 3_600_000), endAt: new Date(TODAY.getTime() + 5 * 3_600_000), qty: 6000, kind: "JOB", mouldId: ids.mouldId, fgItemId: ids.fg } });
+    const made = async () => (await planMrp(opts, db)).rows.find((r) => r.code === "FG-CLIP")!.inProduction;
+    expect(await made()).toBe(6000);
+    await db.planSlot.updateMany({ data: { startedAt: new Date(TODAY.getTime() - 5 * 3_600_000) } });
+    expect(await made()).toBe(3000);
+  });
+
   it("lists the open POs for a material and the stock waiting for QC", async () => {
     await doImport([demand({ qty: 5000, due_date: "2026-10-25" })]);
     const po = await db.purchaseOrder.create({ data: { poNumber: "PO-T-1", supplierId: ids.cheap, segment: "NON_AUTOMOTIVE", status: "APPROVED" } });

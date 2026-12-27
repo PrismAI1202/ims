@@ -594,7 +594,7 @@ async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boo
   if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
   // Regrind may stand in for part of a resin when the BOM the machine runs blends them (the share is checked per slip).
   const regrind = lot.itemId !== line.itemId && lot.item.category === "REGRIND";
-  // An alternate grade picked from Masters is an item of its own: it may go out on its default material's line once QA approved it,
+  // An alternate grade picked from Materials is an item of its own: it may go out on its default material's line once QA approved it,
   // and for a job only when the job's BOM lists it.
   const altGrade = lot.itemId !== line.itemId && !regrind
     ? await tx.equivalentGrade.findMany({ where: { itemId: lot.itemId, group: { itemId: line.itemId } }, select: { id: true, gradeName: true, status: true } })

@@ -9,9 +9,9 @@ export const instant = false;
 // Rack/shelf/bin labels: Code 128, so any handheld scanner reads them without a camera. `?bins=A-01-01,…` prints only those
 // (the Stores bin map's "Print bin label").
 export default async function BinLabelsPage({ searchParams }: { searchParams: Promise<{ bins?: string }> }) {
-  // Masters used to own bins; whoever may edit the store layout needs the labels for the bins they add.
+  // Materials used to own bins; whoever may edit the store layout needs the labels for the bins they add.
   const user = await requireUser();
-  if (!canView(user, "masters") && !can(user, "bins.manage")) redirect("/dashboard?error=" + encodeURIComponent("Your role can't print bin labels: it needs Masters or \"Edit layout\" on Stores. Ask an admin to add it under Settings · Roles & access."));
+  if (!canView(user, "masters") && !can(user, "bins.manage")) redirect("/dashboard?error=" + encodeURIComponent("Your role can't print bin labels: it needs Materials or \"Edit layout\" on Stores. Ask an admin to add it under Settings · Roles & access."));
   const only = ((await searchParams).bins ?? "").split(",").map((c) => c.trim()).filter(Boolean).slice(0, 500);
   const bins = await db.location.findMany({ where: { type: "STORAGE", active: true, ...(only.length ? { code: { in: only } } : {}) }, orderBy: { code: "asc" } });
   return (

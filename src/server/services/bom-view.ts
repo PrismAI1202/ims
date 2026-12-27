@@ -5,6 +5,7 @@ import { ratesOf, type MachineRate } from "@/lib/run-time";
 import { neededBefore, needsFor, shortBy, type BomMaterial, type BomSpec } from "@/lib/bom-need";
 import { bomSecPerPart, partsLeft } from "@/lib/machine-plan";
 import { DAY } from "@/lib/plant-time";
+import { idleJobs } from "./parts-made";
 import { runOf } from "./planning";
 
 type Db = PrismaClient;
@@ -93,12 +94,12 @@ export async function bomRows(db: Db = defaultDb, now = new Date()): Promise<{ a
   }).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
 
   const byPart = new Map(boms.map((b) => [b.fgItemId, b.id])), byId = new Map(all.map((r) => [r.id, r]));
-  const planned: BomRow[] = [];
+  const planned: BomRow[] = [], idle = await idleJobs(slots, db, new Date(at));
   for (const s of slots) {
     const row = byId.get(byPart.get(s.fgItemId!) ?? "");
     if (!row) continue;
     if (!row.plan) { row.plan = { qty: 0, runs: [], short: [] }; planned.push(row); }
-    row.plan.qty += partsLeft(runOf(s), at);
+    row.plan.qty += partsLeft(runOf(s, idle.has(s.id)), at);
     row.plan.runs.push({ machine: s.machine.code, start: s.startAt.getTime(), end: s.endAt.getTime(), running: s.startAt.getTime() < at });
   }
   // Whether the stores can cover the run: only what moulding needs (assembly and packing materials are needed later).

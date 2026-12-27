@@ -20,12 +20,12 @@ const days = (n: number | null) => (n === null ? "Not set" : `${n} day${n === 1 
 const Title = ({ children }: { children: React.ReactNode }) => <h2 className="text-base font-semibold lg:text-[19px]">{children}</h2>;
 const Fact = ({ label, children }: { label: string; children: React.ReactNode }) => <div><dt className="text-sm text-ink-2">{label}</dt><dd className="text-[15px] font-semibold">{children}</dd></div>;
 
-/** A grade's papers: links to the uploaded ones, the words of a typed reference, or that it is a material of its own in Masters. */
+/** A grade's papers: links to the uploaded ones, the words of a typed reference, or that it is a material of its own in Materials. */
 function Documents({ x }: { x: GradeView }) {
   const link = "inline-flex min-h-11 items-center text-[15px] font-semibold text-primary-ink underline-offset-2 hover:underline";
   const one = (name: string, ref: string | null, url: string | null) => url ? <a key={name} href={url} target="_blank" rel="noopener" className={link}>{name}</a> : ref && <span key={name} className="text-[15px] text-ink-2">{name}: {ref}</span>;
   const papers = [one("Datasheet", x.datasheetRef, x.datasheetUrl), one("Trial report", x.trialRef, x.trialUrl)].filter(Boolean);
-  return <div className="flex min-h-11 flex-wrap items-center gap-x-5">{papers.length ? papers : <span className="text-[15px] text-ink-2">{x.itemCode ? <>From Masters: <span className="font-mono">{x.itemCode}</span></> : "No documents"}</span>}</div>;
+  return <div className="flex min-h-11 flex-wrap items-center gap-x-5">{papers.length ? papers : <span className="text-[15px] text-ink-2">{x.itemCode ? <>From Materials: <span className="font-mono">{x.itemCode}</span></> : "No documents"}</span>}</div>;
 }
 
 /** One group: what waits for QA first, then the approved grades in the order they are used, and a summary beside them. */

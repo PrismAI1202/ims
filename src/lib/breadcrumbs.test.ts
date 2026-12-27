@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parentOf, trailFor, type Crumb } from "./breadcrumbs";
+import { parentOf, tabTitle, trailFor, type Crumb } from "./breadcrumbs";
 import { VIEWS } from "./views";
 
 const all = VIEWS.map((v) => ({ href: v.href, name: v.name }));
@@ -38,7 +38,7 @@ describe("trailFor", () => {
     expect(t.filter((c) => c.href).map((c) => c.href)).toEqual(["/dashboard"]);
     expect(parentOf(t)?.href).toBe("/dashboard");
   });
-  it("uses the name the user's own menu gives a screen", () => expect(text(at("/masters"))).toBe("My work > Masters"));
+  it("uses the name the user's own menu gives a screen", () => expect(text(at("/masters"))).toBe("My work > Materials"));
 
   // A new screen without a trail would show only "My work": this catches it.
   it("every screen in the app has a name in the trail", () => {
@@ -51,4 +51,15 @@ describe("trailFor", () => {
     expect(pages.length).toBeGreaterThan(35);
     expect(pages.filter((p) => !["/dashboard", "/ui"].includes(p) && at(p).length < 2)).toEqual([]);
   });
+});
+
+describe("tabTitle", () => {
+  const tab = (url: string, own?: Crumb[]) => tabTitle(at(url, all, own), "My work");
+  it("names only the page the user is on", () => {
+    expect(tab("/dashboard")).toBe("My work");
+    expect(tab("/trace")).toBe("Traceability");
+    expect(tab("/stock?store=wip&view=bins")).toBe("Bins");
+  });
+  it("names the open record", () => expect(tab("/purchase/abc", [{ label: "Supplier POs", href: "/orders?dir=buy" }, { label: "PO-1" }])).toBe("PO-1"));
+  it("follows the name the menu gives a screen", () => expect(tabTitle(at("/masters", [{ href: "/masters", name: "Admin · Renamed" }]), "My work")).toBe("Renamed"));
 });

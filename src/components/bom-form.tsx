@@ -54,8 +54,8 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   moulds: { id: string; code: string; name: string; cavities: number; rates: MachineRate[] }[]; // parts per hour: default, then machines with their own (Moulds & Machines)
   items: BomItem[];
   suppliers: { id: string; name: string }[];
-  canAddItems: boolean; // may create new parts and materials (Masters, or BOM editing: then with a code and name only)
-  canSetup?: boolean; // may also set their stock levels and supplier price (Masters); else the admin completes them from their list
+  canAddItems: boolean; // may create new parts and materials (Materials, or BOM editing: then with a code and name only)
+  canSetup?: boolean; // may also set their stock levels and supplier price (Materials); else the admin completes them from their list
   initial?: BomInitial;
   requested?: { id: string; code: string; name: string; have: boolean }; // a BOM the planner asked for; `have`: the part exists already
   back: string; // where the page returns on an error, so the editor stays open
@@ -97,7 +97,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   const pricedFor = (itemId: string) => new Set(prices.filter((p) => p.itemId === itemId).map((p) => p.supplierId));
   const firstSupplier = (itemId: string) => { const s = suppliers.filter((x) => pricedFor(itemId).has(x.id)); return s.length === 1 ? s[0].id : ""; };
   const remove = (key: number) => change((s) => (s.rows.length > 1 ? { ...s, rows: s.rows.filter((r) => r.key !== key) } : s));
-  const later = (it: BomItem, setupNeeded: boolean) => setupNeeded ? ` The admin adds its stock levels and supplier price later: it is on their list in Masters.` : "";
+  const later = (it: BomItem, setupNeeded: boolean) => setupNeeded ? ` The admin adds its stock levels and supplier price later: it is on their list in Materials.` : "";
   const created = (it: BomItem, setupNeeded: boolean) => {
     const rowKey = adding?.rowKey;
     setAdded((a) => [...a, it]);
@@ -205,7 +205,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
 
       {adding?.cat === "FG" && (
         <NewItemCard cat="FG" lockType suppliers={suppliers} canSetup={canSetup} onCancel={() => setAdding(null)}
-          onCreated={(it, setupNeeded) => { setAddedFg((a) => [...a, { id: it.id, code: it.code, name: it.name }]); setFgId(it.id); setAdding(null); setNote(`Created ${it.code}.${setupNeeded ? " The admin sets its stock levels later: it is on their list in Masters." : " Stores will track its stock against the levels you set."}`); }} />
+          onCreated={(it, setupNeeded) => { setAddedFg((a) => [...a, { id: it.id, code: it.code, name: it.name }]); setFgId(it.id); setAdding(null); setNote(`Created ${it.code}.${setupNeeded ? " The admin sets its stock levels later: it is on their list in Materials." : " Stores will track its stock against the levels you set."}`); }} />
       )}
 
       <div className="space-y-2.5">
@@ -314,7 +314,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
             ))}
             {canAddItems
               ? <button type="button" onClick={() => setAdding({ cat: "RM_RESIN", lock: false })} className="flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border-2 border-dashed border-accent px-3.5 text-[13px] font-semibold text-accent hover:bg-white"><Plus size={14} aria-hidden /> New material not in the system…</button>
-              : <span className="flex min-h-11 items-center text-xs text-ink-3">New materials are added by an admin under Masters → Items.</span>}
+              : <span className="flex min-h-11 items-center text-xs text-ink-3">New materials are added by an admin under Materials.</span>}
           </div>
         </div>
       </div>

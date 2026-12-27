@@ -20,7 +20,7 @@ export interface Short { itemId: string; code: string; name: string; uom: string
 /** A delivery a job can't start without. */
 export interface Wait extends Incoming { itemId: string; code: string; name: string; uom: string }
 export interface JobNeeds { short: Short[]; waits: Wait[] }
-type Job = Pick<PlanRun, "id" | "kind" | "start" | "end" | "setupMin" | "qty" | "fgItemId" | "machineId">;
+type Job = Pick<PlanRun, "id" | "kind" | "start" | "end" | "setupMin" | "qty" | "fgItemId" | "machineId" | "idle">;
 /** Every material's stock, deliveries (+) and takes by planned jobs (-), each at its time. */
 export type Free = Map<string, { at: number; d: number }[]>;
 
@@ -98,6 +98,41 @@ export function mostParts(fgItemId: string, qty: number, free: Free, mat: PlanMa
   let lo = 0, hi = qty;
   while (hi - lo > 1) { const mid = Math.floor((lo + hi) / 2); if (ok(mid)) lo = mid; else hi = mid; }
   return lo;
+}
+
+/** One material over every part still to plan: where the stock goes, what the planner has requested, and what is still to order. */
+export interface MaterialTotal {
+  itemId: string; code: string; name: string; uom: string;
+  stock: number; coming: number;                  // in the stores, and on deliveries that count
+  kept: number; jobs: string[];                   // what the jobs on the plan still take, and which jobs
+  need: number;                                   // for all these parts together
+  asked: number; requests: string[];              // on the planner's requests, not ordered by the store yet
+  ordered: number;                                // on orders that don't count yet: not approved, sent or accepted, or late
+  toOrder: number;                                // what none of that covers
+}
+/**
+ * The raw materials and bought-out parts there isn't enough of for `want` (jobs not on the plan yet) taken together, one line each.
+ * Parts share materials, so what each one is short of on its own doesn't add up to what has to be ordered.
+ */
+export function materialTotals(want: Job[], runs: Job[], mat: PlanMaterials, now: number): MaterialTotal[] {
+  const add = (jobs: Job[]) => {
+    const by = new Map<string, { line: Take[number]["line"]; qty: number; jobs: string[] }>();
+    for (const j of jobs) for (const { line, qty } of toTake(j, mat, now)) {
+      if (!STOPS.has(line.kind) || qty <= 0) continue;
+      const t = by.get(line.itemId) ?? by.set(line.itemId, { line, qty: 0, jobs: [] }).get(line.itemId)!;
+      t.qty = r2(t.qty + qty);
+      if (!t.jobs.includes(j.id)) t.jobs.push(j.id);
+    }
+    return by;
+  };
+  const needs = add(want), kept = add(runs), sum = (xs: { qty: number }[]) => r2(xs.reduce((a, x) => a + x.qty, 0));
+  return [...needs.values()].flatMap(({ line, qty: need }): MaterialTotal[] => {
+    const stock = mat.stock[line.itemId] ?? 0, coming = sum(mat.incoming[line.itemId] ?? []), k = kept.get(line.itemId), not = mat.waiting[line.itemId] ?? [], ask = not.filter((o) => o.why === "asked");
+    const missing = r2(need + (k?.qty ?? 0) - stock - coming);
+    if (missing <= 0) return [];
+    const asked = sum(ask), ordered = sum(not.filter((o) => o.why !== "asked"));
+    return [{ itemId: line.itemId, code: line.code, name: line.name, uom: line.uom, stock, coming, kept: k?.qty ?? 0, jobs: k?.jobs ?? [], need, asked, requests: [...new Set(ask.map((o) => o.po))], ordered, toOrder: Math.max(0, r2(missing - asked - ordered)) }];
+  }).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
 }
 
 /**

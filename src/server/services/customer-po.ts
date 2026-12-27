@@ -100,7 +100,7 @@ export async function confirmPo(input: PoInput, db: Db = defaultDb) {
     const byCode = new Map(existing.map((i) => [i.code, i]));
     for (const i of existing) {
       if (i.category !== "FG") throw new DomainError(`${i.code} is a ${i.category.toLowerCase().replace(/_/g, " ")}, not a finished part.`);
-      if (!i.active) throw new DomainError(`${i.code} is deactivated. Turn it back on in Masters first.`);
+      if (!i.active) throw new DomainError(`${i.code} is deactivated. Turn it back on in Materials first.`);
     }
     const check = checkGrid(grid, new Set(byCode.keys()), new Set(existing.filter((i) => i.boms.length === 0).map((i) => i.code)));
     if (grid.rows.length === 0) throw new DomainError("Add at least one part.");
@@ -187,4 +187,18 @@ export async function draftPo(id: string, db: Db = defaultDb) {
     id: d.id, customerId: d.customerId, poNumber: d.poNumber, poDate: iso(d.poDate), closeDate: iso(d.closeDate), notes: d.notes ?? "",
     grid: cleanGrid(d.draft as unknown as PoGrid),
   };
+}
+
+/** What an amendment did to one part. `was` and `now` are prices, null for a reader who may not see them, and where there is none. */
+export interface PoAmendmentRow { id: string; number: number; reason: string; by: string | null; at: number; changes: { code: string; name: string; what: "added" | "removed" | "price"; was: number | null; now: number | null }[] }
+
+/** The customer's amendments to a PO, newest first. `poKey` is the PO's id; older orders without one have none. */
+export async function poAmendments(poKey: string, prices: boolean, db: Db = defaultDb): Promise<PoAmendmentRow[]> {
+  const rows = await db.customerPoAmendment.findMany({ where: { customerPoId: poKey }, orderBy: { number: "desc" } });
+  return rows.map((r) => ({
+    id: r.id, number: r.number, reason: r.reason, by: r.createdBy, at: r.createdAt.getTime(),
+    changes: (r.changes as unknown as { code: string; name: string; was: number | null; now: number | null }[]).map((c) => ({
+      code: c.code, name: c.name, what: c.was === null ? "added" as const : c.now === null ? "removed" as const : "price" as const, was: prices ? c.was : null, now: prices ? c.now : null,
+    })),
+  }));
 }

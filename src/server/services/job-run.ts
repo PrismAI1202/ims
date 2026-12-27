@@ -1,7 +1,7 @@
 import type { PlanChange, Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { endRun, extendRun, changeQty, insertRun, moveRun, soonest, type PlanContext } from "@/lib/machine-plan";
-import { hasStarted, inRange, jobStatus, rangeOf, STATUS, type JobStatus, type PlannedJob, type Range } from "@/lib/production-day";
+import { hasStarted, inRange, jobStatus, notGivenText, rangeOf, STATUS, type StartMaterial, type JobStatus, type PlannedJob, type Range } from "@/lib/production-day";
 import { DAY, fmtMoment } from "@/lib/plant-time";
 import { runLabel } from "@/lib/job-materials";
 import type { JobNeeds } from "@/lib/plan-materials";
@@ -12,6 +12,7 @@ import { partsMade } from "./parts-made";
 import { changeIn, checkMaterials, checkMove, checkFit, checkQty, checkTime, lockPlan, runOf } from "./planning";
 import { needsOnPlan } from "./plan-deliveries";
 import { getShiftMinutes } from "./settings";
+import { startMaterials } from "./start-material";
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
@@ -57,6 +58,8 @@ export async function jobToBook(id: string, of: { machineId: string; fgItemId: s
   const slot = await openSlot(db, id);
   if (slot.machineId !== of.machineId || slot.fgItemId !== of.fgItemId) throw new DomainError("The planner changed this job. Refresh the page.");
   if (slot.startAt > now) throw new DomainError(`This job starts ${fmtMoment(slot.startAt.getTime())}. If it is already running, press Start first.`);
+  const noMaterial = notGivenText((await startMaterials([slot], db)).get(id) ?? [], "book");
+  if (noMaterial) throw new DomainError(noMaterial);
   return slot;
 }
 /** Closes the job once all its parts are made. Says whether it did. */
@@ -118,7 +121,7 @@ export async function undoBooking(input: { bookingId: string; reason: string; us
 
 /**
  * Someone at the machine started the job. Before its planned time, the job moves up to now, when its machine is free, and the planner is
- * told. Pressing Start is not needed to book: parts booked on a job show it ran (`hasStarted`), only the exact time isn't known.
+ * told. It needs its material: the store must have given some of each. Pressing Start is not needed to book: parts booked on a job show it ran (`hasStarted`), only the exact time isn't known.
  */
 export async function startJob(id: string, userId?: string, db: Db = defaultDb, now = new Date()): Promise<PlanNews | null> {
   return db.$transaction(async (tx) => {
@@ -126,6 +129,8 @@ export async function startJob(id: string, userId?: string, db: Db = defaultDb, 
     const slot = await openSlot(tx, id), planned = slot.startAt.getTime(), made = await madeFor(tx, slot);
     if (hasStarted(planned, slot.startedAt?.getTime() ?? null, made)) throw new DomainError(slot.startedAt ? `This job was already started, ${fmtMoment(slot.startedAt.getTime())}.` : "Parts are already booked for this job, so it has started.");
     if (slot.endAt <= now) throw new DomainError("This job's time is over. Give it more time first, or mark it not done.");
+    const noMaterial = notGivenText((await startMaterials([slot], tx)).get(id) ?? []);
+    if (noMaterial) throw new DomainError(noMaterial);
     // Two jobs can't run on one machine: the one on it has to be answered first.
     const others = await tx.planSlot.findMany({ where: { machineId: slot.machineId, kind: "JOB", result: null, id: { not: id }, startAt: { lte: now }, endAt: { gt: now } }, include: slotSelect });
     const on = await partsMade(others, tx), running = others.find((o) => hasStarted(o.startAt.getTime(), o.startedAt?.getTime() ?? null, on.get(o.id) ?? 0));
@@ -287,6 +292,7 @@ export interface JobLine extends PlannedJob {
   run: string; // RUN-42
   part: string; name: string; mould: string; po: string; made: number; note: string | null; closedAt: number | null; never: boolean;
   startedAt: number | null; startedBy: string | null; // when Start was pressed, and by whom; null with parts made = it ran, nobody pressed it
+  material: StartMaterial[]; // what the store has given for it; Start waits for some of each
   needs: JobNeeds | null; // what it is short of, and the deliveries it waits for
 }
 
@@ -303,9 +309,9 @@ export async function productionPlan(range: Range, db: Db = defaultDb, now = new
     include: { ...slotSelect, mould: { select: { code: true } } },
   });
   const starters = slots.flatMap((s) => s.startedById ?? []);
-  const [made, shiftMin, plan, parts, users] = await Promise.all([
+  const [made, shiftMin, plan, parts, given, users] = await Promise.all([
     partsMade(slots, db), getShiftMinutes(db), loaded ?? loadPlan(db, now),
-    db.item.findMany({ where: { id: { in: slots.map((s) => s.fgItemId!) } }, select: { id: true, code: true, name: true } }),
+    db.item.findMany({ where: { id: { in: slots.map((s) => s.fgItemId!) } }, select: { id: true, code: true, name: true } }), startMaterials(slots.filter((s) => !s.closedAt), db),
     starters.length ? db.user.findMany({ where: { id: { in: starters } }, select: { id: true, name: true } }) : [],
   ]);
   const labels = await jobLabels(plan, slots.map((s) => ({ planSlotId: s.id, machineId: s.machineId })), db), part = new Map(parts.map((p) => [p.id, p])), needs = await needsOnPlan(plan.ctx, db);
@@ -313,7 +319,7 @@ export async function productionPlan(range: Range, db: Db = defaultDb, now = new
     const run = runOf(s), got = made.get(s.id) ?? 0, closedAt = s.closedAt?.getTime() ?? null, begun = s.startedAt?.getTime() ?? null, startedAt = begun !== null && hasStarted(run.start, begun, 0) ? begun : null;
     const line: JobLine = {
       id: s.id, run: runLabel(s.runNo), machineId: s.machineId, machine: s.machine.code, part: part.get(s.fgItemId!)?.code ?? "?", name: part.get(s.fgItemId!)?.name ?? "", mould: s.mould?.code ?? plan.ctx.parts[s.fgItemId!]?.mould ?? "—",
-      po: labels.get(s.id)?.po ?? "stock", start: run.start, end: run.end, setupMin: run.setupMin, qty: s.qty ?? 0, made: got, status: jobStatus(run, s.result, got, t, shiftMin, begun), note: s.resultNote, closedAt, never: run.start === run.end, startedAt, startedBy: startedAt ? users.find((u) => u.id === s.startedById)?.name ?? null : null, needs: s.closedAt ? null : needs.get(s.id) ?? null,
+      po: labels.get(s.id)?.po ?? "stock", start: run.start, end: run.end, setupMin: run.setupMin, qty: s.qty ?? 0, made: got, status: jobStatus(run, s.result, got, t, shiftMin, begun), note: s.resultNote, closedAt, never: run.start === run.end, startedAt, startedBy: startedAt ? users.find((u) => u.id === s.startedById)?.name ?? null : null, material: given.get(s.id) ?? [], needs: s.closedAt ? null : needs.get(s.id) ?? null,
     };
     return { line, in: (r: Range) => inRange({ start: run.start, end: run.end, closedAt }, r, t) };
   });
@@ -334,7 +340,7 @@ export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()):
     ...bom.lines.map((l) => ({ itemId: l.itemId, item: l.item, regrind: false, pct: l.pct === null ? null : Number(l.pct), order: l.kind === "RESIN" ? 0 : 1 })),
     ...bom.alternates.map((a) => ({ itemId: a.itemId!, item: a.item!, regrind: true, pct: a.maxPct === null ? null : Number(a.maxPct), order: 2 })),
   ].sort((a, b) => a.order - b.order);
-  // Lots of an approved grade that is a Masters item of its own are listed under the material they replace.
+  // Lots of an approved grade that is a Materials item of its own are listed under the material they replace.
   const gradeAlts = await db.bomAlternate.findMany({ where: { bomId: bom.id, kind: "GRADE", gradeId: { not: null } }, select: { gradeId: true } });
   const gradeItems = await gradeItemsOf(db, gradeAlts.map((a) => a.gradeId!));
   const asBom = (itemId: string) => gradeItems.get(itemId)?.forItemId ?? itemId;

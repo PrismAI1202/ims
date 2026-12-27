@@ -15,6 +15,8 @@ import { href, matches } from "@/lib/url";
 import { isBought } from "@/lib/item-form";
 import { itemType, TYPE_GROUPS } from "@/lib/item-types";
 import { Badge, Card, Eyebrow, Mono, PageHeader } from "@/components/ui";
+import { CountPill } from "@/components/ui/count-pill";
+import { stillLacks } from "@/server/services/masters";
 import { addItem, saveItem, toggleActive } from "./actions";
 import { ItemFields } from "./item-fields";
 
@@ -47,7 +49,7 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
   const byStatus = (list: typeof items) => list.filter((i) => status === "all" || (status === "active") === i.active);
   const matchesGroup = (i: (typeof items)[number]) => !group || itemType(i.category).group === group;
   const lacking = (i: (typeof items)[number]) => i.active && BUYS(i) && i.prices.length === 0;
-  const unset = (i: (typeof items)[number]) => i.active && i.setupNeeded;
+  const unset = (i: (typeof items)[number]) => stillLacks(i).length > 0;
   const shown = byStatus(base).filter((i) => matchesGroup(i) && (!noSupplier || lacking(i)) && (!toSetup || unset(i)));
   type Item = (typeof items)[number];
   const listSort: SortBy<Item> = {
@@ -64,12 +66,12 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
   const open = sp.item ? items.find((i) => i.id === sp.item) : undefined;
   const supplierOptions = suppliers.map((s) => ({ id: s.id, label: s.name, hint: `Lead time ${s.leadTimeDays} day${s.leadTimeDays === 1 ? "" : "s"}` }));
 
-  const seg = (list: { href: string; label: string; n?: number; active: boolean }[]) => (
+  const seg = (list: { href: string; label: string; n?: number; waiting?: boolean; active: boolean }[]) => (
     <nav className="inline-flex shrink-0 rounded-xl border border-border bg-white p-0.5">
       {list.map((c) => (
         <Link key={c.label} href={c.href} scroll={false} aria-current={c.active ? "true" : undefined}
           className={`flex min-h-9 items-center whitespace-nowrap rounded-[10px] px-3 text-[13px] font-semibold ${c.active ? "bg-ink text-white" : "text-ink-2 hover:bg-canvas"}`}>
-          {c.label}{c.n !== undefined && <span className="ml-1.5 font-mono text-[11px] opacity-70">{c.n}</span>}
+          {c.label}{c.waiting ? <CountPill n={c.n} className="ml-1.5" /> : c.n !== undefined && <span className="ml-1.5 font-mono text-[11px] opacity-70">{c.n}</span>}
         </Link>
       ))}
     </nav>
@@ -78,7 +80,7 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
   return (
     // Laptop: one screen, only the list scrolls. Phone: the page scrolls with the filter bar pinned.
     <div className="flex flex-col gap-3 md:h-[calc(100dvh-10.25rem)] md:min-h-96">
-      <PageHeader title="Admin · Masters" subtitle={`${items.filter((i) => i.active).length} active items · open one to edit it, manage its suppliers or deactivate it`}>
+      <PageHeader title="Materials" subtitle={`${items.filter((i) => i.active).length} active items · open one to edit it, manage its suppliers or deactivate it`}>
         <Link href={href("/masters", { ...params, new: "1" })} scroll={false} className="flex min-h-10 w-fit items-center gap-1.5 rounded-[10px] bg-accent px-3.5 text-[13px] font-semibold text-white hover:bg-accent-hover"><Plus size={16} aria-hidden /> New item</Link>
       </PageHeader>
       {!open && sp.new !== "1" && <Flash error={sp.error} ok={sp.ok} />}
@@ -105,7 +107,7 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
             { href: u({ status: "inactive" }), label: "Inactive", active: status === "inactive" },
             { href: u({ status: "all" }), label: "All", active: status === "all" },
           ])}
-          {nSetup > 0 && seg([{ href: u({ setup: toSetup ? undefined : "1" }), label: "To complete", n: nSetup, active: toSetup }])}
+          {nSetup > 0 && seg([{ href: u({ setup: toSetup ? undefined : "1" }), label: "To complete", n: nSetup, waiting: true, active: toSetup }])}
           {nLacking > 0 && seg([{ href: u({ sup: noSupplier ? undefined : "none" }), label: "No supplier", n: nLacking, active: noSupplier }])}
         </div>
       </section>
@@ -147,7 +149,7 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
                   <span className="flex flex-wrap items-center gap-1 md:flex-col md:flex-nowrap md:items-start">
                     <Badge tone={i.active ? "ok" : "neutral"}>{i.active ? "Active" : "Inactive"}</Badge>
                     {i.requiresCoa && <span title="COA required at GRN"><Badge tone="info">COA</Badge></span>}
-                    {i.active && i.setupNeeded && <span title={i.setupNote ?? "Added from a BOM"} className="whitespace-nowrap"><Badge tone="warn">To complete</Badge></span>}
+                    {unset(i) && <span title={`Still needs ${stillLacks(i).join(" and ")}`} className="whitespace-nowrap"><Badge tone="warn">To complete</Badge></span>}
                   </span>
                 </Link>
               </li>
@@ -177,9 +179,9 @@ export default async function MastersPage({ searchParams }: { searchParams: Prom
       {open && (
         <SidePanel title={open.code} subtitle={`${open.name} · ${itemType(open.category).name}`} closeHref={closeHref} popup>
           <Flash error={sp.error} />
-          {open.setupNeeded && (
+          {unset(open) && (
             <p className="mb-4 rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn-ink">
-              <b>To complete.</b> {open.setupNote ?? "Added from a BOM."} Set its stock levels{BUYS(open) ? " and add a supplier with its price" : ""}, then save: it leaves your list.
+              <b>To complete.</b> {open.setupNote?.split(" Still needs ")[0] ?? "Added from a BOM."} It still needs {stillLacks(open).join(" and ")}. {BUYS(open) ? "It stays on your list until these are saved." : "Save it to take it off your list."}
             </p>
           )}
           <Form action={saveItem} className="space-y-4" key={open.id}>

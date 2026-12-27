@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allocatePart, poStatus, type LineIn, type PartPools } from "./po-progress";
+import { allocatePart, deliveryState, poStatus, type LineIn, type PartPools } from "./po-progress";
 
 const d = (s: string) => new Date(`${s}T00:00:00.000Z`);
 const TODAY = d("2026-12-16");
@@ -79,4 +79,31 @@ describe("poStatus", () => {
     expect(poStatus([p({ dueDate: "2027-01-20" })], TODAY)).toBe("not-started");
   });
   it("on track otherwise", () => expect(poStatus([p({ planned: 100, notPlanned: 0, readyBy: "2026-12-18" })], TODAY)).toBe("on-track"));
+});
+
+describe("moulding now", () => {
+  it("needs the job to have started, not only to be planned for today", () => {
+    const on = (started: boolean) => allocatePart([line("a", "C1", "2026-12-21", 100)], pools({ planned: [{ day: "2026-12-16", qty: 100, machine: "M-1", started }] }), TODAY).get("a")!;
+    expect(on(true).mouldingNow).toEqual(["M-1"]);
+    expect(on(false)).toMatchObject({ mouldingNow: [], planned: 100, readyBy: "2026-12-16" });
+  });
+});
+
+describe("deliveryState", () => {
+  const w = (over: object) => ({ delivered: 0, packed: 0, qcPassed: 0, waitingQc: 0, assembly: 0, wip: 0, planned: 0, notPlanned: 0, toDo: 100, linked: 0, readyBy: null, mouldingNow: [], dueDate: "2026-12-20", qty: 100, ...over });
+  const say = (over: object, sentOn: string | null = null) => { const s = deliveryState(w(over), "2026-12-16", sentOn); return `${s.status} | ${s.detail}`; };
+  it("judges what has left by the day it left", () => {
+    expect(say({ delivered: 100, toDo: 0 }, "2026-12-20")).toBe("On time | Sent 20 Dec");
+    expect(say({ delivered: 100, toDo: 0 }, "2026-12-22")).toBe("Late | Sent 22 Dec, 2 days late");
+    expect(say({ delivered: 100, toDo: 0 })).toMatch(/^Delivered/);
+  });
+  it("says the worst thing true of what is still to send", () => {
+    expect(say({ dueDate: "2026-12-15", packed: 100 })).toBe("Late | 100 to send, 1 day overdue");
+    expect(say({ planned: 60, notPlanned: 40, readyBy: "2026-12-23" })).toBe("Late | The plan ends 23 Dec");
+    expect(say({ planned: 60, notPlanned: 40, readyBy: "2026-12-18" })).toBe("Not planned | 40 of 100 not planned");
+    expect(say({ notPlanned: 100 })).toMatch(/^Not planned/);
+    expect(say({ planned: 50, waitingQc: 50, readyBy: "2026-12-18", mouldingNow: ["M-1"] })).toBe("In production | On M-1 now, 50 at QA");
+    expect(say({ planned: 100, readyBy: "2026-12-18" })).toBe("On time | Planned to be made by 18 Dec");
+    expect(say({ packed: 100 })).toBe("On time | Ready to send");
+  });
 });

@@ -50,7 +50,7 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
   const value = (list: OrderItem[]) => list.reduce((a, r) => a + r.asked * (supplierOf(r)?.price ?? 0), 0);
   const requests = new Set(rows.flatMap((r) => r.requests.map((q) => q.number))).size, nLate = rows.filter(late).length;
 
-  if (rows.length === 0) return <Card><Badge tone="ok">All clear</Badge><p className="mt-2 text-sm text-ink-3">Nothing the planner asked for is waiting to be ordered.</p></Card>;
+  if (rows.length === 0) return <Card><Badge tone="ok">All clear</Badge><p className="mt-2 text-sm text-ink-3">Nothing the planner requested is waiting to be ordered.</p></Card>;
   const tiles: [string, string, string, boolean?][] = [
     ["Items to order", String(rows.length), `from ${requests} request${requests === 1 ? "" : "s"}`],
     ["Estimated value", money(value(rows)), can.length < rows.length ? `${rows.length - can.length} without a supplier price not counted` : "at the prices shown below"],
@@ -63,11 +63,11 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
       </dl>
       <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
         <table className="w-full min-w-[72rem] text-sm">
-          <caption className="sr-only">Materials to order, one row per item</caption>
+          <caption className="sr-only">Requested by planner, one row per item</caption>
           <thead className="bg-surface-sunken text-left text-[13px] text-ink-3">
             <tr>
               <th className="w-11 py-2.5 pl-3"><input type="checkbox" aria-label="Select every item" checked={all} disabled={can.length === 0} onChange={() => setPicked(all ? [] : can.map((r) => r.itemId))} className="size-5 accent-[var(--primary)]" /></th>
-              <th className={th}>Item</th><th className={th}>Why</th><th className={cn(th, "text-right")}>To order</th><th className={cn(th, "text-right")}>In stores</th><th className={cn(th, "text-right")}>On order</th><th className={th}>Needed by</th><th className={th}>Buy from</th><th className={cn(th, "text-right")}>Value</th>
+              <th className={th}>Item</th><th className={th}>Why</th><th className={cn(th, "text-right")}>Requested by planner</th><th className={cn(th, "text-right")}>In stores</th><th className={cn(th, "text-right")}>On order</th><th className={th}>Needed by</th><th className={th}>Buy from</th><th className={cn(th, "text-right")}>Value</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -110,7 +110,7 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
                         ))}
                       </ul>
                       {r.requests.some((q) => !q.part) && r.why.length > 0 && (
-                        <section className="rounded-[10px] border border-line bg-surface"><h3 className="px-3 pt-2.5 text-sm font-semibold">Customer orders that need {r.code} now</h3><p className="px-3 pb-2 text-xs text-ink-3">Next 90 days, for the parts still to make</p><WhyList uses={r.why} uom={r.uom} today={today} /></section>
+                        <section className="rounded-[10px] border border-line bg-surface"><h3 className="px-3 pt-2.5 text-sm font-semibold">What needs {r.code} now</h3><p className="px-3 pb-2 text-xs text-ink-3">Jobs on the machine plan, then the parts still to plan for the next 90 days</p><WhyList uses={r.why} uom={r.uom} today={today} /></section>
                       )}
                     </td></tr>
                   )}

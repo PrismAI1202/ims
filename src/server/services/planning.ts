@@ -3,7 +3,7 @@ import { db as defaultDb } from "@/server/db";
 import { forMoulding } from "./bom-math";
 import {
   changeQty, closeGaps, PLAN_OEE, insertRun, moveRun, recalculate, removeRuns, secPerPart, soonest, whyNotOn,
-  type PlanContext, type PlanPart, type PlanRun,
+  type PlanContext, type PlanRates, type PlanPart, type PlanRun,
 } from "@/lib/machine-plan";
 import { checkPlan, MAX_PLAN_ROWS, type PlanSheetRow, type PoLine } from "@/lib/plan-sheet";
 import { carried, carryTo, mostParts, newShorts, freeStock, readyTimes, stopped, stopText, type AskedFor, type Incoming, type NotCounted, type PlanMaterials } from "@/lib/plan-materials";
@@ -11,6 +11,7 @@ import { coverOrders, jobsOf } from "@/lib/plan-orders";
 import { DAY, dayStart, HOUR, plantDay } from "@/lib/plant-time";
 import { basePo, poKeyOf } from "@/lib/po-key";
 import { DomainError } from "./inventory";
+import { idleJobs } from "./parts-made";
 import { checkOeePct, getMouldChangeMin, getPlanOeePct, saveMouldChangeMin, savePlanOeePct } from "./settings";
 
 type Db = PrismaClient;
@@ -35,10 +36,10 @@ const colourOf = (lines: { kind: string; item: { id: string; name: string } }[])
   return mb ? { colourKey: mb.item.id, colour: mb.item.name.replace(/\s*(masterbatch|MB)\b.*$/i, "").trim() || mb.item.name } : { colourKey: "natural", colour: "Natural" };
 };
 
-/** A saved run in the plan's own terms. */
-export const runOf = (s: { id: string; runNo?: number; machineId: string; kind: PlanRun["kind"]; startAt: Date; endAt: Date; setupMin: number; qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; forStock: boolean; note: string | null; oeePct?: number | null }): PlanRun => ({
+/** A saved run in the plan's own terms. `idle`: see `idleJobs`. */
+export const runOf = (s: { id: string; runNo?: number; machineId: string; kind: PlanRun["kind"]; startAt: Date; endAt: Date; setupMin: number; qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; forStock: boolean; note: string | null; oeePct?: number | null }, idle = false): PlanRun => ({
   id: s.id, runNo: s.runNo, machineId: s.machineId, kind: s.kind, start: s.startAt.getTime(), end: s.endAt.getTime(), setupMin: s.setupMin, qty: s.qty,
-  fgItemId: s.fgItemId, mouldId: s.mouldId, demandLineId: s.demandLineId, forStock: s.forStock, note: s.note ?? "", oeePct: s.oeePct ?? null,
+  fgItemId: s.fgItemId, mouldId: s.mouldId, demandLineId: s.demandLineId, forStock: s.forStock, note: s.note ?? "", oeePct: s.oeePct ?? null, ...(idle && { idle }),
 });
 
 /** Everything needed to place a job: machines, parts with a BOM, and every run from `from` (or still to finish) on, plus the mould each machine had last. */
@@ -65,7 +66,8 @@ export async function planContext(db: Tx = defaultDb, now = new Date(), from = n
       times: Object.fromEntries(b.mould.runTimes.map((t) => [t.machineId, { secPerPart: Number(t.cycleSec) / Math.max(1, b.mould.cavities), changeMin: t.setupMin }])),
     };
   }
-  const runs = new Map([...last, ...slots].map((s) => [s.id, runOf(s)]));
+  const idle = await idleJobs(slots, db, now);
+  const runs = new Map([...last, ...slots].map((s) => [s.id, runOf(s, idle.has(s.id))]));
   return { now: now.getTime(), changeMin, oee: oeePct / 100, machines, parts, runs: [...runs.values()].sort((a, b) => a.start - b.start) };
 }
 
@@ -87,6 +89,7 @@ export async function planJobs(db: Tx = defaultDb, now = new Date()): Promise<{ 
     db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, endAt: { gt: now } } }),
     db.bom.findMany({ select: { fgItemId: true } }),
   ]);
+  const idle = await idleJobs(slots, db, now);
   const poWeeks: Record<string, PlanPoWeek[]> = {};
   const pos = new Map<string, { of: number; ordered: number; sent: number }>(); // per PO and part, delivered weeks included
   const numbered = demand.map((d) => {
@@ -106,7 +109,7 @@ export async function planJobs(db: Tx = defaultDb, now = new Date()): Promise<{ 
   const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
   for (const b of stock) add(have, b.lot.itemId, Number(b.qty));
   const toPlan = (counted: typeof slots, note = false): PlanJob[] => {
-    const runs = counted.map(runOf), jobs: PlanJob[] = [];
+    const runs = counted.map((s) => runOf(s, idle.has(s.id))), jobs: PlanJob[] = [];
     for (const { fgItemId } of boms) {
       const weeks = poWeeks[fgItemId];
       if (!weeks) continue;
@@ -191,14 +194,15 @@ export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promi
 /** The plan, knowing which jobs wait for a delivery, so none is moved up to before it. */
 export const withReady = (ctx: PlanContext, mat: PlanMaterials): PlanContext => ({ ...ctx, ready: readyTimes(ctx.runs, mat, ctx.now) });
 
-export interface PlanBoardData { materials: PlanMaterials; ctx: PlanContext; jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; from: string; days: number }
+export interface PlanBoardData { materials: PlanMaterials; ctx: PlanContext; jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; from: string; days: number; /** Parts ordered but without a BOM: they can't be planned, so they are in no list here. */ noBom: number }
 
 /** What the Planning screen shows: the runs of these plant days and everything still to come, and the jobs to plan. */
 export async function planBoard(from: string, days: number, db: Db = defaultDb, now = new Date()): Promise<PlanBoardData> {
   const [ctx, { jobs, fresh, poWeeks, stock }, materials] = await Promise.all([planContext(db, now, new Date(dayStart(from))), planJobs(db, now), planMaterials(db, now)]);
   const used = new Set([...jobs.map((j) => j.fgItemId), ...fresh.map((j) => j.fgItemId), ...ctx.runs.map((r) => r.fgItemId)]);
+  const noBom = Object.keys(poWeeks).filter((id) => !ctx.parts[id] && !used.has(id)).length;
   const keep = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([id]) => used.has(id)));
-  return { ctx: { ...withReady(ctx, materials), parts: keep(ctx.parts) }, jobs, fresh, poWeeks: keep(poWeeks), stock: keep(stock), materials: { ...materials, boms: keep(materials.boms) }, from, days };
+  return { ctx: { ...withReady(ctx, materials), parts: keep(ctx.parts) }, jobs, fresh, poWeeks: keep(poWeeks), stock: keep(stock), materials: { ...materials, boms: keep(materials.boms) }, from, days, noBom };
 }
 
 /** Each machine's hours for the next 7 days: on jobs (mould changes included) and blocked for maintenance or trials. */
@@ -383,13 +387,15 @@ export async function closePlanGaps(machineId: string | null, db: Db = defaultDb
 /** The plant's planning OEE: every job without one of its own is worked out again. */
 export async function setPlanOee(pct: number, db: Db = defaultDb, now = new Date()) {
   checkOeePct(pct);
-  return change(db, now, async (ctx, tx) => { await savePlanOeePct(pct, tx); return recalculate({ ...ctx, oee: pct / 100 }); });
+  return change(db, now, async (ctx, tx) => { await savePlanOeePct(pct, tx); return recalculate({ ...ctx, oee: pct / 100 }, ctx); });
 }
 export async function setMouldChange(minutes: number, db: Db = defaultDb, now = new Date()) {
-  return change(db, now, async (ctx, tx) => { await saveMouldChangeMin(minutes, tx); return recalculate({ ...ctx, changeMin: minutes }); });
+  return change(db, now, async (ctx, tx) => { await saveMouldChangeMin(minutes, tx); return recalculate({ ...ctx, changeMin: minutes }, ctx); });
 }
-/** After a mould's run time, or its cycle or change time, was edited. */
-export const recalculatePlan = (db: Db = defaultDb, now = new Date()) => change(db, now, recalculate);
+/** The figures the plan works from now. Read them before editing a run time, for `recalculatePlan`. */
+export const planRates = async (db: Db = defaultDb): Promise<PlanRates> => { const { parts, changeMin, oee } = await planContext(db); return { parts, changeMin, oee }; };
+/** After a mould's run time, or its cycle or change time, was edited; `was` is what `planRates` said before. */
+export const recalculatePlan = (was: PlanRates, db: Db = defaultDb, now = new Date()) => change(db, now, (ctx) => recalculate(ctx, was));
 
 /** Saves a plan from Excel. The rows are checked again here against the plan as it is now. */
 export async function importPlan(input: { rows: PlanSheetRow[]; replace: boolean; userId?: string }, db: Db = defaultDb, now = new Date()): Promise<{ added: number; removed: number }> {
