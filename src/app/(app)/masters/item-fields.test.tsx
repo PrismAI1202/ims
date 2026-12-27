@@ -26,6 +26,18 @@ describe("item form by category", () => {
     expect(posted()).toMatchObject({ uom: "NOS", unitPrice: "" });
     for (const k of ["polymerGrade", "maxRegrindPct", "supplierId", "hsnCode"]) expect(posted()).not.toHaveProperty(k);
   });
+  it("offers COA on every category, never required, and shelf life on BOP", async () => {
+    const posted = show();
+    for (const c of ["RM_RESIN", "RM_MASTERBATCH", "BOP", "PACKAGING", "FG", "REGRIND", "CONSUMABLE"]) {
+      await pick(c);
+      expect(screen.getByLabelText(/COA/)).toBeEnabled();
+      expect(screen.getByLabelText(/COA/)).not.toBeRequired();
+      expect(posted()).not.toHaveProperty("requiresCoa"); // not ticked
+    }
+    await pick("BOP");
+    expect(posted()).toMatchObject({ shelfLifeDays: "" });
+    expect(screen.getByLabelText(/Shelf life/)).not.toBeRequired();
+  });
   it("keeps what was typed when the category is switched and switched back", async () => {
     const posted = show();
     await pick("RM_RESIN");
