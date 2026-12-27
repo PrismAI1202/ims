@@ -91,7 +91,7 @@ export async function firstQcQueue(db: Db = defaultDb): Promise<QcRow[]> {
 
 export async function finalQcQueue(db: Db = defaultDb): Promise<QcRow[]> {
   // Parts QA passed wait at assembly for the store (WIP Release section), not for QA. Packs of one lot are one row, checked as that lot.
-  // Parts still being assembled aren't here yet: the store says when they are finished.
+  // Parts still being assembled aren't here yet: production says when they are finished.
   const lots = new Map<string, { lotNumber: string; code: string; name: string; qty: number; since: Date; hold: boolean; packs: number }>();
   for (const r of (await atAssembly(db)).filter((x) => !x.passed && x.assembled > 0)) {
     const name = r.parent ?? r.lotNumber;

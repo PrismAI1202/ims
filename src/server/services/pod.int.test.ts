@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { DAY, plantDay } from "@/lib/plant-time";
-import { addProof, needsPod, podPos, removeProof } from "./pod";
+import { addProof, closeShort, needsPod, podPos, removeProof, reopenShort } from "./pod";
 import { poTracker } from "./po-tracker";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
@@ -14,7 +14,7 @@ let ids: { customer: string; fg: string; lot: string; bin: string; po: string; w
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
-  for (const t of ["ProofOfDelivery", "FgBox", "DispatchLine", "Dispatch", "StockTransaction", "StockBalance", "Lot", "PlanSlot", "DemandLine", "CustomerPo", "Customer", "Location", "Warehouse", "Item"]) await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
+  for (const t of ["ProofOfDelivery", "PoShortClose", "FgBox", "DispatchLine", "Dispatch", "StockTransaction", "StockBalance", "Lot", "PlanSlot", "DemandLine", "CustomerPo", "Customer", "Location", "Warehouse", "Item"]) await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
   const wh = await db.warehouse.create({ data: { code: "WH", name: "Main" } }), bin = await db.location.create({ data: { code: "F1-01-01", rack: "F1", shelf: "01", bin: "01", type: "STORAGE", warehouseId: wh.id } });
   const customer = await db.customer.create({ data: { code: "C1", name: "Cust", segment: "AUTOMOTIVE" } }), fg = await db.item.create({ data: { code: "FG-1", name: "Clip", category: "FG" } });
   const lot = await db.lot.create({ data: { lotNumber: "LOT-1", supplierLotNo: "B1", itemId: fg.id, receivedQty: 1000, qcStatus: "APPROVED" } });
@@ -67,6 +67,29 @@ describe("closing a customer PO with its proof of delivery", () => {
     await db.demandLine.updateMany({ where: { type: "FIRM" }, data: { shippedQty: 100 } });
     expect((await podPos(db))[0].state).toBe("waiting");
     expect((await addProof({ poKey: ids.po, dispatchIds: [], receivedOn: today, fileRef: file() }, db)).state).toBe("closed");
+  });
+
+  it("closes short with a note: the rest is no longer ordered, and can be put back", async () => {
+    await expect(closeShort({ poKey: ids.po, note: "Customer said no" }, db)).rejects.toThrow(/Nothing has been sent/);
+    const a = await send("DC-1", [ids.w1]);
+    const box = await db.fgBox.create({ data: { boxCode: "BOX-S", lotId: ids.lot, customerId: ids.customer, locationId: ids.bin, qty: 50, producedDate: new Date(), demandLineId: ids.w2 } });
+    await expect(closeShort({ poKey: ids.po, note: " " }, db)).rejects.toThrow(/Write a note/);
+    const { po } = await closeShort({ poKey: ids.po, note: "Customer accepted 100" }, db);
+    expect(po).toMatchObject({ state: "waiting", qty: 100, sent: 100, short: { note: "Customer accepted 100", parts: 100, lines: [{ code: "FG-1", qty: 100 }] } });
+    expect((await db.fgBox.findUniqueOrThrow({ where: { id: box.id } })).demandLineId).toBeNull(); // for stock now
+    expect((await poTracker({ filter: "all", key: ids.po }, db)).rows[0]).toMatchObject({ status: "delivered", qty: 100, notPlanned: 0, forecast: 100 });
+    expect((await addProof({ poKey: ids.po, dispatchIds: [a], receivedOn: today, fileRef: file() }, db)).state).toBe("closed");
+    await expect(closeShort({ poKey: ids.po, note: "again" }, db)).rejects.toThrow(/already sent/);
+    await reopenShort(ids.po, undefined, db);
+    expect((await podPos(db, [ids.po]))[0]).toMatchObject({ state: "sending", qty: 200, sent: 100, short: null });
+    await expect(reopenShort(ids.po, undefined, db)).rejects.toThrow(/already open/);
+  });
+
+  it("won't close short while a load for it is on the dock", async () => {
+    await send("DC-1", [ids.w1]);
+    const d = await db.dispatch.create({ data: { dcNumber: "DC-9", customerId: ids.customer } });
+    await db.fgBox.create({ data: { boxCode: "BOX-L", lotId: ids.lot, customerId: ids.customer, locationId: ids.bin, qty: 50, producedDate: new Date(), demandLineId: ids.w2, dispatchId: d.id } });
+    await expect(closeShort({ poKey: ids.po, note: "Customer said no" }, db)).rejects.toThrow(/DC-9 is being loaded/);
   });
 
   it("opens again when more is ordered on it", async () => {

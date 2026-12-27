@@ -23,6 +23,7 @@ import { fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { href, matches } from "@/lib/url";
 import { startAction, extraWorkAction, logStopAction, undoBookingAction } from "./actions";
 import { TakeBack } from "@/components/production/take-back";
+import { Assembly } from "./assembly";
 import { JobPanel } from "./job-panel";
 
 export const instant = false;
@@ -43,7 +44,7 @@ type Search = { error?: string; ok?: string; q?: string; open?: string; view?: s
 export default async function ProductionPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireView("production");
   const sp = await searchParams, q = sp.q?.trim() || undefined, now = new Date();
-  const history = sp.view === "history" || (!!q && !sp.view), range: Range = sp.range && sp.range in RANGES ? (sp.range as Range) : "today";
+  const assembly = sp.view === "assembly", history = sp.view === "history" || (!!q && !sp.view), range: Range = sp.range && sp.range in RANGES ? (sp.range as Range) : "today";
   const canLog = can(user, "downtime.log");
   const plan = await loadPlan(db, now);
   const [machines, moulds, material] = await Promise.all([
@@ -52,16 +53,16 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
   ]);
   return (
     <CreateProvider defaultOpen={(sp.open === "extra" && "extra") || (sp.open === "stop" && "downtime")}>
-      <ProductionFrame user={user} open={history ? "history" : "plan"} jobs={material?.jobs ?? []}>
-        <CrumbTail items={[{ label: history ? "History" : "Plan", tab: true }]} />
-        <PageHeader title={history ? "Production history" : "Scheduled Production"} subtitle={history ? "What was made, and when machines stopped" : "Book production, and say if each job is done"}
+      <ProductionFrame user={user} open={assembly ? "assembly" : history ? "history" : "plan"} jobs={material?.jobs ?? []}>
+        <CrumbTail items={[{ label: assembly ? "Assembly" : history ? "History" : "Plan", tab: true }]} />
+        <PageHeader title={assembly ? "Assembly" : history ? "Production history" : "Scheduled Production"} subtitle={assembly ? "Say when parts sent for assembly are finished. QA checks them next" : history ? "What was made, and when machines stopped" : "Book production, and say if each job is done"}
           right={<div className="flex flex-wrap justify-end gap-2">{canLog && <CreateButton id="downtime" label="Log a stop" />}<CreateButton id="extra" label="Work not on the plan" /></div>} />
         <Flash error={sp.error} ok={sp.ok} />
         <div className="empty:hidden">
         <CreatePanel id="extra"><ExtraWork machines={machines} shift={shiftAt(now.getTime())} /></CreatePanel>
         {canLog && <CreatePanel id="downtime"><StopForm machines={machines} moulds={moulds} today={plantDay(now.getTime())} shift={shiftAt(now.getTime())} /></CreatePanel>}
         </div>
-        {history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} mr={sp.mr} now={now} plan={plan} material={material} demandLink={canView(user, "demand")} canStart={can(user, "production.book")} />}
+        {assembly ? <Assembly /> : history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} mr={sp.mr} now={now} plan={plan} material={material} demandLink={canView(user, "demand")} canStart={can(user, "production.book")} />}
       </ProductionFrame>
     </CreateProvider>
   );

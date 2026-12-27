@@ -1,3 +1,5 @@
+import { assemblyLots } from "@/lib/assembly-lots";
+import { atAssembly } from "./assembly";
 import { needsPod, podPos } from "./pod";
 import { requestsToIssue } from "./issue-desk";
 import { qualityHref } from "@/lib/quality-tabs";
@@ -155,6 +157,10 @@ const TASKS: TaskDef[] = [
   {
     key: "pod", view: "orders", perm: "dispatch.manage", kind: "act", href: "/orders/close", title: "Orders waiting for proof of delivery", sub: "Upload the copy the customer signed to close the order",
     count: async (db) => (await podPos(db)).filter(needsPod).length,
+  },
+  {
+    key: "assembling", view: "production", perm: "production.book", kind: "act", href: "/production?view=assembly", title: "Lots at assembly to finish", sub: "Say when they are assembled, so QA can check them",
+    count: async (db) => assemblyLots((await atAssembly(db)).filter((r) => !r.passed && !r.hold)).filter((l) => l.qty > l.assembled).length,
   },
   {
     key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("finalqc"), title: "Assembled parts waiting for Final QC", sub: "Good ones go back to the store, failed ones to regrind or scrap",

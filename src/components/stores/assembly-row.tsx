@@ -2,25 +2,20 @@
 
 import { useState } from "react";
 import type { FormAction } from "@/lib/action-result";
+import type { AssemblyLot } from "@/lib/assembly-lots";
 import type { BinChoice } from "@/lib/bin-order";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { Badge, Mono } from "@/components/ui";
 
-export interface AssemblyLot {
-  lotNumber: string; code: string; qty: number; /** How many are assembled, so with QA. */ assembled: number; since: string; note: string | null; hold: boolean; passed: boolean;
-  /** The lots posted: the lot itself, or every pack Count & label split it into. */
-  packs: string[];
-}
-
 const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 
 /**
- * One lot out at assembly, whole (its packs together). The store says when it is assembled, all or part, and QA then checks it. Until QA has checked it the store can only take it back to WIP; once QA passed it,
+ * One lot out at assembly, whole (its packs together). Production says when it is assembled, all or part, and QA then checks it. Until QA has checked it the store can only take it back to WIP; once QA passed it,
  * the store shares it out: parts to FG, the rest kept in WIP.
  */
-export function AssemblyRow({ lot, back, action, finished, notFinished, wipBins, fgBins, canMove }: {
-  lot: AssemblyLot; back: string; action: FormAction; finished: FormAction; notFinished: FormAction; wipBins: BinChoice[]; fgBins: BinChoice[]; canMove: boolean;
+export function AssemblyRow({ lot, back, action, wipBins, fgBins, canMove }: {
+  lot: AssemblyLot; back: string; action: FormAction; wipBins: BinChoice[]; fgBins: BinChoice[]; canMove: boolean;
 }) {
   const ready = lot.passed && !lot.hold;
   const working = lot.passed ? 0 : lot.qty - lot.assembled;
@@ -38,15 +33,6 @@ export function AssemblyRow({ lot, back, action, finished, notFinished, wipBins,
         </span>
         <Mono>{n(lot.qty)} pcs</Mono>
       </div>
-      {canMove && working > 0 && !lot.hold && (
-        <Form action={finished} className="flex flex-wrap items-end gap-2">
-          {lots}
-          <label className="text-[13px]">Parts assembled<input name="qty" type="number" inputMode="numeric" min="1" max={working} step="1" required defaultValue={working} className={`${inputCls} w-32 font-mono`} /></label>
-          <button className={btnCls}>Assembly finished</button>
-          <span className="pb-3 text-xs text-ink-3">QA is told to check them.{lot.assembled > 0 && ` ${n(lot.assembled)} are already with QA.`}</span>
-        </Form>
-      )}
-      {canMove && !lot.passed && lot.assembled > 0 && <Form action={notFinished}>{lots}<button className="min-h-10 cursor-pointer text-[13px] font-semibold text-accent">Not finished after all? Take it back from QA</button></Form>}
       {canMove && (
         <Form action={action} className="space-y-2">
           {lots}

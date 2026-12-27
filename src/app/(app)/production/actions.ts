@@ -4,6 +4,7 @@ import type { DowntimeReason } from "@prisma/client";
 import { db } from "@/server/db";
 import { requirePermission, runAction } from "@/server/auth/guard";
 import { pushAfter } from "@/server/push";
+import { finishAssembly, undoFinish } from "@/server/services/assembly";
 import { logDowntime } from "@/server/services/downtime";
 import { DomainError } from "@/server/services/inventory";
 import { closeJob, editJob, giveMoreTime, reopenJob, startJob, undoBooking, undoStart, type PlanNews } from "@/server/services/job-run";
@@ -14,6 +15,7 @@ import { href } from "@/lib/url";
 import { RANGES } from "@/lib/production-day";
 import { nameOf, num } from "@/server/names";
 
+const ASSEMBLY_TAB = "/production?view=assembly";
 const LOT_ROWS = 12; // more rows than any form has
 const text = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const optNum = (v: FormDataEntryValue | null) => (v === null || v === "" ? undefined : Number(v));
@@ -147,6 +149,20 @@ export async function logStopAction(f: FormData) {
       reason: text(f, "reason") as DowntimeReason, minutes: Number(f.get("minutes")), note: text(f, "note") || undefined, userId: user.id,
     });
   });
+}
+
+/** The parts are assembled (all, or as many as typed): they go to QA's Final QC list. */
+export async function assemblyFinishedAction(f: FormData) {
+  const user = await requirePermission("production.book"), lot = text(f, "lotLabel");
+  let done = 0;
+  return runAction(ASSEMBLY_TAB, () => `${num(done)} of ${lot} assembled. QA checks them next.`, async () => {
+    done = await finishAssembly({ lotNumbers: f.getAll("lotNumber").map(String), qty: Number(f.get("qty") || 0), userId: user.id });
+    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Assembled parts to check", body: `${num(done)} of ${lot} are assembled and wait for Final QC.`, url: "/quality?tab=finalqc", tag: "assembly" });
+  });
+}
+export async function assemblyNotFinishedAction(f: FormData) {
+  await requirePermission("production.book");
+  return runAction(ASSEMBLY_TAB, `${text(f, "lotLabel")} is being assembled again.`, async () => { await undoFinish(f.getAll("lotNumber").map(String)); });
 }
 
 /** Takes back a booking made by mistake, from the job panel (back to the same job) or from History. */

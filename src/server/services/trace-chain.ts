@@ -173,7 +173,7 @@ async function dispatchScope(db: Db, f: Extract<Found, { kind: "dispatch" }>, pi
 }
 
 async function poLines(db: Db, key: string, itemId?: string) {
-  const rows = await db.demandLine.findMany({ where: { ...whereKey(key), ...(itemId ? { fgItemId: itemId } : {}) }, include: { fgItem: { select: { code: true } }, customerPo: true, customer: true }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }] });
+  const rows = await db.demandLine.findMany({ where: { qty: { gt: 0 }, ...whereKey(key), ...(itemId ? { fgItemId: itemId } : {}) }, include: { fgItem: { select: { code: true } }, customerPo: true, customer: true }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }] });
   return rows.filter((l) => poKeyOf(l) === key);
 }
 

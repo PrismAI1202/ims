@@ -121,6 +121,7 @@ export async function poTracker(opts: { filter?: TrackerFilter; q?: string; cust
       let part = byPart.get(l.fgItemId);
       if (!part) byPart.set(l.fgItemId, (part = { fgItemId: l.fgItemId, code: l.fgItem.code, name: l.fgItem.name, qty: 0, delivered: 0, weeks: [], forecast: 0 }));
       if (l.type === "FORECAST") { part.forecast += l.qty; continue; }
+      if (l.qty === 0) continue; // the PO was closed with a note before any of it was sent
       const p = progress.get(l.id) ?? { delivered: Math.min(l.shippedQty, l.qty), packed: 0, qcPassed: 0, waitingQc: 0, assembly: 0, wip: 0, planned: 0, notPlanned: 0, toDo: 0, linked: 0, readyBy: null, mouldingNow: [] };
       part.weeks.push({ id: l.id, dueDate: iso(l.dueDate), qty: l.qty, type: l.type, ...p });
       part.qty += l.qty; part.delivered += p.delivered;

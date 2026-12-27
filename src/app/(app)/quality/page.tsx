@@ -19,7 +19,7 @@ export const instant = false;
 const ABOUT: Record<CheckTab, { from: string; ref: string; what: string }> = {
   inward: { from: "Supplier", ref: "GRN", what: "Bought material in staging. What passes stays there for the store to count, label and bin." },
   firstqc: { from: "Machine", ref: "Booking", what: "Moulded parts in staging, and rejects from the press. What passes goes to the WIP store." },
-  finalqc: { from: "At", ref: "Booking", what: "Parts the store has marked as assembled. A lot split into packs is one row and is checked once. What passes stays at assembly for the store to put away in WIP or move to FG." },
+  finalqc: { from: "At", ref: "Booking", what: "Parts production has marked as assembled. A lot split into packs is one row and is checked once. What passes stays at assembly for the store to put away in WIP or move to FG." },
   pdi: { from: "Bin", ref: "Booking", what: "Packed lots in the FG store. Open a sample of the boxes, then pass or hold the whole lot. Boxes go on a truck only after their lot passes." },
 };
 

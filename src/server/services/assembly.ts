@@ -211,7 +211,7 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
     const out = Number(held?.qty ?? 0);
     if (!held || good + bad > out) throw new DomainError(`Only ${out} of ${lot.lotNumber} ${out === 1 ? "is" : "are"} at assembly.`, ["good", "bad"]);
     const done = Number(held.assembledQty);
-    if (input.finalQc && good + bad > done) throw new DomainError(done > 0 ? `Only ${done} of ${lot.lotNumber} are assembled so far. The store marks the rest as finished first.` : `${lot.lotNumber} is still being assembled. The store marks it as finished first (WIP Release, At assembly).`, ["checked"]);
+    if (input.finalQc && good + bad > done) throw new DomainError(done > 0 ? `Only ${done} of ${lot.lotNumber} are assembled so far. Production marks the rest as finished first.` : `${lot.lotNumber} is still being assembled. Production marks it as finished first (Production, Assembly).`, ["checked"]);
 
     const bin = good === 0 ? null : input.finalQc ? { id: held.locationId, code: (await tx.location.findUniqueOrThrow({ where: { id: held.locationId } })).code } : fgBin;
     const report = input.finalQc ? await nextNumber(tx, "QR", "qcInspection") : null;

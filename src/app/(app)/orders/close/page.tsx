@@ -10,7 +10,7 @@ import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, DataTable, Mono, PageHeader } from "@/components/ui";
 import { fmtDay, dayStart, plantDay } from "@/lib/plant-time";
 import { matches, href } from "@/lib/url";
-import { addProofAction, removeProofAction } from "./actions";
+import { addProofAction, closeShortAction, removeProofAction, reopenShortAction } from "./actions";
 
 export const instant = false;
 
@@ -23,25 +23,25 @@ const STATE = { sending: { tone: "info", label: "Partly sent" }, waiting: { tone
 export default async function CloseOrderPage({ searchParams }: { searchParams: Promise<{ po?: string; q?: string; show?: string; error?: string; ok?: string }> }) {
   const user = await requireView("orders");
   if (!mayCloseOrders(user)) return <div className="space-y-4"><PageHeader title="Close order" /><Card><p className="text-sm text-ink-2">The Planner and Dispatch add proof of delivery and close orders.</p></Card></div>;
-  const sp = await searchParams, q = sp.q?.trim() || undefined, closedTab = sp.show === "closed";
+  const sp = await searchParams, q = sp.q?.trim() || undefined, closedTab = sp.show === "closed", tab = closedTab ? "closed" : sp.show === "partly" ? "partly" : undefined;
   const all = (await podPos()).sort((a, b) => (a.lastSent ?? "").localeCompare(b.lastSent ?? "") || (a.poNumber ?? "").localeCompare(b.poNumber ?? ""));
-  const waiting = all.filter(needsPod), closed = all.filter((p) => p.state === "closed").reverse();
-  const found = (closedTab ? closed : waiting).filter((p) => !q || matches(q, p.poNumber, p.customer, ...p.deliveries.map((d) => d.dcNumber), ...p.proofs.map((x) => x.number)));
+  const waiting = all.filter(needsPod), partly = all.filter((p) => p.state === "sending"), closed = all.filter((p) => p.state === "closed").reverse();
+  const found = (closedTab ? closed : tab === "partly" ? partly : waiting).filter((p) => !q || matches(q, p.poNumber, p.customer, ...p.deliveries.map((d) => d.dcNumber), ...p.proofs.map((x) => x.number)));
   const rows = closedTab ? found.slice(0, CLOSED_SHOWN) : found, open = all.find((p) => p.key === sp.po);
-  const base = { q, show: closedTab ? "closed" : undefined };
+  const base = { q, show: tab };
   return (
     <div className="space-y-4">
       <PageHeader title="Close order" subtitle="Upload the proof of delivery (POD) the customer signed. A PO closes when all of it is sent and every delivery has its POD." />
       {!open && <Flash error={sp.error} ok={sp.ok} />}
       <div className="flex flex-wrap items-center gap-2">
         <nav aria-label="Orders shown" className="inline-flex rounded-xl border border-border bg-white p-0.5">
-          {([["Waiting for POD", undefined, waiting.length], ["Closed", "closed", closed.length]] as const).map(([label, show, count]) => (
-            <Link key={label} href={href("/orders/close", { q, show })} scroll={false} aria-current={(show === "closed") === closedTab ? "true" : undefined}
-              className={`flex min-h-10 items-center rounded-[10px] px-3 text-[13px] font-semibold ${(show === "closed") === closedTab ? "bg-ink text-white" : "text-ink-2 hover:bg-canvas"}`}>{label} {n(count)}</Link>
+          {([["Waiting for POD", undefined, waiting.length], ["Partly sent", "partly", partly.length], ["Closed", "closed", closed.length]] as const).map(([label, show, count]) => (
+            <Link key={label} href={href("/orders/close", { q, show })} scroll={false} aria-current={show === tab ? "true" : undefined}
+              className={`flex min-h-10 items-center rounded-[10px] px-3 text-[13px] font-semibold ${show === tab ? "bg-ink text-white" : "text-ink-2 hover:bg-canvas"}`}>{label} {n(count)}</Link>
           ))}
         </nav>
         <form method="get" action="/orders/close" role="search" className="flex min-w-0 flex-1 basis-64 gap-1.5">
-          {closedTab && <input type="hidden" name="show" value="closed" />}
+          {tab && <input type="hidden" name="show" value={tab} />}
           <label className="relative min-w-0 flex-1"><span className="sr-only">Search PO, customer or delivery challan</span>
             <Search size={16} aria-hidden className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-3" />
             <input type="search" name="q" defaultValue={q} placeholder="Search PO, customer or delivery challan…" autoComplete="off" className="min-h-11 w-full rounded-xl border border-border bg-white pl-9 pr-3 text-sm" />
@@ -50,7 +50,7 @@ export default async function CloseOrderPage({ searchParams }: { searchParams: P
         </form>
       </div>
 
-      {rows.length === 0 ? <Card><p className="text-sm text-ink-3">{q ? "No order matches." : closedTab ? "No order is closed yet." : "No delivery is waiting for its proof."}</p></Card> : (
+      {rows.length === 0 ? <Card><p className="text-sm text-ink-3">{q ? "No order matches." : closedTab ? "No order is closed yet." : tab === "partly" ? "No order is partly sent." : "No delivery is waiting for its proof."}</p></Card> : (
         <DataTable>
           <thead><tr><th>Customer PO</th><th>Customer</th><th>Status</th><th>Deliveries without POD</th><th className="text-right!">Sent</th><th>Last sent</th><th></th></tr></thead>
           <tbody>
@@ -58,7 +58,7 @@ export default async function CloseOrderPage({ searchParams }: { searchParams: P
               const left = p.deliveries.filter((d) => !d.proved);
               return (
                 <tr key={p.key}>
-                  <td className="font-semibold"><Mono>{p.poNumber ?? "No PO number"}</Mono></td><td>{p.customer}</td><td><Badge tone={STATE[p.state].tone}>{STATE[p.state].label}</Badge></td>
+                  <td className="font-semibold"><Mono>{p.poNumber ?? "No PO number"}</Mono></td><td>{p.customer}</td><td><Badge tone={STATE[p.state].tone}>{STATE[p.state].label}</Badge>{p.short && <span className="block text-xs text-ink-3">{n(p.short.parts)} not sent</span>}</td>
                   <td>{left.length ? `${left.slice(0, 3).map((d) => d.dcNumber).join(", ")}${left.length > 3 ? ` and ${left.length - 3} more` : ""}` : p.state === "waiting" ? "No challan recorded" : "None"}</td>
                   <td className="whitespace-nowrap text-right" data-sort={p.sent}>{n(p.sent)} <span className="text-ink-3">of {n(p.qty)}</span></td><td className="whitespace-nowrap" data-sort={p.lastSent ?? ""}>{day(p.lastSent)}</td>
                   <td className="text-right"><Link href={href("/orders/close", { ...base, po: p.key })} scroll={false} aria-label={`${needsPod(p) ? "Upload POD" : "View"}, ${p.poNumber ?? p.customer}`} className={needsPod(p) ? btnCls : btnSecondaryCls}>{needsPod(p) ? "Upload POD" : "View"}</Link></td>
@@ -83,6 +83,13 @@ function PodPanel({ po, today, closeHref, error, ok }: { po: PodPo; today: strin
       <Card className="space-y-3">
         <div className="flex items-center justify-between gap-2"><p><b className="font-display text-2xl font-bold tabular-nums">{n(po.sent)}</b> <span className="text-ink-2">of {n(po.qty)} sent</span></p><Badge tone={STATE[po.state].tone}>{STATE[po.state].label}</Badge></div>
         {po.state === "sending" && <p className="text-[13px] text-ink-2">{n(po.qty - po.sent)} parts are still to be sent. You can add proof for what has gone; the PO closes after the rest is sent and proved.</p>}
+        {po.short && (
+          <div className="space-y-1 rounded-[10px] bg-warn-bg px-3 py-2.5 text-sm text-warn-ink">
+            <p><b>Closed with a note, {n(po.short.parts)} parts not sent.</b> {po.short.note}</p>
+            <p className="text-[13px]">{po.short.lines.map((l) => `${n(l.qty)} of ${l.code}`).join(", ")}. {day(po.short.on)}{po.short.by && `, by ${po.short.by}`}</p>
+            <Form action={reopenShortAction}><input type="hidden" name="po" value={po.key} /><button className="min-h-10 cursor-pointer text-[13px] font-semibold underline">Open the order again</button></Form>
+          </div>
+        )}
         {po.deliveries.length > 0 && (
           <ul className="divide-y divide-line text-sm">
             {po.deliveries.map((d) => (
@@ -110,6 +117,18 @@ function PodPanel({ po, today, closeHref, error, ok }: { po: PodPo; today: strin
             </div>
             <label className="block text-[13px] font-semibold">Note <span className="font-normal text-ink-3">(optional)</span><input name="note" maxLength={300} placeholder="e.g. 2 boxes damaged" className={inputCls} /></label>
             <button className={btnCls}>{po.state === "waiting" && left.length <= 1 ? "Save POD and close order" : "Save POD"}</button>
+          </Form>
+        </Card>
+      )}
+
+      {po.state === "sending" && (
+        <Card>
+          <Form action={closeShortAction} className="space-y-3">
+            <input type="hidden" name="po" value={po.key} />
+            <h3 className="font-semibold">Close it without sending the rest</h3>
+            <p className="text-[13px] text-ink-2">For when the customer accepts what they got. The other {n(po.qty - po.sent)} parts are no longer ordered, so they won&apos;t be planned. The deliveries still need their POD.</p>
+            <label className="block text-[13px] font-semibold">Note<input name="note" required minLength={3} maxLength={300} placeholder="e.g. Customer accepted the short quantity, by email" className={inputCls} /></label>
+            <button className={btnSecondaryCls}>Close with this note</button>
           </Form>
         </Card>
       )}

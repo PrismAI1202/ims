@@ -16,7 +16,10 @@ export interface PodDelivery { id: string; dcNumber: string; at: string | null; 
 export interface PodPo {
   key: string; poNumber: string | null; customerId: string; customer: string; state: PoClose; qty: number; sent: number;
   deliveries: PodDelivery[]; proofs: Proof[]; lastSent: string | null;
+  /** Closed with a note before all of it was sent: what was not sent, by part. */
+  short: { note: string; by: string | null; on: string; parts: number; lines: { code: string; qty: number }[] } | null;
 }
+interface CutLine { id: string; code: string; qty: number }
 
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const lineSelect = {
@@ -34,7 +37,7 @@ export async function podPos(db: Db = defaultDb, keys?: string[]): Promise<PodPo
   for (const [k, ls] of byPo) if (!ls.some((l) => l.shippedQty > 0)) byPo.delete(k);
   if (byPo.size === 0) return [];
 
-  const [boxes, proofs] = await Promise.all([
+  const [boxes, proofs, shorts] = await Promise.all([
     db.fgBox.findMany({
       where: { status: "DISPATCHED", dispatch: { status: "DISPATCHED" }, demandLine: firm },
       select: { qty: true, demandLineId: true, dispatch: { select: { id: true, dcNumber: true, dispatchedAt: true, proofs: { where: { removedAt: null }, select: { id: true } } } } },
@@ -43,8 +46,9 @@ export async function podPos(db: Db = defaultDb, keys?: string[]): Promise<PodPo
       where: { removedAt: null, ...(keys && { OR: [{ poKey: { in: keys } }, { dispatches: { some: { boxes: { some: { demandLine: firm } } } } }] }) },
       orderBy: { createdAt: "asc" }, include: { dispatches: { select: { id: true, dcNumber: true } } },
     }),
+    db.poShortClose.findMany({ where: { reopenedAt: null, poKey: { in: [...byPo.keys()] } } }),
   ]);
-  const who = [...new Set(proofs.flatMap((p) => p.createdById ?? []))];
+  const who = [...new Set([...proofs, ...shorts].flatMap((p) => p.createdById ?? []))];
   const users = new Map((who.length ? await db.user.findMany({ where: { id: { in: who } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name]));
   const boxesOf = Map.groupBy(boxes, (b) => b.demandLineId!);
 
@@ -56,10 +60,13 @@ export async function podPos(db: Db = defaultDb, keys?: string[]): Promise<PodPo
     }
     const deliveries = [...sent.values()].sort((a, b) => (a.at ?? "").localeCompare(b.at ?? "") || a.dcNumber.localeCompare(b.dcNumber));
     const mine = proofs.filter((p) => p.poKey === key || p.dispatches.some((d) => sent.has(d.id)));
+    const cut = shorts.find((x) => x.poKey === key), parts = new Map<string, number>();
+    for (const l of (cut?.lines ?? []) as unknown as CutLine[]) parts.set(l.code, (parts.get(l.code) ?? 0) + l.qty);
     return {
       key, customerId: ls[0].customerId, customer: ls[0].customer.name, poNumber: ls[0].customerPo?.poNumber ?? basePo(ls[0].customerRef),
       state: poClose({ lines: ls.map((l) => ({ qty: l.qty, sent: l.shippedQty })), deliveries, proofs: mine.length }),
       qty: ls.reduce((a, l) => a + l.qty, 0), sent: ls.reduce((a, l) => a + Math.min(l.shippedQty, l.qty), 0), deliveries, lastSent: deliveries.at(-1)?.at ?? null,
+      short: cut ? { note: cut.note, by: users.get(cut.createdById ?? "") ?? null, on: plantDay(cut.createdAt.getTime()), parts: [...parts.values()].reduce((a, q) => a + q, 0), lines: [...parts].map(([code, qty]) => ({ code, qty })) } : null,
       proofs: mine.map((p) => ({ id: p.id, number: p.number, receivedOn: day(p.receivedOn), url: fileUrl(p.fileRef), note: p.note, by: users.get(p.createdById ?? "") ?? null, dcNumbers: p.dispatches.map((d) => d.dcNumber) })),
     };
   });
@@ -102,4 +109,42 @@ export async function addProof(input: NewProof, db: Db = defaultDb, now = new Da
 export async function removeProof(id: string, userId?: string, db: Db = defaultDb): Promise<void> {
   const done = await db.proofOfDelivery.updateMany({ where: { id, removedAt: null }, data: { removedAt: new Date(), removedById: userId } });
   if (done.count !== 1) throw new DomainError("That proof was already removed. Refresh the page.");
+}
+
+/**
+ * Ends a PO at what was sent, with a note saying why. The rest is no longer ordered: its lines are cut to what went out, and boxes packed
+ * for them become stock. It still needs the proof of delivery for what was sent. `jobs` counts the machine jobs still planned for it.
+ */
+export async function closeShort(input: { poKey: string; note: string; userId?: string }, db: Db = defaultDb): Promise<{ po: PodPo; jobs: number }> {
+  const note = input.note.trim().slice(0, 300);
+  if (note.length < 3) throw new DomainError("Write a note: why the rest won't be sent.", ["note"]);
+  const [before] = await podPos(db, [input.poKey]);
+  if (!before) throw new DomainError("Nothing has been sent on this PO yet, so it can't be closed.");
+  const jobs = await db.$transaction(async (tx) => {
+    const older = input.poKey.includes("|");
+    const lines = (await tx.demandLine.findMany({
+      where: { type: { not: "FORECAST" }, ...(older ? { customerPoId: null, customerId: input.poKey.slice(0, input.poKey.indexOf("|")) } : { customerPoId: input.poKey }) },
+      select: { id: true, qty: true, shippedQty: true, customerId: true, customerRef: true, customerPoId: true, fgItem: { select: { code: true } } },
+    })).filter((l) => poKeyOf(l) === input.poKey && l.shippedQty < l.qty);
+    if (lines.length === 0) throw new DomainError("All of this PO is already sent. Upload its proof of delivery to close it.");
+    const ids = lines.map((l) => l.id);
+    const load = await tx.fgBox.findFirst({ where: { demandLineId: { in: ids }, dispatch: { status: "LOADING" } }, select: { dispatch: { select: { dcNumber: true } } } });
+    if (load) throw new DomainError(`${load.dispatch!.dcNumber} is being loaded for this PO. Send or cancel it first.`);
+    for (const l of lines) await tx.demandLine.update({ where: { id: l.id }, data: { qty: l.shippedQty } });
+    await tx.fgBox.updateMany({ where: { demandLineId: { in: ids }, status: "IN_STOCK", dispatchId: null }, data: { demandLineId: null } });
+    const cut: CutLine[] = lines.map((l) => ({ id: l.id, code: l.fgItem.code, qty: l.qty - l.shippedQty }));
+    await tx.poShortClose.create({ data: { poKey: input.poKey, note, lines: cut as unknown as Prisma.InputJsonValue, createdById: input.userId } });
+    return tx.planSlot.count({ where: { kind: "JOB", result: null, demandLineId: { in: ids }, endAt: { gt: new Date() } } });
+  });
+  return { po: (await podPos(db, [input.poKey]))[0], jobs };
+}
+
+/** Takes back a close with a note: what was cut is ordered again. */
+export async function reopenShort(poKey: string, userId?: string, db: Db = defaultDb): Promise<void> {
+  await db.$transaction(async (tx) => {
+    const open = await tx.poShortClose.findMany({ where: { poKey, reopenedAt: null } });
+    if (open.length === 0) throw new DomainError("This PO is already open again. Refresh the page.");
+    for (const c of open) for (const l of c.lines as unknown as CutLine[]) await tx.demandLine.updateMany({ where: { id: l.id }, data: { qty: { increment: l.qty } } });
+    await tx.poShortClose.updateMany({ where: { id: { in: open.map((c) => c.id) } }, data: { reopenedAt: new Date(), reopenedById: userId } });
+  });
 }

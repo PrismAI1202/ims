@@ -3,7 +3,7 @@
 import { requireAnyPermission, runAction } from "@/server/auth/guard";
 import { mayCloseOrders } from "@/server/auth/permissions";
 import { DomainError } from "@/server/services/inventory";
-import { addProof, checkProof, removeProof, type PodPo } from "@/server/services/pod";
+import { addProof, checkProof, closeShort, reopenShort, removeProof, type PodPo } from "@/server/services/pod";
 import { uploadFrom } from "@/server/upload-form";
 import { href } from "@/lib/url";
 
@@ -33,4 +33,18 @@ export async function addProofAction(f: FormData) {
 export async function removeProofAction(f: FormData) {
   const user = await signedIn();
   return runAction(href("/orders/close", { po: text(f, "po") }), "Proof removed. Upload the right one.", async () => { check(user); await removeProof(text(f, "id"), user.id); });
+}
+
+export async function closeShortAction(f: FormData) {
+  const user = await signedIn(), key = text(f, "po");
+  let said = "";
+  return runAction(href("/orders/close", { po: key }), () => said, async () => {
+    check(user);
+    const { po, jobs } = await closeShort({ poKey: key, note: text(f, "note"), userId: user.id });
+    said = `${nameOfPo(po)} ${po.state === "closed" ? "is closed" : "ends at what was sent. Upload the proof of delivery to close it"}. ${po.short!.parts.toLocaleString("en-IN")} parts are no longer ordered.${jobs ? ` ${jobs} job${jobs === 1 ? " is" : "s are"} still on the machine plan for it: take ${jobs === 1 ? "it" : "them"} off, or let ${jobs === 1 ? "it" : "them"} run for stock.` : ""}`;
+  });
+}
+export async function reopenShortAction(f: FormData) {
+  const user = await signedIn(), key = text(f, "po");
+  return runAction(href("/orders/close", { po: key }), "The order is open again, with everything that was still to be sent.", async () => { check(user); await reopenShort(key, user.id); });
 }

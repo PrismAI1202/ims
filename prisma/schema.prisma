@@ -991,6 +991,21 @@ model Dispatch {
   proofs        ProofOfDelivery[]
 }
 
+/// A customer PO closed with a note though not all of it was sent. Its lines' quantities are cut to what was sent, so nothing more is
+/// planned, made or bought for them; `lines` keeps what was cut, to put back when it is reopened (services/pod.ts).
+model PoShortClose {
+  id           String    @id @default(cuid())
+  poKey        String // as ProofOfDelivery.poKey
+  note         String
+  lines        Json // [{ id, code, qty }]: the order line, its part, and how many were not sent
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  reopenedAt   DateTime?
+  reopenedById String?
+
+  @@index([poKey])
+}
+
 /// The customer's signed proof (POD) that deliveries of one PO arrived. A PO is closed once all of it is sent and every delivery has
 /// one (services/pod.ts); nothing stores "closed", so taking a wrong POD off opens the order again.
 model ProofOfDelivery {
