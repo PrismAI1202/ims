@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
+import { Explain, ExplainBeside } from "@/components/info-tip";
 import { StackTable } from "./data-table";
 import { buttonClass } from "./ui/button";
 import { TONE_CLASS } from "./ui/tones";
@@ -40,11 +41,13 @@ export function Card({ children, className = "" }: { children: React.ReactNode; 
 }
 
 export function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <h2 className="text-[17px] font-semibold">{children}</h2>;
+  const title = <h2 className="text-[17px] font-semibold">{children}</h2>;
+  return typeof children === "string" ? <ExplainBeside word={children}>{title}</ExplainBeside> : title;
 }
 
 export function Eyebrow({ children }: { children: React.ReactNode }) {
-  return <h2 className="text-xs font-semibold uppercase tracking-[0.04em] text-ink-3">{children}</h2>;
+  const title = <h2 className="text-xs font-semibold uppercase tracking-[0.04em] text-ink-3">{children}</h2>;
+  return typeof children === "string" ? <ExplainBeside word={children}>{title}</ExplainBeside> : title;
 }
 
 export function Badge({ tone = "neutral", children }: { tone?: Tone; children: React.ReactNode }) {
@@ -89,7 +92,7 @@ export function StatTile({
       {body}
     </Link>
   ) : (
-    <div className={cls}>{body}</div>
+    <div className={`relative ${cls}`}>{body}<span className="absolute right-2 top-2 leading-none"><Explain word={label} /></span></div>
   );
 }
 

@@ -17,7 +17,6 @@ import { MachinePlan } from "@/components/production/machine-plan";
 import { Card, DataTable, PageHeader, StatTile } from "@/components/ui";
 import { TONE_CLASS } from "@/components/ui/tones";
 import { Chips } from "@/components/ui/nav";
-import { WeightInput } from "@/components/weight-input";
 import { RANGES, shiftAt, type Range } from "@/lib/production-day";
 import { fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { href, matches } from "@/lib/url";
@@ -161,7 +160,7 @@ async function ExtraWork({ machines, shift }: { machines: { id: string; code: st
         <label className={label}>Good parts<input name="goodParts" type="number" min="0" step="1" required className={inputCls} /></label>
         <label className={label}>Rejected parts<input name="rejectParts" type="number" min="0" step="1" defaultValue={0} className={inputCls} /></label>
         <label className={label}>Shots<input name="shots" type="number" min="1" step="1" required className={inputCls} /></label>
-        <div className={label}><div>Runner weighed (kg)</div><WeightInput name="runnerKg" placeholder="Worked out from the mould" className={inputCls} /></div>
+        <label className={label}>Runner weighed (kg)<input name="runnerKg" type="number" step="any" min="0" placeholder="Worked out from the mould" className={inputCls} /></label>
         <div className="space-y-2 md:col-span-4">
           <div className="text-[13px] font-semibold">Material lots used <span className="font-normal text-ink-3">(scan the lot tag of every resin, masterbatch and regrind)</span></div>
           {Array.from({ length: LOT_ROWS }, (_, i) => (

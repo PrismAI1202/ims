@@ -1,3 +1,4 @@
+import { HelpButton } from "@/components/help-panel";
 import Link from "next/link";
 import { X } from "lucide-react";
 
@@ -26,9 +27,10 @@ export function SidePanel({ title, subtitle, closeHref, onClose, narrow = false,
             <span className="font-display text-lg font-extrabold leading-tight">{title}</span>
             {subtitle && <span className="text-[13px] text-ink-3">{subtitle}</span>}
           </span>
+          <span className="flex flex-none items-center gap-1"><HelpButton className="h-11" />
           {onClose
             ? <button type="button" autoFocus aria-label="Close" onClick={onClose} className={closeCls}><X size={20} aria-hidden /></button>
-            : <Link href={closeHref ?? "#"} scroll={false} aria-label="Close" className={closeCls}><X size={20} aria-hidden /></Link>}
+            : <Link href={closeHref ?? "#"} scroll={false} aria-label="Close" className={closeCls}><X size={20} aria-hidden /></Link>}</span>
         </header>
         <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-4 md:p-6">{children}</div>
         {footer && <footer className="flex flex-wrap items-center gap-2 border-t border-line bg-white px-4 py-3 md:px-6">{footer}</footer>}

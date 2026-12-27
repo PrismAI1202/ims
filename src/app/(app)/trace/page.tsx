@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
+import { Explain } from "@/components/info-tip";
 import { CoaRef } from "@/components/coa-ref";
 import { DetailView } from "@/components/detail-view";
 import { Flash } from "@/components/flash";
@@ -54,7 +55,7 @@ const Facts = ({ large = false, children }: { large?: boolean; children: React.R
   <dl className={cn("grid gap-x-6 gap-y-4", large ? "grid-cols-1 min-[420px]:grid-cols-2" : "grid-cols-2 xl:grid-cols-4")}>{children}</dl>
 );
 const FactRow = ({ label, large = false, children }: { label: string; large?: boolean; children: React.ReactNode }) => (
-  <div className="flex min-w-0 flex-col gap-0.5"><dt className="text-sm text-ink-2">{label}</dt><dd className={cn("min-h-6 [overflow-wrap:anywhere]", large ? "text-base font-semibold lg:text-[19px]" : "text-[15px] font-medium")}>{children}</dd></div>
+  <div className="flex min-w-0 flex-col gap-0.5"><dt className="text-sm text-ink-2">{label} <Explain word={label} /></dt><dd className={cn("min-h-6 [overflow-wrap:anywhere]", large ? "text-base font-semibold lg:text-[19px]" : "text-[15px] font-medium")}>{children}</dd></div>
 );
 
 function Material({ m, who }: { m: MaterialCard; who: Who }) {

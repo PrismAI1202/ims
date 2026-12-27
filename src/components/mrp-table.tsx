@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain, ExplainField } from "@/components/info-tip";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -106,7 +107,7 @@ function MoneyTiles({ rows, money: m, period, priceOf, qtyOf }: { rows: MatRow[]
     <dl className="grid gap-3 sm:grid-cols-3">
       {tiles.map(([label, value, note]) => (
         <div key={label} className="rounded-[10px] border border-line bg-surface px-4 py-3">
-          <dt className="text-[13px] font-medium text-ink-2">{label}</dt>
+          <dt className="text-[13px] font-medium text-ink-2">{label} <Explain word={label} /></dt>
           <dd className="font-display text-2xl font-bold tabular-nums">{shortRupees(value)}</dd>
           <dd className="text-xs text-ink-3">{note}</dd>
         </div>
@@ -329,22 +330,22 @@ function PlanFor({ horizonDays, scrapPct, presets, keep }: { horizonDays: number
   };
   return (
     <>
-      <label className="min-w-44 text-[13px] font-semibold">Plan for
+      <ExplainField word="Plan for"><label className="min-w-44 text-[13px] font-semibold">Plan for
         <select value={more ? "more" : String(horizonDays)} disabled={busy} className={fieldCls}
           onChange={(e) => { if (e.target.value === "more") setMore(true); else { setMore(false); go(Number(e.target.value), scrapPct); } }}>
           {presets.map((p) => <option key={p.days} value={p.days}>{p.label}</option>)}
           {!preset && <option value={horizonDays}>Next {horizonDays} days</option>}
           <option value="more">More options…</option>
         </select>
-      </label>
+      </label></ExplainField>
       {more && (
         <form onSubmit={(e) => { e.preventDefault(); go(Number(days), Number(allow)); }} className="flex basis-full flex-wrap items-end gap-3 rounded-[10px] border border-line bg-surface p-3">
           <label className="text-[13px] font-semibold">Days to plan for
             <input type="number" min="7" max="365" required value={days} onChange={(e) => setDays(e.target.value)} className={fieldCls} />
           </label>
-          <label className="text-[13px] font-semibold">Extra % for rejected parts
+          <ExplainField word="Extra % for rejected parts"><label className="text-[13px] font-semibold">Extra % for rejected parts
             <input type="number" min="0" max="50" step="any" required value={allow} onChange={(e) => setAllow(e.target.value)} className={fieldCls} />
-          </label>
+          </label></ExplainField>
           <button className={btnCls} disabled={busy}>{busy ? "Updating…" : "Update"}</button>
         </form>
       )}

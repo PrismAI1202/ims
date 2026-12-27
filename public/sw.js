@@ -3,6 +3,8 @@
 // API calls are never cached here: the app keeps its own IndexedDB copy and queue.
 const PAGES = "ims-scan-pages-v1";
 const ASSETS = "ims-scan-assets-v1";
+// The dev server keeps a file's name when its content changes, so there the saved copy is only for when the server can't be reached.
+const DEV = ["localhost", "127.0.0.1"].includes(self.location.hostname);
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
@@ -17,8 +19,9 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.open(ASSETS).then(async (cache) => {
         const hit = await cache.match(req);
-        if (hit) return hit;
-        const res = await fetch(req);
+        if (hit && !DEV) return hit;
+        const res = await fetch(req).catch((e) => { if (hit) return hit; throw e; });
+        if (res === hit) return hit;
         if (res.ok) cache.put(req, res.clone());
         return res;
       }),

@@ -1,3 +1,4 @@
+import { Explain, ExplainField } from "@/components/info-tip";
 import Link from "next/link";
 import { Plus, Search } from "lucide-react";
 import { db } from "@/server/db";
@@ -129,13 +130,13 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
   const sortHead = <T,>(cols: [string, string, string?][], now: ReturnType<typeof parseSort>, by: SortBy<T>) =>
     cols.map(([k, label, cls]) => (by[k]
       ? <SortLink key={k} label={label} col={k} now={now} by={by} hrefFor={(s) => u({ by: s })} className={cls ?? "justify-self-start"} />
-      : <span key={k} className={cls}>{label}</span>));
+      : <span key={k} className={cls}>{label} <Explain word={label} /></span>));
   const mouldFields = (m?: { name: string; cavities: number; shotWeightG: unknown; runnerWeightG: unknown; machineId: string | null }) => (
     <>
       <label className="text-[13px] sm:col-span-2">Name<input name="name" required defaultValue={m?.name} className={inputCls} /></label>
       <label className="text-[13px]">Cavities<input name="cavities" type="number" min="1" max="256" required defaultValue={m?.cavities ?? 1} className={inputCls} /></label>
       <label className="text-[13px]">Shot weight (g)<input name="shotWeightG" type="number" step="any" min="0" defaultValue={m?.shotWeightG == null ? "" : Number(m.shotWeightG)} className={inputCls} /></label>
-      <label className="text-[13px]">Runner weight (g)<input name="runnerWeightG" type="number" step="any" min="0" defaultValue={m?.runnerWeightG == null ? "" : Number(m.runnerWeightG)} className={inputCls} /></label>
+      <ExplainField word="Runner weight (g)"><label className="text-[13px]">Runner weight (g)<input name="runnerWeightG" type="number" step="any" min="0" defaultValue={m?.runnerWeightG == null ? "" : Number(m.runnerWeightG)} className={inputCls} /></label></ExplainField>
       <label className="text-[13px]">Usual machine
         <select name="machineId" defaultValue={m?.machineId ?? ""} className={inputCls}><option value="">Not fitted</option>{activeMachines.map((x) => <option key={x.id} value={x.id}>{x.code}{x.tonnage ? ` · ${x.tonnage} T` : ""}</option>)}</select>
       </label>
@@ -372,10 +373,10 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
                 <Eyebrow>PRESS SIZE AND PM PLAN</Eyebrow>
                 <Form action={mouldSettingsAction} className="grid gap-3 md:grid-cols-4">
                   <input type="hidden" name="mouldId" value={sel.id} /><input type="hidden" name="back" value={back} />
-                  <label className="text-[13px]">Min press (T)<input name="minTonnage" type="number" min="1" step="1" defaultValue={m.minTonnage ?? ""} className={inputCls} /></label>
-                  <label className="text-[13px]">PM every (shots)<input name="pmIntervalShots" type="number" min="1000" step="1" required defaultValue={m.pmIntervalShots} className={inputCls} /></label>
-                  <label className="text-[13px]">Life (shots)<input name="lifeShots" type="number" min="1000" step="1" required defaultValue={m.lifeShots} className={inputCls} /></label>
-                  <label className="text-[13px]">Counter at go-live<input name="openingShots" type="number" min="0" step="1" required defaultValue={m.openingShots} className={inputCls} /></label>
+                  <ExplainField word="Min press (T)"><label className="text-[13px]">Min press (T)<input name="minTonnage" type="number" min="1" step="1" defaultValue={m.minTonnage ?? ""} className={inputCls} /></label></ExplainField>
+                  <ExplainField word="PM every (shots)"><label className="text-[13px]">PM every (shots)<input name="pmIntervalShots" type="number" min="1000" step="1" required defaultValue={m.pmIntervalShots} className={inputCls} /></label></ExplainField>
+                  <ExplainField word="Life (shots)"><label className="text-[13px]">Life (shots)<input name="lifeShots" type="number" min="1000" step="1" required defaultValue={m.lifeShots} className={inputCls} /></label></ExplainField>
+                  <ExplainField word="Counter at go-live"><label className="text-[13px]">Counter at go-live<input name="openingShots" type="number" min="0" step="1" required defaultValue={m.openingShots} className={inputCls} /></label></ExplainField>
                   <div className="md:col-span-4"><button className={btnSecondaryCls}>Save settings</button></div>
                   <p className="text-xs text-ink-3 md:col-span-4">The plan only puts this mould on machines of at least the min press. Booked shots are added to the go-live counter automatically.</p>
                 </Form>
@@ -492,7 +493,7 @@ function MachinePmFields({ d }: { d?: { days: number | null; hours: number | nul
       <legend className="px-1 text-[13px] font-semibold">Preventive maintenance</legend>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-[13px]">Every (days)<input name="pmEveryDays" type="number" min="1" max="3650" step="1" defaultValue={d?.days ?? ""} placeholder="e.g. 30" className={inputCls} /></label>
-        <label className="text-[13px]">Or every (running hours)<input name="pmEveryHours" type="number" min="1" max="100000" step="1" defaultValue={d?.hours ?? ""} placeholder="e.g. 500" className={inputCls} /></label>
+        <ExplainField word="Or every (running hours)"><label className="text-[13px]">Or every (running hours)<input name="pmEveryHours" type="number" min="1" max="100000" step="1" defaultValue={d?.hours ?? ""} placeholder="e.g. 500" className={inputCls} /></label></ExplainField>
       </div>
       <label className="block text-[13px]">Checklist, one step per line
         <textarea name="pmChecks" rows={6} defaultValue={d?.checks ?? DEFAULT_MACHINE_PM_CHECKS.join("\n")} className={`${inputCls} font-normal`} />

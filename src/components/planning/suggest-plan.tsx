@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Truck, X } from "lucide-react";
@@ -288,7 +289,7 @@ function Totals({ rows, runs, days }: { rows: MaterialTotal[]; runs: PlanRun[]; 
       <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
         <table className="w-full min-w-[52rem] text-sm">
           <caption className="sr-only">Materials these parts are short of, all parts together</caption>
-          <thead className="bg-surface-sunken text-left text-[13px] text-ink-3"><tr><th className={th}>Material</th><th className={`${th} text-right`}>In the stores</th><th className={`${th} text-right`}>Kept for planned jobs</th><th className={`${th} text-right`}>Needed for these parts</th><th className={`${th} text-right`}>Requested by planner</th><th className={`${th} text-right`}>Still to order</th><th className={th}><span className="sr-only">Order</span></th></tr></thead>
+          <thead className="bg-surface-sunken text-left text-[13px] text-ink-3"><tr><th className={th}>Material <Explain word="Material" /></th><th className={`${th} text-right`}>In the stores <Explain word="In the stores" /></th><th className={`${th} text-right`}>Kept for planned jobs <Explain word="Kept for planned jobs" /></th><th className={`${th} text-right`}>Needed for these parts <Explain word="Needed for these parts" /></th><th className={`${th} text-right`}>Requested by planner <Explain word="Requested by planner" /></th><th className={`${th} text-right`}>Still to order <Explain word="Still to order" /></th><th className={th}><span className="sr-only">Order</span></th></tr></thead>
           <tbody className="divide-y divide-line">
             {rows.map((r) => (
               <tr key={r.itemId}>
@@ -316,7 +317,7 @@ function NotPlanned({ fates, ctx, why }: { fates: DeliveryFate<PlanPoWeek>[]; ct
     <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
       <table className="w-full min-w-[40rem] text-sm">
         <caption className="sr-only">Deliveries not planned</caption>
-        <thead className="bg-surface-sunken text-left text-[13px] text-ink-3"><tr><th className="px-3 py-2 font-medium">Due</th><th className="px-3 py-2 font-medium">Part</th><th className="px-3 py-2 font-medium">Customer and PO</th><th className="px-3 py-2 text-right font-medium">Not planned</th><th className="px-3 py-2 font-medium">Why</th></tr></thead>
+        <thead className="bg-surface-sunken text-left text-[13px] text-ink-3"><tr><th className="px-3 py-2 font-medium">Due <Explain word="Due" /></th><th className="px-3 py-2 font-medium">Part <Explain word="Part" /></th><th className="px-3 py-2 font-medium">Customer and PO <Explain word="Customer and PO" /></th><th className="px-3 py-2 text-right font-medium">Not planned <Explain word="Not planned" /></th><th className="px-3 py-2 font-medium">Why <Explain word="Why" /></th></tr></thead>
         <tbody className="divide-y divide-line">
           {rows.map((f) => (
             <tr key={f.delivery.id}>
