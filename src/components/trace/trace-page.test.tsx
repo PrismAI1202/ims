@@ -6,7 +6,7 @@ import { STAGES } from "@/lib/trace";
 import { CopyCode } from "./copy-code";
 import { FlowBar } from "./flow-bar";
 import { MoreDetails } from "./more-details";
-import { TraceMessage } from "./trace-message";
+import { ShortMessage } from "@/components/short-message";
 import { TraceStart } from "./trace-start";
 
 const push = vi.hoisted(() => vi.fn());
@@ -108,7 +108,7 @@ describe("small parts", () => {
   });
   it("says when a code couldn't be copied", async () => {
     document.execCommand = vi.fn(() => false);
-    render(<><TraceMessage /><CopyCode code="LOT-1" /></>);
+    render(<><ShortMessage /><CopyCode code="LOT-1" /></>);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Copy the code" })); });
     expect(screen.getByRole("status")).toHaveTextContent("Couldn't copy. Select the code and copy it.");
   });

@@ -12,7 +12,7 @@ import { StageList, StageOrReport, StagePanels, StagePick } from "@/components/t
 import { FlowBar } from "@/components/trace/flow-bar";
 import { MoreDetails } from "@/components/trace/more-details";
 import { ReportFocus, ReportLink } from "@/components/trace/report-link";
-import { traceButton } from "@/components/trace/trace-button";
+import { actionButton } from "@/components/action-button";
 import { TraceHeader } from "@/components/trace/trace-header";
 import { TraceLoading } from "@/components/trace/trace-loading";
 import { TraceStart } from "@/components/trace/trace-start";
@@ -101,7 +101,7 @@ function Warning({ x, i, who }: { x: Note; i: number; who: Who }) {
   return (
     <div className={cn("flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-[10px] px-3.5 py-3 text-[15px]", TONE_CLASS[x.tone])}>
       <p className="min-w-0 flex-[1_1_16rem]">{x.text}</p>
-      {act && <Link href={`${act.href}&from=${encodeURIComponent(who.stageHref(i))}`} className={traceButton("text", "bg-surface print:hidden")}>{act.label}</Link>}
+      {act && <Link href={`${act.href}&from=${encodeURIComponent(who.stageHref(i))}`} className={actionButton("text", "bg-surface print:hidden")}>{act.label}</Link>}
     </div>
   );
 }
@@ -173,7 +173,7 @@ function QaAnswer({ qa, back, who }: { qa: FactQa; back: string; who: Who }) {
     <DetailView back={back} backLabel="Back to the stage" title={<>First QC · <span className="font-mono">{qa.id}</span></>} right={<Badge tone="warn">With QA</Badge>}>
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p className="mr-auto text-[15px] text-ink-2">QA hasn&apos;t decided on this lot yet. Its report shows here once they have.</p>
-        {who.firstQc && <Link href={`${checkHref("firstqc", qa.id)}&from=${encodeURIComponent(back)}`} className={traceButton("soft")}>Do the check in Quality</Link>}
+        {who.firstQc && <Link href={`${checkHref("firstqc", qa.id)}&from=${encodeURIComponent(back)}`} className={actionButton("soft")}>Do the check in Quality</Link>}
       </div>
     </DetailView>
   );
@@ -201,7 +201,7 @@ function Chain({ t, who, p }: { t: ChainView; who: Who; p: Params }) {
             {t.hold.left.toLocaleString("en-IN")} parts of this run are still here. None of them can be dispatched until QA releases them at PDI. What has already been shipped isn&apos;t affected.
           </HoldButton>
         )}
-        {t.recall && <Link href={t.recall} className={traceButton("soft")}>Check recall</Link>}
+        {t.recall && <Link href={t.recall} className={actionButton("soft")}>Check recall</Link>}
         <ExportPdf name={`Trace ${t.code}`} />
       </>} />
       <FlowBar parts={t.flow} />

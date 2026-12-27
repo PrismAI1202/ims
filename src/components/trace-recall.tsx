@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { FlowBar } from "@/components/trace/flow-bar";
-import { traceButton } from "@/components/trace/trace-button";
+import { actionButton } from "@/components/action-button";
 import { Badge } from "@/components/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -138,7 +138,7 @@ export function RecallList({ sources, products, lots, children }: { sources: Rec
             {groups.length === 0 && (
               <div className="flex flex-wrap items-center gap-x-2 rounded-[10px] bg-surface px-3.5 py-2">
                 <p className="text-[15px]">{q.trim() ? "No lots match what you typed." : show === "shipped" ? "No shipped lots." : show === "open" ? "No lots that haven't shipped." : "No lots made from this material lot."}</p>
-                <button type="button" onClick={() => { setShow("all"); setQ(""); setSrc(null); }} className={traceButton("text")}>Show all lots</button>
+                <button type="button" onClick={() => { setShow("all"); setQ(""); setSrc(null); }} className={actionButton("text")}>Show all lots</button>
               </div>
             )}
           </div>

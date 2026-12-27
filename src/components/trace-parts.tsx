@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { useRouter } from "next/navigation";
 import { btnDangerCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
-import { TraceButton, traceButton } from "@/components/trace/trace-button";
+import { ActionButton, actionButton } from "@/components/action-button";
 import { Dialog } from "@/components/ui/overlay";
 import { Select } from "@/components/ui/select";
 import type { FormAction } from "@/lib/action-result";
@@ -16,7 +16,7 @@ export function Fold({ show, hide, defaultOpen = false, children }: { show: stri
   return (
     <div className="flex flex-col gap-2">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className={traceButton("text", "-ml-3 self-start print:hidden")}>{open ? hide : show}</button>
+        className={actionButton("text", "-ml-3 self-start print:hidden")}>{open ? hide : show}</button>
       <div className={open ? "" : "hidden print:block"}>{children}</div>
     </div>
   );
@@ -34,7 +34,7 @@ export function ExportPdf({ name }: { name: string }) {
     document.title = name;
     try { window.print(); } finally { document.title = was; setBusy(false); }
   }
-  return <TraceButton level="main" busy={busy} busyLabel="Opening…" onClick={print}>Export report</TraceButton>;
+  return <ActionButton level="main" busy={busy} busyLabel="Opening…" onClick={print}>Export report</ActionButton>;
 }
 
 export function PartPicker({ parts }: { parts: { code: string; href: string; on: boolean }[] }) {
@@ -50,7 +50,7 @@ export function HoldButton({ action, label, title, children, fields, options }: 
   const [open, setOpen] = useState(false);
   return (
     <>
-      <TraceButton level="risk" onClick={() => setOpen(true)}>{label}</TraceButton>
+      <ActionButton level="risk" onClick={() => setOpen(true)}>{label}</ActionButton>
       <Dialog open={open} onOpenChange={setOpen} title={title} description={children} actions={null}>
         <Form action={action} className="flex flex-col gap-3">
           {Object.entries(fields).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}

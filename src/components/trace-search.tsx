@@ -4,8 +4,8 @@ import { useEffect, useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import { ScanButton } from "@/components/scan-button";
-import { Spinner, TraceButton, traceButton } from "@/components/trace/trace-button";
-import { say, TraceMessage } from "@/components/trace/trace-message";
+import { Spinner, ActionButton, actionButton } from "@/components/action-button";
+import { say, ShortMessage } from "@/components/short-message";
 import { cn } from "@/components/ui/cn";
 import { codeOf } from "@/lib/scan-parse";
 import { SEARCH_FOR, traceHref, type SearchFor } from "@/lib/trace";
@@ -132,9 +132,9 @@ export function TraceSearch({ initial = "", variant = "page", large = false, lab
       <ScanButton onScan={go} title={scanTitle} hint={scanHint} label={scanLabel} variant="fab"
         className={bar ? "flex size-9 flex-none items-center justify-center rounded-md border border-border-strong bg-surface text-ink-2 hover:bg-surface-sunken"
           : "flex size-11 flex-none items-center justify-center rounded-md text-ink-2 hover:bg-surface-sunken"} />
-      {large ? <TraceButton level="main" type="submit" busy={pending} busyLabel="Tracing…" className="min-h-11 rounded-md">Trace</TraceButton> : <button type="submit" tabIndex={-1} className="sr-only">Trace</button>}
+      {large ? <ActionButton level="main" type="submit" busy={pending} busyLabel="Tracing…" className="min-h-11 rounded-md">Trace</ActionButton> : <button type="submit" tabIndex={-1} className="sr-only">Trace</button>}
       <span aria-live="polite" className="sr-only">{said}</span>
-      <TraceMessage />
+      <ShortMessage />
       {ready && (
         <div className={cn("absolute top-full z-40 mt-1.5 flex max-h-[min(45dvh,26rem)] flex-col overflow-y-auto rounded-[10px] border border-border-strong bg-surface p-1.5 shadow-md md:max-h-[60dvh]", bar ? "right-0 w-[min(34rem,calc(100vw-1.5rem))]" : "inset-x-0")}>
           {showing === "recent" && !failed && <p className="px-2.5 pb-1 pt-1.5 text-sm font-semibold text-ink-2">Recent searches</p>}
@@ -155,8 +155,8 @@ export function TraceSearch({ initial = "", variant = "page", large = false, lab
               <p className={note}>{showing === "recent" ? (recent?.rows.length ? (only ? "None of your recent searches are of this kind." : "None of your recent searches match.") : "Your recent searches will show here.")
                 : only ? "Nothing of this kind matches." : "No code matches yet. Keep typing, or press Enter to search."}</p>
             )}
-          {only && onAll && rows.length === 0 && !failed && (showing === "codes" || !!recent?.rows.length) && <button type="button" onClick={onAll} className={traceButton("text", "self-start")}>Search all codes</button>}
-          {showing === "recent" && rows.length > 0 && <button type="button" onClick={clear} className={traceButton("text", "self-start")}>Clear recent searches</button>}
+          {only && onAll && rows.length === 0 && !failed && (showing === "codes" || !!recent?.rows.length) && <button type="button" onClick={onAll} className={actionButton("text", "self-start")}>Search all codes</button>}
+          {showing === "recent" && rows.length > 0 && <button type="button" onClick={clear} className={actionButton("text", "self-start")}>Clear recent searches</button>}
         </div>
       )}
     </form>

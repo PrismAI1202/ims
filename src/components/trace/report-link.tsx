@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import Link, { useLinkStatus } from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Spinner } from "./trace-button";
+import { Spinner } from "@/components/action-button";
 
 // The report opened from here, so focus can go to it and come back to its link. Null when the page was opened straight on a report.
 let opened: string | null = null;

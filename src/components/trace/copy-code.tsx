@@ -1,7 +1,7 @@
 "use client";
 
 import { Copy } from "lucide-react";
-import { say } from "./trace-message";
+import { say } from "@/components/short-message";
 
 /** Copies without navigator.clipboard, which plain http:// addresses (a phone on the plant's network) don't have. */
 function copyOld(text: string): boolean {

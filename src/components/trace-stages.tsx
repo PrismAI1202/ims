@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Circle, CircleAlert, CircleCheck, CircleDashed, CircleHelp, Contrast } from "lucide-react";
-import { TraceButton } from "@/components/trace/trace-button";
+import { ActionButton } from "@/components/action-button";
 import { cn } from "@/components/ui/cn";
 import { groupAt, STAGE_GROUPS, stageParam, type StageState } from "@/lib/trace";
 
@@ -125,9 +125,9 @@ export function StagePanels({ names, children }: { names: string[]; children: Re
         {children.map((c, i) => <div key={names[i]} className={i === at ? cn(dir > 0 && "trace-from-next", dir < 0 && "trace-from-prev") : "hidden print:mt-5 print:block"}>{c}</div>)}
       </div>
       <div ref={foot} className="flex items-center justify-between gap-2 rounded-b-[10px] border-t border-line bg-surface px-1 py-1.5 lg:px-3 print:hidden">
-        <TraceButton level="text" disabled={at === 0} onClick={() => step(at - 1)}>← Previous</TraceButton>
+        <ActionButton level="text" disabled={at === 0} onClick={() => step(at - 1)}>← Previous</ActionButton>
         <span className="text-sm text-ink-2">{at + 1} of {names.length}</span>
-        <TraceButton level="text" disabled={at === last} onClick={() => step(at + 1)}>Next →</TraceButton>
+        <ActionButton level="text" disabled={at === last} onClick={() => step(at + 1)}>Next →</ActionButton>
       </div>
     </section>
   );
