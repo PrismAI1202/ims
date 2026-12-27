@@ -106,5 +106,8 @@ export function trailFor(path: string, params: URLSearchParams, menu: readonly C
   return all.map((c, i) => (i === all.length - 1 ? { label: c.label, ...(c.tab && { tab: true }) } : c));
 }
 
+/** The browser tab's title: only the page the user is on, the last step of the trail. Home has no trail, so it goes by its own name. */
+export const tabTitle = (trail: readonly Crumb[], home: string) => trail.at(-1)?.label ?? home;
+
 /** Where "Back" goes: the nearest step above this one that opens. From a tab of a screen that is out of the screen: going "up" would open the same page again. */
 export const parentOf = (trail: readonly Crumb[]): Crumb | undefined => (trail.at(-1)?.tab ? trail[0] : trail.slice(0, -1).findLast((c) => c.href));
