@@ -1,11 +1,11 @@
 # Deploying to Vercel
 
-The app runs on Vercel with a hosted Postgres and a private Vercel Blob store. `vercel.json` pins the functions to Mumbai (`bom1`), and `npm run vercel-build` (see `scripts/vercel-build.sh`) generates the Prisma client, applies migrations on production deploys, then builds.
+The app runs on Vercel with a hosted Postgres and a private Vercel Blob store. `vercel.json` pins the functions to Singapore (`sin1`), the same region as the Neon database: one screen runs many queries, so the server must sit next to the database (move both together), and `npm run vercel-build` (see `scripts/vercel-build.sh`) generates the Prisma client, applies migrations on production deploys, then builds.
 
 ## One-time setup
 
 1. **Import the repo** at vercel.com/new (GitHub `PrismAI1202/ims`). Leave the framework as Next.js. The build command comes from the `vercel-build` script.
-2. **Add a Postgres database.** Project → Storage → Marketplace → Neon (pick the Mumbai or Singapore region). This injects `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct). If you use another provider, set both by hand. For a pooler, end the pooled URL with `?pgbouncer=true&connection_limit=1`.
+2. **Add a Postgres database.** Project → Storage → Marketplace → Neon (pick the Singapore region, to match `regions` in `vercel.json`). This injects `DATABASE_URL` (pooled) and `DATABASE_URL_UNPOOLED` (direct). If you use another provider, set both by hand. For a pooler, end the pooled URL with `?pgbouncer=true&connection_limit=1`.
 3. **Add a Blob store.** Project → Storage → Create → Blob, set to **Private**. This injects `BLOB_READ_WRITE_TOKEN`. Without it, COA uploads fail, because Vercel's disk is read-only.
 4. **Set environment variables** (Production, and Preview if you use it):
 
