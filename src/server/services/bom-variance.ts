@@ -13,7 +13,7 @@ type Db = PrismaClient;
  */
 export async function bomRun(bomId: string, from: Date, to: Date, db: Db = defaultDb) {
   const bom = await db.bom.findUniqueOrThrow({ where: { id: bomId }, select: { fgItemId: true, lines: { include: { item: true } }, alternates: { where: { kind: "REGRIND", itemId: { not: null } }, include: { item: true } } } });
-  // An approved grade that is a Masters item of its own counts as the default material it replaces, as a grade lot of that item would.
+  // An approved grade that is a Materials item of its own counts as the default material it replaces, as a grade lot of that item would.
   const gradeAlts = await db.bomAlternate.findMany({ where: { bomId, kind: "GRADE", gradeId: { not: null } }, select: { gradeId: true } });
   const gradeItems = await gradeItemsOf(db, gradeAlts.map((a) => a.gradeId!));
   const asBom = (itemId: string) => gradeItems.get(itemId)?.forItemId ?? itemId;

@@ -7,7 +7,7 @@ It handles automotive customers (strict lot traceability, COA before GRN, Kanban
 
 | Area | Features |
 |---|---|
-| **Masters** | Items (Min/ROP/Max, COA flag, HSN, price) with the suppliers and buying prices that let MRP and "Raise PO" order them. Customers and suppliers are edited on their own screen, bins on Stores (Edit layout), and machines and moulds on Maintenance (Edit list); each has add, edit and remove, and anything with history is retired rather than erased. |
+| **Materials** | Items (Min/ROP/Max, COA flag, HSN, price) with the suppliers and buying prices that let MRP and "Raise PO" order them. Customers and suppliers are edited on their own screen, bins on Stores (Edit layout), and machines and moulds on Maintenance (Edit list); each has add, edit and remove, and anything with history is retired rather than erased. |
 | **Demand & MRP** | Upload forecasts / firm schedules / spot orders (Excel or CSV). MRP nets demand against stock and open POs, explodes through BOMs, applies Kanban (automotive) or reorder-point rules, and creates purchase orders from the plan. |
 | **Purchasing & inward** | Multi-line POs (edit, cancel, close short), gate entry & GRN, COA upload (mandatory for automotive), QC hold/release with lab values and put-away, printable QR lot tags. |
 | **Stock** | Stock by bin and lot, Min/ROP/Max colour dashboard, bin transfers, material requests, FIFO/FEFO-enforced issue. |

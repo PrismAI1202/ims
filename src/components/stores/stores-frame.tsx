@@ -3,7 +3,8 @@ import Link from "next/link";
 import { ArrowRightLeft } from "lucide-react";
 import { can, canView } from "@/server/auth/permissions";
 import { storeShelves } from "@/server/services/store-shelf";
-import { needsAttention, shelfState, storeNote } from "@/lib/store-shelf";
+import { workOfStores } from "@/server/services/work-counts";
+import { storeNote } from "@/lib/store-shelf";
 import { SECTION_LABEL, sectionHref, STORES, type StoreDef, type StoreSection } from "@/lib/stores";
 import type { HomeUser } from "@/components/home/types";
 import { btnCls } from "@/components/flash";
@@ -30,14 +31,16 @@ export async function StoresFrame({ user, store, section, title, action, item, c
   /** Carried into Move stock, so it opens on this item. */ item?: string; children: React.ReactNode;
 }) {
   const all = canView(user, "stock") ? await shelves() : null;
-  const rail: RailItem[] = all ? STORES.map((s) => {
-    const shelf = all[s.kind], note = storeNote({ items: shelf.items.length, toStore: s.sections.includes("staging") ? shelf.toStore : 0, attention: shelf.items.filter((i) => needsAttention(shelfState(s.kind, i))).length });
+  const work = all ? await workOfStores(all, user) : null;
+  const rail: RailItem[] = all && work ? STORES.map((s) => {
+    const shelf = all[s.kind], w = work[s.kind], note = storeNote({ items: shelf.items.length, ...w });
     // Another store opens on the same heading when it has it.
     const to = store && storeSections(s, user).includes(section) ? section : "stock";
-    return { key: s.key, label: s.key === "consumables" ? "Cons" : s.label, title: s.title, href: sectionHref(s.key, to), count: shelf.items.length, note: note.text, urgent: note.urgent };
+    return { key: s.key, label: s.key === "consumables" ? "Cons" : s.label, title: s.title, href: sectionHref(s.key, to), count: shelf.items.length, badge: can(user, "stock.transfer") ? w.total : 0, note: note.text, urgent: note.urgent };
   }) : [];
   const tabs = store ? storeSections(store, user) : [];
-  const waiting = store && all ? all[store.kind].staging : 0;
+  // What waits under each heading of the open store.
+  const here = store && work ? work[store.kind] : null, waits: Partial<Record<StoreSection, number>> = here ? { stock: here.attention, staging: here.toStore, count: here.toCount } : {};
   const move = store && all && can(user, "stock.transfer")
     ? <Link href={`${sectionHref(store.key, "bins")}&move=1${item ? `&item=${encodeURIComponent(item)}` : ""}`} className={cn(btnCls, "gap-1.5")}><ArrowRightLeft size={16} aria-hidden />Move stock</Link> : null;
 
@@ -48,7 +51,7 @@ export async function StoresFrame({ user, store, section, title, action, item, c
           <h1 className={cn("text-2xl font-semibold", store && all && "max-lg:sr-only")}>{store?.name ?? title}</h1>
           {action ?? move}
         </div>
-        {tabs.length > 1 && <RailTabs label="Store views" tabs={tabs.map((s) => ({ key: s, label: SECTION_LABEL[s], href: sectionHref(store!.key, s), active: s === section, n: s === "staging" ? waiting : undefined }))} />}
+        {tabs.length > 1 && <RailTabs label="Store views" tabs={tabs.map((s) => ({ key: s, label: SECTION_LABEL[s], href: sectionHref(store!.key, s), active: s === section, n: waits[s] }))} />}
       </header>
       {children}
     </RailFrame>

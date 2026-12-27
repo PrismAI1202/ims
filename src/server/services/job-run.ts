@@ -334,7 +334,7 @@ export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()):
     ...bom.lines.map((l) => ({ itemId: l.itemId, item: l.item, regrind: false, pct: l.pct === null ? null : Number(l.pct), order: l.kind === "RESIN" ? 0 : 1 })),
     ...bom.alternates.map((a) => ({ itemId: a.itemId!, item: a.item!, regrind: true, pct: a.maxPct === null ? null : Number(a.maxPct), order: 2 })),
   ].sort((a, b) => a.order - b.order);
-  // Lots of an approved grade that is a Masters item of its own are listed under the material they replace.
+  // Lots of an approved grade that is a Materials item of its own are listed under the material they replace.
   const gradeAlts = await db.bomAlternate.findMany({ where: { bomId: bom.id, kind: "GRADE", gradeId: { not: null } }, select: { gradeId: true } });
   const gradeItems = await gradeItemsOf(db, gradeAlts.map((a) => a.gradeId!));
   const asBom = (itemId: string) => gradeItems.get(itemId)?.forItemId ?? itemId;

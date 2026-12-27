@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { levelBar, matchesStatus, needsAttention, shelfState, storeNote, type ShelfItem } from "./store-shelf";
+import { levelBar, matchesStatus, needsAttention, shelfState, storeNote, storeWork, type ShelfItem } from "./store-shelf";
 
 const base = { have: 0, need: 0, order: 0, min: 0, rop: 0, max: 0, other: 0 };
 const rm = (x: Partial<typeof base>) => shelfState("RM", { ...base, min: 100, rop: 200, max: 1000, ...x });
@@ -62,7 +62,19 @@ describe("attention, filters, bar and panel note", () => {
   });
   it("says what waits in each store", () => {
     expect(storeNote({ items: 19, toStore: 3, attention: 1 })).toEqual({ text: "3 lots to store, 1 item needs attention", urgent: true });
+    expect(storeNote({ items: 4, toStore: 0, attention: 0, toCount: 4 })).toEqual({ text: "4 to count today", urgent: true });
     expect(storeNote({ items: 4, toStore: 0, attention: 0 }).text).toBe("All fine");
     expect(storeNote({ items: 0, toStore: 0, attention: 0 }).text).toBe("Nothing kept here yet");
+  });
+});
+
+describe("how much waits in a store", () => {
+  const low = { ...base, min: 100, rop: 200, max: 1000, have: 50 } as ShelfItem, fine = { ...low, have: 600 } as ShelfItem;
+  it("adds up what its line in the left panel says", () => {
+    expect(storeWork({ kind: "RM", sections: ["stock", "staging"] }, { items: [low, fine], toStore: 3 })).toEqual({ toStore: 3, attention: 1, toCount: 0, total: 4 });
+    expect(storeWork({ kind: "CONSUMABLES", sections: ["stock", "staging"] }, { items: [fine], toStore: 0 }, 2).total).toBe(2);
+  });
+  it("leaves out staging for a store that has none", () => {
+    expect(storeWork({ kind: "FG", sections: ["stock"] }, { items: [], toStore: 5 }).total).toBe(0);
   });
 });

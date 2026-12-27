@@ -37,10 +37,11 @@ export async function saveItem(f: FormData) {
   await requirePermission("masters.manage");
   const id = String(f.get("id"));
   const what = await nameOf.item(id);
-  return runAction(safeBack(f.get("back")), `Item ${what} saved.`, async () => {
+  let lacks = false;
+  return runAction(safeBack(f.get("back")), () => `Item ${what} saved.${lacks ? " It isn't complete yet, so it stays on your list." : ""}`, async () => {
     // Only an item that shows the supplier list (a bought one) posts it; for the rest the supplier list is left alone.
     const rows = f.get("suppliers") === "1" ? readPriceRows(f, "supplierId").map((r) => ({ supplierId: r.id, price: r.price })) : null;
-    await saveItemWithSuppliers(id, itemFields(f), rows);
+    lacks = (await saveItemWithSuppliers(id, itemFields(f), rows)).setupNeeded;
   });
 }
 

@@ -1,7 +1,8 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { confirmPo, deleteDraftPo, draftPo, draftPos, saveDraftAndAsk, saveDraftPo, type PoInput } from "./customer-po";
+import { confirmPo, deleteDraftPo, draftPo, draftPos, poAmendments, saveDraftAndAsk, saveDraftPo, type PoInput } from "./customer-po";
 import { makeRequestedPart, partRequests, rejectPartRequest } from "./part-requests";
+import { poTracker } from "./po-tracker";
 import { saveBom } from "./production";
 import type { PoGrid } from "@/lib/customer-po";
 
@@ -156,5 +157,18 @@ describe("customer PO", () => {
     expect(await db.customerPo.count()).toBe(0);
     const c = await confirmPo(input(), db);
     await expect(deleteDraftPo(c.id, db)).rejects.toThrow(/Only a draft/);
+  });
+
+  it("lists the customer's amendments newest first, without prices for those who may not see them", async () => {
+    const { id } = await confirmPo(input(), db);
+    await db.customerPoAmendment.createMany({ data: [
+      { customerPoId: id, number: 1, reason: "Resin price", changes: [{ code: "PART-A", name: "Part A", was: 10, now: 11 }] },
+      { customerPoId: id, number: 2, reason: "Model change", changes: [{ code: "PART-B", name: "Part B", was: null, now: 5 }, { code: "PART-C", name: "Part C", was: 7, now: null }] },
+    ] });
+    const all = await poAmendments(id, true, db);
+    expect(all.map((a) => a.number)).toEqual([2, 1]);
+    expect(all[0].changes).toMatchObject([{ what: "added", was: null, now: 5 }, { what: "removed", was: 7, now: null }]);
+    expect((await poAmendments(id, false, db)).flatMap((a) => a.changes).map((c) => [c.what, c.was, c.now])).toEqual([["added", null, null], ["removed", null, null], ["price", null, null]]);
+    expect((await poTracker({ filter: "all" }, db)).rows[0].amendments).toBe(2);
   });
 });

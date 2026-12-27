@@ -10,7 +10,7 @@ export interface Crumb { label: string; href?: string; tab?: boolean }
 /** The screens in this user's menu, under the names the menu gives them. */
 export interface CrumbMenu { href: string; name: string }
 
-const short = (name: string) => name.split(" · ").pop()!; // "Admin · Masters" -> "Masters"
+const short = (name: string) => name.split(" · ").pop()!;
 const SECTIONS = Object.keys(SECTION_LABEL) as StoreSection[];
 
 const SUPPLIER_POS: Crumb = { label: "Supplier POs", href: "/orders?dir=buy", tab: true };

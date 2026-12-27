@@ -223,7 +223,7 @@ export async function bookProduction(input: BookProductionInput, db: Db = defaul
     ? await db.lot.findMany({ where: { lotNumber: { in: cited.map((c) => c.lotNumber.trim()) } }, include: { item: true } })
     : [];
   const lotByNumber = new Map(citedLots.map((l) => [l.lotNumber, l]));
-  // Approved grades are lots of the BOM's own items, or a Masters item of their own standing in for one; regrind the BOM allows is an item of its own.
+  // Approved grades are lots of the BOM's own items, or a Materials item of their own standing in for one; regrind the BOM allows is an item of its own.
   const regrindAlts = bom.alternates.filter((a) => a.kind === "REGRIND" && a.itemId);
   const gradeItems = await gradeItemsOf(db, bom.alternates.flatMap((a) => (a.kind === "GRADE" && a.gradeId ? [a.gradeId] : [])));
   /** The BOM material a cited item counts as: itself, or the default an alternate-grade item replaces. */

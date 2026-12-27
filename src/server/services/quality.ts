@@ -42,6 +42,9 @@ const sum = (xs: { qty: unknown }[]) => xs.reduce((a, b) => a + Number(b.qty), 0
 /** Lots made here that wait for First QC: moulded parts booked into staging. */
 const firstQcWhere = { qcStatus: "PENDING_QC" as const, grnLineId: null, returnSource: null, item: { category: "FG" as const } };
 
+/** Bought lots QA rejected that are still here: IQC lists them until they are sent back or scrapped. */
+const rejectedWhere = { qcStatus: "REJECTED" as const, parentLotId: null, grnLineId: { not: null }, balances: { some: { qty: { gt: 0 } } } };
+
 export async function iqcQueue(db: Db = defaultDb): Promise<QcRow[]> {
   const [pending, rejected] = await Promise.all([
     db.lot.findMany({
@@ -49,7 +52,7 @@ export async function iqcQueue(db: Db = defaultDb): Promise<QcRow[]> {
       include: { item: true, balances: true, grnLine: { include: { grn: true, poLine: { include: { po: { include: { supplier: true } } } } } } },
     }),
     db.lot.findMany({
-      where: { qcStatus: "REJECTED", parentLotId: null, grnLineId: { not: null }, balances: { some: { qty: { gt: 0 } } } }, orderBy: { receivedAt: "asc" },
+      where: rejectedWhere, orderBy: { receivedAt: "asc" },
       include: { item: true, balances: true, grnLine: { include: { grn: true, poLine: { include: { po: { include: { supplier: true } } } } } }, inspections: { where: { reopenedAt: null }, orderBy: { inspectedAt: "desc" }, take: 1 } },
     }),
   ]);
@@ -141,12 +144,17 @@ export async function pdiCheckQueue(db: Db = defaultDb): Promise<QcRow[]> {
 
 export const QUEUES: Record<QcStageKey, (db?: Db) => Promise<QcRow[]>> = { IQC: iqcQueue, FIRST_QC: firstQcQueue, FINAL_QC: finalQcQueue, PDI: pdiCheckQueue };
 
+const MARKED_RETURN = { rejectAction: "RETURN" as const, reopenedAt: null };
+
+/** Rejected lots for the store to send back. `marked`: only those QA has already said go back (the others still wait for QA too). */
+export const lotsToSendBack = (marked: boolean, db: Db = defaultDb) => db.lot.count({ where: { ...rejectedWhere, ...(marked && { inspections: { some: MARKED_RETURN } }) } });
+
 /** How many wait at each check, without loading the rows. */
 export async function pendingCounts(db: Db = defaultDb): Promise<Record<QcStageKey, number>> {
   const [iqc, rejected, first, press, assembly, pdi] = await Promise.all([
     db.lot.count({ where: { qcStatus: "PENDING_QC", NOT: firstQcWhere } }),
     // A lot already marked for return is the store's to send back, so it isn't QA's any more.
-    db.lot.count({ where: { qcStatus: "REJECTED", parentLotId: null, grnLineId: { not: null }, balances: { some: { qty: { gt: 0 } } }, inspections: { none: { rejectAction: "RETURN", reopenedAt: null } } } }),
+    db.lot.count({ where: { ...rejectedWhere, inspections: { none: MARKED_RETURN } } }),
     db.lot.count({ where: { ...firstQcWhere, balances: { some: { qty: { gt: 0 } } } } }),
     pendingScrap(db).then((r) => r.length),
     finalQcQueue(db).then((r) => r.length),

@@ -6,11 +6,11 @@
 // Weights in the sheet are kg; the BOM keeps grams. "Sch monthly" becomes the parts the BOM page opens with. The sheet lists the rib lock
 // clip twice on N1192494 (4 + 4); it is taken once, at 4 a part, like N1192537. A price of 0 (Microsign) is left off the price list, so
 // the clip can't be ordered until a price is entered.
+import { pathToFileURL } from "node:url";
 import { PrismaClient, type ItemCategory } from "@prisma/client";
 import { saveBomIn } from "../src/server/services/production";
 import { setFirstPrice } from "../src/server/services/prices";
-
-const db = new PrismaClient();
+import { setupLacks } from "../src/server/services/masters";
 
 const CUSTOMER = { code: "TATA-IPD-1", name: "TATA IPD-1" };
 const SUPPLIERS: Record<string, string> = { TEGRAL: "TEGRAL", SPIRE: "Spire India", ITW: "ITW India", ADDON: "ADDON", MICROSIGN: "Microsign Products", PARADISE: "PARADISE" };
@@ -34,7 +34,7 @@ const PARTS = [
   { code: "N1192537", model: "Tiago MCE II", mould: "END COVER with PAB Switch RH BLACK", qty: 2500, part: 0.058, runner: 0, shot: 0.058, lines: [["pp", 100], ["bag", 0.009], ["clip", 4]] },
 ] as const;
 
-async function main() {
+export async function loadBomsDec26(db: PrismaClient) {
   await db.$transaction(async (tx) => {
     const customer = await tx.customer.upsert({ where: { code: CUSTOMER.code }, update: {}, create: { ...CUSTOMER, segment: "AUTOMOTIVE", labelFormat: "OEM", pdirRequired: true } });
 
@@ -46,9 +46,10 @@ async function main() {
 
     const itemId: Record<string, string> = {};
     for (const [key, m] of Object.entries(MATS)) {
+      const lacks = setupLacks({ category: m.category }, m.price > 0 ? 1 : 0); // the sheet gives no stock levels, and no price for the clip
       const item = await tx.item.upsert({
         where: { code: m.code }, update: {},
-        create: { code: m.code, name: m.name, category: m.category, uom: m.uom, polymerGrade: m.polymerGrade ?? null, requiresCoa: m.category === "RM_RESIN" },
+        create: { code: m.code, name: m.name, category: m.category, uom: m.uom, polymerGrade: m.polymerGrade ?? null, requiresCoa: m.category === "RM_RESIN", setupNeeded: true, setupNote: `From the Dec-26 BOM sheet. Still needs ${lacks.join(" and ")}.` },
       });
       itemId[key] = item.id;
       if (m.price > 0 && !(await tx.priceMaster.findUnique({ where: { itemId_supplierId: { itemId: item.id, supplierId: supplierId[m.supplier] } } }))) {
@@ -75,4 +76,7 @@ async function main() {
   }, { timeout: 60_000 });
 }
 
-main().then(() => db.$disconnect()).catch(async (e) => { console.error(e); await db.$disconnect(); process.exit(1); });
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const db = new PrismaClient();
+  loadBomsDec26(db).catch((e) => { console.error(e); process.exitCode = 1; }).finally(() => db.$disconnect());
+}

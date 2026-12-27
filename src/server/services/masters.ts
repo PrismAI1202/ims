@@ -62,6 +62,27 @@ export function setupLacks(v: { category: string; minStock?: number; reorderPoin
   return lacks;
 }
 
+type Setup = { active: boolean; setupNeeded: boolean; category: string; minStock: unknown; reorderPoint: unknown; maxStock: unknown; prices: { supplier: { active: boolean } }[] };
+/** What an item added from a BOM still lacks now, wherever the rest was filled in (here, or on the supplier's page). Empty: nothing to complete. */
+export const stillLacks = (i: Setup): string[] => (i.active && i.setupNeeded
+  ? setupLacks({ category: i.category, minStock: Number(i.minStock), reorderPoint: Number(i.reorderPoint), maxStock: Number(i.maxStock) }, i.prices.filter((p) => p.supplier.active).length) : []);
+
+/** How many items added from a BOM the admin still has to complete. */
+export async function itemsToComplete(db: Db = defaultDb) {
+  const items = await db.item.findMany({ where: { setupNeeded: true, active: true }, include: { prices: { select: { supplier: { select: { active: true } } } } } });
+  return items.filter((i) => stillLacks(i).length > 0).length;
+}
+
+/**
+ * After the admin saved an item: off the list once nothing is missing. A bought item without a price or stock levels stays, or nobody would
+ * notice it can't be ordered. A part made here leaves it: one made only to order needs no stock levels.
+ */
+async function settleSetup(tx: Prisma.TransactionClient, id: string) {
+  const item = await tx.item.findUniqueOrThrow({ where: { id }, include: { prices: { select: { supplier: { select: { active: true } } } } } });
+  if (!item.setupNeeded || (BOUGHT(item.category) && stillLacks(item).length > 0)) return;
+  await tx.item.update({ where: { id }, data: { setupNeeded: false, setupNote: null } });
+}
+
 /**
  * The same, inside a transaction you already have (the BOM import creates items and BOMs together). With `from` (the item is added
  * while making a BOM), an item left without stock levels or a supplier price is put on the admin's list to complete (`setupNeeded`).
@@ -143,7 +164,9 @@ export async function saveItemWithSuppliers(id: string, raw: unknown, suppliers:
   return db.$transaction(async (tx) => {
     const item = await updateItem(id, raw, tx as unknown as Db);
     if (suppliers !== null) await syncItemSuppliersIn(tx, id, suppliers);
-    return item;
+    if (!item.setupNeeded) return item;
+    await settleSetup(tx, id);
+    return tx.item.findUniqueOrThrow({ where: { id } });
   });
 }
 
@@ -158,7 +181,6 @@ export async function updateItem(id: string, raw: unknown, db: Db = defaultDb) {
     hsnCode: v.hsnCode ?? null,
     unitPrice: undefined, // never changed here: the first one is set below, later ones are asked for and approved (prices.ts)
     packSize: v.packSize ?? null,
-    setupNeeded: false, setupNote: null, // the admin has looked at it and saved it: off their list
   };
   if (v.unitPrice !== undefined) await setFirstSellingPrice(db, id, v.unitPrice);
   return guarded("An item", () => db.item.update({ where: { id }, data }));

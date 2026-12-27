@@ -27,7 +27,7 @@ export async function requestPartsIn(tx: Tx, input: AskInput): Promise<string[]>
   for (const code of codes) {
     const item = byCode.get(code);
     if (item && item.category !== "FG") throw new DomainError(`${code} is a ${item.category.toLowerCase().replace(/_/g, " ")}, not a finished part.`);
-    if (item && !item.active) throw new DomainError(`${code} is deactivated. Ask the admin to turn it back on in Masters.`);
+    if (item && !item.active) throw new DomainError(`${code} is deactivated. Ask the admin to turn it back on in Materials.`);
     if (!item && !wanted.get(code)) throw new DomainError(`Give the part name of ${code}, so the admin knows what it is.`);
   }
   if (need.length === 0) throw new DomainError("Every part on this PO has a BOM already. There is nothing to ask for.");

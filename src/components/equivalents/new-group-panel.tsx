@@ -19,8 +19,8 @@ export function NewGroupForm({ free, items, masters }: { /** Materials with no g
   const item = free.find((i) => i.id === itemId);
   if (free.length === 0) return (
     <PanelBody>
-      <p className="text-[15px]">Every resin, masterbatch, insert and packaging material already has a group.{masters ? " Add a new material in Masters first." : " Ask an admin to add a new material first."}</p>
-      {masters && <Link href="/masters?new=1" className={actionButton("soft", "self-start")}>Open Masters</Link>}
+      <p className="text-[15px]">Every resin, masterbatch, insert and packaging material already has a group.{masters ? " Add a new material in Materials first." : " Ask an admin to add a new material first."}</p>
+      {masters && <Link href="/masters?new=1" className={actionButton("soft", "self-start")}>Open Materials</Link>}
     </PanelBody>
   );
   return (

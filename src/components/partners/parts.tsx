@@ -41,7 +41,7 @@ export function ContactCard({ c, extra, editHref }: { c: Contact; extra: [string
         <Line icon={MapPin} label="Address">{c.address ?? missing("address")}</Line>
       </dl>
       <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-1.5 border-t border-line pt-3 text-sm">
-        {([["GSTIN", c.gstin ? <span key="g" className="font-mono">{c.gstin}</span> : "Not added"], ...extra] as [string, React.ReactNode][]).map(([k, v]) => <div key={k} className="flex gap-1.5"><dt className="text-ink-3">{k}</dt><dd className="font-medium">{v}</dd></div>)}
+        {([["GSTIN", c.gstin ? <span key="g" className="font-mono">{c.gstin}</span> : editHref ? <Link key="g" href={editHref} scroll={false} className="font-semibold text-primary-ink">Add GSTIN</Link> : "Not added"], ...extra] as [string, React.ReactNode][]).map(([k, v]) => <div key={k} className="flex gap-1.5"><dt className="text-ink-3">{k}</dt><dd className="font-medium">{v}</dd></div>)}
       </dl>
     </Card>
   );

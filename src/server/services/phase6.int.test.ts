@@ -144,7 +144,7 @@ describe("equivalent groups", () => {
   });
 });
 
-describe("alternate grades picked from Masters", () => {
+describe("alternate grades picked from Materials", () => {
   it("makes each item a grade from its cheapest supplier, and lets it stand in for the material once QA approves it", async () => {
     const alt = await db.item.create({ data: { code: "RM-PP2", name: "PP Homo H-200", category: "RM_RESIN", polymerGrade: "PP" } });
     const bare = await db.item.create({ data: { code: "RM-PP3", name: "PP with no supplier", category: "RM_RESIN" } });

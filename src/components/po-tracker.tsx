@@ -6,6 +6,7 @@ import { ChevronRight, Play } from "lucide-react";
 import type { PartRow, PoSummary, WeekCell } from "@/server/services/po-tracker";
 import type { PoState } from "@/lib/po-progress";
 import type { SortBy } from "@/lib/sort";
+import { CustomerPoAmendments } from "@/components/customer-po-amendments";
 import { Badge } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { DataTable, type Column } from "@/components/ui/data-table";
@@ -159,11 +160,12 @@ function PoDetail({ po, got, today, onRetry }: { po: PoSummary; got: Loaded; tod
   if (!got.parts) return <p role="status" className="p-2 text-sm text-ink-3">Loading the parts…</p>;
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-ink-2">
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm text-ink-2">
         <span>
           {n(po.delivered)} of {n(po.qty)} delivered{po.poDate && `. PO date ${day(po.poDate)}`}{po.closeDate && `, closes by ${day(po.closeDate)}`}{po.forecast > 0 && `. Next month, not firm yet: ${n(po.forecast)}`}
-          {po.notes && <span className="block text-xs text-ink-3">{po.notes}</span>}
+          {po.notes && <span className="block max-w-[100ch] text-xs text-ink-3">{po.notes}</span>}
         </span>
+        {po.amendments > 0 && <CustomerPoAmendments poKey={po.key} poNumber={po.poNumber} count={po.amendments} />}
         {po.delivered > 0 && <Link href={`/orders/close?po=${encodeURIComponent(po.key)}`} className={cn(btnSecondaryCls, "inline-flex items-center")}>{po.status === "closed" ? "See proof of delivery" : "Upload proof of delivery"}</Link>}
         {unfinished.length > 0 && unfinished.length < parts.length && (
           <button type="button" aria-pressed={all} onClick={() => setAll(!all)} className="min-h-10 cursor-pointer font-semibold text-accent">{all ? `Show only the ${unfinished.length} not finished` : `Show all ${parts.length} parts`}</button>

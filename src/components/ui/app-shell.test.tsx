@@ -20,6 +20,16 @@ const shell = () => render(
   </AppShell>,
 );
 
+describe("work waiting", () => {
+  it("shows the numbers on the menu and the phone tabs, and keeps the page's own number when they can't be loaded", async () => {
+    path = "/stock";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: url.endsWith("work-counts"), json: async () => ({ stock: 7 }) })));
+    shell();
+    expect(await screen.findAllByRole("link", { name: /Stores.*7|7.*Stores/ })).toHaveLength(2);
+    vi.unstubAllGlobals();
+  });
+});
+
 describe("AppShell", () => {
   it("shows the plant, the menu with the current page marked, and the page", () => {
     shell();
