@@ -1,7 +1,9 @@
 import { db } from "@/server/db";
-import { jobFeed, type JobLine } from "@/server/services/job-run";
+import { jobChanges, jobFeed, type JobLine } from "@/server/services/job-run";
 import { boughtParts, type BoughtPart } from "@/server/services/lot-use";
 import { Form } from "@/components/form";
+import { Amendment } from "@/components/amendment";
+import { SeeAmendments } from "@/components/see-amendments";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, ProgressBar } from "@/components/ui";
@@ -33,9 +35,13 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
     ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: feed.feed.map((m) => ({ ...m, lots: lastFirst(m.lots, last?.lots.get(m.itemId)) })) }) : null;
   const fill = sug && { ...sug, shift: shiftAt(ended ? job.end - 1 : now) };
   const entries = await db.productionBooking.findMany({ where: { planSlotId: job.id }, orderBy: { producedAt: "desc" }, select: { id: true, bookingNumber: true, producedAt: true, shift: true, goodParts: true, rejectParts: true } });
+  const changes = await jobChanges(job.id);
   const hidden = <><input type="hidden" name="job" value={job.id} /><input type="hidden" name="range" value={range} /></>;
   return (
     <SidePanel narrow title={`${job.machine}: ${job.part}`} subtitle={`${job.run}, ${job.name}`} closeHref={closeHref}>
+      <SeeAmendments title={`Amendments to ${job.run}`} count={changes.length}>
+        {changes.map((c) => <Amendment key={c.id} title={c.what} by={c.who} at={fmtMoment(c.at)} reason={c.reason} />)}
+      </SeeAmendments>
       <datalist id="why">{REASONS.map((r) => <option key={r} value={r} />)}</datalist>
       <Card className="space-y-3">
         <div className="flex items-center justify-between gap-2">

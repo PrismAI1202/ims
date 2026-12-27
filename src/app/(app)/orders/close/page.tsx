@@ -2,13 +2,15 @@ import Link from "next/link";
 import { CheckCircle2, Search } from "lucide-react";
 import { requireView } from "@/server/auth/guard";
 import { mayCloseOrders } from "@/server/auth/permissions";
-import { needsPod, podPos, type PodPo } from "@/server/services/pod";
+import { needsPod, poChanges, podPos, type PodPo } from "@/server/services/pod";
 import { FileField } from "@/components/file-field";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
+import { Amendment, OrderAfter } from "@/components/amendment";
+import { SeeAmendments } from "@/components/see-amendments";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, DataTable, Mono, PageHeader } from "@/components/ui";
-import { fmtDay, dayStart, plantDay } from "@/lib/plant-time";
+import { fmtDay, fmtMoment, dayStart, plantDay } from "@/lib/plant-time";
 import { matches, href } from "@/lib/url";
 import { addProofAction, closeShortAction, removeProofAction, reopenShortAction } from "./actions";
 
@@ -75,11 +77,16 @@ export default async function CloseOrderPage({ searchParams }: { searchParams: P
   );
 }
 
-function PodPanel({ po, today, closeHref, error, ok }: { po: PodPo; today: string; closeHref: string; error?: string; ok?: string }) {
-  const left = po.deliveries.filter((d) => !d.proved);
+async function PodPanel({ po, today, closeHref, error, ok }: { po: PodPo; today: string; closeHref: string; error?: string; ok?: string }) {
+  const left = po.deliveries.filter((d) => !d.proved), changes = await poChanges(po.key);
   return (
     <SidePanel narrow title={po.poNumber ? `PO ${po.poNumber}` : "Order without a PO number"} subtitle={po.customer} closeHref={closeHref}>
       <Flash error={error} ok={ok} />
+      <SeeAmendments title={po.poNumber ? `Amendments to PO ${po.poNumber}` : "Amendments to this order"} count={changes.length}>
+        {changes.map((c) => (
+          <Amendment key={c.id} title={c.what === "closed" ? "Closed without sending the rest" : "Opened again"} by={c.by} at={fmtMoment(c.at)} reason={c.note}><OrderAfter lines={c.lines} dates={false} /></Amendment>
+        ))}
+      </SeeAmendments>
       <Card className="space-y-3">
         <div className="flex items-center justify-between gap-2"><p><b className="font-display text-2xl font-bold tabular-nums">{n(po.sent)}</b> <span className="text-ink-2">of {n(po.qty)} sent</span></p><Badge tone={STATE[po.state].tone}>{STATE[po.state].label}</Badge></div>
         {po.state === "sending" && <p className="text-[13px] text-ink-2">{n(po.qty - po.sent)} parts are still to be sent. You can add proof for what has gone; the PO closes after the rest is sent and proved.</p>}

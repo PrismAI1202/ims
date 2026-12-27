@@ -2,6 +2,7 @@ import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
 import { statusWord } from "@/lib/status-words";
 import { notFound } from "next/navigation";
+import type { Prisma } from "@prisma/client";
 import { Check } from "lucide-react";
 import { db } from "@/server/db";
 import { applyDuePrices } from "@/server/services/prices";
@@ -9,7 +10,7 @@ import { requirePermission, requireView, runAction } from "@/server/auth/guard";
 import { can, canView, seesCosts } from "@/server/auth/permissions";
 import {
   amendPurchaseOrder, cancelPurchaseOrder, closePurchaseOrderShort, markPoAccepted, markPoSent, reviewAmendment,
-  setPoExpedite, supplierStage, updatePurchaseOrder, type AmendChange, type LineSnap,
+  setPoExpedite, supplierStage, updatePurchaseOrder, type AmendChange,
 } from "@/server/services/purchase";
 import { pushAfter } from "@/server/push";
 import { approvePoRequest, rejectPoRequest } from "@/server/services/po-approval";
@@ -17,7 +18,9 @@ import { tellApprovers, tellLatePromise, tellPlanner, tellPriceOnPo } from "@/se
 import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { EditPoLines, type LineOption } from "@/components/order-lines";
-import { rupees } from "@/lib/price-history";
+import { lineChanged, revisions, type Snap } from "@/lib/po-revisions";
+import { Amendment, OrderAfter } from "@/components/amendment";
+import { SeeAmendments } from "@/components/see-amendments";
 import { fmtDay, plantDay } from "@/lib/plant-time";
 import { jobsAtRisk } from "@/server/services/plan-deliveries";
 import { dateField, readLines } from "@/server/line-form";
@@ -166,7 +169,23 @@ async function expedite(formData: FormData) {
 
 const day = (d: Date) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
 const when = (d: Date) => d.toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
-const fmtSnap = (s: LineSnap | null) => (s ? `${s.qty.toLocaleString()} @ ${s.price.toLocaleString()}${s.date ? ` · ${s.date}` : ""}` : "—");
+
+type PoWithAmendments = Prisma.PurchaseOrderGetPayload<{ include: { lines: { include: { item: true } }; amendments: true } }>;
+/** Every amendment, newest first, with the whole order after it. Without costs, prices are left out, and so is the reason of a change that was only about them. */
+async function amendmentsOf(po: PoWithAmendments, costs: boolean) {
+  const all = po.amendments.map((a) => ({ ...a, changes: a.changes as unknown as AmendChange[] }));
+  const ids = [...new Set(all.flatMap((a) => a.changes.map((c) => c.itemId)))]; // some are no longer on the order
+  const names = new Map((ids.length ? await db.item.findMany({ where: { id: { in: ids } }, select: { id: true, code: true, name: true, uom: true } }) : []).map((i) => [i.id, i]));
+  const now = po.lines.map((l) => ({ itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: Number(l.qty), price: Number(l.price), date: l.expectedDate?.toISOString().slice(0, 10) ?? null }));
+  const hide = (s: Snap | null) => s && { ...s, price: costs ? s.price : null };
+  // Revision 0 is not a change to the order: it notes a price that isn't the one on file.
+  const real = all.filter((a) => a.revision > 0), tables = revisions(now, real.map((a) => a.changes), names, po.status === "CANCELLED" && po.revision > 0);
+  return all.map((a) => {
+    const lines = a.revision > 0 ? tables[real.indexOf(a)] : revisions([], [a.changes], names)[0];
+    const shown = lines.map((l) => ({ ...l, before: hide(l.before), after: hide(l.after) }));
+    return { ...a, title: a.revision === 0 ? "Different price" : `R${a.revision}`, lines: shown, reason: shown.some(lineChanged) ? a.reason : "Only prices were changed." };
+  }).filter((a) => costs || a.revision > 0);
+}
 
 /** One step of the supplier hand-over: done shows when, not done shows what to do next. */
 function Step({ n, title, done, children }: { n: number; title: string; done: boolean; children: React.ReactNode }) {
@@ -212,7 +231,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const toDate = (d: Date | null | undefined) => { const v = d?.toISOString().slice(0, 10); return v && v >= today ? v : undefined; };
   // The planned jobs this order holds up, or will if it is late.
   const held = open || po.status === "PENDING_APPROVAL" ? (await jobsAtRisk()).filter((j) => j.waits.some((w) => w.po?.id === po.id) || j.short.some((s) => s.orders.some((o) => o.po === po.poNumber))) : [];
-  const unseen = po.amendments.filter((a) => !a.reviewedAt).length;
+  const amendments = await amendmentsOf(po, costs);
   const priceNote = po.amendments.find((a) => a.revision === 0);
   const tone = po.status === "CLOSED" ? "ok" : po.status === "CANCELLED" || po.status === "REJECTED" ? "danger" : po.status === "PARTIAL" || po.status === "PENDING_APPROVAL" ? "warn" : "info";
 
@@ -221,7 +240,17 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
       <CrumbTail items={[{ label: "Supplier POs", href: "/orders?dir=buy" }, { label: po.poNumber }]} />
       <PageHeader eyebrow={po.supplier.name} title={po.poNumber}
         subtitle={`Raised ${day(po.createdAt)}${po.revision ? ` · revision R${po.revision}` : ""}${po.externalRef ? ` · ref ${po.externalRef}` : ""}`}
-        right={<span className="flex flex-wrap gap-1.5">{stage && <Badge tone={po.acceptedAt ? "ok" : "neutral"}>{stage}</Badge>}<Badge tone={tone}>{statusWord(po.status)}</Badge></span>}>
+        right={<span className="flex flex-wrap items-center gap-1.5">{stage && <Badge tone={po.acceptedAt ? "ok" : "neutral"}>{stage}</Badge>}<Badge tone={tone}>{statusWord(po.status)}</Badge>
+          <SeeAmendments title={`Amendments to ${po.poNumber}`} count={amendments.length} unseen={isAdmin ? amendments.filter((a) => !a.reviewedAt).length : 0}>
+            {amendments.map((a) => (
+              <Amendment key={a.id} title={a.title} by={a.createdBy ?? "Unknown"} at={when(a.createdAt)} reason={a.reason}
+                aside={a.reviewedAt ? <span className="text-xs text-ink-3">Seen by {a.reviewedBy ?? "an admin"}, {when(a.reviewedAt)}</span>
+                  : isAdmin ? <Form action={seen}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="poId" value={po.id} /><button className={btnSecondaryCls}>Mark as seen</button></Form>
+                  : <Badge tone="warn">Not yet seen by an admin</Badge>}>
+                <OrderAfter lines={a.lines} caption={a.revision === 0 ? "Price on file, and the price on this order" : undefined} />
+              </Amendment>
+            ))}
+          </SeeAmendments></span>}>
       </PageHeader>
       <Flash error={error} ok={ok} />
 
@@ -391,43 +420,6 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
               <button className={`${btnSecondaryCls} text-danger`}>Cancel PO</button>
             </Form>
           )}
-        </Card>
-      )}
-
-      {costs && po.amendments.length > 0 && (
-        <Card className="space-y-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <Eyebrow>CHANGES</Eyebrow>
-            {unseen > 0 && <Badge tone="warn">{unseen} not yet seen by an admin</Badge>}
-          </div>
-          <ol className="space-y-3">
-            {po.amendments.map((a) => {
-              const changes = a.changes as unknown as AmendChange[];
-              return (
-                <li key={a.id} className="space-y-2 rounded-xl border border-border p-3">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2 text-[13px]">
-                    <span>{a.revision === 0 ? <strong>Different price</strong> : <Mono className="font-semibold">R{a.revision}</Mono>} · {when(a.createdAt)} · {a.createdBy ?? "Unknown"}</span>
-                    {a.reviewedAt
-                      ? <span className="text-xs text-ink-3">Seen by {a.reviewedBy ?? "an admin"} · {when(a.reviewedAt)}</span>
-                      : isAdmin ? (
-                        <Form action={seen}><input type="hidden" name="id" value={a.id} /><input type="hidden" name="poId" value={po.id} /><button className={btnSecondaryCls}>Mark as seen</button></Form>
-                      ) : <Badge tone="warn">Not yet seen</Badge>}
-                  </div>
-                  <p className="text-[13px]"><span className="text-ink-3">Reason:</span> {a.reason}</p>
-                  <ul className="space-y-0.5 text-xs">
-                    {changes.map((c) => (
-                      <li key={c.itemId}><Mono className="font-semibold">{c.code}</Mono>{" "}
-                        {a.revision === 0 && c.before && c.after ? <span>{rupees(c.before.price)} on file, <strong>{rupees(c.after.price)}</strong> on this PO</span>
-                          : !c.before ? <span className="text-ok-ink">added {fmtSnap(c.after)}</span>
-                          : !c.after ? <span className="text-danger">removed (was {fmtSnap(c.before)})</span>
-                          : <span>{fmtSnap(c.before)} → <strong>{fmtSnap(c.after)}</strong></span>}
-                      </li>
-                    ))}
-                  </ul>
-                </li>
-              );
-            })}
-          </ol>
         </Card>
       )}
     </div>
