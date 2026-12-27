@@ -203,10 +203,36 @@ export function closeGaps(ctx: PlanContext, machineIds = ctx.machines.map((m) =>
   for (const m of machineIds) { const cur = onMachine(out, m); out = withMachine(out, m, layOut(cur, new Map(cur.map((r) => [r.id, ctx.now])), ctx)); }
   return out;
 }
-/** Works every mould change out again (the change time was edited). */
-export function recalculate(ctx: PlanContext): PlanContext {
+/** What the length of a job is worked out from: run times, mould change time and OEE. */
+export type PlanRates = Pick<PlanContext, "parts" | "changeMin" | "oee">;
+/**
+ * Gives the jobs nobody has started, though their time has come (`idle`), the length the new figures say. They keep their planned start.
+ * One the figures don't change is left alone: the planner may have given it more time. One whose new time would be over already needs all
+ * of it from now, and one that now runs into something else on the machine waits for it.
+ */
+function relength(runs: PlanRun[], ctx: PlanContext, was: PlanRates): PlanRun[] {
+  const fixed = runs.filter((r) => isPinned(r, ctx.now) && !r.idle), out: PlanRun[] = [];
+  let grown = -Infinity; // the end of a job made longer here
+  for (const r of runs) {
+    if (!r.idle || !isPinned(r, ctx.now)) { out.push(r); continue; }
+    const before = mouldBefore(runs, r.start, r.id), setupMin = setupBetween(before, r, ctx);
+    const min = setupMin + workMin(r, ctx), changed = min !== setupBetween(before, r, was) + workMin(r, was);
+    let next = r;
+    if (changed) {
+      const end = r.start + min * MIN;
+      next = { ...r, setupMin, end: end > ctx.now ? end : soonest(ctx.now) + min * MIN };
+    }
+    const hits = next.start < grown || (changed && fixed.some((f) => f.start < next.end && f.end > next.start && !(f.start < r.end && f.end > r.start)));
+    if (hits) next = { ...next, start: soonest(ctx.now), end: soonest(ctx.now) + (next.end - next.start) }; // laid out again behind them
+    else if (changed) grown = Math.max(grown, next.end);
+    out.push(next);
+  }
+  return out;
+}
+/** Works the plan out again after a run time, mould change time or the OEE was edited; `was` is what they were before. */
+export function recalculate(ctx: PlanContext, was: PlanRates): PlanContext {
   let out = ctx;
-  for (const m of new Set(ctx.runs.map((r) => r.machineId))) { const cur = onMachine(out, m); out = withMachine(out, m, layOut(cur, anchors(cur), ctx)); }
+  for (const m of new Set(ctx.runs.map((r) => r.machineId))) { const cur = onMachine(out, m); out = withMachine(out, m, layOut(relength(cur, ctx, was), anchors(cur), ctx)); }
   return out;
 }
 

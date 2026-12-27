@@ -12,7 +12,7 @@ import { defaultBin } from "./store-bins";
 import { hasApprovedFirstOff } from "./firstoff";
 import { afterBooking, jobToBook } from "./job-run";
 import { countedUse } from "./lot-use";
-import { lockPlan, recalculatePlan } from "./planning";
+import { lockPlan, planRates, recalculatePlan } from "./planning";
 import { bomSecPerPart } from "@/lib/machine-plan";
 
 type Db = PrismaClient;
@@ -151,9 +151,9 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
 
 export async function saveBom(input: SaveBomInput, db: Db = defaultDb) {
   const timeOf = async () => { const b = await db.bom.findUnique({ where: { fgItemId: input.fgItemId }, include: { mould: true } }); return b && bomSecPerPart(b); };
-  const before = await timeOf();
+  const before = await timeOf(), was = before === null ? null : await planRates(db);
   const saved = await db.$transaction((tx) => saveBomIn(tx, input));
-  if (before !== null && before !== (await timeOf())) await recalculatePlan(db); // its planned jobs get their new length
+  if (was && before !== (await timeOf())) await recalculatePlan(was, db); // its planned jobs get their new length
   return saved;
 }
 

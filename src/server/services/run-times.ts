@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { cycleOf, runTimeProblem } from "@/lib/run-time";
 import { DomainError } from "./inventory";
-import { recalculatePlan } from "./planning";
+import { planRates, recalculatePlan } from "./planning";
 
 // Run times: how fast each mould makes parts, on any machine (the mould's own cycle and change time) and on each machine it has a
 // time for (MouldMachine). The machine plan reads both through planContext; this is the Moulds & Machines table that sets them.
@@ -60,6 +60,7 @@ export async function saveRunTime(input: SaveRunTime, db: Db = defaultDb) {
   const bad = runTimeProblem({ ...input, cavities: mould.cavities });
   if (bad) throw new DomainError(bad.message, bad.fields);
   const cycle = Math.round(cycleOf(input.secPerPart, mould.cavities) * 1e6) / 1e6; // fine enough to give back the parts per hour that was typed
+  const was = await planRates(db);
   await db.$transaction(async (tx) => {
     if (input.machineId === null) {
       await tx.mould.update({ where: { id: mould.id }, data: { idealCycleSec: cycle, changeMin: input.setupMin } });
@@ -71,13 +72,14 @@ export async function saveRunTime(input: SaveRunTime, db: Db = defaultDb) {
     const data = { cycleSec: cycle, setupMin: input.setupMin };
     await tx.mouldMachine.upsert({ where: { mouldId_machineId: { mouldId: mould.id, machineId: machine.id } }, create: { mouldId: mould.id, machineId: machine.id, ...data }, update: data });
   });
-  await recalculatePlan(db);
+  await recalculatePlan(was, db);
 }
 
 /** Takes a machine's time off a mould: the plan goes back to the mould's own time there. */
 export async function removeRunTime(id: string, db: Db = defaultDb) {
   const row = await db.mouldMachine.findUnique({ where: { id } });
   if (!row) throw new DomainError("That run time is already gone.");
+  const was = await planRates(db);
   await db.mouldMachine.delete({ where: { id } });
-  await recalculatePlan(db);
+  await recalculatePlan(was, db);
 }

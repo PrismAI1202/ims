@@ -3,7 +3,7 @@ import { db as defaultDb } from "@/server/db";
 import { fmtDate, plantDay } from "@/lib/plant-time";
 import { DomainError } from "./inventory";
 import { aggregate, reliability } from "./oee";
-import { recalculatePlan } from "./planning";
+import { planRates, recalculatePlan } from "./planning";
 import { getShiftMinutes } from "./settings";
 import { hoursBetween, machinePmStatus, pmChecksOf, type MachinePmStatus } from "@/lib/machine-pm";
 
@@ -157,6 +157,7 @@ export async function updateMouldSettings(input: MouldSettingsInput, db: Db = de
   const err = validateMouldSettings(input);
   if (err) throw new DomainError(err);
   if (!(await db.mould.findUnique({ where: { id: input.mouldId } }))) throw new DomainError("Unknown mould.");
+  const was = await planRates(db);
   const saved = await db.mould.update({
     where: { id: input.mouldId },
     data: {
@@ -166,7 +167,7 @@ export async function updateMouldSettings(input: MouldSettingsInput, db: Db = de
       pmIntervalShots: input.pmIntervalShots, lifeShots: input.lifeShots, openingShots: input.openingShots,
     },
   });
-  await recalculatePlan(db); // the plan's times come from these figures
+  await recalculatePlan(was, db); // the plan's times come from these figures
   return saved;
 }
 

@@ -100,8 +100,35 @@ describe("changing the plan", () => {
   });
   it("uses a new default change time for jobs that haven't started", () => {
     const c = build(job("a", "A", 1, 1), job("b", "B", 3, 1));
-    const d = recalculate({ ...c, changeMin: 30 });
+    const d = recalculate({ ...c, changeMin: 30 }, c);
     expect([at(d, "a"), at(d, "b")]).toEqual([[1, 2.5, 30], [2.5, 4, 30]]);
+  });
+});
+
+describe("a job nobody started, when a run time changes", () => {
+  const idle = (o: Partial<PlanRun> = {}) => job("i", "A", -2, 8, { setupMin: 60, end: NOW + 7 * HOUR, idle: true, ...o }); // planned -2 to 7: 1 h change, 8 h moulding
+  const fast = (c: PlanContext, sec: number): PlanContext => ({ ...c, parts: { ...c.parts, A: part("A", "X", { secPerPart: sec }) } });
+  it("gets its new length from its planned start, and the jobs behind move with it", () => {
+    const c = insertRun(base([idle()]), job("b", "B", 1, 1));
+    expect(at(c, "b")).toEqual([7, 9, 60]);
+    const quick = recalculate(fast(c, 0.425), c), slow = recalculate(fast(c, 1.7), c);
+    expect([at(quick, "i"), at(quick, "b")]).toEqual([[-2, 3, 60], [3, 5, 60]]);
+    expect([at(slow, "i"), at(slow, "b")]).toEqual([[-2, 15, 60], [15, 17, 60]]);
+  });
+  it("still gets all its time when the new time would be over already", () => {
+    const c = base([idle()]);
+    expect(at(recalculate(fast(c, 0.0425), c), "i")).toEqual([-2, 1.4, 60]); // 1 h change and 24 min, from now
+  });
+  it("is left alone when it is running, or when the change isn't about it", () => {
+    const running = base([idle({ idle: undefined })]), more = base([idle({ end: NOW + 12 * HOUR })]); // given more time by hand
+    expect(at(recalculate(fast(running, 1.7), running), "i")).toEqual([-2, 7, 60]);
+    expect(at(recalculate({ ...more, parts: { ...more.parts, B: part("B", "Y", { secPerPart: 5 }) } }, more), "i")).toEqual([-2, 12, 60]);
+  });
+  it("waits for maintenance it would now run into", () => {
+    const pm = { ...job("pm", "A", 8, 0), kind: "PM" as const, end: NOW + 10 * HOUR, mouldId: null, fgItemId: null, qty: null };
+    const c = base([idle(), pm]), d = recalculate(fast(c, 1.7), c);
+    expect(at(d, "pm").slice(0, 2)).toEqual([8, 10]);
+    expect(at(d, "i")).toEqual([10, 27, 60]);
   });
 });
 

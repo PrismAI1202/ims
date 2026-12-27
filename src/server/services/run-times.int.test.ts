@@ -43,6 +43,16 @@ describe("run times", () => {
     expect((slot.endAt.getTime() - slot.startAt.getTime()) / 60000).toBe(260);
   });
 
+  it("give a job that is past its planned start, but not started, its new length; a running one keeps its own", async () => {
+    const start = Date.now() - HOUR, add = (startedAt: Date | null, machineId: string) => db.planSlot.create({ data: { machineId, startAt: new Date(start), endAt: new Date(start + 100 * HOUR), setupMin: 60, qty: 10200, kind: "JOB", mouldId: ids.mould, fgItemId: ids.fg, startedAt } });
+    const waiting = await add(null, ids.fast), running = await add(new Date(start), ids.slow);
+    const hours = async (id: string) => { const s = await db.planSlot.findUniqueOrThrow({ where: { id } }); return [s.startAt.getTime() - start, (s.endAt.getTime() - s.startAt.getTime()) / HOUR]; };
+    await saveRunTime({ mouldId: ids.mould, machineId: ids.fast, secPerPart: 3, setupMin: 60 }, db); // 10,200 x 3 s at 85% = 10 h
+    await saveRunTime({ mouldId: ids.mould, machineId: ids.slow, secPerPart: 3, setupMin: 60 }, db);
+    expect(await hours(waiting.id)).toEqual([0, 11]);
+    expect(await hours(running.id)).toEqual([0, 100]);
+  });
+
   it("set the mould's own time on Default, use the mould's cavities, and keep the shot when the cavities change", async () => {
     await saveRunTime({ mouldId: ids.mould, machineId: ids.fast, secPerPart: 12, setupMin: null }, db);
     await saveRunTime({ mouldId: ids.mould, machineId: null, secPerPart: 15, setupMin: 45 }, db);

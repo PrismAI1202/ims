@@ -3,7 +3,7 @@ import { db as defaultDb } from "@/server/db";
 import { forMoulding } from "./bom-math";
 import {
   changeQty, closeGaps, PLAN_OEE, insertRun, moveRun, recalculate, removeRuns, secPerPart, soonest, whyNotOn,
-  type PlanContext, type PlanPart, type PlanRun,
+  type PlanContext, type PlanRates, type PlanPart, type PlanRun,
 } from "@/lib/machine-plan";
 import { checkPlan, MAX_PLAN_ROWS, type PlanSheetRow, type PoLine } from "@/lib/plan-sheet";
 import { carried, carryTo, mostParts, newShorts, freeStock, readyTimes, stopped, stopText, type AskedFor, type Incoming, type NotCounted, type PlanMaterials } from "@/lib/plan-materials";
@@ -387,13 +387,15 @@ export async function closePlanGaps(machineId: string | null, db: Db = defaultDb
 /** The plant's planning OEE: every job without one of its own is worked out again. */
 export async function setPlanOee(pct: number, db: Db = defaultDb, now = new Date()) {
   checkOeePct(pct);
-  return change(db, now, async (ctx, tx) => { await savePlanOeePct(pct, tx); return recalculate({ ...ctx, oee: pct / 100 }); });
+  return change(db, now, async (ctx, tx) => { await savePlanOeePct(pct, tx); return recalculate({ ...ctx, oee: pct / 100 }, ctx); });
 }
 export async function setMouldChange(minutes: number, db: Db = defaultDb, now = new Date()) {
-  return change(db, now, async (ctx, tx) => { await saveMouldChangeMin(minutes, tx); return recalculate({ ...ctx, changeMin: minutes }); });
+  return change(db, now, async (ctx, tx) => { await saveMouldChangeMin(minutes, tx); return recalculate({ ...ctx, changeMin: minutes }, ctx); });
 }
-/** After a mould's run time, or its cycle or change time, was edited. */
-export const recalculatePlan = (db: Db = defaultDb, now = new Date()) => change(db, now, recalculate);
+/** The figures the plan works from now. Read them before editing a run time, for `recalculatePlan`. */
+export const planRates = async (db: Db = defaultDb): Promise<PlanRates> => { const { parts, changeMin, oee } = await planContext(db); return { parts, changeMin, oee }; };
+/** After a mould's run time, or its cycle or change time, was edited; `was` is what `planRates` said before. */
+export const recalculatePlan = (was: PlanRates, db: Db = defaultDb, now = new Date()) => change(db, now, (ctx) => recalculate(ctx, was));
 
 /** Saves a plan from Excel. The rows are checked again here against the plan as it is now. */
 export async function importPlan(input: { rows: PlanSheetRow[]; replace: boolean; userId?: string }, db: Db = defaultDb, now = new Date()): Promise<{ added: number; removed: number }> {
