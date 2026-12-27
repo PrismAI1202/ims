@@ -6,7 +6,7 @@ const EVENT = "short-message";
 /** Shows a short message at the top of the page for two seconds, or longer when it has to be read: "Copied", "Koylene ADL approved for all parts." */
 export const say = (text: string, ms = 2000) => { window.dispatchEvent(new CustomEvent(EVENT, { detail: { text, ms } })); };
 
-/** Where `say` shows. One per page: on Traceability the search box carries it. At the top, so it never covers Next. */
+/** Where `say` shows. The app frame carries it, so every screen has exactly one. At the top, so it never covers Next. */
 export function ShortMessage() {
   const [text, setText] = useState("");
   useEffect(() => {

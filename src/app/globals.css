@@ -240,6 +240,10 @@ th[data-sortable][aria-sort="descending"]::after {
   }
 }
 
+/* Equivalent groups: the panel slides in from the right. */
+@keyframes panel-in { from { transform: translateX(60px); opacity: 0; } }
+@keyframes panel-fade { from { opacity: 0; } }
+
 /* Traceability: details slide in from the side you are heading to. */
 @keyframes trace-from-next { from { opacity: 0; transform: translateX(18px); } }
 @keyframes trace-from-prev { from { opacity: 0; transform: translateX(-18px); } }

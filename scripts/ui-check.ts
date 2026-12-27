@@ -9,7 +9,7 @@ const BASE = process.env.UI_CHECK_URL ?? "http://localhost:3000";
 const list = (x?: string) => (x ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 const only = list(process.env.UI_CHECK_PAGES);
 const PAGES = [
-  ...(only.length ? only : ["/ui", "/dashboard", "/stock", "/grn", "/quality", "/orders", "/masters", "/demand", "/partners", "/partners/prices", "/trace"]),
+  ...(only.length ? only : ["/ui", "/dashboard", "/stock", "/grn", "/quality", "/orders", "/masters", "/demand", "/partners", "/partners/prices", "/trace", "/bom/groups", "/bom/groups?panel=new"]),
   ...list(process.env.UI_CHECK_TRACE).map((code) => `/trace?q=${encodeURIComponent(code)}`),
 ];
 const WIDTHS = [390, 1280];

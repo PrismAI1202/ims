@@ -6,6 +6,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { cn } from "./cn";
 import { inputClass } from "./input-class";
 import { OptionList, type Option } from "./option-list";
+import { usePortalHome } from "./portal-home";
 import { Sheet } from "./sheet";
 import { useInvalid } from "./use-invalid";
 import { useIsPhone } from "./use-is-phone";
@@ -26,7 +27,7 @@ export function Combobox({ name, label, options, defaultValue = "", placeholder,
   const [q, setQ] = useState("");
   const hidden = useRef<HTMLInputElement>(null);
   const invalid = useInvalid(hidden);
-  const phone = useIsPhone();
+  const phone = useIsPhone(), home = usePortalHome();
   const picked = options.find((o) => o.value === value);
 
   const shown = useMemo(() => {
@@ -67,7 +68,7 @@ export function Combobox({ name, label, options, defaultValue = "", placeholder,
       ) : (
         <Popover.Root open={open} onOpenChange={(o) => { setOpen(o); if (!o) setQ(""); }}>
           <Popover.Trigger asChild>{trigger}</Popover.Trigger>
-          <Popover.Portal>
+          <Popover.Portal container={home}>
             <Popover.Content align="start" sideOffset={6}
               className="z-50 w-[max(var(--radix-popover-trigger-width),20rem)] max-w-[calc(100vw-2rem)] rounded-[10px] border border-line bg-surface text-ink shadow-md">
               {list("menu")}

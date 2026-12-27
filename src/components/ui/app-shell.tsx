@@ -1,5 +1,6 @@
 "use client";
 
+import { ShortMessage } from "@/components/short-message";
 import { createElement, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -40,6 +41,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
   return (
     <CrumbProvider>
     <div className="flex min-h-dvh flex-col bg-canvas text-ink">
+      <ShortMessage />
       {/* Top bar */}
       <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center gap-x-2 border-b border-line bg-surface px-3 print:hidden">
         <div className="flex min-w-0 items-center gap-2 rounded-[10px] px-2">

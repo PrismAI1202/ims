@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import { ScanButton } from "@/components/scan-button";
 import { Spinner, ActionButton, actionButton } from "@/components/action-button";
-import { say, ShortMessage } from "@/components/short-message";
+import { say } from "@/components/short-message";
 import { cn } from "@/components/ui/cn";
 import { codeOf } from "@/lib/scan-parse";
 import { SEARCH_FOR, traceHref, type SearchFor } from "@/lib/trace";
@@ -134,7 +134,6 @@ export function TraceSearch({ initial = "", variant = "page", large = false, lab
           : "flex size-11 flex-none items-center justify-center rounded-md text-ink-2 hover:bg-surface-sunken"} />
       {large ? <ActionButton level="main" type="submit" busy={pending} busyLabel="Tracing…" className="min-h-11 rounded-md">Trace</ActionButton> : <button type="submit" tabIndex={-1} className="sr-only">Trace</button>}
       <span aria-live="polite" className="sr-only">{said}</span>
-      <ShortMessage />
       {ready && (
         <div className={cn("absolute top-full z-40 mt-1.5 flex max-h-[min(45dvh,26rem)] flex-col overflow-y-auto rounded-[10px] border border-border-strong bg-surface p-1.5 shadow-md md:max-h-[60dvh]", bar ? "right-0 w-[min(34rem,calc(100vw-1.5rem))]" : "inset-x-0")}>
           {showing === "recent" && !failed && <p className="px-2.5 pb-1 pt-1.5 text-sm font-semibold text-ink-2">Recent searches</p>}

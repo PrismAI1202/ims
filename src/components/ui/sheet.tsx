@@ -1,14 +1,16 @@
 "use client";
 
 import { Drawer } from "vaul";
+import { usePortalHome } from "./portal-home";
 
 /** Bottom sheet for phones: drag handle, title, scrolling body, optional footer pinned at the bottom. */
 export function Sheet({ open, onOpenChange, title, children, footer }: {
   open: boolean; onOpenChange: (open: boolean) => void; title: string; children: React.ReactNode; footer?: React.ReactNode;
 }) {
+  const home = usePortalHome();
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange}>
-      <Drawer.Portal>
+      <Drawer.Portal container={home}>
         <Drawer.Overlay className="fixed inset-0 z-40 bg-scrim" />
         <Drawer.Content aria-describedby={undefined}
           className="fixed inset-x-0 bottom-0 z-50 flex max-h-[88dvh] flex-col rounded-t-2xl bg-surface text-ink shadow-md outline-none">

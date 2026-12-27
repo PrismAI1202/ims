@@ -46,7 +46,7 @@ describe("the start page", () => {
   });
   it("says so when an empty box is searched, or the list can't be loaded", async () => {
     reply = () => new Error("offline");
-    render(<TraceStart />);
+    render(<><ShortMessage /><TraceStart /></>);
     fireEvent.click(screen.getByRole("button", { name: "Trace" }));
     expect(await screen.findByText("Type or scan a code first")).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
