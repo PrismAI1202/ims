@@ -217,13 +217,14 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
       )}
 
       {!panel && <>
+      {/* Above everything it filters: the drafts and the list. */}
+      <SearchBar q={q} scan={{ title: "Scan a part or material" }} placeholder="Search every part by name, code, mould or material" clearHref="/bom" />
       <BomDrafts remove={removeDraftAction} total={drafts.length} rows={foundDrafts.map((d) => ({
         id: d.id, kind: d.kind, code: d.code, name: d.name, note: d.note, by: d.by, on: d.updatedAt.toISOString(),
         href: `/bom?draft=${d.id}`,
       }))} />
       <BomRequests rows={requests.map((r) => ({ id: r.id, code: r.code, name: r.name, note: r.note, by: r.requestedBy, on: r.createdAt.toISOString(), po: r.customerPo?.poNumber ?? null, customer: r.customerPo?.customer.name ?? null, draftId: r.draftId }))} refuse={refuse} />
 
-      <SearchBar q={q} scan={{ title: "Scan a part or material" }} placeholder="Search every part by name, code, mould or material" clearHref="/bom" />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Chips chips={[
           { href: href("/bom", { show: "plan" }), label: "On the machines", active: plan, n: planned.length },
