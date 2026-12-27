@@ -59,7 +59,8 @@ export function StageList({ stages, status }: { stages: Step[]; status: string }
     const el = box.current, on = el?.querySelector<HTMLElement>('[aria-current="step"]');
     if (!el || !on || el.scrollHeight <= el.clientHeight) return;
     const top = on.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
-    if (top < el.scrollTop) el.scrollTop = top - 8; else if (top + on.offsetHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + on.offsetHeight - el.clientHeight + 8;
+    if (top < el.scrollTop + 48) el.scrollTop = top - 56; // clear of the line that stays at the top of the list
+    else if (top + on.offsetHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + on.offsetHeight - el.clientHeight + 8;
   }, [at]);
   function onKey(e: React.KeyboardEvent) {
     const to = { ArrowDown: Math.min(at + 1, last), ArrowUp: Math.max(at - 1, 0), Home: 0, End: last }[e.key];
@@ -71,7 +72,7 @@ export function StageList({ stages, status }: { stages: Step[]; status: string }
   return (
     <nav ref={box} aria-label="Stages"
       className="flex min-w-0 flex-col gap-3 print:hidden lg:sticky lg:top-[9.5rem] lg:max-h-[calc(100dvh-10.5rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:rounded-[10px] lg:bg-surface lg:p-2 xl:top-[7.25rem] xl:max-h-[calc(100dvh-8.25rem)]">
-      <p className="text-sm font-semibold lg:px-2 lg:pt-1.5">{status}</p>
+      <p className="text-sm font-semibold lg:sticky lg:-top-2 lg:z-10 lg:-mx-2 lg:-mt-2 lg:bg-surface lg:px-4 lg:pb-1.5 lg:pt-3.5">{status}</p>
       <div role="group" aria-label="Groups of stages" className="grid grid-cols-4 gap-1.5 lg:hidden">
         {STAGE_GROUPS.map((g, i) => (
           <button key={g.name} type="button" aria-pressed={i === group} onClick={() => { const here = stages.findIndex((s) => s.here); if (i !== group) pick(groupAt(here) === i ? here : g.from); }}

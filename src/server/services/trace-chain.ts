@@ -28,7 +28,7 @@ export interface MaterialCard {
   /** Regrind is made here: the run it came from, one step at a time. */
   regrind: { run: string; steps: { name: string; text: string; links: { code: string; text: string }[] }[] } | null;
 }
-export interface StageView { name: string; short: string; state: StageState; chip: string; doc: string; docQ?: string; who: string; when: string; facts: Fact[]; notes: Note[]; materials: MaterialCard[]; /** What went out on the issue slips, item by item. */ issued?: IssuedItem[]; /** Which bins the material went into, item by item. */ binned?: BinnedItem[]; here: boolean }
+export interface StageView { name: string; state: StageState; chip: string; doc: string; docQ?: string; who: string; when: string; facts: Fact[]; notes: Note[]; materials: MaterialCard[]; /** What went out on the issue slips, item by item. */ issued?: IssuedItem[]; /** Which bins the material went into, item by item. */ binned?: BinnedItem[]; here: boolean }
 export interface BinnedItem { code: string; name: string; uom: string; bin: string; /** What came into the bin, from staging or another bin. */ putIn: number; /** What is there now. */ now: number }
 /** `withProduction`: for the job, not booked as used. `toReturn`: given beyond what the job needs and not back yet. Both null for consumables, which don't come back. */
 export interface IssuedItem { code: string; name: string; uom: string; issued: number; returned: number; withProduction: number | null; toReturn: number | null }
@@ -295,7 +295,7 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
 
   // ── stages ──
   const raw: RawState[] = [];
-  const st: Omit<StageView, "name" | "short" | "state" | "chip" | "here">[] = [];
+  const st: Omit<StageView, "name" | "state" | "chip" | "here">[] = [];
   const put = (state: RawState, x: Partial<(typeof st)[number]> & { doc: string }) => { raw.push(state); st.push({ who: "", when: "", facts: [], notes: [], materials: [], ...x }); };
   const qcFacts = (rs: typeof reports): Fact[] => rs.flatMap((r) => [{ label: REPORT[r.stage], value: `${r.reportNumber ?? "No number"} · ${n(r.passQty) ? `${fmt(n(r.passQty))} passed` : r.decision.toLowerCase()}${n(r.failQty) ? `, ${fmt(n(r.failQty))} failed` : ""}`, qa: { stage: r.stage, id: r.id } }]);
 

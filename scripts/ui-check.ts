@@ -1,10 +1,17 @@
 // Usage: UI_CHECK_EMAIL=… UI_CHECK_PASSWORD=… npm run ui:check   (app running at UI_CHECK_URL, default http://localhost:3000)
+// UI_CHECK_TRACE=LOT-…,GRN-…  also opens these codes on Traceability (demo data is reset, so none are written here).
+// UI_CHECK_PAGES=/trace,/stock  checks only these. UI_CHECK_BROWSER=chrome uses the installed Chrome instead of Playwright's own.
 import { mkdirSync } from "node:fs";
 import { chromium, type Page } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 
 const BASE = process.env.UI_CHECK_URL ?? "http://localhost:3000";
-const PAGES = ["/ui", "/dashboard", "/stock", "/grn", "/quality", "/orders", "/masters", "/demand", "/partners", "/partners/prices"];
+const list = (x?: string) => (x ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const only = list(process.env.UI_CHECK_PAGES);
+const PAGES = [
+  ...(only.length ? only : ["/ui", "/dashboard", "/stock", "/grn", "/quality", "/orders", "/masters", "/demand", "/partners", "/partners/prices", "/trace"]),
+  ...list(process.env.UI_CHECK_TRACE).map((code) => `/trace?q=${encodeURIComponent(code)}`),
+];
 const WIDTHS = [390, 1280];
 const THEMES = ["light", "dark"] as const;
 const OUT = "ui-check-output";
@@ -33,7 +40,7 @@ async function overflow(page: Page) {
 
 async function main() {
   mkdirSync(OUT, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: process.env.UI_CHECK_BROWSER });
   let failed = false;
   for (const width of WIDTHS) {
     for (const theme of THEMES) {
@@ -47,7 +54,7 @@ async function main() {
       await page.evaluate((t) => localStorage.setItem("theme", t), theme);
       for (const path of PAGES) {
         await page.goto(BASE + path, { waitUntil: "networkidle" });
-        const name = `${path.replaceAll("/", "_") || "_root"}-${width}-${theme}`;
+        const name = `${path.replace(/[/?=%]/g, "_") || "_root"}-${width}-${theme}`;
         await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true });
         const bad = await overflow(page);
         if (bad.length) { failed = true; console.error(`OVERFLOW ${name}: ${bad.join(" | ")}`); }

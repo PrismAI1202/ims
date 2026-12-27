@@ -39,6 +39,9 @@ Errors look like `{ "error": "message" }` with status `401` (no or invalid crede
 | `POST /items` | `masters.manage` | Create an item (part, resin, masterbatch, insert, packaging) and optionally its supplier and buying price; used by the BOM editor. |
 | `GET /bom-template` | `bom.manage` | CSV template for importing BOMs from a file. |
 | `GET /po-template` | `po.manage` | CSV template for importing supplier POs from a file (Orders → Import from file). |
+| `GET /trace-search?q=…` | `trace` view | Codes of every kind that match what is typed: `[{ type, code, desc }]`. `for=finished\|material\|order` keeps the kinds of one start card. |
+| `GET /trace-recents` | `trace` view | The signed-in user's own recent searches, newest first: `[{ code, type }]` (up to 8). |
+| `POST /trace-recents` / `DELETE /trace-recents` | `trace` view | Remember a search (`{ code }`; answers `{ kept }`, false for a code that finds nothing), or forget them all. |
 | `GET /health` | none | `{ "ok": true }`, or 503 if the database is unreachable. |
 
 ## `POST /sync`: offline-safe operations

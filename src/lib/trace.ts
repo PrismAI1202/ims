@@ -2,10 +2,10 @@
 // server/services/trace-chain.ts.
 
 export const STAGES = [
-  { name: "Customer PO", short: "PO" }, { name: "Production plan", short: "Plan" }, { name: "Material receipt & IQC", short: "GRN · IQC" },
-  { name: "Put-away", short: "Put-away" }, { name: "MR slip & issue", short: "Issue" }, { name: "Production run", short: "Run" },
-  { name: "First QC", short: "First QC" }, { name: "WIP store & assembly", short: "WIP" }, { name: "Final QC & packing", short: "Pack" },
-  { name: "FG store", short: "FG" }, { name: "Dispatch", short: "Dispatch" }, { name: "Proof of delivery", short: "POD" },
+  { name: "Customer PO" }, { name: "Production plan" }, { name: "Material receipt & IQC" },
+  { name: "Put-away" }, { name: "MR slip & issue" }, { name: "Production run" },
+  { name: "First QC" }, { name: "WIP store & assembly" }, { name: "Final QC & packing" },
+  { name: "FG store" }, { name: "Dispatch" }, { name: "Proof of delivery" },
 ] as const;
 
 /** Where each stage sits, so a search can say "You searched here". */
