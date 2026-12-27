@@ -277,9 +277,9 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const customerPos = (track && !sp.q && !sp.party ? track : await poTracker({ filter: "open" })).counts;
   const lateNote = (late: number) => (late > 0 ? { note: `${late.toLocaleString("en-IN")} late`, urgent: true } : { note: "None late" });
   const rail: RailItem[] = [
-    { key: "in", group: "In, what we buy", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...lateNote(latePo) },
-    { key: "pos", group: "Out, what customers order", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...lateNote(customerPos.overdue) },
-    { key: "dispatches", group: "Out, what customers order", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
+    { key: "in", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...lateNote(latePo) },
+    { key: "pos", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...lateNote(customerPos.overdue) },
+    { key: "dispatches", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
   ];
   const openKey = side === "in" ? "in" : outView;
 
