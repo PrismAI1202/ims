@@ -203,7 +203,7 @@ export default async function BomDetail({
                 </DataTable>
               )}
               {notAllowed.length > 0 && <p className="text-xs text-ink-3">Approved by QA, not allowed here: {notAllowed.map((x) => `${x.gradeName} (${x.itemCode})`).join(", ")}</p>}
-              {pending > 0 && <p className="text-xs text-ink-3">{pending} waiting for QA</p>}
+              {pending > 0 && <p className="text-xs text-ink-3">{pending} waiting for admin</p>}
             </section>
         </div>
       )}

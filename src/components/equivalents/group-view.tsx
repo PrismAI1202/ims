@@ -83,13 +83,13 @@ export function GroupView({ g, manage, review, category, items, suppliers }: {
       <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
         <div className="flex min-w-0 flex-col gap-8">
           {waiting.length > 0 && (
-            <section aria-label="Waiting for QA" className="flex flex-col gap-3">
-              <Title>Waiting for QA</Title>
+            <section aria-label="Waiting for admin" className="flex flex-col gap-3">
+              <Title>Waiting for admin</Title>
               {waiting.map((x, i) => (
                 <article key={x.id} className="flex flex-col gap-3 rounded-[10px] bg-warn-bg p-4 md:flex-row md:items-center md:justify-between">
                   <div className="flex min-w-0 flex-col">
                     <h3 className="text-base font-semibold [overflow-wrap:anywhere] lg:text-[19px]">{x.gradeName}</h3>
-                    <p className="text-[15px] text-warn-ink">{x.supplierName} · {review ? "waiting for your decision" : "waiting for a QA inspector"}</p>
+                    <p className="text-[15px] text-warn-ink">{x.supplierName} · {review ? "waiting for your decision" : "waiting for admin"}</p>
                     {x.decisionNote && <p className="text-[15px]">Reopened: {x.decisionNote}</p>}
                   </div>
                   {review ? <ActionButton level={i === 0 ? "main" : "soft"} className="flex-none" aria-label={waiting.length > 1 ? `Review grade ${x.gradeName}` : undefined} onClick={() => panel.open("review", x.id)}>Review grade</ActionButton> : <Documents x={x} />}

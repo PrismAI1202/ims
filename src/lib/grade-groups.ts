@@ -12,15 +12,15 @@ const isLow = (g: GroupFacts) => g.onHand < g.min;
 export function groupState(g: GroupFacts): { tone: "ok" | "warn" | "danger"; text: string } {
   const ok = count(g, "APPROVED"), waiting = count(g, "PENDING_QA");
   if (isLow(g)) return { tone: "danger", text: `Below minimum${ok === 0 ? ", and no approved grade" : ok === 1 ? ", and only one approved source" : ""}` };
-  if (ok === 0) return waiting ? { tone: "warn", text: `No approved grade yet. ${waiting} waiting for QA` } : { tone: "danger", text: g.grades.length ? "No approved grade" : "No grades yet" };
-  if (ok === 1) return { tone: "warn", text: `Only one approved source${waiting ? `. ${waiting} waiting for QA` : ""}` };
-  if (waiting) return { tone: "warn", text: `${waiting} grade${waiting === 1 ? "" : "s"} waiting for QA` };
+  if (ok === 0) return waiting ? { tone: "warn", text: `No approved grade yet. ${waiting} waiting for admin` } : { tone: "danger", text: g.grades.length ? "No approved grade" : "No grades yet" };
+  if (ok === 1) return { tone: "warn", text: `Only one approved source${waiting ? `. ${waiting} waiting for admin` : ""}` };
+  if (waiting) return { tone: "warn", text: `${waiting} grade${waiting === 1 ? "" : "s"} waiting for admin` };
   return { tone: "ok", text: `${ok} approved sources` };
 }
 
 export const GROUP_FILTERS = [
   { key: "all", label: "All", is: () => true },
-  { key: "waiting", label: "Waiting for QA", is: (g: GroupFacts) => count(g, "PENDING_QA") > 0 },
+  { key: "waiting", label: "Waiting for admin", is: (g: GroupFacts) => count(g, "PENDING_QA") > 0 },
   { key: "needs", label: "Needs a grade", is: (g: GroupFacts) => count(g, "APPROVED") < 2 },
   { key: "low", label: "Below minimum", is: isLow },
 ] as const;

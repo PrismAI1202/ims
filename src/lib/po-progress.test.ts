@@ -94,7 +94,7 @@ describe("deliveryState", () => {
   const say = (over: object, sentOn: string | null = null) => { const s = deliveryState(w(over), "2026-12-16", sentOn); return `${s.status} | ${s.detail}`; };
   it("judges what has left by the day it left", () => {
     expect(say({ delivered: 100, toDo: 0 }, "2026-12-20")).toBe("On time | Sent 20 Dec");
-    expect(say({ delivered: 100, toDo: 0 }, "2026-12-22")).toBe("Late | Sent 22 Dec, 2 days late");
+    expect(say({ delivered: 100, toDo: 0 }, "2026-12-22")).toBe("Overdue | Sent 22 Dec, 2 days late");
     expect(say({ delivered: 100, toDo: 0 })).toMatch(/^Delivered/);
   });
   it("says the worst thing true of what is still to send", () => {

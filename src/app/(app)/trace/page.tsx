@@ -106,7 +106,7 @@ function Warning({ x, i, who }: { x: Note; i: number; who: Who }) {
   );
 }
 
-const DELIVERY_TONE = { Overdue: "danger", "At risk": "warn", Late: "danger", "On time": "ok", "In production": "info", "Not planned": "warn", Delivered: "neutral" } as const satisfies Record<TracedDelivery["status"], string>;
+const DELIVERY_TONE = { Overdue: "danger", "At risk": "warn", "On time": "ok", "In production": "info", "Not planned": "warn", Delivered: "neutral" } as const satisfies Record<TracedDelivery["status"], string>;
 
 /** Everything on the customer's PO: what is due when, what has left, and whether it is on time. */
 function Deliveries({ rows }: { rows: TracedDelivery[] }) {

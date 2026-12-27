@@ -100,7 +100,7 @@ export function poStatus(weeks: (Omit<LineProgress, "toDo" | "mouldingNow" | "li
   return "on-track";
 }
 
-export type DeliveryStatus = "Overdue" | "At risk" | "Late" | "On time" | "In production" | "Not planned" | "Delivered";
+export type DeliveryStatus = "Overdue" | "At risk" | "On time" | "In production" | "Not planned" | "Delivered";
 export interface DeliveryState { status: DeliveryStatus; detail: string }
 
 const nice = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" });
@@ -109,14 +109,14 @@ const inDays = (k: number) => `${k} day${k === 1 ? "" : "s"}`;
 
 /**
  * One delivery of a PO in one word, with the reason. The worst thing true of it wins: overdue, then at risk (the plan ends after the due date), then
- * not planned, then in production. `sentOn` is the day its last load left; a delivery sent on an unknown day isn't called late or on time.
+ * not planned, then in production. `sentOn` is the day its last load left; a delivery sent on an unknown day isn't called overdue or on time.
  */
 export function deliveryState(w: LineProgress & { dueDate: string; qty: number }, today: string, sentOn: string | null): DeliveryState {
   const n = (x: number) => x.toLocaleString("en-IN");
   if (w.delivered >= w.qty) {
     if (!sentOn) return { status: "Delivered", detail: "The day it left isn't recorded" };
     const over = daysBetween(w.dueDate, sentOn);
-    return over > 0 ? { status: "Late", detail: `Sent ${nice(sentOn)}, ${inDays(over)} late` } : { status: "On time", detail: `Sent ${nice(sentOn)}` };
+    return over > 0 ? { status: "Overdue", detail: `Sent ${nice(sentOn)}, ${inDays(over)} late` } : { status: "On time", detail: `Sent ${nice(sentOn)}` };
   }
   if (w.dueDate < today) return { status: "Overdue", detail: `${n(w.toDo)} to send, ${inDays(daysBetween(w.dueDate, today))} overdue` };
   if (w.readyBy && w.readyBy > w.dueDate) return { status: "At risk", detail: `The plan ends ${nice(w.readyBy)}` };
