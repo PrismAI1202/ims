@@ -1,4 +1,4 @@
-import { Calculator, CalendarDays, CalendarRange, FileCheck2, FilePlus2 } from "lucide-react";
+import { Calculator, CalendarDays, FileCheck2, FilePlus2 } from "lucide-react";
 import { ActionCards, type HomeAction } from "./action-cards";
 import type { HomeProps } from "./types";
 
@@ -6,7 +6,6 @@ import type { HomeProps } from "./types";
 const ACTIONS: HomeAction[] = [
   { href: "/demand/po/new", label: "New Customer PO", sub: "Paste or upload the order, review, confirm", view: "demand", icon: FilePlus2 },
   { href: "/mrp", label: "Materials to buy", sub: "Stock vs need: what to ask the store for, by when", view: "mrp", icon: Calculator },
-  { href: "/planning/month", label: "Month Planning", sub: "The next 30 days on every machine", view: "planning", icon: CalendarRange },
   { href: "/planning", label: "Plan", sub: "Which job runs on which machine, and when", view: "planning", icon: CalendarDays },
   { href: "/orders/close", label: "Close order", sub: "Upload the customer's proof of delivery", view: "orders", icon: FileCheck2 },
 ];

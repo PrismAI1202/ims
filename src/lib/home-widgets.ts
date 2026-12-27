@@ -22,7 +22,7 @@ export interface HomeWidgetDef {
 
 export const HOME_WIDGETS: HomeWidgetDef[] = [
   { key: "planner-kpis", name: "Today (Planner KPIs)", what: "Overdue deliveries, due this week, material shortages, late POs, items to buy and every machine's load; red tiles are what needs you. Use it in place of Needs you", view: "mrp" },
-  { key: "planner-actions", name: "Quick actions (Planner)", what: "The planner's key actions: customer PO, MRP, month planning, plan, close order. Replaces the screen buttons" },
+  { key: "planner-actions", name: "Quick actions (Planner)", what: "The planner's key actions: customer PO, materials to buy, plan, close order. Replaces the screen buttons" },
   { key: "store-kpis", name: "To do (Store)", what: "Every slip to issue, order to receive, lot to store and item to order, most urgent first, each with its button; then raw material against its levels and what staging holds. Use it in place of Needs you", view: "stock" },
   { key: "store-stock", name: "Store stock (7 days)", what: "FG, WIP and RM cards: what the store has against the next 7 days of customer POs and machine plan, with what is coming in light grey", view: "stock" },
   { key: "store-actions", name: "Quick actions (Store)", what: "Materials to buy, approve POs, count & store, send for assembly, send to FG. Replaces the screen buttons", view: "stock" },
