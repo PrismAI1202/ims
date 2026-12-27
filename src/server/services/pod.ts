@@ -3,6 +3,7 @@ import { db as defaultDb } from "@/server/db";
 import { poClose, type PoClose } from "@/lib/pod";
 import { basePo, poKeyOf } from "@/lib/po-key";
 import { plantDay } from "@/lib/plant-time";
+import { revisions, type RevisionLine } from "@/lib/po-revisions";
 import { DomainError } from "./inventory";
 import { fileUrl, isFileRef } from "./storage";
 
@@ -147,4 +148,35 @@ export async function reopenShort(poKey: string, userId?: string, db: Db = defau
     for (const c of open) for (const l of c.lines as unknown as CutLine[]) await tx.demandLine.updateMany({ where: { id: l.id }, data: { qty: { increment: l.qty } } });
     await tx.poShortClose.updateMany({ where: { id: { in: open.map((c) => c.id) } }, data: { reopenedAt: new Date(), reopenedById: userId } });
   });
+}
+
+export interface PoChange { id: string; what: "closed" | "reopened"; note: string | null; by: string | null; at: number; lines: RevisionLine[] }
+/** Every time a customer PO was closed with a note or opened again, newest first, with the whole order after it. */
+export async function poChanges(poKey: string, db: Db = defaultDb): Promise<PoChange[]> {
+  const closes = await db.poShortClose.findMany({ where: { poKey }, orderBy: { createdAt: "desc" } });
+  if (closes.length === 0) return [];
+  const older = poKey.includes("|");
+  const [lines, users] = await Promise.all([
+    db.demandLine.findMany({
+      where: { type: { not: "FORECAST" }, ...(older ? { customerPoId: null, customerId: poKey.slice(0, poKey.indexOf("|")) } : { customerPoId: poKey }) },
+      select: { qty: true, customerId: true, customerRef: true, customerPoId: true, fgItem: { select: { code: true, name: true, uom: true } } },
+    }),
+    db.user.findMany({ where: { id: { in: closes.flatMap((c) => [c.createdById, c.reopenedById].filter((x) => x !== null)) } }, select: { id: true, name: true } }),
+  ]);
+  const who = (id: string | null) => users.find((u) => u.id === id)?.name ?? null;
+  // By part, not by delivery week: a week that was cut to nothing is not a line anyone looks for.
+  const parts = Map.groupBy(lines.filter((l) => poKeyOf(l) === poKey), (l) => l.fgItem.code);
+  const now = [...parts].map(([code, ls]) => ({ itemId: code, code, name: ls[0].fgItem.name, uom: ls[0].fgItem.uom, qty: ls.reduce((a, l) => a + l.qty, 0), price: null, date: null }));
+  const events = closes.flatMap((c) => [
+    ...(c.reopenedAt ? [{ id: `${c.id}-reopened`, what: "reopened" as const, note: null, by: who(c.reopenedById), at: c.reopenedAt.getTime(), sign: 1, cut: c.lines as unknown as CutLine[] }] : []),
+    { id: c.id, what: "closed" as const, note: c.note, by: who(c.createdById), at: c.createdAt.getTime(), sign: -1, cut: c.lines as unknown as CutLine[] },
+  ]).sort((a, b) => b.at - a.at);
+  const at = new Map(now.map((l) => [l.code, l.qty]));
+  const changes = events.map((e) => [...Map.groupBy(e.cut, (l) => l.code)].map(([code, ls]) => {
+    const after = at.get(code) ?? 0, before = after - e.sign * ls.reduce((a, l) => a + l.qty, 0);
+    at.set(code, before);
+    return { itemId: code, code, before: { qty: before, price: null, date: null }, after: { qty: after, price: null, date: null } };
+  }));
+  const tables = revisions(now, changes, new Map());
+  return events.map(({ id, what, note, by, at: t }, i) => ({ id, what, note, by, at: t, lines: tables[i] }));
 }

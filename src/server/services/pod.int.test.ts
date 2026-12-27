@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { DAY, plantDay } from "@/lib/plant-time";
-import { addProof, closeShort, needsPod, podPos, removeProof, reopenShort } from "./pod";
+import { addProof, closeShort, needsPod, podPos, removeProof, reopenShort, poChanges } from "./pod";
 import { poTracker } from "./po-tracker";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
@@ -83,6 +83,9 @@ describe("closing a customer PO with its proof of delivery", () => {
     await reopenShort(ids.po, undefined, db);
     expect((await podPos(db, [ids.po]))[0]).toMatchObject({ state: "sending", qty: 200, sent: 100, short: null });
     await expect(reopenShort(ids.po, undefined, db)).rejects.toThrow(/already open/);
+    // Both stay on record, each with the order as it was after it.
+    const seen = await poChanges(ids.po, db);
+    expect(seen.map((c) => [c.what, c.note, c.lines[0].before?.qty, c.lines[0].after?.qty])).toEqual([["reopened", null, 100, 200], ["closed", "Customer accepted 100", 200, 100]]);
   });
 
   it("won't close short while a load for it is on the dock", async () => {

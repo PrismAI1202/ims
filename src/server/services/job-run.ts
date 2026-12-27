@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "@prisma/client";
+import type { PlanChange, Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { endRun, extendRun, changeQty, insertRun, moveRun, soonest, type PlanContext } from "@/lib/machine-plan";
 import { hasStarted, inRange, jobStatus, rangeOf, STATUS, type JobStatus, type PlannedJob, type Range } from "@/lib/production-day";
@@ -354,9 +354,15 @@ export async function jobFeed(id: string, db: Db = defaultDb, now = new Date()):
 export interface PlanChangeRow { id: string; machine: string; part: string; what: string; reason: string; who: string; at: number }
 /** What the Planner reads on Planning: changes production made that nobody has marked seen. */
 export async function unseenChanges(db: Db = defaultDb): Promise<PlanChangeRow[]> {
-  const rows = await db.planChange.findMany({ where: { seenAt: null }, orderBy: { createdAt: "desc" }, take: 100 });
+  return named(await db.planChange.findMany({ where: { seenAt: null }, orderBy: { createdAt: "desc" }, take: 100 }), db);
+}
+async function named(rows: PlanChange[], db: Db): Promise<PlanChangeRow[]> {
   const users = new Map((await db.user.findMany({ where: { id: { in: rows.flatMap((r) => r.userId ?? []) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   return rows.map((r) => ({ id: r.id, machine: r.machine, part: r.part, what: r.what, reason: r.reason, who: users.get(r.userId ?? "") ?? "Production", at: r.createdAt.getTime() }));
+}
+/** Every change production made to one job, seen by the Planner or not, newest first. */
+export async function jobChanges(jobId: string, db: Db = defaultDb): Promise<PlanChangeRow[]> {
+  return named(await db.planChange.findMany({ where: { planSlotId: jobId }, orderBy: { createdAt: "desc" } }), db);
 }
 /** Only the ones that were on the screen: a change that came in meanwhile stays. */
 export const markSeen = (ids: string[], db: Db = defaultDb, now = new Date()) => db.planChange.updateMany({ where: { id: { in: ids }, seenAt: null }, data: { seenAt: now } });

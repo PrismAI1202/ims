@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { DAY, HOUR } from "@/lib/plant-time";
-import { closeJob, editJob, giveMoreTime, jobFeed, jobOutcomes, markSeen, productionPlan, reopenJob, startJob, undoBooking, undoStart, unseenChanges } from "./job-run";
+import { closeJob, editJob, giveMoreTime, jobChanges, jobFeed, jobOutcomes, markSeen, productionPlan, reopenJob, startJob, undoBooking, undoStart, unseenChanges } from "./job-run";
 import { planJobs } from "./planning";
 import { bookProduction } from "./production";
 import { setRule } from "./settings";
@@ -163,6 +163,7 @@ describe("done and not done", () => {
     expect(await line(id)).toMatchObject({ status: "over" });
     await markSeen([c.id], db);
     expect((await unseenChanges(db)).map((x) => x.what)).toEqual(["Opened again"]);
+    expect((await jobChanges(id, db)).map((x) => x.what)).toEqual(["Opened again", "Not done: 0 of 5,000 made"]); // the job keeps both
   });
 
   it("a job that never started keeps no machine time, and goes back on when opened again", async () => {
