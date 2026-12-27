@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
 import { useTheme } from "next-themes";
 import { Bell, Check, ChevronDown, Factory, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { Breadcrumbs, CrumbProvider } from "@/components/breadcrumbs";
 import { ScanButton } from "@/components/scan-button";
 import { TraceSearch } from "@/components/trace-search";
 import { litPath, type NavGroup, type Tab } from "@/components/nav-data";
@@ -37,6 +38,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
   const tabLit = litPath(pathname, tabHrefs);
 
   return (
+    <CrumbProvider>
     <div className="flex min-h-dvh flex-col bg-canvas text-ink">
       {/* Top bar */}
       <header className="sticky top-0 z-30 flex min-h-14 flex-wrap items-center gap-x-2 border-b border-line bg-surface px-3 print:hidden">
@@ -56,11 +58,13 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
             return only ? <BarLink key={g.name} href={only.href} label={only.name} icon={only.view} on={only.href === lit} badge={only.badge} /> : <NavBucket key={g.name} group={g} lit={lit} />;
           })}
         </nav>
-        <div className="flex min-w-0 flex-1 justify-end xl:ml-auto xl:w-72 xl:flex-none">
+        {/* Search, bell and profile stay together: when the menu is long the search gets narrower, and nothing drops to a row of its own. */}
+        <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1 xl:min-w-56">
+        <div className="flex min-w-0 flex-1 justify-end xl:max-w-72">
           <TraceSearch variant="bar" label={labels.search} scanTitle={labels.scanTitle} scanHint={labels.scanHint} scanLabel={labels.scanLabel}
           suggest={groups.some((g) => g.items.some((i) => i.view === "trace"))} />
         </div>
-        <div className="ml-auto flex items-center gap-1 xl:ml-0">
+        <div className="flex flex-none items-center gap-1">
           <Link href="/dashboard" aria-label={labels.notifications} className="flex size-11 items-center justify-center rounded-full text-ink-2 hover:bg-surface-sunken">
             <Bell size={20} aria-hidden />
           </Link>
@@ -85,6 +89,9 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
         </div>
+        </div>
+        {/* Where you are, on every screen, always in view. Its last row: the menu is order-last too, and comes before it in the page. */}
+        <Breadcrumbs menu={groups.flatMap((g) => g.items)} home={labels.home} className="order-last -mx-3 w-[calc(100%+1.5rem)] md:px-6" />
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -118,6 +125,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
         })}
       </nav>
     </div>
+    </CrumbProvider>
   );
 }
 
@@ -141,7 +149,7 @@ function ThemeItems({ labels }: { labels: ShellLabels["themes"] }) {
   );
 }
 
-const barLink = "flex min-h-10 flex-none items-center gap-2 whitespace-nowrap rounded-md px-3 text-[15px] font-medium text-ink-2 outline-none hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-focus";
+const barLink = "flex min-h-10 flex-none items-center gap-2 whitespace-nowrap rounded-md px-3 text-[15px] font-medium text-ink-2 outline-none hover:bg-surface-sunken focus-visible:outline-2 focus-visible:outline-focus xl:px-2 2xl:px-3";
 
 function BarLink({ href, label, icon, on, badge }: { href: string; label: string; icon?: string; on: boolean; badge?: number }) {
   return (

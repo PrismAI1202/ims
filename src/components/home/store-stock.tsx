@@ -66,6 +66,13 @@ function StoreCard({ title, sub, href, linkLabel, bars, haveLabel, comingLabel, 
   title: string; sub: string; href: string; linkLabel: string; bars: NeedBar[]; haveLabel: string; comingLabel: string; empty: string;
   count: { n: number; what: string; short: number }; footer?: React.ReactNode;
 }) {
+  // Nothing to show: one line, not an empty card with a legend.
+  if (bars.length === 0) return (
+    <Card className="flex min-w-[17rem] flex-1 snap-start flex-wrap items-baseline justify-between gap-x-3 gap-y-1 self-start">
+      <p className="text-sm"><b className="font-semibold">{title}</b> <span className="text-ink-3">{empty}</span></p>
+      <Link href={href} className="flex items-center gap-0.5 text-xs font-semibold text-accent">{linkLabel} <ChevronRight size={14} aria-hidden /></Link>
+    </Card>
+  );
   return (
     <Card className="flex min-w-[17rem] flex-1 snap-start flex-col gap-3">
       <div className="flex items-start justify-between gap-2">
@@ -77,9 +84,7 @@ function StoreCard({ title, sub, href, linkLabel, bars, haveLabel, comingLabel, 
           <span className="flex-none text-xs font-semibold">{count.n} {count.what}{count.short > 0 && <span className="text-danger-ink"> · {count.short} short</span>}</span>
         )}
       </div>
-      {bars.length ? (
-        <ul className="space-y-3">{bars.map((b) => <NeedBarView key={b.key} b={b} haveLabel={haveLabel} comingLabel={comingLabel} />)}</ul>
-      ) : <p className="text-sm text-ink-3">{empty}</p>}
+      <ul className="space-y-3">{bars.map((b) => <NeedBarView key={b.key} b={b} haveLabel={haveLabel} comingLabel={comingLabel} />)}</ul>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link href={href} className="flex items-center gap-0.5 text-xs font-semibold text-accent">{linkLabel} <ChevronRight size={14} aria-hidden /></Link>
         {footer}
@@ -105,7 +110,7 @@ export async function StoreStock(): Promise<React.ReactNode> {
     <section className="space-y-2" aria-label="Store stock">
       <Eyebrow>Store stock · next 7 days</Eyebrow>
       <div className="flex snap-x gap-3 overflow-x-auto pb-1 xl:overflow-visible">
-        <StoreCard title="FG" sub="Customer POs due: finished parts in the FG store" href="/stock?store=fg&view=stock" linkLabel={`All ${totals.posDue} FG POs`}
+        <StoreCard title="FG" sub="Customer POs due: finished parts in the FG store" href="/stock?store=fg&view=stock" linkLabel="FG store"
           count={{ n: totals.posDue, what: `PO${totals.posDue === 1 ? "" : "s"} due`, short: totals.fgShort }}
           bars={cards.fg} haveLabel="in FG" comingLabel="in WIP or at assembly" empty="No customer PO is due in the next 7 days." />
         <StoreCard title="WIP" sub="Customer POs due: parts made, and moulding planned" href="/stock?store=wip&view=send" linkLabel="Release from WIP"

@@ -1,10 +1,10 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import { redirect } from "next/navigation";
+import { storeCrumbs } from "@/lib/breadcrumbs";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
-import { storeByKind, storeDef, storeOfCategory, storeOfLocation, STORES, type StoreDef, type StoreKey, type StoreSection } from "@/lib/stores";
-import { stagingCounts } from "@/server/services/stores";
-import { PageHeader } from "@/components/ui";
-import { openingSection, StoresTabs, storeSections } from "@/components/stores-tabs";
+import { storeByKind, storeDef, storeOfCategory, storeOfLocation, STORES, type StoreDef, type StoreSection } from "@/lib/stores";
+import { StoresFrame, storeSections } from "@/components/stores/stores-frame";
 import { DayCountSection, RestockSection } from "./consumables-sections";
 import { BinsSection } from "./bins-section";
 import { LogSection } from "./log-section";
@@ -43,9 +43,9 @@ async function inferStore(sp: Search): Promise<StoreDef> {
 }
 
 /**
- * Stores: one tab per store (RM, Consumables, PKG, Regrind, WIP, FG), each with what waits in its staging, and in each the store's
- * own work: the staging backlog to count, label and bin, its stock, its bins, and what only that store does (release WIP to FG or
- * assembly, the FG in / out log). Receiving keeps its own page (/grn), reached from the same tabs; issuing is the Issue desk.
+ * Stores: the stores on the left, and the open store's own work under one row of headings: its stock, the staging backlog to count,
+ * label and bin, its bins, and what only that store does (release WIP to FG or assembly, the FG in / out log). Receiving keeps its
+ * own page (/grn) in the same frame; issuing is the Issue desk.
  */
 export default async function StockPage({ searchParams }: { searchParams: Promise<Search> }) {
   const user = await requireView("stock");
@@ -54,16 +54,12 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   if (sp.view === "issue") redirect("/issue-desk");
   // Old addresses: stock counts are part of the bin map; returns in are received from Staging, and regrind in store is its Stock.
   const view = sp.view === "counts" ? "bins" : sp.view === "returns" ? (store.kind === "REGRIND" ? "stock" : "staging") : sp.view;
-  const open = storeSections(store.key as StoreKey, user);
-  const staged = await stagingCounts();
-  const first = openingSection(store.key as StoreKey, staged[store.kind]);
-  const section: StoreSection = open.includes(view as StoreSection) ? (view as StoreSection) : sp.bin ? "bins" : open.includes(first) ? first : open[0] ?? "stock";
+  const open = storeSections(store, user);
+  const section: StoreSection = open.includes(view as StoreSection) ? (view as StoreSection) : sp.bin ? "bins" : "stock";
 
   return (
-    <div className="space-y-4">
-      <PageHeader eyebrow={`STORES · ${store.name.toUpperCase()}`} title="Stores" subtitle={store.what}>
-        <StoresTabs store={store.key} section={section} user={user} staged={staged} counts={{ staging: staged[store.kind] }} />
-      </PageHeader>
+    <StoresFrame user={user} store={store} section={section} item={section === "bins" ? sp.item : undefined}>
+      <CrumbTail items={storeCrumbs(store.key, section)} />
       {section === "stock" && <StockSection user={user} store={store} sp={sp} />}
       {section === "staging" && <StagingSection user={user} store={store} sp={sp} />}
       {section === "bins" && <BinsSection user={user} store={store} sp={sp} />}
@@ -71,6 +67,6 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
       {section === "count" && <DayCountSection user={user} error={sp.error} ok={sp.ok} />}
       {section === "restock" && <RestockSection user={user} error={sp.error} ok={sp.ok} />}
       {section === "log" && <LogSection store={store} q={sp.q?.trim() || undefined} />}
-    </div>
+    </StoresFrame>
   );
 }

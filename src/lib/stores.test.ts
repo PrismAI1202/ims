@@ -25,10 +25,10 @@ describe("which store a bin and an item belong to", () => {
 
   it("sends Receive to its own page, keeping the store; issuing is the Issue desk's, not a store's", () => {
     expect(sectionHref("pkg", "receive")).toBe("/grn?store=pkg");
-    expect(storeDef("rm").sections).toEqual(["staging", "stock", "bins", "receive"]);
-    expect(storeDef("fg").sections).toEqual(["log", "stock", "bins"]);
+    expect(storeDef("rm").sections).toEqual(["stock", "staging", "bins", "receive"]);
+    expect(storeDef("fg").sections).toEqual(["stock", "log", "bins"]);
     expect(sectionHref("wip", "send")).toBe("/stock?store=wip&view=send");
-    expect(sectionHref("fg", "stock")).toBe("/stock?store=fg&view=stock"); // named, or a store with lots waiting opens on Staging
+    expect(sectionHref("fg", "stock")).toBe("/stock?store=fg&view=stock");
     expect(storeDef("nope").key).toBe("rm");
   });
 });

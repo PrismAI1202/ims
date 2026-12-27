@@ -12,10 +12,9 @@ import { btnCls, Flash, inputCls } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
 import { matches } from "@/lib/url";
 import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
-import { Badge, Card, DataTable, Eyebrow, Mono, PageHeader } from "@/components/ui";
-import { StoresTabs } from "@/components/stores-tabs";
-import { stagingCounts } from "@/server/services/stores";
-import { storeDef, STORES, type StoreKey } from "@/lib/stores";
+import { Badge, Card, DataTable, Eyebrow, Mono } from "@/components/ui";
+import { StoresFrame } from "@/components/stores/stores-frame";
+import { storeDef, STORES } from "@/lib/stores";
 
 export const instant = false;
 
@@ -89,10 +88,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
 
   return (
     <CreateProvider defaultOpen={!!selected}>
-    <div className="space-y-4">
-      <PageHeader right={<CreateButton label="New GRN" />} eyebrow="INWARD" title="Gate entry & GRN" subtitle="Receive the truck here, then QC the lots in staging">
-        <StoresTabs store={(store?.key ?? "rm") as StoreKey} section="receive" user={user} staged={await stagingCounts()} />
-      </PageHeader>
+    <StoresFrame user={user} store={store} section="receive" title="Gate entry & GRN" action={<CreateButton label="New GRN" />}>
       <Flash error={error} ok={ok} />
 
       <CreatePanel>
@@ -147,7 +143,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
       </CreatePanel>
 
       <Eyebrow>RECENT GRNs</Eyebrow>
-      <SearchBar q={q} scan={{ title: "Scan a lot tag" }} placeholder="Search GRN, PO, vehicle, invoice or lot" clearHref="/grn" />
+      <SearchBar q={q} scan={{ title: "Scan a lot tag" }} placeholder="Search GRN, PO, vehicle, invoice or lot" keep={{ store: store?.key }} clearHref={store ? `/grn?store=${store.key}` : "/grn"} />
       <DataTable>
         <thead><tr>
           <th data-sort-default="desc">GRN</th><th>PO</th><th>Vehicle / Invoice</th><th>COA</th><th>Lots (pending QC → QC queue)</th>
@@ -173,7 +169,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
           {recent.length === 0 && <tr><td className="text-ink-3" colSpan={5}>No GRNs yet.</td></tr>}
         </tbody>
       </DataTable>
-    </div>
+    </StoresFrame>
     </CreateProvider>
   );
 }

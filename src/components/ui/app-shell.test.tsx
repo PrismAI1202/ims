@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AppShell } from "./app-shell";
 
 let path = "/stock";
-vi.mock("next/navigation", () => ({ usePathname: () => path, useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => path, useSearchParams: () => new URLSearchParams(), useRouter: () => ({ push: vi.fn() }) }));
 vi.mock("next-themes", () => ({ useTheme: () => ({ theme: "dark", setTheme: vi.fn() }) }));
 
 const LABELS = { plant: "Plant", home: "My work", search: "Scan or search lot, GRN, part", scanTitle: "Scan", scanHint: "Point at a label",

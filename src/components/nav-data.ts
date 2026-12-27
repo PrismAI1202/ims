@@ -40,7 +40,7 @@ export function menuViews<T extends string>(views: readonly T[]): T[] {
 }
 
 /** A page that has no menu entry of its own lights the entry of the screen it lives in. */
-export const NAV_PARENT: Record<string, string> = { "/grn": "/stock", "/requests": "/issue-desk", "/issue-desk": "/requests" };
+export const NAV_PARENT: Record<string, string> = { "/grn": "/stock", "/requests": "/issue-desk", "/issue-desk": "/requests", "/purchase": "/orders", "/dispatch": "/orders", "/qc": "/quality", "/rtv": "/quality" };
 export const litPath = (pathname: string, hrefs: readonly string[]) =>
   [...hrefs].filter((h) => pathname.startsWith(h)).sort((a, b) => b.length - a.length)[0]
   ?? hrefs.find((h) => Object.entries(NAV_PARENT).some(([child, parent]) => pathname.startsWith(child) && h === parent));

@@ -1,10 +1,10 @@
 import Link from "next/link";
-import { ArrowRightLeft, Check, Pencil, Plus, Printer } from "lucide-react";
+import { Check, Pencil, Plus, Printer } from "lucide-react";
 import { db } from "@/server/db";
 import { can, canView } from "@/server/auth/permissions";
 import { storeOfLocation, type StoreDef } from "@/lib/stores";
 import { Form } from "@/components/form";
-import { btnCls, btnSecondaryCls, Flash } from "@/components/flash";
+import { btnSecondaryCls, Flash } from "@/components/flash";
 import { ScanSearch } from "@/components/scan-search";
 import { Drawer, dotted, field, RemoveButton } from "@/components/edit-mode";
 import { Card, Eyebrow, Mono } from "@/components/ui";
@@ -229,11 +229,6 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
             </span>
             <span className="ml-auto flex flex-wrap items-center gap-2">
               <ScanSearch mode="locate" title="Scan a lot, box or bin" hint="A bin label opens that bin; a lot tag or box label opens the bin it is in." />
-              {canMove && (
-                <Link href={`${base}&move=1${keep}`} scroll={false} className={cn(btnCls, "gap-1.5")}>
-                  <ArrowRightLeft size={15} aria-hidden />Move stock
-                </Link>
-              )}
             </span>
           </div>
           {moving && <BulkMove bins={board} initialItem={sp.item} action={bulkTransfer} back={`${base}${keep}`} cancelHref={`${base}${keep}`} />}

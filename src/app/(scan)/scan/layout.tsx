@@ -2,6 +2,7 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { Breadcrumbs, CrumbProvider } from "@/components/breadcrumbs";
 import { SignOutButton } from "@/components/sign-out";
 import { RegisterSw } from "./register-sw";
 
@@ -22,10 +23,12 @@ export default async function ScanLayout({ children }: { children: React.ReactNo
         </div>
         <div className="flex flex-col items-end gap-1.5">
           <SignOutButton />
-          <Link href="/dashboard" className="flex min-h-9 items-center text-[13px] font-semibold text-on-shell">Home →</Link>
         </div>
       </header>
-      <div className="p-4">{children}</div>
+      <CrumbProvider>
+        <Breadcrumbs menu={[{ href: "/scan", name: "Scanner" }]} home="My work" className="sticky top-0 z-20 border-b" />
+        <div className="p-4">{children}</div>
+      </CrumbProvider>
     </div>
   );
 }

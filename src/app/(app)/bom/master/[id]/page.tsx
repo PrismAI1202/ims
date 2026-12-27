@@ -1,6 +1,7 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
+import { MASTER_BOMS } from "@/lib/breadcrumbs";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { bomRows } from "@/server/services/bom-view";
@@ -37,8 +38,8 @@ export default async function MasterBomPage({ params, searchParams }: { params: 
   return (
     <div className="space-y-5">
       <div className="space-y-1">
-        <Link href="/bom?show=master" className="-ml-1 flex min-h-9 w-fit items-center gap-1 text-sm font-semibold text-ink-2 hover:text-accent"><ChevronLeft size={16} aria-hidden /> All master BOMs</Link>
-        <PageHeader eyebrow="Master BOM" title={master.title} subtitle={[master.model ? master.name : master.code, `${master.parts.length} ${master.parts.length === 1 ? "part" : "parts"}`].join(" · ")}
+        <CrumbTail items={[MASTER_BOMS, { label: master.title }]} />
+        <PageHeader title={master.title} subtitle={[master.model ? master.name : master.code, `${master.parts.length} ${master.parts.length === 1 ? "part" : "parts"}`].join(" · ")}
           right={canEdit && !editing ? <Link href={`${base}?edit=1`} scroll={false} className={btnCls}>Edit master BOM</Link> : undefined}>
           <dl className="flex flex-wrap items-end gap-x-8 gap-y-2">
             <div>

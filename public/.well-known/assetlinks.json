@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.prismai.ims",
+      "sha256_cert_fingerprints": ["DB:F2:F4:13:A7:F3:CA:12:E8:5D:6D:00:F9:60:7B:9F:2F:AC:D5:4B:AF:E5:93:89:48:EB:AF:49:5B:0A:9F:BB"]
+    }
+  }
+]

@@ -1,6 +1,6 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
 import { db } from "@/server/db";
 import { bomSecPerPart, secPerPart } from "@/lib/machine-plan";
 import { requireView } from "@/server/auth/guard";
@@ -97,8 +97,8 @@ export default async function BomDetail({
   return (
     <div className="space-y-5">
       <div className="space-y-1">
-      <Link href="/bom" className="-ml-1 flex min-h-9 w-fit items-center gap-1 text-sm font-semibold text-ink-2 hover:text-accent"><ChevronLeft size={16} aria-hidden /> All BOMs</Link>
-      <PageHeader eyebrow="BOM" title={bomTitle(bom.model, bom.fgItem)}
+      <CrumbTail items={[{ label: bomTitle(bom.model, bom.fgItem) }]} />
+      <PageHeader title={bomTitle(bom.model, bom.fgItem)}
         subtitle={[bom.model ? bom.fgItem.name : bom.fgItem.code, `${/^mould\b/i.test(bom.mould.name) ? "" : "Mould "}${bom.mould.name === bom.mould.code ? bom.mould.code : `${bom.mould.name} (${bom.mould.code})`}`, `${bom.mould.cavities} cav`].join(" · ")}
         right={canEdit && tab === "bom" && !editing ? <Link href={`${base}?edit=1`} scroll={false} className={btnCls}>Edit BOM</Link> : undefined}>
         <dl className="flex flex-wrap items-end gap-x-8 gap-y-2">

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useMemo, useState, useTransition } from "react";
 import { Plus, Trash2, Upload } from "lucide-react";
@@ -64,7 +63,7 @@ export function ImportPlan({ ctx, poWeeks, materials }: { materials: PlanMateria
   return (
     <div className="space-y-4">
       <PageHeader title="Upload a machine plan" subtitle="For a few days, a month or longer. Nothing is saved until you have checked it."
-        right={<><Link href="/planning" className={headerBtnCls}>Back to the plan</Link><a href="/api/v1/plan-file" className={headerBtnCls}>Download the template</a></>} />
+        right={<><a href="/api/v1/plan-file" className={headerBtnCls}>Download the template</a></>} />
       <div aria-live="polite" className="empty:hidden"><Flash error={error ?? undefined} /></div>
 
       {rows.length === 0 ? (

@@ -90,8 +90,8 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
 
   return (
     // Laptop: one screen, only the timeline scrolls. Phone: the page scrolls with the filter bar pinned.
-    <div className="flex flex-col gap-3 md:h-[calc(100dvh-7.5rem)] md:min-h-96">
-      <PageHeader eyebrow="SET UP" title="Customer demand" subtitle="What each customer is waiting for, and when it is due">
+    <div className="flex flex-col gap-3 md:h-[calc(100dvh-10.25rem)] md:min-h-96">
+      <PageHeader title="Customer demand" subtitle="What each customer is waiting for, and when it is due">
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none]">
           <Link href={href("/demand", { ...params, new: "order" })} scroll={false} className={`${btnLink} bg-accent text-white hover:bg-accent-hover`}><Plus size={16} aria-hidden /> New customer order</Link>
           {canUpload && <Link href={href("/demand", { ...params, new: "upload" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}><Upload size={16} aria-hidden /> Upload demand and forecast</Link>}
@@ -100,7 +100,7 @@ export default async function DemandPage({ searchParams }: { searchParams: Promi
       </PageHeader>
       {!sp.new && <Flash error={sp.error} ok={sp.ok} />}
 
-      <section aria-label="Filters" className="sticky top-14 z-20 -mx-4 flex flex-none flex-wrap items-center gap-2 bg-canvas px-4 py-2 md:static md:mx-0 md:bg-transparent md:p-0">
+      <section aria-label="Filters" className="sticky top-[6.25rem] z-20 -mx-4 flex flex-none flex-wrap items-center gap-2 bg-canvas px-4 py-2 md:static md:mx-0 md:bg-transparent md:p-0">
         <form method="get" action="/demand" role="search" className="order-1 flex min-w-0 flex-1 basis-40 gap-1.5 md:basis-56">
           {Object.entries({ ...params, q: undefined }).map(([k, v]) => v ? <input key={k} type="hidden" name={k} value={v} /> : null)}
           <label className="relative min-w-0 flex-1">
@@ -195,7 +195,7 @@ async function PoView({ sp, q, today }: { sp: Search; q?: string; today: string 
   );
   return (
     <div className="space-y-3">
-      <PageHeader eyebrow="SET UP" title="Customer demand" subtitle={`${counts.open.toLocaleString("en-IN")} open PO${counts.open === 1 ? "" : "s"}${counts.overdue ? ` · ${counts.overdue.toLocaleString("en-IN")} overdue` : ""}`}>
+      <PageHeader title="Customer demand" subtitle={`${counts.open.toLocaleString("en-IN")} open PO${counts.open === 1 ? "" : "s"}${counts.overdue ? ` · ${counts.overdue.toLocaleString("en-IN")} overdue` : ""}`}>
         <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none]">
           <Link href="/demand/po/new" className={`${btnLink} bg-accent text-white hover:bg-accent-hover`}><Plus size={16} aria-hidden /> New Customer PO</Link>
           <Link href={href("/demand", { view: "timeline", new: "upload" })} scroll={false} className={`${btnLink} border border-border-strong bg-surface text-ink`}><Upload size={16} aria-hidden /> Upload demand and forecast</Link>

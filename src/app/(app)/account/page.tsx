@@ -25,7 +25,7 @@ export default async function AccountPage({ searchParams }: { searchParams: Prom
   const { error, ok } = await searchParams;
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="THIS DEVICE" title="My account" subtitle={`${user.name} · ${user.email}`} />
+      <PageHeader title="My account" subtitle={`${user.name} · ${user.email}`} />
       <Flash error={error} ok={ok} />
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <div className="space-y-4">

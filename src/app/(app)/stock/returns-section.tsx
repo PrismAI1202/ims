@@ -1,14 +1,11 @@
 import Link from "next/link";
 import { db } from "@/server/db";
-import { canView } from "@/server/auth/permissions";
-import { RETURN_SOURCES, returnSourceLabel, type StoreDef } from "@/lib/stores";
-import { href } from "@/lib/url";
-import { storeHoldings, type ReturnFor } from "@/server/services/stores";
+import { RETURN_SOURCES, type StoreDef } from "@/lib/stores";
+import { type ReturnFor } from "@/server/services/stores";
 import { Form } from "@/components/form";
 import { btnCls, inputCls } from "@/components/flash";
-import { Badge, DataTable, Mono, ScrollArea } from "@/components/ui";
+import { Mono } from "@/components/ui";
 import { Combobox } from "@/components/ui/combobox";
-import type { HomeUser } from "@/components/home/types";
 import { receiveReturnAction } from "./actions";
 
 const DAY = 86_400_000;
@@ -71,39 +68,5 @@ export async function ReceiveReturnForm({ store, back }: { store: StoreDef; back
       </div>
       <div className="flex justify-end md:col-span-2"><button className={btnCls}>Receive into staging</button></div>
     </Form>
-  );
-}
-
-/** Regrind in store, lot by lot: what it is, why it came back, what it was made for, whether QA approved it, and where it is. */
-export async function RegrindLots({ user, store, search }: { user: HomeUser; store: StoreDef; search?: string }) {
-  const holdings = (await storeHoldings(store.kind)).filter((i) => i.category === "REGRIND");
-  const demandHref = (f: ReturnFor) => (canView(user, "demand") ? href("/demand", { q: f.q }) : undefined);
-  const rows = holdings.flatMap((it) => it.lots.map((l) => ({ it, l })))
-    .filter(({ it, l }) => !search || `${it.code} ${it.name} ${l.lotNumber} ${l.returnReason ?? ""}`.toLowerCase().includes(search.toLowerCase()))
-    .sort((a, b) => b.l.receivedAt.getTime() - a.l.receivedAt.getTime());
-  const SHOWN = 200; // newest first; a search finds older ones
-  const shown = rows.slice(0, SHOWN);
-  const qcTone = (s: string) => (s === "APPROVED" ? "ok" : s === "DEVIATED" ? "warn" : s === "REJECTED" ? "danger" : "info");
-  return (
-    <ScrollArea label="Regrind lots">
-      <DataTable>
-        <thead><tr><th data-sort-default="desc">Lot</th><th>Composition</th><th className="text-right">Qty</th><th>Linked</th><th>Approval</th><th>Bin</th><th></th></tr></thead>
-        <tbody>
-          {shown.map(({ it, l }) => (
-            <tr key={l.lotId}>
-              <td data-label="Lot"><Mono className="font-semibold">{l.lotNumber}</Mono><span className="block text-xs text-ink-3">{l.returnSource ? `${returnSourceLabel(l.returnSource)} · ` : ""}{l.receivedAt.toISOString().slice(0, 10)}</span></td>
-              <td data-label="Composition"><b>{it.code}</b><span className="block max-w-56 truncate text-xs text-ink-3">{l.returnReason ?? it.name}</span></td>
-              <td data-label="Qty" className="text-right font-mono">{n(l.qty)} {it.uom}</td>
-              <td data-label="Linked">{l.returnFor ? <ReturnForLink f={l.returnFor} demandHref={demandHref(l.returnFor)} /> : <span className="text-xs text-ink-3">—</span>}</td>
-              <td data-label="Approval"><Badge tone={qcTone(l.qc)}>{l.qc === "APPROVED" ? "Approved" : l.qc === "DEVIATED" ? "Deviation" : l.qc === "REJECTED" ? "Rejected" : "With QA"}</Badge></td>
-              <td data-label="Bin"><Link href={`/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(l.bins[0] ?? "")}`} className="font-mono text-[13px] font-semibold text-accent">{l.bins.join(", ") || "—"}</Link></td>
-              <td data-label="">{l.reportRef ? <span className="text-xs">QA report <Mono>{l.reportRef}</Mono></span> : null}</td>
-            </tr>
-          ))}
-          {rows.length === 0 && <tr><td colSpan={7} className="p-6 text-center text-sm text-ink-3">{search ? "Nothing matches." : "No regrind in store."}</td></tr>}
-        </tbody>
-      </DataTable>
-      {rows.length > SHOWN && <p className="px-1 py-2 text-xs text-ink-3">Newest {SHOWN} of {rows.length} lots shown. Search for a lot, composition or reason to find older ones.</p>}
-    </ScrollArea>
   );
 }

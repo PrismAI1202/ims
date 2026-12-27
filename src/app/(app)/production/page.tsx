@@ -1,3 +1,5 @@
+import { CrumbTail } from "@/components/breadcrumbs";
+import { RailFrame } from "@/components/rail-frame";
 import Link from "next/link";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
@@ -12,7 +14,7 @@ import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-pane
 import { MachinePlan } from "@/components/production/machine-plan";
 import { Card, DataTable, PageHeader, StatTile } from "@/components/ui";
 import { TONE_CLASS } from "@/components/ui/tones";
-import { Chips, Tabs } from "@/components/ui/nav";
+import { Chips } from "@/components/ui/nav";
 import { WeightInput } from "@/components/weight-input";
 import { RANGES, shiftAt, type Range } from "@/lib/production-day";
 import { fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
@@ -46,17 +48,20 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
   ]);
   return (
     <CreateProvider defaultOpen={(sp.open === "extra" && "extra") || (sp.open === "stop" && "downtime")}>
-      <div className="space-y-4">
-        <PageHeader title="Production" subtitle="Follow today's plan: add the parts made, and say if each job is done"
+      <RailFrame name="Production" open={history ? "history" : "plan"} items={[
+        { key: "plan", label: "Plan", title: "Plan", href: "/production", note: "Jobs to run and mark done" },
+        { key: "history", label: "History", title: "History", href: "/production?view=history", note: "What was made, and stops" },
+      ]}>
+        <CrumbTail items={[{ label: history ? "History" : "Plan", tab: true }]} />
+        <PageHeader title={history ? "Production history" : "Production plan"} subtitle={history ? "What was made, and when machines stopped" : "Add the parts made, and say if each job is done"}
           right={<div className="flex flex-wrap justify-end gap-2">{canLog && <CreateButton id="downtime" label="Log a stop" />}<CreateButton id="extra" label="Work not on the plan" /></div>} />
         <Flash error={sp.error} ok={sp.ok} />
         <div className="empty:hidden">
         <CreatePanel id="extra"><ExtraWork machines={machines} shift={shiftAt(now.getTime())} /></CreatePanel>
         {canLog && <CreatePanel id="downtime"><StopForm machines={machines} moulds={moulds} today={plantDay(now.getTime())} shift={shiftAt(now.getTime())} /></CreatePanel>}
         </div>
-        <Tabs variant="segmented" label="Production" items={[{ href: "/production", label: "Plan", active: !history }, { href: "/production?view=history", label: "History", active: history }]} />
         {history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} now={now} />}
-      </div>
+      </RailFrame>
     </CreateProvider>
   );
 }

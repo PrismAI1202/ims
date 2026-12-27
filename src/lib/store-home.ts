@@ -1,6 +1,6 @@
 import type { Tone } from "@/components/ui/tones";
 
-// The store incharge's Home: six KPI tiles, three store-stock cards (FG, WIP, RM) and quick actions. Pure: the loader
+// The store incharge's Home: the figures under its to-do list (lib/store-todo.ts), three store-stock cards (FG, WIP, RM) and quick actions. Pure: the loader
 // (server/services/store-home.ts) gathers stock, the BOMs and the next 7 days of the machine plan; this does the sums.
 
 export interface StoreKpi { key: string; label: string; value: string; sub: string; tone: Tone; needsYou: boolean; href: string }
@@ -37,16 +37,12 @@ export interface StoreKpiInputs {
   rm: RmItem[];                       // every active item of the RM, consumables and packaging stores
   todayNeed: Map<string, number>;     // material today's machine plan needs, by item
   wipPos: number;                     // customer POs due in 7 days whose parts are in WIP and short in FG
-  mrToIssue: number;                  // material requests (MR slips) not fully issued
   slipsOut: number;                   // issue slips with material still at the machines
   staging: { qc: number; store: number; rejected: number };
-  mrOldestMin?: number;               // minutes the oldest open MR slip has waited
   slipsOutBy?: { label: string; n: number }[]; // lines still out, by store ("RM", "PKG")
   stagingBy?: { key: string; label: string; n: number }[]; // lots in staging, by store
   stagingLate?: number;               // lots in staging for over a day
 }
-
-const mins = (m: number) => (m < 60 ? `${m} min` : m < 1440 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${Math.floor(m / 1440)} d`);
 
 export function buildStoreKpis(inp: StoreKpiInputs): StoreKpi[] {
   const total = inp.rm.length;
@@ -60,13 +56,13 @@ export function buildStoreKpis(inp: StoreKpiInputs): StoreKpi[] {
 
   return [
     {
-      key: "rm-stock", label: "RM · at or under ROP", value: `${pct(low.length, total)}%`, href: belowMin ? "/stock?store=rm&status=RED" : "/stock?store=rm&status=YELLOW",
+      key: "rm-stock", label: "Raw material at or below reorder level", value: `${pct(low.length, total)}%`, href: belowMin ? "/stock?store=rm&status=RED" : "/stock?store=rm&status=YELLOW",
       sub: `${n(low.length)} of ${n(total)} items${belowMin ? ` · ${n(belowMin)} below min` : ""} · ${n(kg)} kg on hand`,
       tone: belowMin ? "danger" : low.length ? "warn" : "ok", needsYou: belowMin > 0,
     },
     {
-      key: "rm-after-today", label: "RM · after today's issues", value: `${pct(after.length, total)}%`, href: "/stock?store=rm&view=stock",
-      sub: usedToday ? `${n(after.length)} items under ROP${newlyLow > 0 ? ` · +${n(newlyLow)} item${newlyLow === 1 ? "" : "s"} vs now` : " · same as now"}` : "Nothing on today's machine plan",
+      key: "rm-after-today", label: "Raw material low after today", value: `${pct(after.length, total)}%`, href: "/stock?store=rm&view=stock&status=TODAY",
+      sub: usedToday ? `${n(after.length)} items at or below reorder level${newlyLow > 0 ? ` · +${n(newlyLow)} item${newlyLow === 1 ? "" : "s"} vs now` : " · same as now"}` : "Nothing on today's machine plan",
       tone: newlyLow > 0 ? "danger" : after.length ? "warn" : "ok", needsYou: newlyLow > 0,
     },
     {
@@ -75,18 +71,13 @@ export function buildStoreKpis(inp: StoreKpiInputs): StoreKpi[] {
       tone: inp.wipPos ? "danger" : "ok", needsYou: inp.wipPos > 0,
     },
     {
-      key: "mr", label: "MR slips · to approve", value: n(inp.mrToIssue), href: "/issue-desk",
-      sub: inp.mrToIssue ? `For the production line${inp.mrOldestMin !== undefined ? ` · oldest ${mins(inp.mrOldestMin)}` : ""}` : "Every MR slip is issued",
-      tone: inp.mrToIssue ? "danger" : "ok", needsYou: inp.mrToIssue > 0,
-    },
-    {
-      key: "slips", label: "Issue slips · returns", value: n(inp.slipsOut), href: "/issue-desk?tab=returns",
+      key: "slips", label: "Material out at machines", value: n(inp.slipsOut), href: "/issue-desk?tab=returns",
       sub: !inp.slipsOut ? "Nothing out at the machines"
         : inp.slipsOutBy?.length ? `${inp.slipsOutBy.map((b) => `${n(b.n)} ${b.label}`).join(" · ")} · to check & put away` : "Material still at the machines (open sacks, leftovers)",
       tone: inp.slipsOut ? "warn" : "ok", needsYou: false,
     },
     {
-      key: "staging", label: "Staging · pending", value: n(stagingTotal),
+      key: "staging", label: "Lots in staging", value: n(stagingTotal),
       href: `/stock?store=${[...(inp.stagingBy ?? [])].sort((a, b) => b.n - a.n)[0]?.key ?? "rm"}&view=staging`,
       sub: !stagingTotal ? "Staging is clear"
         : inp.stagingBy?.length

@@ -1,6 +1,7 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import { Form } from "@/components/form";
 import Link from "next/link";
-import { ChevronLeft, FileText } from "lucide-react";
+import { FileText } from "lucide-react";
 import { db } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
@@ -107,9 +108,9 @@ export default async function EquivalentsPage({ searchParams }: { searchParams: 
     return (
       <CreateProvider>
         <div className="space-y-4">
+          <CrumbTail items={[{ label: "Equivalent groups", href: "/bom/groups" }, { label: sel.name }]} />
           <PageHeader eyebrow={sel.code} title={sel.name} right={canManage ? <CreateButton label="Add grade" /> : undefined}>
             <div className="space-y-2.5">
-              <Link href="/bom/groups" className="flex min-h-9 items-center gap-1 text-sm font-semibold text-primary-ink"><ChevronLeft size={16} aria-hidden /> All groups</Link>
               <div className="flex flex-wrap gap-1.5">{sel.spec.map((sp) => <span key={sp} className="rounded-md bg-surface-sunken px-2 py-1 font-mono text-[11px] text-ink-2">{sp}</span>)}</div>
             </div>
           </PageHeader>
@@ -215,8 +216,7 @@ export default async function EquivalentsPage({ searchParams }: { searchParams: 
   return (
     <CreateProvider>
       <div className="space-y-4">
-        <PageHeader right={canManage ? <CreateButton label="New group" /> : undefined} eyebrow="SET UP" title="Equivalent groups" subtitle="One spec, many vendor grades. BOMs, MRP and stock use the group.">
-          <Link href="/bom" className="flex min-h-9 items-center gap-1 text-sm font-semibold"><ChevronLeft size={16} aria-hidden /> BOMs</Link>
+        <PageHeader right={canManage ? <CreateButton label="New group" /> : undefined} title="Equivalent groups" subtitle="One spec, many vendor grades. BOMs, MRP and stock use the group.">
         </PageHeader>
         <Flash error={error} ok={ok} />
         <CreatePanel>

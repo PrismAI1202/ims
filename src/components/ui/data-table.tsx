@@ -51,17 +51,24 @@ function BulkBar({ ids, bulk, labels, onClear }: { ids: string[]; bulk: BulkActi
   );
 }
 
-export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable = false, bulk = [], labels, sort, toolbar, footer, empty, detail }: {
+export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable = false, bulk = [], labels, sort, toolbar, footer, empty, detail, groupOf }: {
   rows: T[]; rowId: (row: T) => string; columns: Column<T>[]; caption: string; onOpen?: (row: T) => void;
   selectable?: boolean; bulk?: BulkAction[]; labels: Labels;
   sort?: { key: string; dir: "asc" | "desc"; onSort: (key: string) => void };
   toolbar?: React.ReactNode; footer?: React.ReactNode; empty?: React.ReactNode;
   detail?: (row: T) => React.ReactNode; // what an opened row shows under itself; nothing when it is closed
+  groupOf?: (row: T) => string; // a heading above each run of rows with the same name; the rows come in already grouped
 }) {
   const [sel, setSel] = useState<string[]>([]);
   const toggle = (id: string) => setSel((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]));
   const allOn = rows.length > 0 && sel.length === rows.length;
   const byCard = (k: Column<T>["card"]) => columns.filter((c) => c.card === k);
+  const headings = new Map<string, { name: string; n: number }>();
+  if (groupOf) {
+    let at: { name: string; n: number } | undefined;
+    for (const r of rows) { const name = groupOf(r); if (at?.name !== name) { at = { name, n: 0 }; headings.set(rowId(r), at); } at.n++; }
+  }
+  const heading = (g: { name: string; n: number }) => <>{g.name} <span className="font-normal text-ink-3">{g.n}</span></>;
   const bar = selectable && sel.length > 0 && bulk.length > 0 ? <BulkBar ids={sel} bulk={bulk} labels={labels} onClear={() => setSel([])} /> : null;
 
   return (
@@ -95,9 +102,10 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
               {rows.map((r) => {
                 const id = rowId(r);
                 const on = sel.includes(id);
-                const more = detail?.(r);
+                const more = detail?.(r), group = headings.get(id);
                 return (
                   <Fragment key={id}>
+                  {group && <tr className="border-b border-line"><th scope="rowgroup" colSpan={columns.length + (selectable ? 1 : 0)} className="px-3 pb-1.5 pt-3.5 text-left text-sm font-semibold">{heading(group)}</th></tr>}
                   <tr onClick={onOpen ? () => onOpen(r) : undefined} {...openKeys(onOpen, r)} className={cn("border-b border-line last:border-b-0", on && "bg-primary-soft", onOpen && "cursor-pointer hover:bg-surface-sunken")}>
                     {selectable && <td className="px-1"><Tick on={on} label={labels.selectRow(id)} onToggle={() => toggle(id)} /></td>}
                     {columns.map((c) => (
@@ -118,9 +126,10 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
         {rows.map((r) => {
           const id = rowId(r);
           const on = sel.includes(id);
-          const more = detail?.(r);
+          const more = detail?.(r), group = headings.get(id);
           return (
             <Fragment key={id}>
+            {group && <li className="border-b border-line px-3 pb-1.5 pt-3 text-sm font-semibold">{heading(group)}</li>}
             <li onClick={onOpen ? () => onOpen(r) : undefined} {...openKeys(onOpen, r)}
               className={cn("flex items-center gap-2 border-b border-line px-3 py-3", on && "bg-primary-soft", onOpen && "cursor-pointer")}>
               {selectable && <Tick on={on} label={labels.selectRow(id)} onToggle={() => toggle(id)} />}

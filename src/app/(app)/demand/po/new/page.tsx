@@ -1,5 +1,5 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
-import { ChevronLeft } from "lucide-react";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
 import { canView } from "@/server/auth/permissions";
 import { confirmPo, deleteDraftPo, draftPo, draftPos, poFormData, saveDraftAndAsk, saveDraftPo, type PoInput } from "@/server/services/customer-po";
@@ -72,8 +72,8 @@ export default async function NewCustomerPoPage({ searchParams }: { searchParams
 
   return (
     <div className="space-y-4">
-      <Link href={orders} className="inline-flex min-h-9 items-center gap-1 text-sm font-semibold text-accent"><ChevronLeft size={16} aria-hidden /> Back to orders</Link>
-      <PageHeader eyebrow="CUSTOMER DEMAND" title={draft ? `Customer PO ${draft.poNumber} (draft)` : "New Customer PO"}
+      {draft && <CrumbTail items={[{ label: `Customer PO ${draft.poNumber} (draft)` }]} />}
+      <PageHeader title={draft ? `Customer PO ${draft.poNumber} (draft)` : "New Customer PO"}
         subtitle="Log the customer's PO: paste the table from their email, upload the Excel template, or type it in" />
       {draft && sp.saved && sp.ok ? (
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] bg-ok-bg px-4 py-3 text-sm font-medium text-ok-ink">

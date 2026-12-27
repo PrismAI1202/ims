@@ -159,7 +159,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   return (
     <CreateProvider>
       <div className="space-y-4">
-        <PageHeader right={<CreateButton label="New role" />} eyebrow="SETTINGS" title="Roles & users"
+        <PageHeader right={<CreateButton label="New role" />} title="Roles & users"
           subtitle={`${roles.length} roles · each decides the menu, the Home tasks and the actions of the people in it`} />
         <p className="max-w-3xl text-sm text-ink-2">
           Tick the screens a role needs for its shift and nothing else: the menu, the phone tab bar and the Home inbox follow from it.

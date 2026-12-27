@@ -4,6 +4,9 @@ import { requireView } from "@/server/auth/guard";
 import { can, canView } from "@/server/auth/permissions";
 import { href, matches } from "@/lib/url";
 import { fmtDate } from "@/lib/plant-time";
+import { CrumbTail } from "@/components/breadcrumbs";
+import { RailFrame } from "@/components/rail-frame";
+import type { RailItem } from "@/components/side-rail";
 import { Flash } from "@/components/flash";
 import { BoxPanel, boxPo, UseStockPanel } from "@/components/fg/box-panels";
 import { PackPanel } from "@/components/fg/pack-panel";
@@ -58,22 +61,30 @@ export default async function FgPage({ searchParams }: {
   const lots = (n: number) => plural(n, "lot");
   const lateLots = data.waiting.filter((l) => l.due && l.due < today).length;
   const readyCustomers = allBoard.filter((c) => c.readyParts > 0), readyParts = readyCustomers.reduce((a, c) => a + c.readyParts, 0);
-  const tiles: { key: View; label: string; value: number; sub: string; tone: string }[] = [
-    { key: "dispatch", label: "Ready to load", value: readyCustomers.length, sub: readyParts ? `customers, ${num(readyParts)} parts packed and passed` : "Nothing is ready yet", tone: readyCustomers.length ? "text-ok-ink" : "text-ink" },
-    { key: "qa", label: "Waiting for PDI", value: data.waiting.length, sub: data.waiting.length ? lateLots ? `lots, ${num(lateLots)} for late orders` : `lots, ${num(sumQty(data.waiting))} parts` : "Nothing for QA to sample", tone: lateLots ? "text-danger-ink" : "text-ink" },
-    { key: "pack", label: "Orders to pack now", value: toPack.length, sub: `${num(byState.come.length)} more wait for parts`, tone: toPack.length ? "text-danger-ink" : "text-ok-ink" },
-    { key: "ready", label: "Orders ready to send", value: ready.length, sub: late(ready) ? `${num(late(ready))} past their due date` : "Packed and passed by QA", tone: "text-ink" },
-    { key: "hold", label: "On hold", value: data.held.length, sub: data.held.length ? `lots, oldest for ${data.held[0].days} days` : "Nothing is on hold", tone: data.held.length ? "text-danger-ink" : "text-ink" },
-    { key: "stock", label: "For stock", value: data.stock.reduce((a, p) => a + p.boxes, 0), sub: "boxes with no PO yet", tone: "text-ink" },
+  const rail: (RailItem & { key: View })[] = [
+    { key: "dispatch", label: "To load", title: "Dispatch by customer", count: readyCustomers.length, note: readyParts ? `${num(readyParts)} parts ready to load` : "Nothing is ready yet" },
+    { key: "qa", label: "PDI", title: "Waiting for PDI", count: data.waiting.length, note: data.waiting.length ? lateLots ? `${lots(lateLots)} for late orders` : `${num(sumQty(data.waiting))} parts` : "Nothing to sample", urgent: lateLots > 0 },
+    { key: "pack", label: "To pack", title: "Orders to pack", count: toPack.length, note: toPack.length ? "Can be packed now" : `${num(byState.come.length)} wait for parts`, urgent: packer && toPack.length > 0 },
+    { key: "ready", label: "To send", title: "Orders ready to send", count: ready.length, note: late(ready) ? `${num(late(ready))} past the due date` : "Packed and passed by QA", urgent: late(ready) > 0 },
+    { key: "hold", label: "On hold", title: "On hold", count: data.held.length, note: data.held.length ? `Oldest for ${plural(data.held[0].days, "day")}` : "Nothing is on hold", urgent: data.held.length > 0 },
+    { key: "stock", label: "Stock", title: "For stock", count: data.stock.reduce((a, p) => a + p.boxes, 0), note: "Boxes with no PO yet" },
+    { key: "boxes", label: "Boxes", title: "All boxes", note: "Every box ever packed" },
+    ...(crates ? [{ key: "crates" as const, label: "Crates", title: "Crates", note: "Returnable crates" }] : []),
   ];
-  const others: { key: View; label: string }[] = [{ key: "boxes", label: "All boxes" }, ...(crates ? [{ key: "crates" as const, label: "Crates" }] : [])];
+  const about: Record<View, string | undefined> = {
+    dispatch: "What can be loaded now, and what each open PO still waits for: PDI, packing or production.",
+    pack: "Open customer POs, the earliest due first. Pack the parts; QA then samples the packed boxes at PDI.", qa: "Lots QA still has to sample at PDI. Their boxes can go on a truck once the lot passes. Lots for the orders due first are at the top.", hold: "QA stopped these lots. They don't count towards an order.",
+    ready: "Every part is boxed and passed by QA.", stock: "Boxes with no PO, kept for a later order. \"Use for a PO\" shows when an open PO needs the part.", boxes: "Every box ever packed, newest first.", crates: undefined,
+  };
+  const heading = rail.find((r) => r.key === view)!.title;
   const printable = (sp.print ?? "").split(",").filter((c) => /^BX-[\w-]+$/.test(c)).slice(0, 200);
   const needed = new Set(orders.filter((o) => o.state !== "ready").map((o) => o.fgItemId));
   const stockPart = packer && sp.panel === "use" ? data.stock.find((p) => p.fgItemId === sp.part) : undefined;
 
   return (
-    <div className="space-y-5">
-      <PageHeader eyebrow="STORE & SHOP FLOOR" title="Finished goods" subtitle="Parts are packed for each customer PO, QA samples the boxes (PDI), then they are sent"
+    <RailFrame name="Finished goods" items={rail.map((r) => ({ ...r, href: `/fg?view=${r.key}` }))} open={view}>
+      <CrumbTail items={[{ label: heading, tab: true }]} />
+      <PageHeader title={heading} subtitle={about[view]}
         right={<span className="flex flex-wrap gap-2">
           {canView(user, "orders") && can(user, "dispatch.manage") && <Link href="/orders?kind=dispatch" className={headerBtnCls}>Dispatch<ArrowRight size={16} aria-hidden /></Link>}
           {packer && <Link href={href("/fg", { view, show: sp.show, panel: "pack" })} scroll={false} className={buttonClass({ size: "sm" })}><PackagePlus size={16} aria-hidden />Pack parts</Link>}
@@ -81,30 +92,8 @@ export default async function FgPage({ searchParams }: {
       <Flash error={sp.error} ok={sp.ok} />
       {printable.length > 0 && <p className="flex flex-wrap items-center gap-3 rounded-[10px] border border-line bg-surface px-4 py-3 text-sm">Stick a label on each box.<Link href={`/fg/labels?boxes=${printable.join(",")}`} target="_blank" className={headerBtnCls}><Printer size={16} aria-hidden />Print {plural(printable.length, "label")}</Link></p>}
 
-      <nav aria-label="Finished goods" className="space-y-3">
-        <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          {tiles.map((t) => (
-            <li key={t.key}>
-              <Link href={`/fg?view=${t.key}`} scroll={false} aria-current={view === t.key ? "page" : undefined} className={cn("flex h-full min-h-24 flex-col justify-between gap-1 rounded-[10px] border bg-surface px-4 py-3 hover:border-primary", view === t.key ? "border-primary bg-primary-soft" : "border-line")}>
-                <span className="text-[13px] font-semibold text-ink-2">{t.label}</span>
-                <span><b className={cn("block font-display text-[26px] font-extrabold leading-none", t.tone)}>{num(t.value)}</b><span className="mt-1 block text-xs text-ink-2">{t.sub}</span></span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-        <Chips chips={others.map((o) => ({ href: `/fg?view=${o.key}`, label: o.label, active: view === o.key }))} />
-      </nav>
-
       {view === "crates" ? <CratesTab q={q} /> : (
         <section className="space-y-3">
-          <div>
-            <h2 className="font-display text-lg font-bold">{{ dispatch: "Dispatch by customer", pack: "Orders to pack", qa: "Waiting for PDI", hold: "On hold", ready: "Orders ready to send", stock: "For stock", boxes: "All boxes" }[view]}</h2>
-            <p className="text-sm text-ink-2">{{
-              dispatch: "Every open customer PO, customer by customer. Ready to load = packed and passed at PDI. The rest says what it waits for: PDI, packing or production.",
-              pack: "Open customer POs, the earliest due first. Pack the parts; QA then samples the packed boxes at PDI.", qa: "Lots QA still has to sample at PDI. Their boxes can go on a truck once the lot passes. Lots for the orders due first are at the top.", hold: "QA stopped these lots. They don't count towards an order.",
-              ready: "Every part is boxed and passed by QA.", stock: "Boxes with no PO, kept for a later order. \"Use for a PO\" shows when an open PO needs the part.", boxes: "Every box ever packed, newest first.",
-            }[view]}</p>
-          </div>
           <SearchBar q={q} scan={{ title: "Scan a box label" }} placeholder={view === "boxes" ? "Search by box, PO, product, customer, batch or lot" : view === "stock" ? "Search by product or customer" : "Search by PO, product or customer"} keep={{ view, show: sp.show }} clearHref={href("/fg", { view, show: sp.show })} />
           {view === "dispatch" && <Chips chips={([["all", "All open POs"], ["ready", "Ready to load"], ["pending", "Not ready yet"]] as const).map(([k, label]) => ({ href: href("/fg", { view, show: k === "all" ? undefined : k, q }), label, active: (sp.show ?? "all") === k }))} />}
           {view === "dispatch" && <DispatchBoard customers={board.map((c) => ({ ...c, pos: c.pos.filter((p) => matches(q, c.customer, p.po, ...p.lines.flatMap((l) => [l.code, l.name]))) })).filter((c) => c.pos.length > 0)} loading={loading} dispatcher={dispatcher} packer={packer} />}
@@ -171,7 +160,7 @@ export default async function FgPage({ searchParams }: {
       )}
       {stockPart && <UseStockPanel part={stockPart} first={sp.order} orders={orders.filter((o) => o.fgItemId === stockPart.fgItemId && o.state !== "ready")} closeHref={here} action={giveStock} />}
       {box && <BoxPanel box={box} orders={orders.filter((o) => o.fgItemId === box.lot.itemId && o.customerId === box.customerId)} closeHref={here} action={packer ? changeBoxPo : null} />}
-    </div>
+    </RailFrame>
   );
 }
 

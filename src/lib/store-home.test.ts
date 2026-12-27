@@ -22,7 +22,7 @@ describe("material a plan needs", () => {
 });
 
 describe("store incharge KPIs", () => {
-  const base = { wipPos: 0, mrToIssue: 0, slipsOut: 0, staging: { qc: 0, store: 0, rejected: 0 } };
+  const base = { wipPos: 0, slipsOut: 0, staging: { qc: 0, store: 0, rejected: 0 } };
 
   it("counts RM at or under ROP now and after today's plan, and flags what needs the store", () => {
     const k = buildStoreKpis({
@@ -34,28 +34,26 @@ describe("store incharge KPIs", () => {
         { itemId: "d", uom: "KG", onHand: 300, minStock: 0, reorderPoint: 100 },
       ],
       todayNeed: new Map([["a", 60]]),
-      wipPos: 2, mrToIssue: 3, staging: { qc: 1, store: 2, rejected: 0 },
+      wipPos: 2, staging: { qc: 1, store: 2, rejected: 0 },
     });
     const by = Object.fromEntries(k.map((t) => [t.key, t]));
-    expect(k.map((t) => t.key)).toEqual(["rm-stock", "rm-after-today", "wip-release", "mr", "slips", "staging"]);
+    expect(k.map((t) => t.key)).toEqual(["rm-stock", "rm-after-today", "wip-release", "slips", "staging"]);
     expect(by["rm-stock"]).toMatchObject({ value: "25%", tone: "danger", needsYou: true });
     expect(by["rm-stock"].sub).toBe("1 of 4 items · 1 below min · 405 kg on hand");
     expect(by["rm-stock"].href).toBe("/stock?store=rm&status=RED");
     expect(by["rm-after-today"]).toMatchObject({ value: "50%", needsYou: true });
-    expect(by["rm-after-today"].sub).toBe("2 items under ROP · +1 item vs now");
+    expect(by["rm-after-today"].sub).toBe("2 items at or below reorder level · +1 item vs now");
     expect(by["wip-release"]).toMatchObject({ value: "2", needsYou: true });
-    expect(by.mr).toMatchObject({ value: "3", needsYou: true });
     expect(by.staging).toMatchObject({ value: "3", needsYou: true });
     expect(by.staging.sub).toBe("2 to count & store · 1 waiting QC");
   });
 
   it("says how urgent each tile is, store by store", () => {
     const k = buildStoreKpis({
-      ...base, rm: [], todayNeed: new Map(), mrToIssue: 2, mrOldestMin: 42, slipsOut: 2, slipsOutBy: [{ label: "RM", n: 3 }, { label: "BOP", n: 1 }],
+      ...base, rm: [], todayNeed: new Map(), slipsOut: 2, slipsOutBy: [{ label: "RM", n: 3 }, { label: "BOP", n: 1 }],
       staging: { qc: 10, store: 8, rejected: 0 }, stagingBy: [{ key: "rm", label: "RM", n: 11 }, { key: "regrind", label: "Regrind", n: 4 }, { key: "wip", label: "WIP", n: 3 }], stagingLate: 6,
     });
     const by = Object.fromEntries(k.map((t) => [t.key, t]));
-    expect(by.mr.sub).toBe("For the production line · oldest 42 min");
     expect(by.slips.sub).toBe("3 RM · 1 BOP · to check & put away");
     expect(by.staging.sub).toBe("11 RM · 4 Regrind · 3 WIP · 6 waiting > 1 day");
     expect(by.staging.href).toBe("/stock?store=rm&view=staging");

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { CrumbTail } from "@/components/breadcrumbs";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { Flash } from "@/components/flash";
@@ -20,7 +20,7 @@ export default async function LotLabelsPage({ searchParams }: { searchParams: Pr
     <div className="space-y-4">
       <div className="print:hidden"><Flash ok={sp.ok} /></div>
       <div className="flex flex-wrap items-center gap-4 text-sm text-ink-2 print:hidden">
-        <Link href={back} className="font-semibold text-accent">← Back to Stores</Link>
+        <CrumbTail items={[{ label: "Stock", href: back }, { label: "Lot labels" }]} />
         <span>{lots.length} lot label{lots.length === 1 ? "" : "s"}. Use your browser&apos;s Print.</span>
       </div>
       {lots.length === 0 && <p className="text-sm text-ink-3">No lots to print.</p>}

@@ -11,7 +11,8 @@ export type StoreSection = "stock" | "staging" | "bins" | "receive" | "send" | "
 export interface StoreDef {
   key: StoreKey;
   kind: StoreKind;
-  label: string;   // the tab
+  label: string;   // short, for chips and messages
+  title: string;   // the left panel on Stores
   name: string;    // a heading
   what: string;
   categories: string[]; // item categories kept here (WIP and FG both keep FG items; the bin decides which)
@@ -20,29 +21,29 @@ export interface StoreDef {
 
 export const STORES: StoreDef[] = [
   {
-    key: "rm", kind: "RM", label: "RM", name: "Raw material store", what: "Resin, masterbatch, additives and BOPs",
+    key: "rm", kind: "RM", label: "RM", title: "Raw material", name: "Raw material store", what: "Resin, masterbatch, additives and BOPs",
     categories: ["RM_RESIN", "RM_MASTERBATCH", "RM_ADDITIVE", "RM_FILLER", "BOP"],
-    sections: ["staging", "stock", "bins", "receive"],
+    sections: ["stock", "staging", "bins", "receive"],
   },
   {
-    key: "consumables", kind: "CONSUMABLES", label: "Consumables", name: "Consumables store", what: "Shop-floor consumables",
-    categories: ["CONSUMABLE"], sections: ["staging", "stock", "count", "restock", "bins", "receive"],
+    key: "consumables", kind: "CONSUMABLES", label: "Consumables", title: "Consumables", name: "Consumables store", what: "Shop-floor consumables",
+    categories: ["CONSUMABLE"], sections: ["stock", "staging", "count", "restock", "bins", "receive"],
   },
   {
-    key: "pkg", kind: "PKG", label: "PKG", name: "Packaging store", what: "Boxes, polybags, crates",
-    categories: ["PACKAGING", "RETURNABLE"], sections: ["staging", "stock", "bins", "receive"],
+    key: "pkg", kind: "PKG", label: "PKG", title: "Packaging", name: "Packaging store", what: "Boxes, polybags, crates",
+    categories: ["PACKAGING", "RETURNABLE"], sections: ["stock", "staging", "bins", "receive"],
   },
   {
-    key: "regrind", kind: "REGRIND", label: "Regrind", name: "Regrind store", what: "Reground rejects and runners, one lot per source",
-    categories: ["REGRIND"], sections: ["staging", "stock", "bins"],
+    key: "regrind", kind: "REGRIND", label: "Regrind", title: "Regrind", name: "Regrind store", what: "Reground rejects and runners, one lot per source",
+    categories: ["REGRIND"], sections: ["stock", "staging", "bins"],
   },
   {
-    key: "wip", kind: "WIP", label: "WIP", name: "WIP store", what: "Moulded parts after first QC, before they move to FG",
-    categories: ["FG"], sections: ["staging", "stock", "send", "bins"],
+    key: "wip", kind: "WIP", label: "WIP", title: "WIP", name: "WIP store", what: "Moulded parts after first QC, before they move to FG",
+    categories: ["FG"], sections: ["stock", "staging", "send", "bins"],
   },
   {
-    key: "fg", kind: "FG", label: "FG", name: "FG store", what: "Finished goods for dispatch: the log of what came in and went out",
-    categories: ["FG"], sections: ["log", "stock", "bins"],
+    key: "fg", kind: "FG", label: "FG", title: "Finished goods", name: "Finished goods store", what: "Finished goods for dispatch: the log of what came in and went out",
+    categories: ["FG"], sections: ["stock", "log", "bins"],
   },
 ];
 
@@ -57,7 +58,6 @@ export const storeByKind = (kind: StoreKind): StoreDef => STORES.find((s) => s.k
 /** Where a section lives. Receive is its own page (/grn) and keeps the store in the address. */
 export function sectionHref(store: StoreKey, section: StoreSection): string {
   if (section === "receive") return `/grn?store=${store}`;
-  // Always name the view: with no view a store opens on Staging when something waits there (openingSection).
   return `/stock?store=${store}&view=${section}`;
 }
 

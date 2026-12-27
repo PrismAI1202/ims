@@ -46,6 +46,7 @@ const poColumns = (today: string, openKey: string | null): Column<PoSummary>[] =
     ),
   },
   { key: "customer", header: "Customer", card: "title", cell: (r) => r.customer },
+  { key: "status", header: "Status", card: "badge", cell: (r) => <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge> },
   { key: "due", header: "Next due", card: "meta", cell: (r) => <Due date={r.nextDue} today={today} /> },
   { key: "left", header: "Left to send", card: "meta", align: "right", cell: (r) => <><On>Left</On><b>{r.left ? n(r.left) : "—"}</b></> },
   { key: "partsLeft", header: "Parts left", card: "meta", align: "right", cell: (r) => <><On>Parts left</On>{r.partsLeft} <span className="text-xs text-ink-3">of {r.parts}</span></> },
@@ -55,7 +56,6 @@ const poColumns = (today: string, openKey: string | null): Column<PoSummary>[] =
   { key: "planned", header: "On the plan", card: "meta", align: "right", cell: (r) => <Qty v={r.planned} label="On the plan" /> },
   { key: "notPlanned", header: "Not planned", card: "meta", align: "right", cell: (r) => <Qty v={r.notPlanned} label="Not planned" tone="font-semibold text-danger-ink" /> },
   { key: "ordered", header: "Ordered", card: "meta", align: "right", cell: (r) => <Qty v={r.qty} label="Ordered" /> },
-  { key: "status", header: "Status", card: "badge", cell: (r) => <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge> },
 ];
 const RANK: PoState[] = ["overdue", "at-risk", "on-track", "not-started", "delivered"];
 const poSort: SortBy<PoSummary> = {

@@ -3,7 +3,7 @@ import { ScanSearch } from "@/components/scan-search";
 import { Form } from "@/components/form";
 import Link from "next/link";
 import { toOrderCount } from "@/server/services/buy-requests";
-import { ArrowDownLeft, ArrowUpRight, ChevronLeft, ChevronRight, Plus, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
 import { db } from "@/server/db";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
@@ -24,6 +24,8 @@ import { PoTrackerList } from "@/components/po-tracker";
 import { SortLink } from "@/components/sort-link";
 import { parseSort, sortParam, sortRows, type SortBy } from "@/lib/sort";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
+import { RailFrame } from "@/components/rail-frame";
+import type { RailItem } from "@/components/side-rail";
 import { SidePanel } from "@/components/side-panel";
 import { href } from "@/lib/url";
 import { DownloadLink } from "@/components/download-link";
@@ -269,54 +271,33 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     </form>
   );
 
-  const sideCard = (s: "in" | "out") => {
-    const on = side === s;
-    const Icon = s === "in" ? ArrowDownLeft : ArrowUpRight;
-    return (
-      <Link href={sideHref(s)} aria-current={on ? "page" : undefined}
-        className={`flex min-h-16 items-center gap-3 rounded-[14px] border-2 p-3 ${on ? "border-accent bg-white" : "border-transparent bg-white/60 text-ink-3 hover:bg-white"}`}>
-        <span className={`flex size-10 flex-none items-center justify-center rounded-xl ${on ? "bg-accent text-white" : "bg-canvas text-ink-3"}`}><Icon size={20} aria-hidden /></span>
-        <span className="min-w-0">
-          <span className={`block font-display text-[15px] font-bold ${on ? "text-ink" : ""}`}>{s === "in" ? "In · Supplier POs" : "Out · Customer orders"}</span>
-          <span className="block truncate text-xs">{s === "in" ? "What we buy and receive" : "What customers ordered, and the dispatches that ship it"}</span>
-        </span>
-      </Link>
-    );
-  };
+  // The left panel: the two sides of the business, never mixed in one list. Its figures don't follow the search or the filters.
+  const buying = filterOrders(all, { kind: "po" }), sending = filterOrders(all, { kind: "dispatch", state: "active" }).length;
+  const openPo = buying.filter((o) => o.state !== "closed").length, latePo = buying.filter((o) => o.state === "overdue").length;
+  const customerPos = (track && !sp.q && !sp.party ? track : await poTracker({ filter: "open" })).counts;
+  const lateNote = (late: number) => (late > 0 ? { note: `${late.toLocaleString("en-IN")} late`, urgent: true } : { note: "None late" });
+  const rail: RailItem[] = [
+    { key: "in", group: "In, what we buy", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...lateNote(latePo) },
+    { key: "pos", group: "Out, what customers order", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...lateNote(customerPos.overdue) },
+    { key: "dispatches", group: "Out, what customers order", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
+  ];
+  const openKey = side === "in" ? "in" : outView;
 
   return (
-    <div className="flex flex-col gap-3">
-      <PageHeader eyebrow="OVERVIEW" title="Orders"
+    <RailFrame name="Orders" items={rail} open={openKey}>
+      <PageHeader title={rail.find((r) => r.key === openKey)!.title}
         subtitle={side === "in"
-          ? `Supplier POs · ${nActive} active · ${nOverdue} late${nAmended ? ` · ${nAmended} amended, not yet seen` : ""}`
-          : outView === "pos" && track ? `Customer POs · ${track.counts.open.toLocaleString()} open · ${track.counts.overdue.toLocaleString()} overdue` : `Dispatches · ${nActive} loading`} />
-      {!panel && <Flash error={sp.error} ok={sp.ok} />}
-
-      {/* The two sides of the business, never mixed in one list. */}
-      <nav aria-label="Order direction" className="grid grid-cols-1 gap-2 sm:grid-cols-2">{sideCard("in")}{sideCard("out")}</nav>
-
-      {/* What can be added on the side that is open. */}
-      <div className="-mx-1 flex gap-2 overflow-x-auto px-1 [scrollbar-width:none] empty:hidden md:flex-wrap">
-        {side === "in" && canPo && <>
-          <Link href="/purchase/to-order" className={btnLink}>Materials to order{toOrder > 0 && <span className="ml-1.5 rounded-full bg-warn-bg px-2 text-xs font-bold leading-5 text-warn-ink">{toOrder}</span>}</Link>
+          ? `${nActive} open, ${nOverdue} late${nAmended ? `, ${nAmended} amended and not yet seen` : ""}`
+          : track ? `${track.counts.open.toLocaleString()} open, ${track.counts.overdue.toLocaleString()} overdue` : nActive > 0 ? `${nActive} loading now` : undefined}
+        right={side === "in" ? canPo && <>
+          <Link href={u({ new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import</Link>
           <Link href="/orders/po/new" className={btnLink2}><Plus size={16} aria-hidden /> New supplier PO</Link>
-          <Link href={u({ new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import supplier POs</Link>
-        </>}
-        {side === "out" && <>
-          {canCustomer && <Link href="/demand/po/new" className={btnLink}><Plus size={16} aria-hidden /> New customer PO</Link>}
-          {canDispatch && <Link href={href("/orders", { dir: "sell", view: "dispatches", new: "dispatch" })} scroll={false} className={btnLink}><Plus size={16} aria-hidden /> New pick list</Link>}
-          {canCustomer && <Link href={href("/orders", { dir: "sell", new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import customer orders</Link>}
-        </>}
-      </div>
-
-      {side === "out" && (
-        <div className="flex">
-          {seg([
-            { href: t({ state: undefined }), label: "Customer POs", active: outView === "pos" },
-            { href: href("/orders", { dir: "sell", view: "dispatches" }), label: "Dispatches", active: outView === "dispatches" },
-          ], "Customer orders view")}
-        </div>
-      )}
+          <Link href="/purchase/to-order" className={btnLink}>Materials to order{toOrder > 0 && <span className="ml-1.5 rounded-full bg-warn-bg px-2 text-xs font-bold leading-5 text-warn-ink">{toOrder}</span>}</Link>
+        </> : outView === "pos" ? canCustomer && <>
+          <Link href={href("/orders", { dir: "sell", new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import</Link>
+          <Link href="/demand/po/new" className={btnLink}><Plus size={16} aria-hidden /> New customer PO</Link>
+        </> : canDispatch && <Link href={href("/orders", { dir: "sell", view: "dispatches", new: "dispatch" })} scroll={false} className={btnLink}><Plus size={16} aria-hidden /> New pick list</Link>} />
+      {!panel && <Flash error={sp.error} ok={sp.ok} />}
 
       {/* Supplier POs and dispatches: a plain list with status chips and filters. */}
       {(side === "in" || outView === "dispatches") && (
@@ -482,6 +463,6 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           </Card>
         </SidePanel>
       )}
-    </div>
+    </RailFrame>
   );
 }

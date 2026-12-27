@@ -233,7 +233,7 @@ export default async function TracePage({ searchParams }: { searchParams: Promis
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader eyebrow="TRACE & REPORTS" title="Traceability" subtitle="One sequence from the customer's PO to the proof of delivery. Search any code from any stage." />
+      <PageHeader title="Traceability" subtitle="One sequence from the customer's PO to the proof of delivery. Search any code from any stage." />
       <Flash ok={p.ok} error={p.error} />
       <TraceSearch key={q} initial={q} label="Code to trace" scanTitle="Scan a label" scanHint="A box label, a lot tag, a GRN or a supplier's heat number." scanLabel="Scan a label" />
       {examples.length > 0 && (

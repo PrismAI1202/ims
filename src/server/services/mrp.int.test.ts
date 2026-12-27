@@ -174,6 +174,10 @@ describe("planMrp: what is behind each row", () => {
     expect(ins.partDrivers[0]).toMatchObject({ code: "FG-CLIP", customers: ["Ind Co"] });
     expect(ins.partDrivers[0].qty).toBe(ins.gross);
     expect(ins.demandLines).toEqual([]);
+    // Why it is needed: the orders behind it, adding up to the need.
+    expect(ins.why[0]).toMatchObject({ code: "FG-CLIP", customer: "Ind Co", kind: "order", due: "2026-10-25" });
+    expect(ins.why.reduce((a, u) => a + u.qty, 0)).toBeCloseTo(ins.gross, 6);
+    expect(fg.why).toEqual([]);
   });
 
   it("plans only what is still to ship: a completed order drops out and a part-shipped one counts what is left", async () => {

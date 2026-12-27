@@ -61,8 +61,7 @@ export default async function PoApprovalsPage({ searchParams }: { searchParams: 
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="STORES · PO APPROVAL" title="Supplier orders to approve" subtitle={`${drafts.length} order${drafts.length === 1 ? "" : "s"} the planner asked for, waiting for you`}>
-        <Link href="/orders?kind=po" className="text-sm font-semibold">← Supplier POs</Link>
+      <PageHeader title="Supplier orders to approve" subtitle={`${drafts.length} order${drafts.length === 1 ? "" : "s"} the planner asked for, waiting for you`}>
       </PageHeader>
       <Flash error={error} ok={ok} />
       {drafts.length === 0 && <Card><Badge tone="ok">All clear</Badge><p className="mt-2 text-sm text-ink-3">No supplier order is waiting for approval.</p></Card>}

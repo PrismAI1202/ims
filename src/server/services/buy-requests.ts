@@ -1,3 +1,4 @@
+import type { WhyUse } from "@/lib/mrp-why";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { groupForPos } from "@/lib/po-groups";
@@ -50,6 +51,7 @@ export interface ToOrder {
   itemId: string; code: string; name: string; uom: string; category: string; policy: "KANBAN" | "ROP";
   asked: number; neededBy: Date | null; have: number; pendingQc: number; onOrder: number; waiting: number;
   options: SupplierChoice[]; lastPaid: { price: number; on: string; supplier: string } | null; requests: AskedLine[];
+  why: WhyUse[]; // the customer orders that need it now, for a request that names none itself
 }
 
 /** Every item the planner is waiting for, once, with all its requests added up. The one needed first comes first. */
@@ -57,10 +59,10 @@ export async function materialsToOrder(db: Db = defaultDb): Promise<ToOrder[]> {
   const lines = await db.buyRequestLine.findMany({ where: { status: "WAITING" }, include: { item: true, request: true }, orderBy: [{ request: { createdAt: "asc" } }] });
   if (lines.length === 0) return [];
   const ids = [...new Set(lines.map((l) => l.itemId))], fgIds = [...new Set(lines.flatMap((l) => l.request.fgItemId ?? []))];
-  const [stock, pos, options, paid, policies, fgs] = await Promise.all([
+  const [stock, pos, options, paid, plan, fgs] = await Promise.all([
     stockByItem(db),
     db.purchaseOrderLine.findMany({ where: { itemId: { in: ids }, po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, select: { itemId: true, qty: true, receivedQty: true, po: { select: { status: true } } } }),
-    suppliersFor(db, ids), stockPrices(db), policyOf(db), db.item.findMany({ where: { id: { in: fgIds } }, select: { id: true, code: true, name: true } }),
+    suppliersFor(db, ids), stockPrices(db), planOf(db), db.item.findMany({ where: { id: { in: fgIds } }, select: { id: true, code: true, name: true } }),
   ]);
   const stockOf = new Map(stock.map((s) => [s.itemId, s])), fgOf = new Map(fgs.map((f) => [f.id, f]));
   const out = new Map<string, ToOrder>();
@@ -69,8 +71,8 @@ export async function materialsToOrder(db: Db = defaultDb): Promise<ToOrder[]> {
     if (!r) {
       const s = stockOf.get(l.itemId), open = (waiting: boolean) => pos.filter((p) => p.itemId === l.itemId && (p.po.status === "PENDING_APPROVAL") === waiting).reduce((a, p) => a + Math.max(0, Number(p.qty) - Number(p.receivedQty)), 0);
       r = {
-        itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, category: l.item.category, policy: policies(l.itemId), asked: 0, neededBy: null,
-        have: s?.onHand ?? 0, pendingQc: s?.pendingQc ?? 0, onOrder: open(false), waiting: open(true), options: options.get(l.itemId) ?? [], lastPaid: paid.get(l.itemId)?.last ?? null, requests: [],
+        itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, category: l.item.category, policy: plan.get(l.itemId)?.policy ?? "ROP", asked: 0, neededBy: null,
+        have: s?.onHand ?? 0, pendingQc: s?.pendingQc ?? 0, onOrder: open(false), waiting: open(true), options: options.get(l.itemId) ?? [], lastPaid: paid.get(l.itemId)?.last ?? null, requests: [], why: plan.get(l.itemId)?.why ?? [],
       };
       out.set(l.itemId, r);
     }
@@ -82,10 +84,12 @@ export async function materialsToOrder(db: Db = defaultDb): Promise<ToOrder[]> {
   return [...out.values()].sort((a, b) => (a.neededBy?.getTime() ?? Infinity) - (b.neededBy?.getTime() ?? Infinity) || a.code.localeCompare(b.code));
 }
 
+const planOf = async (db: Db) => new Map((await planMrp({ horizonDays: 90, scrapPct: 2 }, db)).rows.map((r) => [r.itemId, r]));
+
 /** Automotive material goes on its own order; the plan knows which items automotive parts use. */
 async function policyOf(db: Db) {
-  const by = new Map((await planMrp({ horizonDays: 90, scrapPct: 2 }, db)).rows.map((r) => [r.itemId, r.policy]));
-  return (id: string) => by.get(id) ?? "ROP";
+  const by = await planOf(db);
+  return (id: string) => by.get(id)?.policy ?? "ROP";
 }
 
 /** How many items wait to be ordered. */

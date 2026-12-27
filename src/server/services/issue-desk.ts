@@ -19,7 +19,7 @@ export interface MrSlipRow {
   id: string; number: string; status: "OPEN" | "PARTIAL" | "ISSUED"; raisedAt: string; waitedMin: number; late: boolean;
   startsAt: string | null; // when the planned job it is for starts; null when it was asked for without one
   machine: string | null; job: string | null; // the part (and customer PO) the machine runs that day, from the machine plan
-  lines: { code: string; name: string; category: string; store: StoreKind; qty: number; issued: number; uom: string; have: number; short: number }[]; // have: stock that can go out now; short: how much of what is left it doesn't cover
+  lines: { itemId: string; code: string; name: string; category: string; store: StoreKind; qty: number; issued: number; uom: string; have: number; short: number }[]; // have: stock that can go out now; short: how much of what is left it doesn't cover
   supply: "all" | "some" | "none"; // how much of what is left to issue the store can give now
   slips: string[]; // issue slips it went out on
 }
@@ -47,7 +47,7 @@ export async function mrSlips(db: Db = defaultDb, now = new Date()): Promise<MrS
     const open = r.status !== "ISSUED", job = planned.get(r.id), start = job?.start ?? null;
     const lines = r.lines.map((l) => {
       const left = open ? Math.max(Number(l.qty) - Number(l.issuedQty), 0) : 0, have = stock.get(l.itemId) ?? 0;
-      return { code: l.item.code, name: l.item.name, category: l.item.category, store: storeOfCategory(l.item.category), qty: Number(l.qty), issued: Number(l.issuedQty), uom: l.item.uom, have, short: Math.max(Math.round((left - have) * 1000) / 1000, 0) };
+      return { itemId: l.itemId, code: l.item.code, name: l.item.name, category: l.item.category, store: storeOfCategory(l.item.category), qty: Number(l.qty), issued: Number(l.issuedQty), uom: l.item.uom, have, short: Math.max(Math.round((left - have) * 1000) / 1000, 0) };
     });
     const left = lines.filter((l) => l.issued < l.qty);
     return {

@@ -59,7 +59,7 @@ export default async function NewSupplierPoPage({ searchParams }: { searchParams
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="BUY & RECEIVE" title="New supplier PO"
+      <PageHeader title="New supplier PO"
         subtitle={can(user, "po.approve") ? "It is approved as soon as you create it." : "The store incharge approves it before it goes to the supplier."}
         right={<span className="rounded-[10px] border border-line bg-surface px-3 py-2 text-right text-xs text-ink-3">PO number<Mono className="block text-sm font-bold text-ink">{poNumber}</Mono></span>} />
       <Flash error={sp.error} />

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { CrumbTail } from "@/components/breadcrumbs";
 import { notFound } from "next/navigation";
 import { Check } from "lucide-react";
 import { db } from "@/server/db";
@@ -205,10 +205,10 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow={`SUPPLIER PO · ${po.supplier.name.toUpperCase()}`} title={po.poNumber}
+      <CrumbTail items={[{ label: "Supplier POs", href: "/orders?dir=buy" }, { label: po.poNumber }]} />
+      <PageHeader eyebrow={po.supplier.name} title={po.poNumber}
         subtitle={`Raised ${day(po.createdAt)}${po.revision ? ` · revision R${po.revision}` : ""}${po.externalRef ? ` · ref ${po.externalRef}` : ""}`}
         right={<span className="flex flex-wrap gap-1.5">{stage && <Badge tone={po.acceptedAt ? "ok" : "neutral"}>{stage}</Badge>}<Badge tone={tone}>{po.status === "PENDING_APPROVAL" ? "WAITING FOR APPROVAL" : po.status}</Badge></span>}>
-        <Link href="/orders?dir=buy" className="text-sm font-semibold">← Supplier POs</Link>
       </PageHeader>
       <Flash error={error} ok={ok} />
 

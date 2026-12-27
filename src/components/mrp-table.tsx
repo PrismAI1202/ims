@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronLeft, ClipboardList } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { itemType, TYPE_GROUPS } from "@/lib/item-types";
@@ -13,17 +12,20 @@ import type { OnOrder } from "@/server/services/stock-price";
 import { ConsumablesTable } from "@/components/consumables-table";
 import type { FormAction } from "@/lib/action-result";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
-import { Badge, Mono } from "@/components/ui";
+import { Badge, Mono, PageHeader } from "@/components/ui";
+import { CrumbTail } from "@/components/breadcrumbs";
+import { RailLayout, type RailItem } from "@/components/side-rail";
 import { DataTable, type Column } from "@/components/ui/data-table";
 import { useSort } from "@/components/use-sort";
 import { ItemPlanPanel } from "@/components/item-plan-panel";
 import { AskStorePanel } from "@/components/ask-store-panel";
 import { Form } from "@/components/form";
+import { WhyCell } from "@/components/why-needed";
+import type { WhyUse } from "@/lib/mrp-why";
 import { CreateOrdersPanel } from "@/components/create-orders-panel";
 
 // Materials to buy (the MRP plan). Raw materials and products are two sections, because a product is made from raw materials: what to buy,
-// all stock and consumables on one side; what to make and what is covered on the other. The order requests are a log, behind their own
-// button. A row opens a panel with everything behind it; ticked rows become supplier orders, which the Store Incharge approves.
+// all stock and consumables; and what to make and what is covered. They are listed in the left panel, with the order requests, a log, last. A row opens a panel with everything behind it; ticked rows become supplier orders, which the Store Incharge approves.
 
 export interface SupplierOption { id: string; name: string; price: number; leadTimeDays: number }
 export interface MatRow {
@@ -35,6 +37,7 @@ export interface MatRow {
   next: { due: string; qty: number }[]; // a product's deliveries, earliest first
   options: SupplierOption[]; // who can supply it, cheapest first
   rejected: { reason: string; by: string | null } | null;
+  why: WhyUse[]; // the customer orders behind the need, first due first
   avg: number | null; worth: number; unpriced: number; // what the stock in hand cost: average price, total, and how much of it has no price
   lastPaid: { price: number; on: string; supplier: string } | null;
 }
@@ -48,10 +51,12 @@ export interface AskedRow {
   lines: { id: string; itemId: string; code: string; qty: number; uom: string; neededBy: string | null; status: "WAITING" | "ORDERED" | "REJECTED"; by: string | null; reason: string | null; po: { id: string; number: string; status: string; sent: boolean; accepted: boolean; due: string | null } | null }[];
 }
 export type MatTab = "buy" | "stock" | "consumables" | "make" | "covered" | "requests";
-const SECTIONS: { name: string; tabs: [MatTab, string][] }[] = [
-  { name: "Raw materials", tabs: [["buy", "Suggested to buy"], ["stock", "Stock"], ["consumables", "Consumables"]] },
-  { name: "Products", tabs: [["make", "To make"], ["covered", "Covered"]] },
+const LISTS: { key: MatTab; label: string; title: string; group: string }[] = [
+  { key: "buy", label: "To buy", title: "Suggested to buy", group: "Raw materials" }, { key: "stock", label: "Stock", title: "Stock", group: "Raw materials" },
+  { key: "consumables", label: "Cons", title: "Consumables", group: "Raw materials" }, { key: "make", label: "To make", title: "To make", group: "Products" },
+  { key: "covered", label: "Covered", title: "Covered", group: "Products" }, { key: "requests", label: "Requests", title: "Order requests", group: "Log" },
 ];
+const HEADING: Record<MatTab, string> = { buy: "Materials to buy", stock: "Raw material stock", consumables: "Consumables", make: "Products to make", covered: "Products covered", requests: "Order requests" };
 const isProduct = (r: MatRow) => r.category === "FG";
 const inList: Record<"buy" | "stock" | "make" | "covered", (r: MatRow) => boolean> = {
   buy: (r) => r.list === "buy", stock: (r) => !isProduct(r), make: (r) => r.list === "make", covered: (r) => isProduct(r) && r.list === "enough",
@@ -106,9 +111,10 @@ function MoneyTiles({ rows, money: m, period, priceOf, qtyOf }: { rows: MatRow[]
   );
 }
 
-export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, money: onOrder, horizonDays, scrapPct, presets, can, today, initialTab, initialType, action }: {
+export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, money: onOrder, horizonDays, scrapPct, presets, can, today, initialTab, initialType, action, headline, download, notice, folded }: {
   rows: MatRow[]; requests: RequestRow[]; consumables: ConsumableRow[]; money: Money; horizonDays: number; scrapPct: number; presets: readonly { days: number; label: string }[]; can: MatCan; today: string;
   asks: AskedRow[]; takeBack: FormAction; initialTab: MatTab; initialType: string; action: FormAction;
+  headline: string; download: React.ReactNode; notice: React.ReactNode; /** The left panel starts folded. */ folded: boolean;
 }) {
   const [tab, setTab] = useState<MatTab>(initialTab);
   const [type, setType] = useState(initialType);
@@ -144,7 +150,6 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
   const count = (t: MatTab) => (t === "consumables" ? consumables.filter((c) => c.order > 0).length : t === "requests" ? requests.filter((r) => r.status !== "APPROVED").length + asks.filter((a) => a.lines.some((l) => l.status !== "ORDERED")).length : rows.filter(inList[t]).length);
   const words = q.trim().toLowerCase();
   const inTab = tab === "requests" || tab === "consumables" ? [] : rows.filter(inList[tab]);
-  const section = SECTIONS.find((s) => s.tabs.some(([k]) => k === tab));
   const types = TYPE_GROUPS.filter((g) => g.key === type || inTab.some((r) => itemType(r.category).group === g.key));
   const found = inTab.filter((r) => (type === "all" || itemType(r.category).group === type) && (!words || `${r.code} ${r.name}`.toLowerCase().includes(words)));
 
@@ -178,6 +183,10 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
     key: "by", header: "Needed by", card: "badge",
     cell: (r) => (!r.needBy ? "—" : r.needBy < today ? <span className="inline-flex items-center gap-2">{shortDay(r.needBy)}<Badge tone="danger">Late</Badge></span> : shortDay(r.needBy)),
   };
+  const why: Column<MatRow> = {
+    key: "why", header: "Why", card: "meta",
+    cell: (r) => <WhyCell uses={r.why} today={today} onMore={() => setOpenId(r.itemId)} none={r.left < r.safeLevel ? `Below the safe level of ${num(r.safeLevel)} ${r.uom}. No order needs it.` : "Down to the reorder level. No order needs it."} />,
+  };
   const deliveries: Column<MatRow> = {
     key: "next", header: "Next deliveries", card: "meta",
     cell: (r) => (
@@ -188,7 +197,7 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
     ),
   };
   const columns: Record<ItemTab, Column<MatRow>[]> = {
-    buy: [item, have, ...costly, need, amount("Buy"), {
+    buy: [item, why, have, ...costly, need, amount("Buy"), {
       key: "by", header: "Order by", card: "badge",
       cell: (r) => {
         const by = orderByOf(r, supplierOf(r), today);
@@ -205,41 +214,28 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
 
   const dueOf = (r: MatRow) => (tab === "buy" ? orderByOf(r, supplierOf(r), today)?.date ?? null : r.needBy);
   const { sorted, columns: cols, picker, sort } = useSort<MatRow>(found, tab === "requests" || tab === "consumables" ? [] : columns[tab], {
-    item: { of: (r) => r.code, first: "asc" }, have: { of: (r) => r.have, first: "desc" }, avg: { of: (r) => r.avg, first: "desc" }, last: { of: (r) => r.lastPaid?.price ?? null, first: "desc" },
+    item: { of: (r) => r.code, first: "asc" }, why: { of: (r) => r.why[0]?.due ?? null, first: "asc" }, have: { of: (r) => r.have, first: "desc" }, avg: { of: (r) => r.avg, first: "desc" }, last: { of: (r) => r.lastPaid?.price ?? null, first: "desc" },
     worth: { of: (r) => r.worth || null, first: "desc" }, need: { of: (r) => r.need, first: "desc" }, amount: { of: (r) => Number(qtyOf(r)) || 0, first: "desc" }, left: { of: (r) => r.left, first: "asc" }, coming: { of: (r) => r.onOrder + r.waiting, first: "desc" }, made: { of: (r) => r.inProduction, first: "desc" }, note: { of: (r) => (r.list === "buy" ? 0 : r.left < 0 ? 1 : r.waiting > 0 ? 2 : r.onOrder > 0 ? 3 : 4), first: "asc" }, by: { of: dueOf, first: "asc" },
   });
 
   const again = (ids: string[]) => { show("buy"); setOrdering(ids); };
   const opened = openId ? byId.get(openId) : undefined;
 
+  const note = (t: MatTab): Pick<RailItem, "note" | "urgent"> => {
+    const n = count(t);
+    if (t === "buy") return n > 0 ? { note: "To order", urgent: true } : { note: "Nothing to buy" };
+    if (t === "consumables") return { note: n > 0 ? "Running low" : "None running low" };
+    if (t === "requests") return { note: n > 0 ? "Not ordered yet" : "None waiting" };
+    return { note: { stock: "Everything we keep", make: "Not on the plan yet", covered: "By stock and the plan" }[t] };
+  };
+
   return (
-    <div className="space-y-4">
+    <RailLayout name="Materials to buy" open={tab} folded={folded} onPick={(k) => show(k as MatTab)} items={LISTS.map((l) => ({ ...l, count: count(l.key), ...note(l.key) }))}>
+      <CrumbTail items={[{ label: LISTS.find((l) => l.key === tab)!.title, tab: true }]} />
+      <PageHeader title={HEADING[tab]} subtitle={tab === "buy" ? headline : undefined} right={download} />
+      {notice}
       {can.costs && <MoneyTiles rows={rows} money={onOrder} period={presets.find((p) => p.days === horizonDays)?.label.toLowerCase() ?? `next ${horizonDays} days`}
         priceOf={(r) => supplierOf(r)?.price ?? r.lastPaid?.price ?? null} qtyOf={(r) => Number(qtyOf(r)) || 0} />}
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {section ? (
-          <nav aria-label="Section" className="flex gap-5">
-            {SECTIONS.map((sec) => {
-              const on = sec === section;
-              return <button key={sec.name} type="button" aria-current={on ? "true" : undefined} onClick={() => show(sec.tabs[0][0])} className={`min-h-11 cursor-pointer border-b-2 text-[17px] ${on ? "border-primary font-semibold text-ink" : "border-transparent font-medium text-ink-3 hover:text-ink"}`}>{sec.name}</button>;
-            })}
-          </nav>
-        ) : <h2 className="text-[17px] font-semibold">Order requests</h2>}
-        {section
-          ? <button type="button" onClick={() => show("requests")} className={btnSecondaryCls}><ClipboardList size={16} aria-hidden /> Order requests{count("requests") > 0 && <Badge tone="warn">{count("requests")}</Badge>}</button>
-          : <button type="button" onClick={() => show("buy")} className={btnSecondaryCls}><ChevronLeft size={16} aria-hidden /> Back to materials</button>}
-      </div>
-      {section && (
-        <div role="tablist" aria-label={section.name} className="flex gap-1 rounded-[10px] bg-surface-sunken p-1 md:inline-flex">
-          {section.tabs.map(([k, label]) => (
-            <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => show(k)}
-              className={`flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-[14px] leading-tight md:flex-none md:px-4 ${tab === k ? "bg-surface font-semibold text-ink shadow-sm" : "font-medium text-ink-2"}`}>
-              {label} {k !== "consumables" && <span className="font-mono text-xs text-ink-3">{count(k)}</span>}
-            </button>
-          ))}
-        </div>
-      )}
 
       {tab === "requests" ? (
         <div className="space-y-4">
@@ -257,7 +253,7 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
             <label className="min-w-52 flex-1 text-[13px] font-semibold">Search
               <input type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Item code or name" className={fieldCls} />
             </label>
-            {section?.name !== "Products" && <label className="min-w-44 text-[13px] font-semibold">Type
+            {tab !== "make" && tab !== "covered" && <label className="min-w-44 text-[13px] font-semibold">Type
               <select value={type} onChange={(e) => { setType(e.target.value); setLimit(PAGE); }} className={fieldCls}>
                 <option value="all">All types</option>
                 {types.map((g) => <option key={g.key} value={g.key}>{g.label}</option>)}
@@ -300,7 +296,7 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
           supplierOf={supplierOf} qtyOf={qtyOf} onQty={(id, v) => setQty((s) => ({ ...s, [id]: v }))} onRemove={(id) => setOrdering((o) => o && o.filter((x) => x !== id))} hidden={{ horizon: String(horizonDays), scrap: String(scrapPct), type }}
         />
       )}
-    </div>
+    </RailLayout>
   );
 }
 

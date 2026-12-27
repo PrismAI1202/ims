@@ -1,4 +1,5 @@
-import { requestsToIssue } from "./issue-desk";
+import { mrSlips } from "./issue-desk";
+import { storeTodos, type Todo } from "@/lib/store-todo";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { STORES, storeByKind, storeOfCategory, storeOfLocation, type StoreKind } from "@/lib/stores";
@@ -20,6 +21,7 @@ const RM_CATEGORIES = new Set(STORES.find((s) => s.kind === "RM")!.categories);
 const MATERIAL_CATEGORIES = new Set(STORES.filter((s) => s.kind === "RM" || s.kind === "CONSUMABLES" || s.kind === "PKG").flatMap((s) => s.categories));
 
 export interface StoreHome {
+  todos: Todo[]; // the work that waits, most urgent first
   kpis: StoreKpi[];
   cards: { fg: NeedBar[]; wip: NeedBar[]; rm: NeedBar[] };
   posToApprove: number;
@@ -37,7 +39,7 @@ export interface StoreHome {
 export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<StoreHome> {
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const end = new Date(today.getTime() + 7 * DAY);
-  const [stock, supply, fgBalances, needs, demand, oldestMr, slips, staging, posToApprove, byStore, lateStaged, consumables, toOrder] = await Promise.all([
+  const [stock, supply, fgBalances, needs, demand, requests, slips, staging, posToApprove, byStore, lateStaged, consumables, toOrder, openPos, staged, gate, askedFor] = await Promise.all([
     stockByItem(db),
     supplyByItem(db),
     db.stockBalance.findMany({
@@ -49,7 +51,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
       where: { type: { in: ["FIRM", "SPOT"] }, dueDate: { lt: end } },
       include: { customer: { select: { name: true } }, customerPo: { select: { poNumber: true } }, fgItem: { select: { code: true } } },
     }),
-    requestsToIssue(db),
+    mrSlips(db, now),
     openIssueSlips(db, now),
     stagingTasks(db),
     db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
@@ -57,8 +59,11 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { receivedAt: { lt: new Date(now.getTime() - DAY) } } } }),
     consumableRows(db, now),
     toOrderCount(db),
+    db.purchaseOrder.findMany({ where: { status: { in: ["APPROVED", "PARTIAL"] } }, orderBy: { createdAt: "asc" }, select: { id: true, poNumber: true, supplier: { select: { name: true } }, lines: { select: { itemId: true, qty: true, receivedQty: true, expectedDate: true, item: { select: { code: true } } } } } }),
+    db.stockBalance.findMany({ where: { qty: { gt: 0 }, location: { type: "STAGING" } }, select: { lot: { select: { qcStatus: true, receivedAt: true, item: { select: { category: true } } } } } }),
+    db.gateEntry.count({ where: { grns: { none: {} } } }),
+    db.buyRequestLine.findMany({ where: { status: "WAITING" }, distinct: ["itemId"], orderBy: { neededBy: "asc" }, select: { item: { select: { code: true } } } }),
   ]);
-  const mrToIssue = oldestMr.length;
   const { planned, todayNeed, weekNeed, forParts } = needs;
 
   // Finished parts by store: WIP (moulded, after first QC) and FG (moved for dispatch).
@@ -87,8 +92,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
   for (const sl of slips) for (const l of sl.lines) if (l.out > 1e-9) { const k = storeOfCategory(l.category); out.set(k, (out.get(k) ?? 0) + 1); }
   const kpis = buildStoreKpis({
     rm: materials.filter((r) => RM_CATEGORIES.has(r.category)).map((r) => ({ itemId: r.itemId, uom: r.uom, onHand: r.onHand, minStock: r.minStock, reorderPoint: r.reorderPoint })),
-    todayNeed, wipPos: bars.posToRelease, mrToIssue, slipsOut: slips.length, staging,
-    mrOldestMin: oldestMr[0] ? Math.max(0, Math.round((now.getTime() - oldestMr[0].getTime()) / 60_000)) : undefined,
+    todayNeed, wipPos: bars.posToRelease, slipsOut: slips.length, staging,
     slipsOutBy: [...out.entries()].map(([k, n]) => ({ label: storeByKind(k).label, n })),
     stagingBy: STORES.map((st) => ({ key: st.key, label: st.label, n: byStore[st.kind] })), stagingLate: lateStaged,
   });
@@ -101,7 +105,22 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     posDue: bars.due, fgShort: bars.fgShort, wipShort: bars.wipShort, rmNeeded: allRm.length, toStore: staging.store,
     rmShort: allRm.filter((b) => shortOf(b) > 0).map((b) => ({ code: b.label, short: shortOf(b), uom: b.uom })),
   };
-  return { kpis, cards: { fg: bars.fg, wip: bars.wip, rm }, posToApprove, toOrder, toCount: consumables.filter((c) => !c.countedToday).length, toRestock: consumables.filter((c) => c.order > 0).length, wipQty: [...wip.values()].reduce((a, b) => a + b, 0), totals };
+  const qcOf = new Map(stock.map((s) => [s.itemId, s.pendingQc]));
+  const todos = storeTodos({
+    now, gate, slipsOut: slips.length, posToApprove, toOrder: askedFor.map((l) => l.item.code), toRelease: bars.posToRelease,
+    toCount: consumables.filter((c) => !c.countedToday).length, toRestock: consumables.filter((c) => c.order > 0).length,
+    slips: requests.filter((r) => r.status !== "ISSUED").map((r) => ({
+      id: r.id, number: r.number, machine: r.machine, job: r.job, startsAt: r.startsAt, waitedMin: r.waitedMin, supply: r.supply,
+      lines: r.lines.filter((l) => l.issued < l.qty).map((l) => ({ itemId: l.itemId, code: l.code, uom: l.uom, left: Math.round((l.qty - l.issued) * 1000) / 1000, have: l.have, pendingQc: qcOf.get(l.itemId) ?? 0 })),
+    })),
+    pos: openPos.flatMap((p) => {
+      const left = p.lines.filter((l) => Number(l.receivedQty) < Number(l.qty));
+      const expected = left.flatMap((l) => (l.expectedDate ? [l.expectedDate.toISOString().slice(0, 10)] : [])).sort()[0] ?? null;
+      return left.length ? [{ id: p.id, number: p.poNumber, supplier: p.supplier.name, expected, items: left.map((l) => ({ itemId: l.itemId, code: l.item.code })) }] : [];
+    }).sort((a, b) => (a.expected ?? "9").localeCompare(b.expected ?? "9")),
+    staging: staged.map(({ lot }) => ({ category: lot.item.category, since: lot.receivedAt, state: lot.qcStatus === "PENDING_QC" ? "qc" : lot.qcStatus === "REJECTED" ? "rejected" : "store" })),
+  });
+  return { todos, kpis, cards: { fg: bars.fg, wip: bars.wip, rm }, posToApprove, toOrder, toCount: consumables.filter((c) => !c.countedToday).length, toRestock: consumables.filter((c) => c.order > 0).length, wipQty: [...wip.values()].reduce((a, b) => a + b, 0), totals };
 }
 
 export interface PlanNeeds {

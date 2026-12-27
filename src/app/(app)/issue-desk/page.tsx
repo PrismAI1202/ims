@@ -1,10 +1,12 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { mrSlips, returnsToCheck, slipToIssue } from "@/server/services/issue-desk";
 import { Flash } from "@/components/flash";
-import { Badge, headerBtnCls, Mono, PageHeader, ScrollArea, ViewTabs } from "@/components/ui";
+import { Badge, headerBtnCls, Mono, PageHeader, ScrollArea } from "@/components/ui";
+import { RailFrame } from "@/components/rail-frame";
 import { DetailView } from "@/components/detail-view";
 import { IssuePanel } from "@/components/issue-panel";
 import { MrSlipTable, ReturnForm, ReturnsTable } from "@/components/issue-desk";
@@ -51,18 +53,19 @@ export default async function IssueDeskPage({ searchParams }: {
   const toIssue = sp.slip && issuer ? await slipToIssue(sp.slip) : null;
   const retRow = sp.ret && returner ? returns.find((r) => r.key === sp.ret) : undefined;
 
+  const rail = seeReturns ? [
+    { key: "slips", label: "MR slips", title: "MR slips", href: "/issue-desk", count: now.length, note: fresh.length ? `${fresh.length} to issue${late ? `, ${late} late` : ""}` : "None new", urgent: issuer && fresh.length > 0 },
+    { key: "returns", label: "Returns", title: "Returns", href: "/issue-desk?tab=returns", count: returns.length, note: returns.length ? "To take back" : "Nothing to take back" },
+  ] : [];
+
   return (
-    <div className="space-y-4">
-      <PageHeader title="Issue desk" subtitle={subtitle}
+    <RailFrame name="Issue desk" items={rail} open={tab}>
+      {(toIssue ?? slipRow) && <CrumbTail items={[{ label: "MR slips", href: "/issue-desk" }, { label: (toIssue ?? slipRow)!.number }]} />}
+      {retRow && <CrumbTail items={[{ label: "Returns", href: "/issue-desk?tab=returns" }, { label: `Return ${retRow.itemCode}` }]} />}
+      <PageHeader title={!seeReturns ? "Issue desk" : tab === "slips" ? "MR slips" : "Returns"} subtitle={tab === "slips" ? subtitle : "Material that went out on a slip and was not all used. Check it back in."}
         right={raise ? <Link href="/requests" className={headerBtnCls}>Ask for material</Link> : undefined} />
       <Flash error={sp.error} ok={sp.ok} />
 
-      {seeReturns && (
-        <ViewTabs label="Issue desk views" tabs={[
-          { href: "/issue-desk", label: "MR slips", n: now.length, active: tab === "slips" },
-          { href: "/issue-desk?tab=returns", label: "Returns", n: returns.length, active: tab === "returns" },
-        ]} />
-      )}
 
       {sp.slip ? (
         <DetailView back="/issue-desk" backLabel="Back to MR slips"
@@ -100,6 +103,6 @@ export default async function IssueDeskPage({ searchParams }: {
       {tab === "slips" && !sp.slip && open.length > 0 && !issuer && (
         <p className="text-sm text-ink-3">The store issues these in order. <Badge tone="info">To issue</Badge> slips are waiting; <Mono>IS-</Mono> numbers are the issue slips they went out on.</p>
       )}
-    </div>
+    </RailFrame>
   );
 }

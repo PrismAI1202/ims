@@ -13,7 +13,8 @@ import { askLines, dateField } from "@/server/line-form";
 import { MrpWorkspace, type MatRow, type MatTab } from "@/components/mrp-table";
 import { TYPE_GROUPS } from "@/lib/item-types";
 import { Flash } from "@/components/flash";
-import { headerBtnCls, PageHeader } from "@/components/ui";
+import { railFolded } from "@/components/rail-frame";
+import { headerBtnCls } from "@/components/ui";
 
 export const instant = false;
 
@@ -86,12 +87,12 @@ export default async function MrpPage({
       have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: r.inProduction, forStock: r.forStock, plannedDays: r.plannedDays, pendingQc: r.pendingQc,
       need, left: r.onHand + r.incoming - need, amount: r.suggested, policy: r.policy,
       safeLevel: Math.max(r.policy === "KANBAN" ? r.minStock : r.reorderPointLevel, r.safetyStock),
-      needBy: iso(r.earliestDue), next: r.role === "FG" ? r.demandLines.map((d) => ({ due: iso(d.dueDate)!, qty: d.qty })) : [], options: costs ? r.options : r.options.map((o) => ({ ...o, name: "", price: 0 })), rejected: r.rejected && { reason: r.rejected.reason, by: r.rejected.by }, ...priceOf(r.itemId),
+      needBy: iso(r.earliestDue), next: r.role === "FG" ? r.demandLines.map((d) => ({ due: iso(d.dueDate)!, qty: d.qty })) : [], options: costs ? r.options : r.options.map((o) => ({ ...o, name: "", price: 0 })), rejected: r.rejected && { reason: r.rejected.reason, by: r.rejected.by }, why: r.why, ...priceOf(r.itemId),
     }; }),
     ...idle.filter((r) => r.category !== "CONSUMABLE").map((r): MatRow => ({
       itemId: r.itemId, code: r.code, name: r.name, uom: r.uom, category: r.category, list: "enough",
       have: r.onHand, onOrder: r.onOrder, waiting: r.waiting, inProduction: 0, forStock: 0, plannedDays: 0, pendingQc: r.pendingQc,
-      need: 0, left: r.projected, amount: 0, policy: "ROP", safeLevel: 0, needBy: null, next: [], options: [], rejected: null, ...priceOf(r.itemId),
+      need: 0, left: r.projected, amount: 0, policy: "ROP", safeLevel: 0, needBy: null, next: [], options: [], rejected: null, why: [], ...priceOf(r.itemId),
     })),
   ];
   const toBuy = rows.filter((r) => listOf(r) === "buy"), late = toBuy.filter((r) => r.late).length;
@@ -100,11 +101,9 @@ export default async function MrpPage({
     : `${items(toBuy.length)} to buy. ${late === 0 ? "None are late." : late === toBuy.length ? (late === 1 ? "It is late to order." : `All ${late} are late to order.`) : `${late} ${late === 1 ? "is" : "are"} late to order.`}`;
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="Materials to buy" subtitle={headline}
-        right={<span className={headerBtnCls}><DownloadLink href={`/api/v1/export/mrp?format=xlsx&horizon=${horizonDays}&scrap=${scrapPct}`}>Download Excel</DownloadLink></span>} />
-      <Flash error={sp.error} ok={sp.ok} />
-      <MrpWorkspace
+    <MrpWorkspace
+        headline={headline} notice={<Flash error={sp.error} ok={sp.ok} />} folded={await railFolded()}
+        download={<span className={headerBtnCls}><DownloadLink href={`/api/v1/export/mrp?format=xlsx&horizon=${horizonDays}&scrap=${scrapPct}`}>Download Excel</DownloadLink></span>}
         rows={list} money={costs ? money : { sent: none, waiting: none }} takeBack={takeBack}
         asks={asks.map((a) => ({ ...a, at: a.at.toISOString(), lines: a.lines.map((l) => ({ ...l, neededBy: iso(l.neededBy), po: l.po && { ...l.po, due: iso(l.po.due) } })) }))} consumables={consumables} horizonDays={horizonDays} scrapPct={scrapPct} presets={HORIZON_PRESETS} today={new Date().toISOString().slice(0, 10)}
         initialTab={sp.tab === "enough" ? "stock" : TABS.find((t) => t === sp.tab) ?? "buy"} initialType={typeOf(sp.type)} action={order}
@@ -113,7 +112,6 @@ export default async function MrpPage({
           orders: canView(user, "orders"), planning: canView(user, "planning"), quality: canView(user, "quality"), bom: canView(user, "bom"),
           stock: canView(user, "stock"), masters: canView(user, "masters"), approve: may(user, "po.approve"), order: may(user, "po.manage"), costs,
         }}
-      />
-    </div>
+    />
   );
 }

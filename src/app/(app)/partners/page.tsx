@@ -1,6 +1,7 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ChevronLeft, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { can, seesCosts } from "@/server/auth/permissions";
@@ -14,9 +15,10 @@ import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { CatalogueRows } from "@/components/catalogue-rows";
 import { PartnerTimeline, type TimelineOrder } from "@/components/partner-timeline";
 import { PoTrackerList } from "@/components/po-tracker";
+import { RailFrame } from "@/components/rail-frame";
 import { SearchBar } from "@/components/search-bar";
 import { SidePanel } from "@/components/side-panel";
-import { Badge, Card, Chips, Mono, PageHeader, ScrollArea, SectionTitle, SegmentedTabs, type Tone } from "@/components/ui";
+import { Badge, Card, Chips, Mono, PageHeader, ScrollArea, SectionTitle, type Tone, SegmentedTabs } from "@/components/ui";
 import { Combobox } from "@/components/ui/combobox";
 import { StatTile } from "@/components/ui/data";
 import { day, num, plural, shortRupees } from "@/components/partners/format";
@@ -52,6 +54,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
     ? await db.priceChange.count({ where: { status: "PENDING", side: { in: [...(seesCosts(user) ? ["BUY" as const] : []), ...(seesCustomers ? ["SELL" as const] : [])] } } }) : null;
 
   const all = sup ? await supplierRows(days) : await customerRows(days);
+  const [nSup, nCus] = seesCustomers ? await Promise.all([db.supplier.count({ where: { active: true } }), db.customer.count({ where: { active: true } })]) : [0, 0];
   const filters: [string, string, (r: (typeof all)[number]) => boolean][] = sup
     ? [["late", "Late POs", (r) => "latePos" in r && r.latePos > 0], ["open", "Open POs", (r) => "openPos" in r && r.openPos > 0], ["never", "Never ordered", (r) => !r.everOrdered], ["inactive", "Inactive", (r) => !r.active]]
     : [["overdue", "Overdue", (r) => "overdueQty" in r && r.overdueQty > 0], ["open", "Still to ship", (r) => "toShip" in r && r.toShip > 0], ["never", "No orders", (r) => !r.everOrdered], ["inactive", "Inactive", (r) => !r.active]];
@@ -60,14 +63,15 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
   const query = new URLSearchParams({ tab, days: String(days) }).toString();
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="Customers & suppliers" right={
+    <RailFrame name="Customers & suppliers" open={tab} items={seesCustomers ? [
+      { key: "suppliers", label: "Suppliers", title: "Suppliers", href: `/partners?tab=suppliers&days=${days}`, count: nSup, note: "Who we buy from" },
+      { key: "customers", label: "Customers", title: "Customers", href: `/partners?tab=customers&days=${days}`, count: nCus, note: "Who we sell to" },
+    ] : []}>
+      <PageHeader title={sup ? "Suppliers" : "Customers"} right={
         <>
           {waiting !== null && <Link href="/partners/prices" className={btnSecondaryCls}>Price changes{waiting > 0 && <span className="ml-1.5 rounded-full bg-warn-bg px-2 text-xs font-bold leading-5 text-warn-ink">{waiting} waiting</span>}</Link>}
           {can(user, "partners.manage") && <Link href={at({ panel: "new" })} scroll={false} className={btnCls}><Plus size={18} aria-hidden /> Add {kind}</Link>}
-        </>}>
-        {seesCustomers && <SegmentedTabs tabs={[{ href: `/partners?tab=suppliers&days=${days}`, label: "Suppliers", active: sup }, { href: `/partners?tab=customers&days=${days}`, label: "Customers", active: !sup }]} />}
-      </PageHeader>
+        </>} />
       <Flash error={sp.error} ok={sp.ok} />
       <SearchBar q={q} placeholder={sup ? "Search by supplier, item code, person or phone" : "Search by customer, person or phone"} keep={{ tab, days: String(days), show: sp.show }} clearHref={at({ q: undefined })} />
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
@@ -79,11 +83,10 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
         ? "Usually takes: the middle value of the last 12 months, from the day the PO was sent or approved until the item had fully arrived. On time: of the lines due in the period, how many had fully arrived by their date."
         : "On time: of the order lines due in the period, how many had fully shipped by their date. Forecasts are not counted as orders."}</p>
       {sp.panel === "new" && can(user, "partners.manage") && <SidePanel narrow title={`Add a ${kind}`} closeHref={at({})}><PartnerForm kind={kind} back={at({})} /></SidePanel>}
-    </div>
+    </RailFrame>
   );
 }
 
-const BackLink = ({ href, label }: { href: string; label: string }) => <Link href={href} className="inline-flex min-h-9 items-center gap-1 text-sm font-semibold"><ChevronLeft size={16} aria-hidden /> {label}</Link>;
 const PO_TONE: Record<string, Tone> = { CLOSED: "ok", CANCELLED: "neutral", REJECTED: "danger", PARTIAL: "warn", PENDING_APPROVAL: "warn" };
 const statusText = (s: string) => ({ APPROVED: "Open", PARTIAL: "Part received", PENDING_APPROVAL: "Waiting for approval", CLOSED: "Closed", CANCELLED: "Cancelled", REJECTED: "Rejected", LOADING: "Loading", DISPATCHED: "Sent" } as Record<string, string>)[s] ?? s;
 
@@ -110,9 +113,9 @@ async function Supplier({ user, id, days, sp }: { user: User; id: string; days: 
 
   return (
     <div className="space-y-5">
+      <CrumbTail items={[{ label: "Suppliers", href: `/partners?tab=suppliers&days=${days}` }, { label: s.name }]} />
       <PageHeader eyebrow={s.code} title={s.name} subtitle={s.active ? undefined : "Inactive supplier"}
         right={canEdit && <Link href={`${here}&panel=edit`} scroll={false} className={btnSecondaryCls}>Edit details</Link>}>
-        <BackLink href={`/partners?tab=suppliers&days=${days}`} label="Suppliers" />
       </PageHeader>
       <Flash error={sp.error} ok={sp.ok} />
       <ContactCard c={s} editHref={canEdit ? `${here}&panel=edit` : undefined} extra={[
@@ -209,9 +212,9 @@ async function Customer({ user, id, days, sp }: { user: User; id: string; days: 
 
   return (
     <div className="space-y-5">
+      <CrumbTail items={[{ label: "Customers", href: `/partners?tab=customers&days=${days}` }, { label: c.name }]} />
       <PageHeader eyebrow={c.code} title={c.name} subtitle={c.active ? undefined : "Inactive customer"}
         right={canEdit && <Link href={`${here}&panel=edit`} scroll={false} className={btnSecondaryCls}>Edit details</Link>}>
-        <BackLink href={`/partners?tab=customers&days=${days}`} label="Customers" />
       </PageHeader>
       <Flash error={sp.error} ok={sp.ok} />
       <ContactCard c={c} editHref={canEdit ? `${here}&panel=edit` : undefined} extra={[["Segment", c.segment === "AUTOMOTIVE" ? "Automotive" : "Non-automotive"], ["Box label", c.labelFormat === "OEM" ? "OEM QR label" : "Our own label"], ["QA check before loading", c.pdirRequired ? "Yes, every load" : "No"]]} />

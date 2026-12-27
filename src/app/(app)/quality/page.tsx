@@ -1,3 +1,4 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { pendingCounts, QUEUES, qcReports } from "@/server/services/quality";
@@ -5,7 +6,8 @@ import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, TAB
 import { matches } from "@/lib/url";
 import { Flash } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
-import { PageHeader, ScrollArea, SegmentedTabs, ViewTabs } from "@/components/ui";
+import { RailFrame, RailTabs } from "@/components/rail-frame";
+import { PageHeader, ScrollArea } from "@/components/ui";
 import { QcQueueTable, QcReportTable } from "@/components/qc-tables";
 import { CheckDetail } from "./check";
 import { ReportDetail } from "./report";
@@ -33,18 +35,23 @@ export default async function Quality({ searchParams }: {
   const active = asked ?? allowed[0] ?? "inward";
   const mayCheck = active === "inward" ? can(user, "qc.inspect") : allowed.includes(active);
   const [pending, toLoad] = await Promise.all([pendingCounts(), pdirWaiting()]);
+  const rail = QUALITY_TABS.map((t) => {
+    const n = t === "pdir" ? toLoad : pending[TAB_STAGE[t]], mine = t === "inward" ? can(user, "qc.inspect") : allowed.includes(t);
+    return { key: t, label: t === "pdir" ? "Loading" : QUALITY_TAB_LABEL[t], title: QUALITY_TAB_LABEL[t], href: qualityHref(t), count: n, note: n > 0 ? "Waiting to be checked" : "Nothing waiting", urgent: mine && n > 0 };
+  });
+  const log = show === "log";
   const head = (
     <>
-      <PageHeader eyebrow="QUALITY" title="Quality" />
+      <CrumbTail items={[{ label: QUALITY_TAB_LABEL[active], href: qualityHref(active), tab: true }, ...(active === "pdir" ? (check ? [{ label: "Check a load" }] : []) : show === "log" ? [{ label: "QC log", href: `${qualityHref(active)}&show=log` }, ...(report ? [{ label: "Report" }] : [])] : lot ? [{ label: "Check a lot" }] : [])]} />
+      <PageHeader title={QUALITY_TAB_LABEL[active]} subtitle={active === "pdir" ? undefined : log ? "Every decision made at this check in the last 90 days." : ABOUT[active].what} />
       <Flash error={error} ok={ok} />
-      <ViewTabs label="Checks" tabs={QUALITY_TABS.map((t) => ({ href: qualityHref(t), label: QUALITY_TAB_LABEL[t], active: t === active, n: t === "pdir" ? toLoad : pending[TAB_STAGE[t]] }))} />
     </>
   );
   const look = !mayCheck && (
     <p className="rounded-lg bg-info-bg px-3 py-2 text-sm text-info-ink">QA decides at this check. You can look, but not change anything.{active === "inward" && can(user, "rtv.manage") && " Rejected lots are yours to send back to the supplier: open one to do it."}</p>
   );
-  if (active === "pdir") return <div className="space-y-4">{head}{look}<PdirTab check={mayCheck ? check : undefined} mayCheck={mayCheck} /></div>;
-  const stage = TAB_STAGE[active], href = qualityHref(active), log = show === "log";
+  if (active === "pdir") return <RailFrame name="Quality" items={rail} open={active}>{head}{look}<PdirTab check={mayCheck ? check : undefined} mayCheck={mayCheck} /></RailFrame>;
+  const stage = TAB_STAGE[active], href = qualityHref(active);
 
   const list = async () => {
     if (log && report) return <ReportDetail stage={stage} id={report} back={`${href}&show=log`} canReturn={can(user, "rtv.manage")} canEdit={mayCheck} />;
@@ -55,7 +62,6 @@ export default async function Quality({ searchParams }: {
     const reports = log ? (await qcReports(stage)).filter((r) => hit(r, [r.reportNumber, r.remarks])) : [];
     return (
       <div className="space-y-3">
-        <p className="text-sm text-ink-2">{log ? "Every decision made at this check in the last 90 days." : ABOUT[active].what}</p>
         <SearchBar q={q} keep={{ tab: active, show: log ? "log" : undefined }} clearHref={log ? logHref : href} placeholder={log ? "Search report, lot or item" : "Search lot, item, supplier or booking"}
           scan={log ? undefined : { param: "lot", title: "Scan a lot tag", hint: "Opens that lot's check." }} />
         <ScrollArea label={log ? "QC reports" : "Waiting for this check"}>{log ? <QcReportTable rows={reports} base={logHref} />
@@ -65,13 +71,11 @@ export default async function Quality({ searchParams }: {
   };
 
   return (
-    <div className="space-y-4">
+    <RailFrame name="Quality" items={rail} open={active}>
       {head}
-      <div className="max-w-xs">
-        <SegmentedTabs tabs={[{ href, label: "To check", active: !log }, { href: `${href}&show=log`, label: "QC log", active: log }]} />
-      </div>
+      <RailTabs label={QUALITY_TAB_LABEL[active]} tabs={[{ key: "check", href, label: "To check", active: !log }, { key: "log", href: `${href}&show=log`, label: "QC log", active: log }]} />
       {!lot && !report && look}
       {await list()}
-    </div>
+    </RailFrame>
   );
 }

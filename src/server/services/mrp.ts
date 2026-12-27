@@ -8,6 +8,7 @@ import { runOf } from "./planning";
 import { remainingQty } from "./demand";
 import { applyDuePrices } from "./prices";
 import { groupForPos } from "@/lib/po-groups";
+import { whyNeeded, type WhyProduct, type WhyUse } from "@/lib/mrp-why";
 
 type Db = PrismaClient;
 
@@ -55,6 +56,7 @@ export interface PlanRow extends MrpRow {
   needBy: Record<number, number>;
   demandLines: DemandDriver[]; // finished goods: the customer demand behind it
   partDrivers: PartDriver[];   // materials: the parts whose production asks for it
+  why: WhyUse[];               // materials: the customer orders behind the need, adding up to it
   openPos: OpenPo[]; // approved orders still to arrive, and those waiting for approval (status says which)
   /** The last request for it, when that was rejected and nothing has been ordered since. */
   rejected: RejectedRequest | null;
@@ -72,7 +74,7 @@ async function loadInputs(db: Db, today: Date, maxDays: number) {
     stockByItem(db),
     db.purchaseOrderLine.findMany({ where: { po: { status: { in: ["PENDING_APPROVAL", "APPROVED", "PARTIAL"] } } }, include: { po: { include: { supplier: true } } } }),
     db.bom.findMany({ include: { mould: true, lines: true } }),
-    db.demandLine.findMany({ where: { dueDate: { lte: horizonEnd } }, include: { customer: true } }),
+    db.demandLine.findMany({ where: { dueDate: { lte: horizonEnd } }, include: { customer: true, customerPo: { select: { poNumber: true } } } }),
     db.item.findMany({ where: { active: true } }),
     db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, endAt: { gt: today }, startAt: { lt: new Date(horizonEnd.getTime() + DAY_MS) } } }),
     db.purchaseOrderLine.findMany({ where: { po: { status: "REJECTED" } }, include: { po: true }, orderBy: { po: { createdAt: "asc" } } }),
@@ -188,6 +190,9 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
     list.push({ customer: d.customer.name, segment: d.customer.segment, type: d.type, dueDate: d.dueDate, qty: d.qty });
     demandBy.set(d.fgItemId, list);
   }
+  // For "why is this needed": each product that has to be made, with its orders and what already covers them.
+  const products = new Map<string, WhyProduct>(main.rows.filter((r) => r.role === "FG" && r.suggested > 0).map((r) => [r.itemId, { code: r.code, name: r.name, make: r.suggested, covered: r.onHand + r.incoming, demand: [] }]));
+  for (const d of main.demand) products.get(d.fgItemId)?.demand.push({ customer: d.customer.name, po: d.customerPo?.poNumber ?? d.customerRef, estimate: d.type === "FORECAST", due: d.dueDate.toISOString().slice(0, 10), qty: d.qty });
   const posBy = new Map<string, OpenPo[]>();
   for (const l of inp.openPo) {
     const left = Number(l.qty) - Number(l.receivedQty);
@@ -215,6 +220,7 @@ export async function planMrp(opts: PlanOptions, db: Db = defaultDb): Promise<{ 
         fgItemId: d.fgItemId, code: itemOf.get(d.fgItemId)?.code ?? "?", name: itemOf.get(d.fgItemId)?.name ?? "", parts: d.parts, qty: d.qty,
         bomId: bomOf.get(d.fgItemId) ?? null, customers: [...new Set((demandBy.get(d.fgItemId) ?? []).map((x) => x.customer))],
       })).sort((a, b) => b.qty - a.qty),
+      why: whyNeeded(r.drivers, products),
       openPos: (posBy.get(r.itemId) ?? []).sort((a, b) => (a.expected?.getTime() ?? 1e15) - (b.expected?.getTime() ?? 1e15)),
       rejected: r.suggested > 0 ? inp.rejected.get(r.itemId) ?? null : null,
     };

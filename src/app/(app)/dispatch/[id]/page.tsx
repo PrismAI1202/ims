@@ -1,3 +1,4 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import { LoadByCamera } from "@/components/load-by-camera";
 import { Form } from "@/components/form";
 import Link from "next/link";
@@ -93,9 +94,9 @@ export default async function DispatchDetail({
 
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow={`DISPATCH · ${d.customer.name.toUpperCase()}`} title={d.dcNumber}
+      <CrumbTail items={[{ label: "Dispatches", href: "/orders?kind=dispatch" }, { label: d.dcNumber }]} />
+      <PageHeader eyebrow={d.customer.name} title={d.dcNumber}
         subtitle={d.vehicleNumber || d.driverName ? [d.vehicleNumber && `Vehicle ${d.vehicleNumber}`, d.driverName && `Driver ${d.driverName}`].filter(Boolean).join(" · ") : undefined} right={<Badge tone={tone}>{d.status}</Badge>}>
-        <Link href="/orders?kind=dispatch" className="text-sm font-semibold">← Orders</Link>
       </PageHeader>
       <Flash error={error} ok={ok} />
 

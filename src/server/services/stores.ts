@@ -248,11 +248,11 @@ export interface ReturnFor { id: string; type: string; ref: string; customer: st
 
 export interface StoreItemRow { itemId: string; code: string; name: string; category: string; uom: string; qty: number; lots: StoreLot[] }
 
-/** Stock in a store's bins (staging excluded), item by item with its lots, oldest first. */
-export async function storeHoldings(kind: StoreKind, db: Db = defaultDb): Promise<StoreItemRow[]> {
+/** Stock in a store's bins (staging excluded), item by item with its lots, oldest first; only one item when `itemId` is given. */
+export async function storeHoldings(kind: StoreKind, db: Db = defaultDb, itemId?: string): Promise<StoreItemRow[]> {
   const bins = (await db.location.findMany({ where: { type: "STORAGE" }, select: { id: true, type: true, rack: true, store: true } })).filter((l) => storeOfLocation(l) === kind);
   const balances = await db.stockBalance.findMany({
-    where: { qty: { gt: 0 }, locationId: { in: bins.map((b) => b.id) } },
+    where: { qty: { gt: 0 }, locationId: { in: bins.map((b) => b.id) }, ...(itemId ? { lot: { itemId } } : {}) },
     include: {
       location: true,
       lot: {

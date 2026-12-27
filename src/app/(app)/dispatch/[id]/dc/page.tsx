@@ -1,3 +1,4 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import { notFound } from "next/navigation";
 import { db } from "@/server/db";
 import { requireViewWith } from "@/server/auth/guard";
@@ -15,6 +16,7 @@ export default async function ChallanPage({ params }: { params: Promise<{ id: st
 
   return (
     <div className="max-w-4xl space-y-5 rounded-lg border bg-white p-6 text-sm text-black print:border-0 print:p-0">
+      <CrumbTail items={[{ label: "Dispatches", href: "/orders?kind=dispatch" }, { label: d.dcNumber, href: `/dispatch/${d.id}` }, { label: "Delivery challan" }]} />
       <div className="flex justify-between border-b pb-3">
         <div>
           <div className="text-lg font-bold">{company.name}</div>

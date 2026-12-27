@@ -1,6 +1,4 @@
-import Link from "next/link";
 import { redirect } from "next/navigation";
-import { ChevronLeft } from "lucide-react";
 import { requireView } from "@/server/auth/guard";
 import { can, seesCosts } from "@/server/auth/permissions";
 import { decidedPrices, waitingPrices } from "@/server/services/prices";
@@ -23,7 +21,6 @@ export default async function PriceChangesPage({ searchParams }: { searchParams:
   return (
     <div className="space-y-5">
       <PageHeader title="Price changes" subtitle={canDecide ? "The old price stays in use until you approve the new one." : "The old price stays in use until the admin approves the new one."}>
-        <Link href="/partners" className="inline-flex min-h-9 items-center gap-1 text-sm font-semibold"><ChevronLeft size={16} aria-hidden /> Customers &amp; suppliers</Link>
       </PageHeader>
       <Flash error={sp.error} ok={sp.ok} />
       <section className="space-y-3">

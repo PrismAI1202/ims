@@ -1,6 +1,7 @@
+import { CrumbTail } from "@/components/breadcrumbs";
 import { Form } from "@/components/form";
 import Link from "next/link";
-import { Check, ChevronLeft, Pencil, Plus } from "lucide-react";
+import { Check, Pencil, Plus } from "lucide-react";
 import { db } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
@@ -11,7 +12,8 @@ import { createMachine, createMould, reactivateEquipment, removeMachine, removeM
 import { Drawer, dotted, field, RemoveButton } from "@/components/edit-mode";
 import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
 import { SearchBar } from "@/components/search-bar";
-import { Badge, Card, DataTable, Eyebrow, Mono, PageHeader, SegmentedTabs } from "@/components/ui";
+import { Badge, Card, DataTable, Eyebrow, Mono, PageHeader } from "@/components/ui";
+import { RailFrame } from "@/components/rail-frame";
 import { matches } from "@/lib/url";
 
 export const instant = false;
@@ -122,8 +124,8 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
     return (
       <CreateProvider>
         <div className="space-y-4">
-          <PageHeader eyebrow="TOOL ROOM" title={`${sel.code} · mould`} right={manage ? <CreateButton label="Log repair" /> : undefined}>
-            <Link href="/maintenance" className="flex min-h-9 items-center gap-1 text-sm font-semibold"><ChevronLeft size={16} aria-hidden /> All moulds</Link>
+          <CrumbTail items={[{ label: "Moulds", href: "/maintenance" }, { label: sel.code }]} />
+          <PageHeader title={`${sel.code} · mould`} right={manage ? <CreateButton label="Log repair" /> : undefined}>
           </PageHeader>
           <Flash error={error} ok={ok} />
           <CreatePanel>
@@ -245,16 +247,18 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
   );
   const retired = (on: boolean) => (on ? "" : "opacity-70");
 
+  const overdue = moulds.filter((m) => m.state === "OVERDUE").length;
   return (
-    <div className="space-y-4">
-      <PageHeader eyebrow="TOOL ROOM" title="Maintenance" subtitle={`${moulds.filter((m) => m.state === "OVERDUE").length} overdue · ${moulds.filter((m) => m.state === "DUE_SOON").length} due soon`}
+    <RailFrame name="Maintenance" open={tabKey} items={[
+      { key: "moulds", label: "Moulds", title: "Moulds", href: tabHref("moulds"), count: moulds.length, note: overdue ? `${overdue} overdue` : "None overdue", urgent: overdue > 0 },
+      { key: "machines", label: "Machines", title: "Machines", href: tabHref("machines"), count: activeMachines.length },
+    ]}>
+      <PageHeader title={tabKey === "moulds" ? "Moulds" : "Machines"} subtitle={tabKey === "machines" ? undefined : `${moulds.filter((m) => m.state === "OVERDUE").length} overdue · ${moulds.filter((m) => m.state === "DUE_SOON").length} due soon`}
         right={canEdit ? (
           <Link href={toggle} aria-pressed={editing} className={`flex min-h-10 items-center gap-1.5 rounded-[10px] px-3.5 text-[13px] font-semibold ${editing ? "border border-primary bg-primary-soft text-ink" : "border border-border-strong bg-surface text-ink"}`}>
             {editing ? <><Check size={15} aria-hidden /> Done</> : <><Pencil size={15} aria-hidden /> Edit list</>}
           </Link>
-        ) : undefined}>
-        <SegmentedTabs tabs={[{ href: tabHref("moulds"), label: "Moulds", active: tabKey === "moulds" }, { href: tabHref("machines"), label: "Machines", active: tabKey === "machines" }]} />
-      </PageHeader>
+        ) : undefined} />
       <Flash error={error} ok={ok} />
       {editing && (
         <p className="rounded-xl bg-info-bg px-3.5 py-2.5 text-[13px] text-info-ink">
@@ -379,6 +383,6 @@ export default async function MaintenancePage({ searchParams }: { searchParams: 
           )}
         </>
       )}
-    </div>
+    </RailFrame>
   );
 }

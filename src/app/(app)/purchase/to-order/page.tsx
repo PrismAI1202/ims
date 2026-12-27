@@ -55,7 +55,6 @@ export default async function MaterialsToOrderPage({ searchParams }: { searchPar
   return (
     <div className="space-y-4">
       <PageHeader title="Materials to order" subtitle="What the planner asked for, added up per item. Choose the supplier and raise the orders.">
-        <Link href="/orders?kind=po" className="text-sm font-semibold">← Supplier POs</Link>
       </PageHeader>
       <Flash error={error} ok={ok} />
       {toApprove > 0 && <p className="rounded-[10px] bg-warn-bg px-3 py-2.5 text-sm text-warn-ink">{toApprove} supplier order{toApprove === 1 ? "" : "s"} asked for earlier {toApprove === 1 ? "is" : "are"} waiting for your approval. <Link href="/purchase/approvals" className="font-semibold underline">Open {toApprove === 1 ? "it" : "them"}</Link></p>}

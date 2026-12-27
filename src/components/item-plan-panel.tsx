@@ -12,6 +12,7 @@ import { dayYear } from "@/components/partners/format";
 import { PriceChart } from "@/components/partners/price-chart";
 import { dueEnd, fmtDate, fmtDuration, fmtMoment, MIN, plantDay } from "@/lib/plant-time";
 import { SidePanel } from "@/components/side-panel";
+import { WhyList } from "@/components/why-needed";
 import { money, num, orderByOf, shortDay, type MatCan, type MatRow } from "@/components/mrp-table";
 
 // One item, opened from the list: how much there is, who needs it, when it was last ordered, and who sells it. The sum comes
@@ -233,6 +234,13 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
         </div>
       </Card>
 
+      {r.why.length > 0 && (
+        <Card className="space-y-3">
+          <div><SectionTitle>Why it is needed</SectionTitle><p className="text-xs text-ink-3">The parts still to make in the next {days(horizonDays)}, after what is in stock or on the machine plan{scrapPct > 0 && `. Includes ${scrapPct}% extra for rejects`}</p></div>
+          <div className="-mx-4 border-t border-line"><WhyList uses={r.why} uom={r.uom} today={today} /></div>
+        </Card>
+      )}
+
       {error ? (
         <Card className="flex flex-wrap items-center justify-between gap-3"><p role="alert" className="text-sm text-danger-ink">The rest of the details didn&apos;t load. {error}</p><button type="button" onClick={() => { setError(null); setAttempt((n) => n + 1); }} className={btnSecondaryCls}>Try again</button></Card>
       ) : !plan ? (
@@ -241,7 +249,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
         <>
           {!made && can.costs && <PaidCard r={r} paid={plan.paid} today={today} orders={can.orders} />}
           {plan.make && <MakeCards r={r} make={plan.make} components={components} today={today} planning={can.planning} qty={makeQty} onQty={onQty} loading={loadedQty !== makeQty} />}
-          {!plan.make && <Card className="space-y-3">
+          {!plan.make && r.why.length === 0 && <Card className="space-y-3">
             <SectionTitle>Where it is used</SectionTitle>
             {plan.usage.length === 0 ? <p className="text-sm text-ink-3">No customer order needs this in the next {days(horizonDays)}.</p> : (
               <>

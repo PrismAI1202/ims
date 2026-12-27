@@ -10,7 +10,7 @@ export default async function CloseOrderPage() {
   await requireView("orders");
   return (
     <div className="space-y-4">
-      <PageHeader eyebrow="ORDERS" title="Close order" subtitle="Close a customer order with the customer's proof of delivery (POD)" />
+      <PageHeader title="Close order" subtitle="Close a customer order with the customer's proof of delivery (POD)" />
       <ComingSoon icon={FileCheck2} title="Closing orders is coming soon" points={[
         "Pick the customer PO to close",
         "Upload the POD signed by the customer (photo or PDF)",

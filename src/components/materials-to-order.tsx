@@ -11,12 +11,19 @@ import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { money, shortDay, TypeTag } from "@/components/mrp-table";
 import { Badge, Card } from "@/components/ui";
+import { WhyCell, WhyList } from "@/components/why-needed";
+import type { WhyUse } from "@/lib/mrp-why";
 import { cn } from "@/components/ui/cn";
 
 export type OrderItem = Omit<ToOrder, "neededBy" | "requests"> & { needBy: string | null; requests: (Omit<AskedLine, "neededBy" | "at"> & { neededBy: string | null; at: string })[] };
 
 const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const lineIds = (r: OrderItem) => r.requests.map((q) => q.id).join(",");
+/** The orders behind it: those the requests name, and for a request that names none, the customer orders that need the item now. */
+const whyOf = (r: OrderItem): WhyUse[] => [
+  ...r.requests.filter((q) => q.part).flatMap((q): WhyUse[] => (q.poNumbers.length ? q.poNumbers : [null]).map((po) => ({ code: q.part!, name: q.partName ?? "", customer: null, po, kind: "order", due: q.neededBy, parts: q.parts ?? 0, qty: q.qty }))),
+  ...(r.requests.some((q) => !q.part) ? r.why : []),
+];
 const th = "px-3 py-2.5 font-medium", td = "px-3 py-3 align-top";
 
 /** One row per item, however many requests there are. A row opens to the requests behind its total; ticked rows become supplier orders. */
@@ -55,12 +62,12 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
         {tiles.map(([label, v, note, bad]) => <div key={label} className="rounded-[10px] border border-line bg-surface px-4 py-3"><dt className="text-[13px] font-medium text-ink-2">{label}</dt><dd className={cn("font-display text-2xl font-bold tabular-nums", bad && "text-danger-ink")}>{v}</dd><dd className="text-xs text-ink-3">{note}</dd></div>)}
       </dl>
       <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
-        <table className="w-full min-w-[60rem] text-sm">
+        <table className="w-full min-w-[72rem] text-sm">
           <caption className="sr-only">Materials to order, one row per item</caption>
           <thead className="bg-surface-sunken text-left text-[13px] text-ink-3">
             <tr>
               <th className="w-11 py-2.5 pl-3"><input type="checkbox" aria-label="Select every item" checked={all} disabled={can.length === 0} onChange={() => setPicked(all ? [] : can.map((r) => r.itemId))} className="size-5 accent-[var(--primary)]" /></th>
-              <th className={th}>Item</th><th className={cn(th, "text-right")}>To order</th><th className={cn(th, "text-right")}>In stores</th><th className={cn(th, "text-right")}>On order</th><th className={th}>Needed by</th><th className={th}>Buy from</th><th className={cn(th, "text-right")}>Value</th>
+              <th className={th}>Item</th><th className={th}>Why</th><th className={cn(th, "text-right")}>To order</th><th className={cn(th, "text-right")}>In stores</th><th className={cn(th, "text-right")}>On order</th><th className={th}>Needed by</th><th className={th}>Buy from</th><th className={cn(th, "text-right")}>Value</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -74,6 +81,7 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
                       <span className="flex items-start gap-2.5"><TypeTag category={r.category} /><span className="min-w-0"><span className="block font-semibold">{r.code}</span><span className="block text-xs text-ink-3">{r.name}</span>
                         <button type="button" aria-expanded={on} onClick={() => setOpen(on ? null : r.itemId)} className="mt-1 inline-flex min-h-7 cursor-pointer items-center gap-1 text-[13px] font-semibold text-accent"><ChevronDown size={14} aria-hidden className={cn("transition-transform", on && "rotate-180")} />{r.requests.length} request{r.requests.length === 1 ? "" : "s"}</button></span></span>
                     </td>
+                    <td className={td}><WhyCell uses={whyOf(r)} today={today} none="No customer order needs it now. It refills the stock." onMore={() => setOpen(on ? null : r.itemId)} expanded={on} /></td>
                     <td className={cn(td, "whitespace-nowrap text-right text-base font-semibold tabular-nums")}>{n(r.asked)} <span className="text-xs font-normal text-ink-3">{r.uom}</span></td>
                     <td className={cn(td, "whitespace-nowrap text-right tabular-nums")}>{n(r.have)}{r.pendingQc > 0 && <span className="block text-xs text-ink-3">+ {n(r.pendingQc)} in QC</span>}</td>
                     <td className={cn(td, "whitespace-nowrap text-right tabular-nums")}>{n(r.onOrder)}{r.waiting > 0 && <span className="block text-xs text-ink-3">+ {n(r.waiting)} to approve</span>}</td>
@@ -87,7 +95,7 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
                     <td className={cn(td, "text-right font-mono tabular-nums")}>{s ? money(r.asked * s.price) : "—"}</td>
                   </tr>
                   {on && (
-                    <tr className="bg-canvas"><td /><td colSpan={7} className="px-3 py-3">
+                    <tr className="bg-canvas"><td /><td colSpan={8} className="space-y-3 px-3 py-3">
                       <ul className="divide-y divide-line rounded-[10px] border border-line bg-surface text-[13px]">
                         {r.requests.map((q) => (
                           <li key={q.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 px-3 py-2.5">
@@ -101,6 +109,9 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
                           </li>
                         ))}
                       </ul>
+                      {r.requests.some((q) => !q.part) && r.why.length > 0 && (
+                        <section className="rounded-[10px] border border-line bg-surface"><h3 className="px-3 pt-2.5 text-sm font-semibold">Customer orders that need {r.code} now</h3><p className="px-3 pb-2 text-xs text-ink-3">Next 90 days, for the parts still to make</p><WhyList uses={r.why} uom={r.uom} today={today} /></section>
+                      )}
                     </td></tr>
                   )}
                 </Fragment>

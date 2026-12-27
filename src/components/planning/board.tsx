@@ -253,7 +253,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
 
   return (
     // From a laptop up the page is exactly one screen: the list and the board each scroll inside their own card.
-    <div className="flex flex-col gap-4 lg:h-[calc(100dvh-9.75rem)] lg:min-h-[32rem] xl:h-[calc(100dvh-6.75rem)]">
+    <div className="flex flex-col gap-4 lg:h-[calc(100dvh-12.5rem)] lg:min-h-[32rem] xl:h-[calc(100dvh-9.5rem)]">
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
         <h1 className="flex min-h-10 items-center text-xl font-semibold">Machine plan</h1>
         {jobs.length > 0 && <PlanFilters f={filters} total={jobs.length} />}

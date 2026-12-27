@@ -29,6 +29,10 @@
   --on-danger: #ffffff;
   --info-bg: #e8eef6;
   --info-ink: #2f4a6b;
+  --panel: #dfe7f3;
+  --panel-line: #c9d5e6;
+  --panel-hover: #d2ddec;
+  --panel-ink: #46536a;
   --scrim: rgb(15 23 42 / 0.45);
   --shadow-sm: 0 1px 2px rgb(15 23 42 / 0.08);
   --shadow-md: 0 8px 24px rgb(15 23 42 / 0.14);
@@ -72,6 +76,10 @@
   --on-danger: #ffffff;
   --info-bg: #1a2638;
   --info-ink: #adc1db;
+  --panel: #111b2e;
+  --panel-line: #2b3a55;
+  --panel-hover: #1b2840;
+  --panel-ink: #a5b2c7;
   --scrim: rgb(0 0 0 / 0.6);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
   --shadow-md: 0 8px 24px rgb(0 0 0 / 0.6);
@@ -102,6 +110,10 @@
   --color-on-danger: var(--on-danger);
   --color-info-bg: var(--info-bg);
   --color-info-ink: var(--info-ink);
+  --color-panel: var(--panel);
+  --color-panel-line: var(--panel-line);
+  --color-panel-hover: var(--panel-hover);
+  --color-panel-ink: var(--panel-ink);
   --color-scrim: var(--scrim);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
