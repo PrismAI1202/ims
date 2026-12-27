@@ -1,3 +1,4 @@
+import { ExplainField } from "@/components/info-tip";
 import Link from "next/link";
 import { db } from "@/server/db";
 import { can } from "@/server/auth/permissions";
@@ -107,8 +108,8 @@ async function Inward({ row, back, mayCheck }: { row: QcRow; back: string; mayCh
         <FromField back={back} />
         <input type="hidden" name="lotId" value={lot.id} />
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <label className="text-[13px]">MFI (g/10min)<input name="mfi" type="number" step="any" defaultValue={val(was?.mfi)} className={inputCls} /></label>
-          <label className="text-[13px]">Moisture %<input name="moisture" type="number" step="any" defaultValue={val(was?.moisturePct)} className={inputCls} /></label>
+          <ExplainField word="MFI (g/10min)"><label className="text-[13px]">MFI (g/10min)<input name="mfi" type="number" step="any" defaultValue={val(was?.mfi)} className={inputCls} /></label></ExplainField>
+          <ExplainField word="Moisture %"><label className="text-[13px]">Moisture %<input name="moisture" type="number" step="any" defaultValue={val(was?.moisturePct)} className={inputCls} /></label></ExplainField>
           <label className="text-[13px]">Density (g/cm³)<input name="density" type="number" step="any" defaultValue={val(was?.density)} className={inputCls} /></label>
           <label className="text-[13px]">Tensile (MPa)<input name="tensile" type="number" step="any" defaultValue={val(was?.tensile)} className={inputCls} /></label>
         </div>

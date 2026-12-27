@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { Explain } from "@/components/info-tip";
 import { can, canView } from "@/server/auth/permissions";
 import type { TodoNeed } from "@/lib/store-todo";
 import { cn } from "@/components/ui/cn";
@@ -22,11 +23,12 @@ export async function StoreKpis({ user }: HomeProps): Promise<React.ReactNode> {
       <StoreTodoList todos={todos.filter((t) => may[t.needs])} />
       <ul aria-label="The stores today" className="grid grid-cols-2 gap-px overflow-hidden rounded-[10px] border border-line bg-line lg:grid-cols-4">
         {kpis.filter((k) => k.key !== "wip-release").map((k) => (
-          <li key={k.key} className="bg-surface">
+          <li key={k.key} className="relative bg-surface">
             <Link href={k.href} className="block h-full px-4 py-2.5 hover:bg-surface-sunken focus-visible:outline-2 focus-visible:-outline-offset-2">
               <span className="flex items-baseline justify-between gap-2"><span className="text-[13px] font-medium text-ink-2">{k.label}</span><b className={cn("font-display text-lg tabular-nums", TONE[k.tone] ?? "text-ink")}>{k.value}</b></span>
               <span className="block text-xs text-ink-3">{k.sub}</span>
             </Link>
+            <span className="absolute bottom-2.5 right-2.5 leading-none"><Explain word={k.label} /></span>
           </li>
         ))}
       </ul>

@@ -9,7 +9,7 @@ type Db = PrismaClient;
 const DAY = 86_400_000;
 
 /**
- * The Planner's Home KPIs. Every number comes from the same rules as the screen the tile opens: MRP (shortages, items to buy),
+ * The Planner's Home KPIs. Every number comes from the same rules as the screen the tile opens: Materials to buy,
  * the machine plan (unplanned parts, machine load) and Orders (overdue deliveries, late POs).
  */
 export async function plannerKpis(db: Db = defaultDb, now = new Date()): Promise<{ kpis: Kpi[]; load: MachineLoad }> {
@@ -28,15 +28,14 @@ export async function plannerKpis(db: Db = defaultDb, now = new Date()): Promise
 
   const days = (h: number) => Math.round((h / 24) * 10) / 10;
   const machines: MachineWeek[] = hours.map((m) => ({ code: m.code, jobDays: days(m.jobHours), blockedDays: days(m.blockedHours), days: 7 }));
-  const short = week.rows.filter((r) => r.buyable), toBuy = month.rows.filter((r) => r.buyable); // the rows the lists show
+  const soon = new Set(week.rows.filter((r) => r.buyable).map((r) => r.itemId)), toBuy = month.rows.filter((r) => r.buyable); // the rows the list shows
 
   const kpis = buildPlannerKpis({
     now,
     demand: demand.map((d) => ({ type: d.type, dueDate: d.dueDate, qty: Number(d.qty), shippedQty: Number(d.shippedQty) })),
     unplannedParts: toPlan.jobs.length,
-    short: { count: short.length, runOut: short.filter((r) => r.projected < 0).length },
     latePos: openPos.filter((p) => p.lines.some((l) => l.expectedDate && l.expectedDate < today && Number(l.receivedQty) < Number(l.qty))).length,
-    toBuy: { count: toBuy.length, late: toBuy.filter((r) => r.late).length },
+    toBuy: { count: toBuy.length, week: toBuy.filter((r) => soon.has(r.itemId)).length, late: toBuy.filter((r) => r.late).length, by: new Date(today.getTime() + nextMonthDays(now) * DAY) },
     machines,
   });
   return { kpis, load: machineLoad(machines) };

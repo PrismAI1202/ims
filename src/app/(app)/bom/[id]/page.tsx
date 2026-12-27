@@ -1,3 +1,4 @@
+import { Explain } from "@/components/info-tip";
 import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -116,11 +117,11 @@ export default async function BomDetail({
         ) : undefined}>
         <dl className="flex flex-wrap items-end gap-x-8 gap-y-2">
           <div>
-            <dt className="text-xs font-semibold text-ink-3">Net part weight</dt>
+            <dt className="text-xs font-semibold text-ink-3">Net part weight <Explain word="Net part weight" /></dt>
             <dd className="text-xl font-semibold tabular-nums">{fmtG(w)} g</dd>
           </div>
           <div>
-            <dt className="text-xs font-semibold text-ink-3">Parts per hour</dt>
+            <dt className="text-xs font-semibold text-ink-3">Parts per hour <Explain word="Parts per hour" /></dt>
             <dd title="The mould's run times, set under Moulds & Machines">{rates.length === 0 ? <span className="text-sm text-warn-ink">No run time</span> : (
               <ul className="space-y-0.5">
                 {rates.map((r) => <li key={r.machine ?? "any"} className="flex items-baseline gap-1.5"><span className="text-xl font-semibold tabular-nums">{r.perHour.toLocaleString("en-IN")}</span><span className="text-xs text-ink-3">{r.machine === null ? "default" : `on ${r.machine}`}</span></li>)}
@@ -137,11 +138,11 @@ export default async function BomDetail({
           </div>}
           {shotPerPart > w && <>
             <div>
-              <dt className="text-xs font-semibold text-ink-3">Runner per part</dt>
+              <dt className="text-xs font-semibold text-ink-3">Runner per part <Explain word="Runner per part" /></dt>
               <dd className="text-sm tabular-nums">{fmtG(shotPerPart - w)} g</dd>
             </div>
             <div>
-              <dt className="text-xs font-semibold text-ink-3">Per part, with runner</dt>
+              <dt className="text-xs font-semibold text-ink-3">Per part, with runner <Explain word="Per part, with runner" /></dt>
               <dd className="text-sm tabular-nums">{fmtG(shotPerPart)} g</dd>
             </div>
           </>}

@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useMemo, useState, useTransition } from "react";
 import { Plus, Trash2, Upload } from "lucide-react";
@@ -117,7 +118,7 @@ export function ImportPlan({ ctx, poWeeks, materials }: { materials: PlanMateria
 
           <div className="overflow-x-auto rounded-[10px] border border-line bg-surface" tabIndex={0} role="region" aria-label="Rows to check">
             <table className="w-full min-w-[78rem] text-left text-sm">
-              <thead className="text-[13px] text-ink-3"><tr className="border-b border-line"><th className="px-3 py-2 font-semibold">Row</th><th className="px-3 py-2 font-semibold">Check</th><th className="px-3 py-2 font-semibold">Runs</th>{PLAN_COLUMNS.map((c) => <th key={c.key} className="px-1.5 py-2 font-semibold">{c.key === "hours" ? "Hours" : c.title}</th>)}<th><span className="sr-only">Remove</span></th></tr></thead>
+              <thead className="text-[13px] text-ink-3"><tr className="border-b border-line"><th className="px-3 py-2 font-semibold">Row <Explain word="Row" /></th><th className="px-3 py-2 font-semibold">Check <Explain word="Check" /></th><th className="px-3 py-2 font-semibold">Runs <Explain word="Runs" /></th>{PLAN_COLUMNS.map((c) => <th key={c.key} className="px-1.5 py-2 font-semibold">{c.key === "hours" ? "Hours" : c.title}</th>)}<th><span className="sr-only">Remove</span></th></tr></thead>
               <tbody>
                 {list.slice(0, limit).map(({ r, i, c }) => {
                   const run = c?.runId ? runs.get(c.runId) : undefined;

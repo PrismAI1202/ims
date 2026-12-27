@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain, ExplainField } from "@/components/info-tip";
 import { useMemo, useState } from "react";
 import { CheckCircle2, ClipboardPaste, Clock, FileSpreadsheet, Keyboard, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { Form } from "@/components/form";
@@ -153,10 +154,10 @@ export function CustomerPoEditor({ customers, parts, requests, initial, confirm,
           <label className="block text-[13px] font-semibold">PO date
             <input name="poDate" type="date" required value={poDate} onChange={(e) => { setPoDate(e.target.value); fitWeeks(e.target.value, closeDate); }} className={inputCls} />
           </label>
-          <label className="block text-[13px] font-semibold">PO close target date
+          <ExplainField word="PO close target date"><label className="block text-[13px] font-semibold">PO close target date
             <input name="closeDate" type="date" required min={poDate || undefined} value={closeDate} onChange={(e) => { setCloseDate(e.target.value); fitWeeks(poDate, e.target.value); }} className={inputCls} />
             <span className="mt-1 block text-xs font-normal text-ink-3">Everything on the PO is due by this date</span>
-          </label>
+          </label></ExplainField>
           <label className="block text-[13px] font-semibold md:col-span-3">Notes from the customer <span className="font-normal text-ink-3">(optional)</span>
             <input name="notes" defaultValue={initial.notes} maxLength={1000} placeholder="e.g. Test certificate and inspection report with every consignment" className={inputCls} />
           </label>
@@ -211,9 +212,9 @@ export function CustomerPoEditor({ customers, parts, requests, initial, confirm,
             <thead className="bg-surface-sunken text-left text-xs text-ink-3">
               <tr>
                 <th className="w-8 px-2 py-2">#</th>
-                <th className="px-2 py-2">Part code</th>
-                <th className="px-2 py-2">Part name</th>
-                <th className="px-2 py-2 text-right">Total</th>
+                <th className="px-2 py-2">Part code <Explain word="Part code" /></th>
+                <th className="px-2 py-2">Part name <Explain word="Part name" /></th>
+                <th className="px-2 py-2 text-right">Total <Explain word="Total" /></th>
                 {Array.from({ length: weeks }, (_, w) => (
                   <th key={w} className="whitespace-nowrap px-1 py-2 text-left">
                     Delivery week {w + 1}

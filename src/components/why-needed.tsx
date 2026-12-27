@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import { fmtDate } from "@/lib/plant-time";
 import { poCount, whyFor, type WhyUse } from "@/lib/mrp-why";
 import { roundUp } from "@/server/services/mrp-engine";
@@ -31,7 +32,7 @@ export function WhyList({ uses, uom, today }: { uses: readonly WhyUse[]; uom: st
     <div className="overflow-x-auto">
       <table className="w-full min-w-[32rem] text-[13px]">
         <caption className="sr-only">Every planned job, product and customer PO that needs this material</caption>
-        <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={cn(cell, "font-medium")}>Product</th><th className={cn(cell, "font-medium")}>For</th><th className={cn(cell, "font-medium")}>First needed</th><th className={cn(right, "font-medium")}>Parts to make</th><th className={cn(right, "font-medium")}>Needs</th></tr></thead>
+        <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={cn(cell, "font-medium")}>Product <Explain word="Product" /></th><th className={cn(cell, "font-medium")}>For <Explain word="For" /></th><th className={cn(cell, "font-medium")}>First needed <Explain word="First needed" /></th><th className={cn(right, "font-medium")}>Parts to make <Explain word="Parts to make" /></th><th className={cn(right, "font-medium")}>Needs <Explain word="Needs" /></th></tr></thead>
         <tbody className="divide-y divide-line">
           {uses.map((u, i) => (
             <tr key={i}>

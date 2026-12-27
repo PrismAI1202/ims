@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronRight } from "lucide-react";
 import { buttonClass } from "./button";
 import { cn } from "./cn";
+import { Explain } from "@/components/info-tip";
 
 export type Column<T> = {
   key: string; header: string; cell: (row: T) => React.ReactNode; align?: "left" | "right"; mono?: boolean;
@@ -85,14 +86,17 @@ export function DataTable<T>({ rows, rowId, columns, caption, onOpen, selectable
                 {columns.map((c) => {
                   const sorted = sort?.key === c.key;
                   return (
-                    <th key={c.key} scope="col" aria-sort={sorted ? (sort!.dir === "asc" ? "ascending" : "descending") : undefined}
+                    <th key={c.key} scope="col" aria-label={c.header || undefined} aria-sort={sorted ? (sort!.dir === "asc" ? "ascending" : "descending") : undefined}
                       className={cn("whitespace-nowrap border-b border-line bg-surface-sunken px-3 py-2.5 text-xs font-semibold uppercase tracking-[0.04em] text-ink-2",
                         c.align === "right" ? "text-right" : "text-left", sorted && "text-ink")}>
+                      <span className="inline-flex items-center gap-1">
                       {c.sortable && sort ? (
                         <button type="button" onClick={() => sort.onSort(c.key)} className="inline-flex items-center gap-1 uppercase">
                           {c.header}{!sorted ? <ArrowUpDown size={13} aria-hidden className="opacity-40" /> : sort.dir === "asc" ? <ArrowUp size={14} aria-hidden /> : <ArrowDown size={14} aria-hidden />}
                         </button>
                       ) : c.header}
+                      <Explain word={c.header} />
+                      </span>
                     </th>
                   );
                 })}

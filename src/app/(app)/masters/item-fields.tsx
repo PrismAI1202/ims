@@ -1,5 +1,6 @@
 "use client";
 
+import { ExplainField } from "@/components/info-tip";
 import { useState } from "react";
 import { inputCls } from "@/components/flash";
 import { Card, Eyebrow } from "@/components/ui";
@@ -50,18 +51,18 @@ export function ItemFields({ d = {}, suppliers, submit }: { d?: Defaults; suppli
           <div className="grid gap-3 md:grid-cols-3">
             <label className={f}>Code<input name="code" required defaultValue={d.code} className={inputCls} /></label>
             <label className={`${f} md:col-span-2`}>Name<input name="name" required defaultValue={d.name} className={inputCls} /></label>
-            <label className={f}>UOM<input name="uom" required value={uom ?? defaultUom(category)} onChange={(e) => setUom(e.target.value)} className={inputCls} /></label>
+            <ExplainField word="UOM"><label className={f}>UOM<input name="uom" required value={uom ?? defaultUom(category)} onChange={(e) => setUom(e.target.value)} className={inputCls} /></label></ExplainField>
             <Only when={has("polymerGrade")}>
               <label className={f}>Make of material<input name="polymerGrade" defaultValue={d.polymerGrade ?? ""} placeholder="PP, ABS…" className={inputCls} /></label>
             </Only>
             <Only when={has("packSize")}>
-              <label className={f}>Pack / sack size<input name="packSize" type="number" step="any" min="0" defaultValue={d.packSize ?? ""} placeholder={defaultUom(category) === "KG" ? "e.g. 25 (kg)" : "e.g. 500"} className={inputCls} /></label>
+              <ExplainField word="Pack / sack size"><label className={f}>Pack / sack size<input name="packSize" type="number" step="any" min="0" defaultValue={d.packSize ?? ""} placeholder={defaultUom(category) === "KG" ? "e.g. 25 (kg)" : "e.g. 500"} className={inputCls} /></label></ExplainField>
             </Only>
             <Only when={has("shelfLifeDays")}>
-              <label className={f}>Shelf life (days)<input name="shelfLifeDays" type="number" min="1" defaultValue={d.shelfLifeDays ?? ""} className={inputCls} /></label>
+              <ExplainField word="Shelf life (days)"><label className={f}>Shelf life (days)<input name="shelfLifeDays" type="number" min="1" defaultValue={d.shelfLifeDays ?? ""} className={inputCls} /></label></ExplainField>
             </Only>
             <Only when={has("maxRegrindPct")}>
-              <label className={f}>Max regrind %<input name="maxRegrindPct" type="number" step="any" min="0" max="100" defaultValue={d.maxRegrindPct ?? ""} className={inputCls} /></label>
+              <ExplainField word="Max regrind %"><label className={f}>Max regrind %<input name="maxRegrindPct" type="number" step="any" min="0" max="100" defaultValue={d.maxRegrindPct ?? ""} className={inputCls} /></label></ExplainField>
             </Only>
             {SHOW_HSN
               ? <label className={f}>HSN code<input name="hsnCode" inputMode="numeric" defaultValue={d.hsnCode ?? ""} placeholder="for challan / e-way bill" className={inputCls} /></label>
@@ -88,11 +89,11 @@ export function ItemFields({ d = {}, suppliers, submit }: { d?: Defaults; suppli
         <Card className="space-y-3">
           <Eyebrow>STOCK LEVELS</Eyebrow>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <label className={f}>Min stock<input name="minStock" type="number" step="any" min="0" required defaultValue={d.minStock ?? 0} className={inputCls} /></label>
-            <label className={f}>Reorder point (ROP)<input name="reorderPoint" type="number" step="any" min="0" required defaultValue={d.reorderPoint ?? 0} className={inputCls} /></label>
-            <label className={f}>Max stock<input name="maxStock" type="number" step="any" min="0" required defaultValue={d.maxStock ?? 0} className={inputCls} /></label>
+            <ExplainField word="Min stock"><label className={f}>Min stock<input name="minStock" type="number" step="any" min="0" required defaultValue={d.minStock ?? 0} className={inputCls} /></label></ExplainField>
+            <ExplainField word="Reorder point (ROP)"><label className={f}>Reorder point (ROP)<input name="reorderPoint" type="number" step="any" min="0" required defaultValue={d.reorderPoint ?? 0} className={inputCls} /></label></ExplainField>
+            <ExplainField word="Max stock"><label className={f}>Max stock<input name="maxStock" type="number" step="any" min="0" required defaultValue={d.maxStock ?? 0} className={inputCls} /></label></ExplainField>
             <Only when={has("safetyStock")}>
-              <label className={f}>Safety stock<input name="safetyStock" type="number" step="any" min="0" defaultValue={d.safetyStock ?? 0} className={inputCls} /></label>
+              <ExplainField word="Safety stock"><label className={f}>Safety stock<input name="safetyStock" type="number" step="any" min="0" defaultValue={d.safetyStock ?? 0} className={inputCls} /></label></ExplainField>
             </Only>
           </div>
         </Card>

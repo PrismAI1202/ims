@@ -1,3 +1,4 @@
+import { Explain } from "@/components/info-tip";
 import Link from "next/link";
 import { cn } from "@/components/ui/cn";
 import type { OrderShare } from "@/lib/plan-orders";
@@ -38,10 +39,10 @@ export function OrdersFor({ orders, spare, today, demandLink, mine = "This job",
                 <caption className="sr-only">Deliveries of {poName(w)} this job is for</caption>
                 <thead className="bg-surface-sunken text-ink-3">
                   <tr>
-                    <th scope="col" className={cn(th, "text-left")}>Due</th><th scope="col" className={th}>Ordered</th>
-                    <th scope="col" className={cn(th, tight)}>Covered</th>
-                    <th scope="col" className={cn(th, wide)}>Sent</th><th scope="col" className={cn(th, wide)}>In stock</th>{earlier && <th scope="col" className={cn(th, wide)}>Earlier jobs</th>}
-                    <th scope="col" className={cn(th, "text-primary-ink")}>{mine}</th><th scope="col" className={th}>Left</th>
+                    <th scope="col" className={cn(th, "text-left")}>Due <Explain word="Due" /></th><th scope="col" className={th}>Ordered <Explain word="Ordered" /></th>
+                    <th scope="col" className={cn(th, tight)}>Covered <Explain word="Covered" /></th>
+                    <th scope="col" className={cn(th, wide)}>Sent <Explain word="Sent" /></th><th scope="col" className={cn(th, wide)}>In stock <Explain word="In stock" /></th>{earlier && <th scope="col" className={cn(th, wide)}>Earlier jobs <Explain word="Earlier jobs" /></th>}
+                    <th scope="col" className={cn(th, "text-primary-ink")}>{mine}</th><th scope="col" className={th}>Left <Explain word="Left" /></th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">

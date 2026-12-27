@@ -12,7 +12,7 @@ const LABELS = { plant: "Plant", home: "My work", search: "Scan or search lot, G
   scanLabel: "Scan", notifications: "Notifications", account: "Account", theme: "Theme", menu: "Main", signOut: "Sign out",
   themes: { system: "System", light: "Light", dark: "Dark" } };
 const shell = () => render(
-  <AppShell plantName="Bhiwadi Unit 1" user={{ name: "Ravi Sharma", roleName: "Store incharge" }} signOutAction={async () => {}}
+  <AppShell plantName="Bhiwadi Unit 1" permissions={[]} user={{ name: "Ravi Sharma", roleName: "Store incharge" }} signOutAction={async () => {}}
     labels={LABELS}
     groups={[{ name: "STORE & SHOP FLOOR", items: [{ href: "/stock", name: "Stores", what: "", bar: "", view: "stock" }] }]}
     tabs={[{ href: "/dashboard", label: "Home" }, { href: "/stock", label: "Stores", view: "stock" }, { href: "/more", label: "More" }]}>

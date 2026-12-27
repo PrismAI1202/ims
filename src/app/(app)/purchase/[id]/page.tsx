@@ -1,3 +1,4 @@
+import { Explain } from "@/components/info-tip";
 import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
 import { statusWord } from "@/lib/status-words";
@@ -375,7 +376,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
             <div className="overflow-x-auto">
               <SortTable className="w-full min-w-[36rem] text-[13px]">
                 <thead className="text-left text-xs text-ink-3">
-                  <tr><th className="py-1.5 pr-3 font-semibold">Item</th><th className="py-1.5 pr-3 text-right font-semibold">Ordered</th><th className="py-1.5 pr-3 text-right font-semibold">Received</th>{costs && <th className="py-1.5 pr-3 text-right font-semibold">Price</th>}<th className="py-1.5 font-semibold">Expected</th></tr>
+                  <tr><th className="py-1.5 pr-3 font-semibold">Item <Explain word="Item" /></th><th className="py-1.5 pr-3 text-right font-semibold">Ordered <Explain word="Ordered" /></th><th className="py-1.5 pr-3 text-right font-semibold">Received <Explain word="Received" /></th>{costs && <th className="py-1.5 pr-3 text-right font-semibold">Price <Explain word="Price" /></th>}<th className="py-1.5 font-semibold">Expected <Explain word="Expected" /></th></tr>
                 </thead>
                 <tbody>
                   {po.lines.map((l) => (

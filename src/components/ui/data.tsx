@@ -1,3 +1,4 @@
+import { Explain } from "@/components/info-tip";
 import Link from "next/link";
 import { Lock } from "lucide-react";
 import { cn } from "./cn";
@@ -46,7 +47,7 @@ export function StatTile({ label, value, unit, note, noteTone = "neutral", progr
     </>
   );
   const cls = "flex min-w-0 flex-col gap-1 rounded-[10px] border border-line bg-surface px-4 py-3";
-  return href ? <Link href={href} className={cn(cls, "hover:border-border-strong")}>{body}</Link> : <div className={cls}>{body}</div>;
+  return href ? <Link href={href} className={cn(cls, "hover:border-border-strong")}>{body}</Link> : <div className={cn("relative", cls)}>{body}<span className="absolute right-3 top-3 leading-none"><Explain word={label} /></span></div>;
 }
 
 export function History({ items }: { items: { id: string; title: React.ReactNode; when: string; who?: string; detail?: string; tone?: "ok" | "bad" | "plain" }[] }) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import { ChevronDown } from "lucide-react";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import type { FormAction } from "@/lib/action-result";
@@ -59,7 +60,7 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
   return (
     <div className="space-y-4">
       <dl className="grid gap-3 sm:grid-cols-3">
-        {tiles.map(([label, v, note, bad]) => <div key={label} className="rounded-[10px] border border-line bg-surface px-4 py-3"><dt className="text-[13px] font-medium text-ink-2">{label}</dt><dd className={cn("font-display text-2xl font-bold tabular-nums", bad && "text-danger-ink")}>{v}</dd><dd className="text-xs text-ink-3">{note}</dd></div>)}
+        {tiles.map(([label, v, note, bad]) => <div key={label} className="rounded-[10px] border border-line bg-surface px-4 py-3"><dt className="text-[13px] font-medium text-ink-2">{label} <Explain word={label} /></dt><dd className={cn("font-display text-2xl font-bold tabular-nums", bad && "text-danger-ink")}>{v}</dd><dd className="text-xs text-ink-3">{note}</dd></div>)}
       </dl>
       <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
         <table className="w-full min-w-[72rem] text-sm">
@@ -67,7 +68,7 @@ export function MaterialsToOrder({ rows, today, needsApproval, order, reject }: 
           <thead className="bg-surface-sunken text-left text-[13px] text-ink-3">
             <tr>
               <th className="w-11 py-2.5 pl-3"><input type="checkbox" aria-label="Select every item" checked={all} disabled={can.length === 0} onChange={() => setPicked(all ? [] : can.map((r) => r.itemId))} className="size-5 accent-[var(--primary)]" /></th>
-              <th className={th}>Item</th><th className={th}>Why</th><th className={cn(th, "text-right")}>Requested by planner</th><th className={cn(th, "text-right")}>In stores</th><th className={cn(th, "text-right")}>On order</th><th className={th}>Needed by</th><th className={th}>Buy from</th><th className={cn(th, "text-right")}>Value</th>
+              <th className={th}>Item <Explain word="Item" /></th><th className={th}>Why <Explain word="Why" /></th><th className={cn(th, "text-right")}>Requested by planner <Explain word="Requested by planner" /></th><th className={cn(th, "text-right")}>In stores <Explain word="In stores" /></th><th className={cn(th, "text-right")}>On order <Explain word="On order" /></th><th className={th}>Needed by <Explain word="Needed by" /></th><th className={th}>Buy from <Explain word="Buy from" /></th><th className={cn(th, "text-right")}>Value <Explain word="Value" /></th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
