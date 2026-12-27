@@ -31,6 +31,7 @@ export interface PlanRun {
   runNo?: number;                 // shown as RUN-42; none until the run is saved
   forStock?: boolean;             // made for stock: no order gets its parts
   oeePct?: number | null;         // the OEE the planner allows for on this job; null = the plant's (`PlanContext.oee`)
+  idle?: boolean;                 // its time has come but nobody started it and nothing is booked: it still has every part to make
 }
 export interface PlanContext {
   now: number; changeMin: number; machines: PlanMachine[]; parts: Record<string, PlanPart>; runs: PlanRun[];
@@ -79,8 +80,9 @@ export function setupBetween(prev: PlanRun | null, next: Pick<PlanRun, "mouldId"
   return before && part && before.colourKey !== part.colourKey ? PURGE_MIN : 0;
 }
 
-/** Parts a run still has to make: all of them until moulding starts, then in step with the time left. */
+/** Parts a run still has to make: all of them until moulding starts (or while nobody has started it), then in step with the time left. */
 export function partsLeft(r: PlanRun, now: number): number {
+  if (r.idle) return r.end <= now ? 0 : r.qty ?? 0;
   const begin = Math.min(r.start + r.setupMin * MIN, r.end - 1);
   return !r.qty || r.end <= now ? 0 : now <= begin ? r.qty : Math.round((r.qty * (r.end - now)) / (r.end - begin));
 }

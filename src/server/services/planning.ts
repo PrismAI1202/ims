@@ -11,6 +11,7 @@ import { coverOrders, jobsOf } from "@/lib/plan-orders";
 import { DAY, dayStart, HOUR, plantDay } from "@/lib/plant-time";
 import { basePo, poKeyOf } from "@/lib/po-key";
 import { DomainError } from "./inventory";
+import { idleJobs } from "./parts-made";
 import { checkOeePct, getMouldChangeMin, getPlanOeePct, saveMouldChangeMin, savePlanOeePct } from "./settings";
 
 type Db = PrismaClient;
@@ -35,10 +36,10 @@ const colourOf = (lines: { kind: string; item: { id: string; name: string } }[])
   return mb ? { colourKey: mb.item.id, colour: mb.item.name.replace(/\s*(masterbatch|MB)\b.*$/i, "").trim() || mb.item.name } : { colourKey: "natural", colour: "Natural" };
 };
 
-/** A saved run in the plan's own terms. */
-export const runOf = (s: { id: string; runNo?: number; machineId: string; kind: PlanRun["kind"]; startAt: Date; endAt: Date; setupMin: number; qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; forStock: boolean; note: string | null; oeePct?: number | null }): PlanRun => ({
+/** A saved run in the plan's own terms. `idle`: see `idleJobs`. */
+export const runOf = (s: { id: string; runNo?: number; machineId: string; kind: PlanRun["kind"]; startAt: Date; endAt: Date; setupMin: number; qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; forStock: boolean; note: string | null; oeePct?: number | null }, idle = false): PlanRun => ({
   id: s.id, runNo: s.runNo, machineId: s.machineId, kind: s.kind, start: s.startAt.getTime(), end: s.endAt.getTime(), setupMin: s.setupMin, qty: s.qty,
-  fgItemId: s.fgItemId, mouldId: s.mouldId, demandLineId: s.demandLineId, forStock: s.forStock, note: s.note ?? "", oeePct: s.oeePct ?? null,
+  fgItemId: s.fgItemId, mouldId: s.mouldId, demandLineId: s.demandLineId, forStock: s.forStock, note: s.note ?? "", oeePct: s.oeePct ?? null, ...(idle && { idle }),
 });
 
 /** Everything needed to place a job: machines, parts with a BOM, and every run from `from` (or still to finish) on, plus the mould each machine had last. */
@@ -65,7 +66,8 @@ export async function planContext(db: Tx = defaultDb, now = new Date(), from = n
       times: Object.fromEntries(b.mould.runTimes.map((t) => [t.machineId, { secPerPart: Number(t.cycleSec) / Math.max(1, b.mould.cavities), changeMin: t.setupMin }])),
     };
   }
-  const runs = new Map([...last, ...slots].map((s) => [s.id, runOf(s)]));
+  const idle = await idleJobs(slots, db, now);
+  const runs = new Map([...last, ...slots].map((s) => [s.id, runOf(s, idle.has(s.id))]));
   return { now: now.getTime(), changeMin, oee: oeePct / 100, machines, parts, runs: [...runs.values()].sort((a, b) => a.start - b.start) };
 }
 
@@ -87,6 +89,7 @@ export async function planJobs(db: Tx = defaultDb, now = new Date()): Promise<{ 
     db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, endAt: { gt: now } } }),
     db.bom.findMany({ select: { fgItemId: true } }),
   ]);
+  const idle = await idleJobs(slots, db, now);
   const poWeeks: Record<string, PlanPoWeek[]> = {};
   const pos = new Map<string, { of: number; ordered: number; sent: number }>(); // per PO and part, delivered weeks included
   const numbered = demand.map((d) => {
@@ -106,7 +109,7 @@ export async function planJobs(db: Tx = defaultDb, now = new Date()): Promise<{ 
   const add = (m: Map<string, number>, k: string, n: number) => m.set(k, (m.get(k) ?? 0) + n);
   for (const b of stock) add(have, b.lot.itemId, Number(b.qty));
   const toPlan = (counted: typeof slots, note = false): PlanJob[] => {
-    const runs = counted.map(runOf), jobs: PlanJob[] = [];
+    const runs = counted.map((s) => runOf(s, idle.has(s.id))), jobs: PlanJob[] = [];
     for (const { fgItemId } of boms) {
       const weeks = poWeeks[fgItemId];
       if (!weeks) continue;

@@ -37,9 +37,17 @@ beforeEach(async () => {
 const job = async (from: number, to: number, o: Record<string, unknown> = {}) =>
   (await db.planSlot.create({ data: { machineId: ids.m1, startAt: new Date(NOW() + from * HOUR), endAt: new Date(NOW() + to * HOUR), qty: 5000, kind: "JOB", mouldId: ids.mould, fgItemId: ids.fg, demandLineId: ids.line, ...o } })).id;
 const behind = (from: number, to: number) => job(from, to, { fgItemId: ids.fg2, mouldId: ids.other, demandLineId: null, qty: 1000 });
-const book = (planSlotId: string, goodParts: number) =>
+const bookOnly = (planSlotId: string, goodParts: number) =>
   bookProduction({ bomId: ids.bom, machineId: ids.m1, shift: "A", shots: Math.ceil(goodParts / 4), goodParts, rejectParts: 0, planSlotId }, db);
+/** Books parts on a job the store has given material for, giving it first when the test hasn't. */
+const book = async (planSlotId: string, goodParts: number) => {
+  if (!(await db.materialRequest.count({ where: { planSlotId } }))) await give(planSlotId);
+  return bookOnly(planSlotId, goodParts);
+};
 const slot = (id: string) => db.planSlot.findUniqueOrThrow({ where: { id } });
+/** The store gives material for the job. */
+let slips = 0;
+const give = async (planSlotId: string, issuedQty = 25) => { await db.materialRequest.create({ data: { requestNumber: `MR-T-${++slips}`, planSlotId, parts: 5000, jobQty: 5000, status: issuedQty ? "PARTIAL" : "OPEN", lines: { create: [{ itemId: ids.pp, qty: 60, issuedQty, stage: "MOULDING" }] } } }); };
 const hours = (d: Date) => (d.getTime() - NOW()) / HOUR;
 const line = async (id: string) => (await productionPlan("week", db)).jobs.find((j) => j.id === id)!;
 
@@ -47,6 +55,7 @@ describe("starting a job", () => {
   it("runs only after Start, and the planner isn't told about one that starts late", async () => {
     const id = await job(-1, 5);
     expect(await line(id)).toMatchObject({ status: "notStarted", startedAt: null });
+    await give(id);
     expect(await startJob(id, undefined, db)).toBeNull();
     const l = await line(id);
     expect(l.status).toBe("running");
@@ -63,6 +72,7 @@ describe("starting a job", () => {
 
   it("moves a job that starts early up to now, and tells the planner", async () => {
     const id = await job(4, 10);
+    await give(id);
     expect((await startJob(id, undefined, db))!.what).toMatch(/^Started early, was planned for/);
     expect(hours((await slot(id)).startAt)).toBeCloseTo(0, 1);
     expect((await line(id)).status).toBe("running");
@@ -72,6 +82,7 @@ describe("starting a job", () => {
 
   it("won't start a second job on a machine that is running one", async () => {
     const on = await job(-2, 3), next = await behind(3, 6);
+    await give(on); await give(next);
     await startJob(on, undefined, db);
     await expect(startJob(next, undefined, db)).rejects.toThrow(/still running on M-1/);
     await closeJob(on, { result: "NOT_DONE", reason: "Mould problem" }, db);
@@ -79,8 +90,21 @@ describe("starting a job", () => {
     expect((await line(next)).status).toBe("running");
   });
 
+  it("waits for the store to give its material; a part of it is enough", async () => {
+    const id = await job(-1, 5);
+    await expect(startJob(id, undefined, db)).rejects.toThrow(/hasn't given RM-PP/);
+    await give(id, 0); // asked for, not given
+    await expect(startJob(id, undefined, db)).rejects.toThrow(/hasn't given RM-PP/);
+    expect((await line(id)).material).toMatchObject([{ code: "RM-PP", given: 0 }]);
+    await give(id, 25);
+    expect((await line(id)).material).toMatchObject([{ code: "RM-PP", given: 25 }]);
+    await startJob(id, undefined, db);
+    expect((await line(id)).status).toBe("running");
+  });
+
   it("has yet to start again after it moves to another machine", async () => {
     const id = await job(-1, 5);
+    await give(id);
     await startJob(id, undefined, db);
     await editJob({ id, machineId: ids.m2, start: null, qty: 5000, reason: "Machine down" }, db);
     expect((await slot(id)).startedAt).toBeNull();
@@ -88,6 +112,16 @@ describe("starting a job", () => {
 });
 
 describe("booking against a job", () => {
+  it("waits for the store to give the job's material, like Start does", async () => {
+    const id = await job(-5, 1);
+    await expect(bookOnly(id, 100)).rejects.toThrow(/hasn't given RM-PP for this job yet. Production can be booked once/);
+    await give(id, 0); // asked for, not given
+    await expect(bookOnly(id, 100)).rejects.toThrow(/hasn't given RM-PP/);
+    expect(await db.productionBooking.count({ where: { planSlotId: id } })).toBe(0);
+    await give(id, 25);
+    expect((await bookOnly(id, 100)).jobDone).toBe(false);
+  });
+
   it("adds up the parts, and marks the job done when they are all made", async () => {
     const id = await job(-3, 5);
     expect((await book(id, 2000)).jobDone).toBe(false);

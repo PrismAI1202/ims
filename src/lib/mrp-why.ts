@@ -6,8 +6,9 @@ import { basePo } from "@/lib/po-key";
 export interface WhyUse {
   code: string; name: string;     // the product it goes into
   customer: string | null; po: string | null;
-  kind: "order" | "estimate" | "stock"; // stock: parts made to refill the product's own stock, for no order
-  due: string | null;             // the first delivery it is for (YYYY-MM-DD)
+  kind: "job" | "order" | "estimate" | "stock"; // job: already on the machine plan, its material still in the stores. stock: parts made to refill the product's own stock, for no order
+  run?: string;                   // the job, for kind "job": RUN-5
+  due: string | null;             // the first delivery it is for, or the day the job takes it (YYYY-MM-DD)
   parts: number;                  // parts still to make for it
   qty: number;                    // of this material
 }
@@ -17,10 +18,10 @@ export interface WhyProduct { code: string; name: string; make: number; covered:
 
 /**
  * Shares a material's need over the orders. Stock and planned output go to the earliest deliveries first; only the parts nothing covers
- * have to be made, so only they use material. What is made beyond the orders refills the product's stock.
+ * have to be made, so only they use material. What is made beyond the orders refills the product's stock. Jobs already planned come first.
  */
-export function whyNeeded(drivers: { fgItemId: string; qty: number }[], products: Map<string, WhyProduct>): WhyUse[] {
-  const out: WhyUse[] = [];
+export function whyNeeded(drivers: { fgItemId: string; qty: number }[], products: Map<string, WhyProduct>, jobs: { run: string; code: string; name: string; at: string; parts: number; qty: number }[] = []): WhyUse[] {
+  const out = jobs.map((j): WhyUse => ({ code: j.code, name: j.name, customer: null, po: null, kind: "job", run: j.run, due: j.at, parts: j.parts, qty: j.qty }));
   for (const d of drivers) {
     const p = products.get(d.fgItemId);
     if (!p || !(p.make > 0)) continue;
@@ -38,14 +39,14 @@ export function whyNeeded(drivers: { fgItemId: string; qty: number }[], products
     out.push(...by.values());
     if (left > 1e-6) out.push({ code: p.code, name: p.name, customer: null, po: null, kind: "stock", due: null, parts: left, qty: left * each });
   }
-  // Orders by the day they are due, then estimates, then stock.
-  const rank = { order: 0, estimate: 1, stock: 2 };
+  // Planned jobs, then orders by the day they are due, then estimates, then stock.
+  const rank = { job: 0, order: 1, estimate: 2, stock: 3 };
   return out.sort((a, b) => rank[a.kind] - rank[b.kind] || (a.due ?? "").localeCompare(b.due ?? "") || b.qty - a.qty);
 }
 
 /** One line of the list in words: what it is for. */
-export const whyFor = (u: Pick<WhyUse, "kind" | "po" | "customer">) =>
-  u.kind === "stock" ? "To refill its stock" : u.kind === "estimate" ? `${u.customer}, estimate` : u.po ? [u.po, u.customer].filter(Boolean).join(", ") : u.customer ? `${u.customer}, no PO number` : "No PO named on the request";
+export const whyFor = (u: Pick<WhyUse, "kind" | "po" | "customer" | "run">) =>
+  u.kind === "job" ? `${u.run}, on the machine plan` : u.kind === "stock" ? "To refill its stock" : u.kind === "estimate" ? `${u.customer}, estimate` : u.po ? [u.po, u.customer].filter(Boolean).join(", ") : u.customer ? `${u.customer}, no PO number` : "No PO named on the request";
 
 /** How many customer POs (or orders without a number) are behind it. */
 export const poCount = (uses: readonly WhyUse[]) => new Set(uses.filter((u) => u.kind === "order").map((u) => `${u.customer}|${u.po}`)).size;

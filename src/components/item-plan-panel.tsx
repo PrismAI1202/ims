@@ -166,7 +166,7 @@ function MakeCards({ r, make, components, today, planning, qty, onQty, loading, 
               </table>
             </div>
           )}
-          <p className="text-xs text-ink-3">Starts at the quantity to make; change it to see what another quantity takes. Other products can use the same stock. The last column looks at all of them together, with what is on order. Click a material to see it.</p>
+          <p className="text-xs text-ink-3">Starts at the quantity to make; change it to see what another quantity takes. Other products and planned jobs can use the same stock. The last column looks at all of them together, with what is on order. Click a material to see it.</p>
         </Card>
       )}
     </>
@@ -246,7 +246,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
 
       {r.why.length > 0 && (
         <Card className="space-y-3">
-          <div><SectionTitle>Why it is needed</SectionTitle><p className="text-xs text-ink-3">The parts still to make in the next {days(horizonDays)}, after what is in stock or on the machine plan{scrapPct > 0 && `. Includes ${scrapPct}% extra for rejects`}</p></div>
+          <div><SectionTitle>Why it is needed</SectionTitle><p className="text-xs text-ink-3">Jobs on the machine plan that still take it from the stores, then the parts still to plan for the next {days(horizonDays)}{scrapPct > 0 && `. Includes ${scrapPct}% extra for rejects`}</p></div>
           <div className="-mx-4 border-t border-line"><WhyList uses={r.why} uom={r.uom} today={today} /></div>
         </Card>
       )}

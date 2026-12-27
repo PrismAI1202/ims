@@ -17,21 +17,21 @@ export function WhyCell({ uses, none, onMore, expanded, today }: { uses: readonl
   return (
     <span className="block min-w-48 max-w-72 py-1.5 text-[13px] font-normal leading-snug">
       <span className="block font-semibold text-ink">{u.code}</span>
-      <span className="block text-ink-2">{whyFor(u)}{u.due && <span className={u.due < today ? "text-danger-ink" : ""}>, due {fmtDate(u.due)}</span>}</span>
+      <span className="block text-ink-2">{whyFor(u)}{u.due && <span className={u.due < today ? "text-danger-ink" : ""}>, {u.kind === "job" ? "takes it" : "due"} {fmtDate(u.due)}</span>}</span>
       {onMore && <button type="button" aria-expanded={expanded} onClick={(e) => { e.stopPropagation(); onMore(); }}
         className="min-h-7 cursor-pointer text-[13px] font-semibold text-accent hover:underline">{expanded ? "Show less" : more > 0 ? `Read more (${more} more)` : "Read more"}</button>}
     </span>
   );
 }
 
-/** The complete list: every product and customer PO that needs this material. It adds up to Need. */
+/** The complete list: every planned job, product and customer PO that needs this material. It adds up to Need. */
 export function WhyList({ uses, uom, today }: { uses: readonly WhyUse[]; uom: string; today: string }) {
-  const pos = poCount(uses), total = roundUp(uses.reduce((a, u) => a + u.qty, 0), uom);
+  const jobs = uses.filter((u) => u.kind === "job").length, pos = poCount(uses), total = roundUp(uses.reduce((a, u) => a + u.qty, 0), uom);
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[32rem] text-[13px]">
-        <caption className="sr-only">Every product and customer PO that needs this material</caption>
-        <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={cn(cell, "font-medium")}>Product</th><th className={cn(cell, "font-medium")}>Customer PO</th><th className={cn(cell, "font-medium")}>First due</th><th className={cn(right, "font-medium")}>Parts to make</th><th className={cn(right, "font-medium")}>Needs</th></tr></thead>
+        <caption className="sr-only">Every planned job, product and customer PO that needs this material</caption>
+        <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={cn(cell, "font-medium")}>Product</th><th className={cn(cell, "font-medium")}>For</th><th className={cn(cell, "font-medium")}>First needed</th><th className={cn(right, "font-medium")}>Parts to make</th><th className={cn(right, "font-medium")}>Needs</th></tr></thead>
         <tbody className="divide-y divide-line">
           {uses.map((u, i) => (
             <tr key={i}>
@@ -43,7 +43,7 @@ export function WhyList({ uses, uom, today }: { uses: readonly WhyUse[]; uom: st
             </tr>
           ))}
         </tbody>
-        <tfoot className="border-t border-line"><tr><td colSpan={4} className={cn(cell, "text-ink-2")}>{pos === 0 ? "No customer PO" : `${pos} customer PO${pos === 1 ? "" : "s"}`}{uses.some((u) => u.kind === "stock") && ", and stock to refill"}</td><td className={cn(right, "whitespace-nowrap font-semibold")}>{n(total)} {uom}</td></tr></tfoot>
+        <tfoot className="border-t border-line"><tr><td colSpan={4} className={cn(cell, "text-ink-2")}>{[jobs > 0 && `${jobs} planned job${jobs === 1 ? "" : "s"}`, (pos > 0 || jobs === 0) && (pos === 0 ? "No customer PO" : `${pos} customer PO${pos === 1 ? "" : "s"}`)].filter(Boolean).join(", ")}{uses.some((u) => u.kind === "stock") && ", and stock to refill"}</td><td className={cn(right, "whitespace-nowrap font-semibold")}>{n(total)} {uom}</td></tr></tfoot>
       </table>
     </div>
   );

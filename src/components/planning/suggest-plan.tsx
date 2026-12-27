@@ -9,11 +9,12 @@ import { Badge } from "@/components/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { removeRuns, suggestPlan, type PlanContext, type PlanRun, type ReadyAt, type Suggestion } from "@/lib/machine-plan";
-import { carried, freeStock, mostParts, newShorts, planNeeds, runReadyAt, stopped, waitText, type Short } from "@/lib/plan-materials";
+import { carried, freeStock, materialTotals, mostParts, newShorts, planNeeds, runReadyAt, shortFor, stopped, waitText, type MaterialTotal, type Short } from "@/lib/plan-materials";
 import { deliveryFates, type DeliveryFate } from "@/lib/plan-orders";
 import { DAY, dayStart, dueEnd, fmtDate, fmtDay, fmtDuration, fmtTime, HOUR, MIN, plantDay } from "@/lib/plant-time";
 import type { NewJob, PlanBoardData, PlanJob, PlanPoWeek } from "@/server/services/planning";
 import { savePlanAction } from "@/app/(app)/planning/actions";
+import { runLabel } from "@/lib/job-materials";
 import type { Send } from "./panels";
 
 /**
@@ -46,7 +47,7 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
   const key = jobs.map((j) => j.fgItemId).join() + [...skip].join();
   // Only parts there is raw material for, in the stores or on an accepted order, earliest due first. The rest are listed with what is missing.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` stands for the jobs and the skipped ones
-  const { able, noMaterial, readyOf } = useMemo(() => {
+  const { able, noMaterial, readyOf, totals } = useMemo(() => {
     const want = jobs.filter((j) => !skip.has(j.fgItemId)).sort((a, b) => a.due.localeCompare(b.due) || a.fgItemId.localeCompare(b.fgItemId));
     const runs = want.map((j): PlanRun => ({ id: `want:${j.fgItemId}`, machineId: "", kind: "JOB", start: EVER, end: EVER + 1, setupMin: 0, qty: j.qty, fgItemId: j.fgItemId, mouldId: null, demandLineId: null, note: "" }));
     const left = new Set(base.runs.map((r) => r.id)), mat = carried(data.materials, ctx.runs.filter((r) => !left.has(r.id)), runs);
@@ -56,8 +57,8 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
     // Each one takes its share before the next is looked at, so two parts can't count the same stock twice.
     const able = want.filter((j) => !stopped(of(j))), noMaterial: { j: PlanJob; short: Short[]; most: number }[] = [];
     for (const j of want.filter((x) => stopped(of(x)))) {
-      const most = mostParts(j.fgItemId, j.qty, freeStock(using, mat, ctx.now), mat);
-      noMaterial.push({ j, short: of(j)!.filter((x) => x.stops), most });
+      const free = freeStock(using, mat, ctx.now), most = mostParts(j.fgItemId, j.qty, free, mat), short = shortFor(j.fgItemId, j.qty, free, mat).filter((x) => x.stops);
+      noMaterial.push({ j, short: short.length ? short : of(j)!.filter((x) => x.stops), most });
       if (most <= 0) continue;
       const run = { ...runOf.get(j.fgItemId)!, qty: most };
       runOf.set(j.fgItemId, run); using.push(run); able.push({ ...j, qty: most });
@@ -66,7 +67,7 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
     // When a part's material is in, once the jobs placed before it have theirs. Its earlier requests count under the name `want:`.
     const alias = new Map<PlanRun, PlanRun>(), named = (r: PlanRun) => (r.id.startsWith("new:s") ? alias.get(r) ?? alias.set(r, { ...r, id: `want:${r.fgItemId}` }).get(r)! : r);
     const readyOf: ReadyAt = (j, placed) => runReadyAt(runOf.get(j.fgItemId)!, freeStock(placed.map(named), mat, ctx.now), mat, ctx.now);
-    return { able, readyOf, noMaterial };
+    return { able, readyOf, noMaterial, totals: noMaterial.length ? materialTotals(runs, base.runs, mat, ctx.now) : [] };
   }, [base, key, data.materials]);
   const { suggestions, ctx: after } = useMemo(() => suggestPlan(base, able, readyOf), [base, able, readyOf]);
   const needs = useMemo(() => planNeeds(after.runs, data.materials, after.now), [after, data.materials]);
@@ -121,8 +122,8 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
   };
   const forWhom = (s: Placed) => { const o = order.get(s.fgItemId); return o ? `for ${o.customer}${o.po ? `, PO ${o.po}` : ""}${o.orders > 1 ? ` and ${o.orders - 1} more ${o.orders > 2 ? "deliveries" : "delivery"}` : ""}` : ""; };
 
-  // Days from today to this part's last delivery, so Materials to buy counts every order this plan looks at.
-  const lookAhead = (partId: string) => Math.min(365, Math.max(7, ...(data.poWeeks[partId] ?? []).map((w) => Math.ceil((Date.parse(w.due) - Date.parse(today)) / DAY) + 1)));
+  // Days from today to the last delivery of these parts, so Materials to buy counts every order this plan looks at.
+  const lookAheadAll = Math.min(365, Math.max(7, ...jobs.flatMap((j) => data.poWeeks[j.fgItemId] ?? []).map((w) => Math.ceil((Date.parse(w.due) - Date.parse(today)) / DAY) + 1)));
   const save = () => send(() => savePlanAction(placed.map((s): NewJob => ({ machineId: s.spot.machineId, fgItemId: s.fgItemId, qty: s.qty, start: s.spot.start, demandLineId: s.demandLineId })), over), onClose);
   const picked = placed.find((s) => s.fgItemId === sel);
   const W = waiting.length;
@@ -261,23 +262,50 @@ export function SuggestPanel({ data, ctx, send, busy, error, onClose }: { data: 
       {noMaterial.length > 0 && (
         <div className="space-y-2 rounded-xl border border-danger-ink/40 bg-danger-bg p-4 text-sm text-danger-ink">
           <h3 className="font-semibold">Not enough material for {noMaterial.length === 1 ? "1 part" : `${noMaterial.length} parts`}</h3>
-          <ul className="space-y-3">{noMaterial.map(({ j, short, most }) => (
+          <ul className="space-y-1.5">{noMaterial.map(({ j, short, most }) => (
             <li key={j.fgItemId} className="space-y-1">
-              <p><b className="font-semibold">{ctx.parts[j.fgItemId]?.code}</b> {n(j.qty)} pcs ordered. {most > 0
-                ? skip.has(j.fgItemId) ? `There is material for ${n(most)}.` : <>This plan makes <b className="font-semibold">{n(most)}</b>, the earliest deliveries first. The other <b className="font-semibold">{n(j.qty - most)}</b> wait for material.</>
-                : "None of it can be planned until the material comes in."}</p>
-              {short.map((s) => (
-                <p key={s.itemId} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <span>{s.code} {s.name}: needs {n(Math.ceil(s.need))} {s.uom}, {n(Math.floor(s.have))} free. <b className="font-semibold">{n(Math.ceil(s.need - s.have))} {s.uom} more</b> is needed.</span>
-                  <Link href={`/mrp?horizon=${lookAhead(j.fgItemId)}&open=${s.itemId}`} className="font-semibold text-primary-ink underline underline-offset-2">Order {s.code}</Link>
-                </p>
-              ))}
+              <p><b className="font-semibold">{ctx.parts[j.fgItemId]?.code}</b> {n(j.qty)} pcs still to plan. {most > 0
+                ? skip.has(j.fgItemId) ? `There is material for ${n(most)}.` : <>This plan makes <b className="font-semibold">{n(most)}</b>, the earliest deliveries first. The other <b className="font-semibold">{n(j.qty - most)}</b> wait for {names(short)}.</>
+                : `None of it can be planned until ${names(short)} ${short.length === 1 ? "comes" : "come"} in.`}</p>
             </li>
           ))}</ul>
+          {totals.length > 0 && <Totals rows={totals} runs={base.runs} days={lookAheadAll} />}
         </div>
       )}
       {not.length > 0 && <div className="space-y-1 rounded-xl border border-line bg-surface p-4 text-sm"><h3 className="font-semibold">{not.length} can’t be planned</h3><ul className="space-y-1">{not.map((s) => <li key={s.fgItemId}><b className="font-semibold">{ctx.parts[s.fgItemId]?.code}</b>: {s.reason}</li>)}</ul></div>}
     </SidePanel>
+  );
+}
+
+const names = (short: Short[]) => short.map((x) => x.code).join(", ").replace(/, ([^,]+)$/, " and $1");
+
+/** Each short material once: what is in the stores, which planned jobs it is kept for, what the parts above need together, and what is still to order. */
+function Totals({ rows, runs, days }: { rows: MaterialTotal[]; runs: PlanRun[]; days: number }) {
+  const label = new Map(runs.map((r) => [r.id, r.runNo ? runLabel(r.runNo) : "a planned job"])), th = "px-3 py-2 font-medium", td = "px-3 py-2 align-top", num = `${td} whitespace-nowrap text-right tabular-nums`;
+  const up = (x: number) => n(Math.ceil(x)), small = "block whitespace-normal text-xs text-ink-3";
+  return (
+    <div className="space-y-2 pt-1 text-ink">
+      <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
+        <table className="w-full min-w-[52rem] text-sm">
+          <caption className="sr-only">Materials these parts are short of, all parts together</caption>
+          <thead className="bg-surface-sunken text-left text-[13px] text-ink-3"><tr><th className={th}>Material</th><th className={`${th} text-right`}>In the stores</th><th className={`${th} text-right`}>Kept for planned jobs</th><th className={`${th} text-right`}>Needed for these parts</th><th className={`${th} text-right`}>Requested by planner</th><th className={`${th} text-right`}>Still to order</th><th className={th}><span className="sr-only">Order</span></th></tr></thead>
+          <tbody className="divide-y divide-line">
+            {rows.map((r) => (
+              <tr key={r.itemId}>
+                <th scope="row" className={`${td} text-left font-semibold`}>{r.code}<span className="block max-w-48 truncate text-xs font-normal text-ink-3">{r.name}</span></th>
+                <td className={num}>{n(Math.floor(r.stock))} {r.uom}{r.coming > 0 && <span className={small}>+ {n(Math.floor(r.coming))} coming</span>}</td>
+                <td className={num}>{r.kept > 0 ? <>{up(r.kept)} {r.uom}<span className={small}>{r.jobs.map((id) => label.get(id)).join(", ")}</span></> : "—"}</td>
+                <td className={num}>{up(r.need)} {r.uom}</td>
+                <td className={num}>{r.asked > 0 ? <>{up(r.asked)} {r.uom}<span className={small}>{r.requests.join(", ")}</span></> : "—"}{r.ordered > 0 && <span className={small}>{up(r.ordered)} ordered, not confirmed by the supplier</span>}</td>
+                <td className={`${num} font-semibold ${r.toOrder > 0 ? "text-danger-ink" : ""}`}>{r.toOrder > 0 ? `${up(r.toOrder)} ${r.uom}` : "Nothing"}</td>
+                <td className={`${td} whitespace-nowrap`}><Link href={r.toOrder > 0 ? `/mrp?horizon=${days}&open=${r.itemId}` : "/mrp?tab=requests"} className="font-semibold text-accent underline underline-offset-2">{r.toOrder > 0 ? `Order ${r.code}` : "See the request"}</Link></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-[13px] text-ink-2">Material kept for a planned job can’t be used for these parts. Materials to buy can ask for a little more: it adds an allowance for rejects and refills the stock.</p>
+    </div>
   );
 }
 

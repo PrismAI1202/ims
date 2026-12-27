@@ -3,11 +3,12 @@ import { redirect } from "next/navigation";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { db } from "@/server/db";
-import { materialsToOrder, orderAsked, rejectAsked } from "@/server/services/buy-requests";
+import { askedRequests, materialsToOrder, orderAsked, rejectAsked } from "@/server/services/buy-requests";
 import { DomainError } from "@/server/services/inventory";
 import { dateField } from "@/server/line-form";
 import { tellApprovers, tellAsked, tellPriceOnPo } from "@/server/po-approval-push";
 import { MaterialsToOrder } from "@/components/materials-to-order";
+import { RequestLog } from "@/components/request-log";
 import { btnCls, btnSecondaryCls, Flash } from "@/components/flash";
 import { href } from "@/lib/url";
 import { Card, PageHeader } from "@/components/ui";
@@ -54,7 +55,7 @@ const iso = (d: Date | null) => d?.toISOString().slice(0, 10) ?? null;
 export default async function MaterialsToOrderPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; raised?: string }> }) {
   const user = await requireView("orders");
   if (!can(user, "po.manage")) redirect("/orders?kind=po");
-  const [{ error, ok, raised }, rows, toApprove] = await Promise.all([searchParams, materialsToOrder(), can(user, "po.approve") ? db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }) : 0]);
+  const [{ error, ok, raised }, rows, log, toApprove] = await Promise.all([searchParams, materialsToOrder(), askedRequests(), can(user, "po.approve") ? db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }) : 0]);
   // The orders just raised, until each has gone to its supplier.
   const toSend = raised ? await db.purchaseOrder.findMany({ where: { id: { in: raised.split(",").slice(0, 50) }, status: "APPROVED", sentAt: null }, orderBy: { poNumber: "asc" }, select: { id: true, poNumber: true, supplier: { select: { name: true } } } }) : [];
   return (
@@ -71,6 +72,7 @@ export default async function MaterialsToOrderPage({ searchParams }: { searchPar
       {toApprove > 0 && <p className="rounded-[10px] bg-warn-bg px-3 py-2.5 text-sm text-warn-ink">{toApprove} supplier order{toApprove === 1 ? "" : "s"} asked for earlier {toApprove === 1 ? "is" : "are"} waiting for your approval. <Link href="/purchase/approvals" className="font-semibold underline">Open {toApprove === 1 ? "it" : "them"}</Link></p>}
       <MaterialsToOrder today={new Date().toISOString().slice(0, 10)} needsApproval={!can(user, "po.approve")} order={order} reject={reject}
         rows={rows.map((r) => ({ ...r, needBy: iso(r.neededBy), requests: r.requests.map((q) => ({ ...q, neededBy: iso(q.neededBy), at: q.at.toISOString() })) }))} />
+      <RequestLog rows={log.map((a) => ({ ...a, at: a.at.toISOString(), lines: a.lines.map((l) => ({ ...l, neededBy: iso(l.neededBy), decidedAt: iso(l.decidedAt), po: l.po && { ...l.po, due: iso(l.po.due) } })) }))} />
     </div>
   );
 }

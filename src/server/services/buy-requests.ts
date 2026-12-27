@@ -150,7 +150,7 @@ async function close(ids: string[], data: Prisma.BuyRequestLineUpdateManyMutatio
 
 export interface MyAsk {
   id: string; number: string; at: Date; by: string | null; part: string | null; parts: number | null;
-  lines: { id: string; itemId: string; code: string; qty: number; uom: string; neededBy: Date | null; status: "WAITING" | "ORDERED" | "REJECTED"; by: string | null; reason: string | null; po: { id: string; number: string; status: string; sent: boolean; accepted: boolean; due: Date | null } | null }[];
+  lines: { id: string; itemId: string; code: string; qty: number; uom: string; neededBy: Date | null; status: "WAITING" | "ORDERED" | "REJECTED"; by: string | null; decidedAt: Date | null; reason: string | null; po: { id: string; number: string; status: string; sent: boolean; accepted: boolean; due: Date | null } | null }[];
 }
 
 /** What was asked for: everything still waiting, and the rest of the last 30 days. Waiting first, then the newest. */
@@ -163,7 +163,7 @@ export async function askedRequests(db: Db = defaultDb, now = new Date()): Promi
   return list.map((r): MyAsk => ({
     id: r.id, number: r.requestNumber, at: r.createdAt, by: r.createdBy, part: r.fgItemId ? fg.get(r.fgItemId) ?? null : null, parts: r.parts,
     lines: r.lines.map((l) => ({
-      id: l.id, itemId: l.itemId, code: l.item.code, qty: Number(l.qty), uom: l.item.uom, neededBy: l.neededBy, status: l.status as "WAITING" | "ORDERED" | "REJECTED", by: l.decidedBy, reason: l.reason,
+      id: l.id, itemId: l.itemId, code: l.item.code, qty: Number(l.qty), uom: l.item.uom, neededBy: l.neededBy, status: l.status as "WAITING" | "ORDERED" | "REJECTED", by: l.decidedBy, decidedAt: l.decidedAt, reason: l.reason,
       po: l.po && { id: l.po.id, number: l.po.poNumber, status: l.po.status, sent: !!l.po.sentAt, accepted: !!l.po.acceptedAt, due: l.po.lines.find((x) => x.itemId === l.itemId)?.expectedDate ?? null },
     })),
   })).sort((a, b) => Number(b.lines.some((l) => l.status === "WAITING")) - Number(a.lines.some((l) => l.status === "WAITING")));

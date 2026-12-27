@@ -12,9 +12,10 @@ import { WeightInput } from "@/components/weight-input";
 import { JobChange } from "@/components/production/job-change";
 import { JobOutcome } from "@/components/production/job-outcome";
 import { suggestBooking } from "@/lib/booking-suggestion";
-import { shiftAt, STATUS } from "@/lib/production-day";
+import { notGivenText, shiftAt, STATUS } from "@/lib/production-day";
 import { fmtMoment, HOUR, toInput } from "@/lib/plant-time";
 import { addPartsAction, doneAction, editJobAction, moreTimeAction, notDoneAction, reopenAction, startAction, undoBookingAction, undoStartAction } from "./actions";
+import { StartJob } from "@/components/production/start-job";
 import { TakeBack } from "@/components/production/take-back";
 
 const n = (x: number) => x.toLocaleString("en-IN");
@@ -23,7 +24,7 @@ const REASONS = ["Machine down", "No material", "Mould problem", "No operator", 
 
 /** One planned job: add what was made, say if it is done, or change it. */
 export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; range: string; closeHref: string; now: number }) {
-  const started = job.start <= now, over = job.status === "over", left = Math.max(0, job.qty - job.made);
+  const started = job.start <= now, over = job.status === "over", left = Math.max(0, job.qty - job.made), noMaterial = notGivenText(job.material, "book");
   const [feed, machines, mould, bought] = job.closedAt ? [null, [], null, []] : await Promise.all([
     started ? jobFeed(job.id) : null, db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findFirst({ where: { code: job.mould }, select: { minTonnage: true } }),
     started ? boughtParts(job.id) : [],
@@ -57,10 +58,10 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
         </dl>
         {job.closedAt && <Form action={reopenAction}>{hidden}<button className={btnSecondaryCls}>Open again</button></Form>}
         {(job.status === "notStarted" || job.status === "waiting") && (
-          <Form action={startAction} className="space-y-1.5">{hidden}
-            <button className={job.status === "notStarted" ? btnCls : btnSecondaryCls}>{job.status === "notStarted" ? "Start" : "Start now"}</button>
-            <p className="text-[13px] text-ink-3">{job.status === "notStarted" ? "Press it when work on the machine begins, mould change included." : "It is planned for later. If it is starting early, the plan moves up and the planner is told."}</p>
-          </Form>
+          <div className="space-y-1.5">
+            <StartJob job={job} range={range} action={startAction} early={job.status === "waiting"} />
+            <p className="text-[13px] text-ink-3">{notGivenText(job.material) ?? (job.status === "notStarted" ? "Press it when work on the machine begins, mould change included." : "It is planned for later. If it is starting early, the plan moves up and the planner is told.")}</p>
+          </div>
         )}
         {job.startedAt && job.made === 0 && !job.closedAt && <Form action={undoStartAction}>{hidden}<button className="min-h-10 cursor-pointer text-[13px] font-semibold text-accent">Started by mistake? Take it back</button></Form>}
       </Card>
@@ -88,7 +89,12 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
       {job.needs && job.needs.short.length > 0 && <ShortList planned short={job.needs.short} />}
       {job.needs && <WaitList waits={job.needs.waits} />}
 
-      {!job.closedAt && started && (feed ? (
+      {!job.closedAt && started && (noMaterial ? (
+        <Card className="space-y-1">
+          <h3 className="font-semibold">Book production</h3>
+          <p role="note" className="text-sm text-warn-ink">{noMaterial}</p>
+        </Card>
+      ) : feed ? (
         <Card>
           <Form action={addPartsAction} className="space-y-3">
             {hidden}<input type="hidden" name="bomId" value={feed.bomId} /><input type="hidden" name="machineId" value={job.machineId} />

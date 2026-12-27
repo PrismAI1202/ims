@@ -31,13 +31,13 @@ export interface SupplierOption { id: string; name: string; price: number; leadT
 export interface MatRow {
   itemId: string; code: string; name: string; uom: string; category: string;
   list: "buy" | "make" | "enough";
-  have: number; onOrder: number; waiting: number; inProduction: number; forStock: number; plannedDays: number; pendingQc: number;
+  have: number; onOrder: number; waiting: number; /** The part of `waiting` on the planner's requests, not ordered by the store yet. */ asked: number; inProduction: number; forStock: number; plannedDays: number; pendingQc: number;
   need: number; left: number; amount: number; safeLevel: number; policy: "KANBAN" | "ROP";
   needBy: string | null; // the first day it is needed (YYYY-MM-DD)
   next: { due: string; qty: number }[]; // a product's deliveries, earliest first
   options: SupplierOption[]; // who can supply it, cheapest first
   rejected: { reason: string; by: string | null } | null;
-  why: WhyUse[]; // the customer orders behind the need, first due first
+  why: WhyUse[]; // the planned jobs and customer orders behind the need, first due first
   avg: number | null; worth: number; unpriced: number; // what the stock in hand cost: average price, total, and how much of it has no price
   lastPaid: { price: number; on: string; supplier: string } | null;
 }
@@ -48,7 +48,7 @@ export interface RequestRow {
 export interface MatCan { orders: boolean; planning: boolean; quality: boolean; bom: boolean; stock: boolean; masters: boolean; approve: boolean; /** May raise supplier orders; without it, items are asked for. */ order: boolean; /** May see what we pay. */ costs: boolean }
 export interface AskedRow {
   id: string; number: string; at: string; by: string | null; part: string | null; parts: number | null;
-  lines: { id: string; itemId: string; code: string; qty: number; uom: string; neededBy: string | null; status: "WAITING" | "ORDERED" | "REJECTED"; by: string | null; reason: string | null; po: { id: string; number: string; status: string; sent: boolean; accepted: boolean; due: string | null } | null }[];
+  lines: { id: string; itemId: string; code: string; qty: number; uom: string; neededBy: string | null; status: "WAITING" | "ORDERED" | "REJECTED"; by: string | null; decidedAt: string | null; reason: string | null; po: { id: string; number: string; status: string; sent: boolean; accepted: boolean; due: string | null } | null }[];
 }
 export type MatTab = "buy" | "stock" | "consumables" | "make" | "covered" | "requests";
 const LISTS: { key: MatTab; label: string; title: string; group: string }[] = [
@@ -198,14 +198,14 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
     ),
   };
   const columns: Record<ItemTab, Column<MatRow>[]> = {
-    buy: [item, why, have, ...costly, need, amount("Buy"), {
+    buy: [item, why, have, need, figure("asked", "Requested by planner", (r) => <>{r.asked > 0 ? qtyU(r, r.asked) : <span className="text-ink-3">—</span>}{r.onOrder + r.waiting - r.asked > 0 && small(`+ ${num(r.onOrder + r.waiting - r.asked)} on order`)}</>), amount("Buy"), {
       key: "by", header: "Order by", card: "badge",
       cell: (r) => {
         const by = orderByOf(r, supplierOf(r), today);
         if (!by) return <Badge tone="danger">{can.costs ? "No supplier price" : "No supplier yet"}</Badge>;
         return by.late ? <span className="inline-flex items-center gap-2"><span className="hidden md:inline">{shortDay(by.date)}</span><Badge tone="danger">Late</Badge></span> : by.date === today ? "Today" : shortDay(by.date);
       },
-    }],
+    }, ...costly],
     make: [item, have, need, amount("Make"), deliveries, neededBy],
     covered: [item, have, figure("made", "On the plan", (r) => <>{qtyU(r, r.inProduction)}{r.forStock > 0 && <span className="block text-xs font-normal text-ink-3">+ {num(r.forStock)} {r.uom} for stock</span>}</>), need, figure("left", "Left", (r) => qtyU(r, r.left)), deliveries],
     stock: [item, have, figure("coming", "Coming", (r) => (r.onOrder + r.waiting > 0 ? qtyU(r, r.onOrder + r.waiting) : <span className="text-ink-3">—</span>)), need, figure("left", "Left", (r) => <span className={r.left < 0 ? "font-semibold text-danger-ink" : ""}>{num(r.left)}{unit(r)}</span>), ...costly, {
@@ -216,7 +216,7 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
   const dueOf = (r: MatRow) => (tab === "buy" ? orderByOf(r, supplierOf(r), today)?.date ?? null : r.needBy);
   const { sorted, columns: cols, picker, sort } = useSort<MatRow>(found, tab === "requests" || tab === "consumables" ? [] : columns[tab], {
     item: { of: (r) => r.code, first: "asc" }, why: { of: (r) => r.why[0]?.due ?? null, first: "asc" }, have: { of: (r) => r.have, first: "desc" }, avg: { of: (r) => r.avg, first: "desc" }, last: { of: (r) => r.lastPaid?.price ?? null, first: "desc" },
-    worth: { of: (r) => r.worth || null, first: "desc" }, need: { of: (r) => r.need, first: "desc" }, amount: { of: (r) => Number(qtyOf(r)) || 0, first: "desc" }, left: { of: (r) => r.left, first: "asc" }, coming: { of: (r) => r.onOrder + r.waiting, first: "desc" }, made: { of: (r) => r.inProduction, first: "desc" }, note: { of: (r) => (r.list === "buy" ? 0 : r.left < 0 ? 1 : r.waiting > 0 ? 2 : r.onOrder > 0 ? 3 : 4), first: "asc" }, by: { of: dueOf, first: "asc" },
+    worth: { of: (r) => r.worth || null, first: "desc" }, need: { of: (r) => r.need, first: "desc" }, asked: { of: (r) => r.asked, first: "desc" }, amount: { of: (r) => Number(qtyOf(r)) || 0, first: "desc" }, left: { of: (r) => r.left, first: "asc" }, coming: { of: (r) => r.onOrder + r.waiting, first: "desc" }, made: { of: (r) => r.inProduction, first: "desc" }, note: { of: (r) => (r.list === "buy" ? 0 : r.left < 0 ? 1 : r.waiting > 0 ? 2 : r.onOrder > 0 ? 3 : 4), first: "asc" }, by: { of: dueOf, first: "asc" },
   });
 
   const again = (ids: string[]) => { show("buy"); setOrdering(ids); };
@@ -264,6 +264,7 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
           </div>
 
           {found.length > 1 && picker}
+          {tab === "buy" && <Requested rows={rows.filter((r) => r.asked > 0 && r.list !== "buy")} onLog={() => show("requests")} />}
           <DataTable
             key={tab} rows={sorted.slice(0, limit)} rowId={(r) => r.itemId} columns={cols} sort={sort} caption={{ buy: "Materials to buy", stock: "Raw material stock", make: "Products to make", covered: "Products covered by stock and the plan" }[tab]}
             onOpen={(r) => { setFromId(null); setOpenId(r.itemId); }} selectable={tab === "buy" && found.length > 0}
@@ -344,7 +345,7 @@ function PlanFor({ horizonDays, scrapPct, presets, keep }: { horizonDays: number
 const STATUS = { WAITING: { tone: "warn", label: "Waiting for approval" }, REJECTED: { tone: "danger", label: "Rejected" }, APPROVED: { tone: "ok", label: "Approved" } } as const;
 
 /** Where an item that was asked for stands, up to the supplier's delivery date. */
-function askStage(l: AskedRow["lines"][number]): [string, "warn" | "danger" | "info" | "ok" | "neutral"] {
+export function askStage(l: AskedRow["lines"][number]): [string, "warn" | "danger" | "info" | "ok" | "neutral"] {
   if (l.status === "WAITING") return ["Waiting for the store to order", "warn"];
   if (l.status === "REJECTED") return ["Rejected", "danger"];
   if (!l.po) return ["Ordered", "info"];
@@ -353,6 +354,18 @@ function askStage(l: AskedRow["lines"][number]): [string, "warn" | "danger" | "i
   if (l.po.status === "CLOSED") return ["Received", "ok"];
   if (l.po.accepted) return [l.po.due ? `Coming ${shortDay(l.po.due)}` : "Accepted by the supplier", "ok"];
   return [l.po.sent ? "Sent, not accepted yet" : "Ordered, not sent yet", "info"];
+}
+
+/** Items the planner has requested in full: nothing more to buy, so they are off the list, but still waiting for the store. */
+function Requested({ rows, onLog }: { rows: MatRow[]; onLog: () => void }) {
+  if (rows.length === 0) return null;
+  return (
+    <section className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 rounded-[10px] border border-line bg-surface px-4 py-3 text-sm">
+      <div><h3 className="font-semibold">Already requested by the planner, waiting for the store to order</h3>
+        <p className="flex flex-wrap gap-x-5 gap-y-1 text-ink-2">{rows.map((r) => <span key={r.itemId}><b className="font-semibold text-ink">{r.code}</b> {num(r.asked)} {r.uom}</span>)}</p></div>
+      <button type="button" onClick={onLog} className="min-h-9 cursor-pointer font-semibold text-accent">See the requests</button>
+    </section>
+  );
 }
 
 /** What was asked for, item by item, and what became of it. */

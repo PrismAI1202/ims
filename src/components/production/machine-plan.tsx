@@ -4,14 +4,14 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react";
 import type { JobLine } from "@/server/services/job-run";
-import { byMachine, RANGES, STATUS, type DayJob, type MachineJobs, type Range } from "@/lib/production-day";
+import { byMachine, notGivenText, RANGES, STATUS, type DayJob, type MachineJobs, type Range } from "@/lib/production-day";
 import { canAsk } from "@/lib/ask-plan";
 import { JOB_STATE, type JobState } from "@/lib/job-materials";
 import { stopped, waitText } from "@/lib/plan-materials";
 import { DAY, dayStart, fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { nextSort, sortRows, type SortBy, type SortState } from "@/lib/sort";
 import type { FormAction } from "@/lib/action-result";
-import { Form } from "@/components/form";
+import { StartJob } from "@/components/production/start-job";
 import { Badge, Card } from "@/components/ui";
 import { Button, buttonClass } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
@@ -66,7 +66,7 @@ export function MachinePlan({ jobs, range, now, base, idle, asks, canRequest = f
             {isOpen(m.id) && m.days.map((d) => (
               <div key={d.day}>
                 {many && <h3 className="border-t border-line bg-surface-sunken/60 px-4 py-1.5 text-[13px] font-semibold text-ink-2">{dayName(d.day, now)} <span className="font-normal text-ink-3">{d.rows.length} job{d.rows.length === 1 ? "" : "s"}</span></h3>}
-                <ul>{sortRows(d.rows, sortBy[sort.key].of, sort.dir).map((r) => <JobRow key={r.job.id} r={r} day={d.day} base={base} now={now} ask={asks[r.job.id]} canRequest={canRequest} start={start} range={range} />)}</ul>
+                <ul>{sortRows(d.rows, sortBy[sort.key].of, sort.dir).map((r) => <JobRow key={r.job.id} r={r} day={d.day} base={base} now={now} ask={asks[r.job.id]} canRequest={canRequest} start={start} range={range} free={!m.now && !m.due && m.next?.id === r.job.id} />)}</ul>
               </div>
             ))}
           </section>
@@ -108,11 +108,11 @@ function Material({ j }: { j: JobLine }) {
   return j.needs.waits.length ? <span className="block text-xs font-medium text-warn-ink">Waits for {[...new Set(j.needs.waits.map(waitText))].join("; ")}</span> : null;
 }
 
-function JobRow({ r, day, base, now, ask, canRequest, start, range }: { start?: FormAction; range: Range; r: Row; day: string; base: string; now: number; ask?: JobState; canRequest: boolean }) {
+function JobRow({ r, day, base, now, ask, canRequest, start, range, free }: { /** The next job of a machine with nothing on it: it can start early. */ free: boolean; start?: FormAction; range: Range; r: Row; day: string; base: string; now: number; ask?: JobState; canRequest: boolean }) {
   const j = r.job, started = j.start <= now, open = (key: string) => `${base}${base.includes("?") ? "&" : "?"}${key}=${j.id}`;
   const on = (t: number) => (plantDay(t) === day ? fmtTime(t) : t === dayStart(day) + DAY ? "24:00" : `${fmtDay(t)}, ${fmtTime(t)}`);
   const due = j.status === "notStarted" && !!start; // Start is the next thing to do; booking is still one click away in the panel
-  const action = j.closedAt ? "View" : due ? "Open" : started ? "Book production" : "Change";
+  const action = j.closedAt ? "View" : due || (started && notGivenText(j.material)) ? "Open" : started ? "Book production" : "Change";
   return (
     <li className={cn("grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm", GRID)}>
       <span className="tabular-nums max-md:order-2 max-md:col-span-2 max-md:text-ink-2">{j.never ? "Never started" : `${on(r.from)} to ${on(r.to)}`}</span>
@@ -127,7 +127,7 @@ function JobRow({ r, day, base, now, ask, canRequest, start, range }: { start?: 
           : <Link href={open("mr")} scroll={false} aria-label={`MR slip, ${j.machine} ${j.part}: ${JOB_STATE[ask].label}`} className={cn("inline-flex min-h-9 items-center text-[13px] font-semibold hover:underline", ask === "given" ? "text-ok-ink" : "text-info-ink")}>{MR_TEXT[ask]}</Link>)}
         {/* Its moulding is over; assembly and packing still take material. */}
         {!r.later && !ask && canRequest && j.end <= now && (j.made > 0 || !j.closedAt) && <Link href={open("mr")} scroll={false} aria-label={`Request material, ${j.machine} ${j.part}`} className="inline-flex min-h-9 items-center text-[13px] font-semibold text-info-ink hover:underline">Request material</Link>}
-        {!r.later && due && <Form action={start}><input type="hidden" name="job" value={j.id} /><input type="hidden" name="range" value={range} /><button aria-label={`Start, ${j.machine} ${j.part}`} className={buttonClass({ variant: "primary", size: "sm" })}>Start</button></Form>}
+        {!r.later && start && (due || (free && j.status === "waiting")) && <StartJob job={j} range={range} action={start} early={!due} small />}
         {!r.later && <Link href={open("job")} scroll={false} aria-label={`${action}, ${j.machine} ${j.part}`} className={due ? "inline-flex min-h-9 items-center text-[13px] font-semibold text-info-ink hover:underline" : buttonClass({ variant: action === "Book production" ? "primary" : "secondary", size: "sm" })}>{action}</Link>}</span>
     </li>
   );
