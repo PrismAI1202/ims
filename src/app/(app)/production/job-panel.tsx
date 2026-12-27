@@ -18,6 +18,7 @@ import { addPartsAction, doneAction, editJobAction, moreTimeAction, notDoneActio
 import { actionButton } from "@/components/action-button";
 import { JOB_STATE, type JobState } from "@/lib/job-materials";
 import { StartJob } from "@/components/production/start-job";
+import { FollowParts } from "@/components/production/follow-parts";
 import { TakeBack } from "@/components/production/take-back";
 
 const n = (x: number) => x.toLocaleString("en-IN");
@@ -42,11 +43,12 @@ export async function JobPanel({ job, range, closeHref, now, asks }: { job: JobL
     started ? jobFeed(job.id) : null, db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findFirst({ where: { code: job.mould }, select: { minTonnage: true } }),
     started ? boughtParts(job.id) : [],
   ]);
-  // Once the job runs (or its planned time is over), offer the parts still to book, ready filled, to check and correct.
+  // Once the job runs (or its planned time is over), offer the parts still to book, ready filled, to check and correct. Shots and material follow the parts (FollowParts).
   // The lots are the ones the last booking used, while they are still at the machine. What was booked before is never offered again.
   const last = feed ? await lastBooking(job.id) : null, ended = job.end <= now;
+  const lotsFirst = feed?.feed.map((m) => ({ ...m, lots: lastFirst(m.lots, last?.lots.get(m.itemId)) })) ?? [];
   const sug = feed && (job.status !== "notStarted" || last) && left > 0 && !job.never
-    ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: feed.feed.map((m) => ({ ...m, lots: lastFirst(m.lots, last?.lots.get(m.itemId)) })) }) : null;
+    ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: lotsFirst }) : null;
   const fill = sug && { ...sug, shift: shiftAt(ended ? job.end - 1 : now) };
   const entries = await db.productionBooking.findMany({ where: { planSlotId: job.id }, orderBy: { producedAt: "desc" }, select: { id: true, bookingNumber: true, producedAt: true, shift: true, goodParts: true, rejectParts: true } });
   const changes = await jobChanges(job.id);
@@ -116,7 +118,7 @@ export async function JobPanel({ job, range, closeHref, now, asks }: { job: JobL
             {sug && (
               <p role="note" className="rounded-[10px] bg-info-bg p-2.5 text-[13px] text-info-ink">
                 <b>Filled in from the plan.</b> The job was planned for {n(job.qty)} parts{job.made > 0 ? ` and ${n(job.made)} are booked, so this is the other ${n(left)}` : ""}. The material is what the store gave this machine.
-                {" "}{ended ? "If rejects, a stop or a different lot made it go otherwise, change the numbers before you save." : last ? "If fewer were made since the last booking, change the numbers before you save." : "The job is still running: if not all of them are made yet, change the numbers before you save."}
+                {" "}{ended ? "If rejects, a stop or a different lot made it go otherwise, change the numbers before you save." : "The job is still running: if fewer are made so far, change Good parts, and the shots and material follow."}
               </p>
             )}
             {last && left <= 0 && (
@@ -124,6 +126,7 @@ export async function JobPanel({ job, range, closeHref, now, asks }: { job: JobL
                 <b>All {n(job.qty)} planned parts are booked</b>, the last {n(last.good)} in shift {last.shift}, {last.at}. Book here only if more were made since.
               </p>
             )}
+            {sug && <FollowParts cavities={feed.cavities} partWeightG={feed.partWeightG} runnerWeightG={feed.runnerWeightG} feed={lotsFirst.map(({ itemId, regrind, pct, lots }) => ({ itemId, regrind, pct, lots }))} />}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <label className={label}>Good parts<input name="goodParts" type="number" inputMode="numeric" min="0" step="1" required defaultValue={fill?.good} className={inputCls} /></label>
               <label className={label}>Rejected<input name="rejectParts" type="number" inputMode="numeric" min="0" step="1" defaultValue={0} className={inputCls} /></label>
