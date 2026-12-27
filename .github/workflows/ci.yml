@@ -63,9 +63,9 @@ jobs:
       - name: Build (runs scripts/vercel-build.sh, which applies migrations on production)
         run: |
           if [ "$TARGET" = production ]; then vercel build --prod --token=$VERCEL_TOKEN; else vercel build --token=$VERCEL_TOKEN; fi
-      - name: Deploy
+      - name: Deploy (as one archive; file by file runs into the free plan's 5,000 uploads a day)
         id: deploy
         run: |
-          if [ "$TARGET" = production ]; then url=$(vercel deploy --prebuilt --prod --token=$VERCEL_TOKEN); else url=$(vercel deploy --prebuilt --token=$VERCEL_TOKEN); fi
+          if [ "$TARGET" = production ]; then url=$(vercel deploy --prebuilt --prod --archive=tgz --token=$VERCEL_TOKEN); else url=$(vercel deploy --prebuilt --archive=tgz --token=$VERCEL_TOKEN); fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
           echo "### Deployed to $TARGET: $url" >> "$GITHUB_STEP_SUMMARY"
