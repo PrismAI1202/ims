@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { bestSpots, changeQty, closeGaps, insertRun, mouldClashes, mouldingMin, moveRun, qtyBetween, qtyByDay, recalculate, removeRuns, setupBetween, suggestPlan, type PlanContext, type PlanPart, type PlanRun } from "./machine-plan";
+import { bestSpots, canRunOn, changeQty, extraParts, oeeOf, fastestSec, whyNot, whyNotOn, closeGaps, insertRun, mouldClashes, mouldingMin, moveRun, qtyBetween, qtyByDay, recalculate, removeRuns, setupBetween, suggestPlan, type PlanContext, type PlanPart, type PlanRun } from "./machine-plan";
 import { dayStart, DAY, fmtDuration, fromInput, HOUR, MIN, parseMoment, plantDay, toInput } from "./plant-time";
 
 const NOW = dayStart("2026-12-21") + 8 * HOUR;
 const part = (id: string, mould: string, o: Partial<PlanPart> = {}): PlanPart => ({
-  fgItemId: id, code: id, name: id, mouldId: mould, mould, minTonnage: 50, secPerPart: 1, changeMin: null, homeMachineId: null, colourKey: "black", colour: "Black", ...o,
+  fgItemId: id, code: id, name: id, mouldId: mould, mould, minTonnage: 50, secPerPart: 0.85, changeMin: null, homeMachineId: null, colourKey: "black", colour: "Black", ...o,
 });
-// 1 s per part, so 3,600 parts take exactly one hour.
+// 0.85 s per part at 85% efficiency = 1 s, so 3,600 parts take exactly one hour.
 const base = (runs: PlanRun[] = []): PlanContext => ({
   now: NOW, changeMin: 60, machines: [{ id: "m1", code: "M-01", tonnage: 50 }, { id: "m2", code: "M-02", tonnage: 80 }],
   parts: { A: part("A", "X"), A2: part("A2", "X", { colourKey: "grey", colour: "Grey" }), B: part("B", "Y"), C: part("C", "Z", { minTonnage: 80 }), N: part("N", "W", { secPerPart: null }) }, runs,
@@ -19,10 +19,15 @@ const build = (...jobs: PlanRun[]) => jobs.reduce(insertRun, base());
 
 describe("job time", () => {
   it("is mould change + quantity x time per part", () => {
-    expect(mouldingMin(3600, 1)).toBe(60);
-    expect(mouldingMin(100, 1)).toBe(2); // 100 seconds, up to the whole minute
-    expect(mouldingMin(1000, 21.5)).toBe(359);
-    expect(mouldingMin(6000, 0.01)).toBe(1);
+    expect(mouldingMin(3600, 0.85)).toBe(60);
+    expect(mouldingMin(1, 0.85)).toBe(1);
+    expect(mouldingMin(100, 0.85)).toBe(2); // 100 seconds at 85%, up to the whole minute
+    expect(mouldingMin(3600, 1, 0.5)).toBe(120); // at 50% OEE the hour's parts take two
+    expect(extraParts(100, 0.85)).toBe(18); // the time of 118 parts at full speed
+    expect(extraParts(100, 1)).toBe(0);
+    expect(oeeOf({ oeePct: 70 }, { oee: 0.85 })).toBe(0.7);
+    expect(oeeOf({ oeePct: null }, { oee: 0.9 })).toBe(0.9);
+    expect(oeeOf({}, {})).toBe(0.85);
     expect(at(build(job("a", "A", 1, 3)), "a")).toEqual([1, 5, 60]);
   });
   it("needs no change for the same mould, a purge for another colour, and a mould's own time when it has one", () => {
@@ -32,6 +37,29 @@ describe("job time", () => {
     expect(setupBetween(a, { mouldId: "Y", fgItemId: "B" }, ctx)).toBe(60);
     ctx.parts.B = part("B", "Y", { changeMin: 150 });
     expect(setupBetween(null, { mouldId: "Y", fgItemId: "B" }, ctx)).toBe(150);
+  });
+});
+
+describe("run time on a machine", () => {
+  // B on M-02: 0.425 s per part (twice as fast) and a 30-minute setup; on M-01 it keeps the mould's own time.
+  const timed = () => { const c = base(); c.parts.B = part("B", "Y", { times: { m2: { secPerPart: 0.425, changeMin: 30 } } }); return c; };
+  it("takes the machine's own time and setup, else the mould's", () => {
+    const c = timed();
+    const on2 = insertRun(c, job("b", "B", 1, 2, { machineId: "m2" }));
+    expect(at(on2, "b")).toEqual([1, 2.5, 30]);  // 30 min setup + 1 h of moulding
+    const on1 = insertRun(c, job("b", "B", 1, 2));
+    expect(at(on1, "b")).toEqual([1, 4, 60]);    // 60 min plant change + 2 h
+  });
+  it("finds the faster machine first, and a mould with times only on some machines runs only there", () => {
+    const c = timed();
+    expect(bestSpots(c, c.parts.B, 7200, null)[0].machineId).toBe("m2");
+    c.parts.N = part("N", "W", { secPerPart: null, times: { m2: { secPerPart: 1, changeMin: null } } });
+    expect(canRunOn(c.machines[0], c.parts.N)).toBe(false);
+    expect(canRunOn(c.machines[1], c.parts.N)).toBe(true);
+    expect(fastestSec(c.parts.N)).toBe(1);
+    expect(bestSpots(c, c.parts.N, 100, null).map((s) => s.machineId)).toEqual(["m2"]);
+    expect(whyNotOn(c.parts.N, c.machines[0])).toMatch(/no run time on M-01/);
+    expect(whyNot(base().parts.N, c.machines)).toMatch(/no cycle time/);
   });
 });
 
@@ -107,7 +135,7 @@ describe("finding a place", () => {
       { fgItemId: "B", qty: 3600, due: "2026-12-20", demandLineId: null }, { fgItemId: "N", qty: 5, due: null, demandLineId: null },
     ]);
     expect(suggestions.map((s) => [s.fgItemId, s.spot?.late, s.spot?.setupMin])).toEqual([["B", true, 60], ["A", false, 60], ["A2", false, 15], ["N", undefined, undefined]]);
-    expect(suggestions[3].reason).toMatch(/no time per part/);
+    expect(suggestions[3].reason).toMatch(/no cycle time/);
     expect(mouldClashes(ctx).size).toBe(0);
     for (const a of ctx.runs) for (const b of ctx.runs) if (a !== b && a.machineId === b.machineId) expect(a.start >= b.end - 1 || b.start >= a.end - 1).toBe(true);
   });

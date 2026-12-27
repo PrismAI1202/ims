@@ -8,7 +8,7 @@ import type { ViewKey } from "@/lib/views";
 import { draftPos } from "./customer-po";
 import { toOrderCount } from "./buy-requests";
 import { consumableRows } from "./consumables";
-import { mouldRows } from "./maintenance";
+import { machinesDueForPm, mouldRows } from "./maintenance";
 import { planJobs } from "./planning";
 import { pendingCounts } from "./quality";
 import { pdirWaiting } from "./pdir";
@@ -59,6 +59,11 @@ const TASKS: TaskDef[] = [
     title: side === "BUY" ? "Your supplier prices rejected this week" : "Your customer prices rejected this week", sub: "The admin's reason is on each",
     count: (db, { userId, now }) => db.priceChange.count({ where: { side, status: "REJECTED", requestedById: userId, decidedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   })),
+  {
+    key: "items-setup", view: "masters", perm: "masters.manage", kind: "act", href: "/masters?setup=1", title: "New items to complete",
+    sub: "Added from a BOM without stock levels or a supplier price; saving each in Masters takes it off the list",
+    count: (db) => db.item.count({ where: { setupNeeded: true, active: true } }),
+  },
   {
     key: "part-requests", view: "bom", perm: "bom.manage", kind: "act", href: "/bom", title: "Products that need a BOM", sub: "A customer PO waits for each; the planner asked",
     count: (db) => db.partRequest.count({ where: { status: "PENDING" } }),
@@ -169,6 +174,10 @@ const TASKS: TaskDef[] = [
   {
     key: "pm", view: "maintenance", kind: "act", href: "/maintenance", title: "Moulds due for PM", sub: "Due soon or overdue by shot count",
     count: async (db) => (await mouldRows(db)).filter((m) => m.state !== "OK").length,
+  },
+  {
+    key: "machine-pm", view: "maintenance", kind: "act", href: "/maintenance?tab=machines&show=due", title: "Machines due for PM", sub: "Due soon or overdue by days or running hours",
+    count: (db, { now }) => machinesDueForPm(db, now),
   },
   {
     key: "loading", view: "orders", perm: "dispatch.manage", kind: "act", href: "/orders?kind=dispatch&state=active", title: "Dispatches still loading", sub: "Pick list open, not yet completed",

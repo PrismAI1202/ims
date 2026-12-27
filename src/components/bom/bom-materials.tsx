@@ -9,9 +9,11 @@ import { amountText, counted, needsFor, shortBy, shotsFor } from "@/lib/bom-need
 import { mouldingMin } from "@/lib/machine-plan";
 import { fmtDuration, fmtMoment } from "@/lib/plant-time";
 import type { BomRow } from "@/server/services/bom-view";
+import { stageFor, stageLabel } from "@/server/services/bom-math";
 
 const unit = (uom: string, n: number) => (uom === "NOS" ? (n === 1 ? "pc" : "pcs") : uom.toLowerCase());
 const ORDER = ["RESIN", "MASTERBATCH", "BOP", "PACKAGING"];
+const STAGE_ORDER = ["MOULDING", "ASSEMBLY", "PACKING"];
 
 /**
  * The BOM page's one table: every default material with its supplier, how much the BOM puts in, and, for the parts typed at the top,
@@ -21,9 +23,10 @@ const ORDER = ["RESIN", "MASTERBATCH", "BOP", "PACKAGING"];
 export function BomMaterials({ bom }: { bom: BomRow }) {
   const [text, setText] = useState(String(bom.defaultQty));
   const parts = Number(text), valid = Number.isInteger(parts) && parts > 0 && parts <= 1e8;
-  const lines = [...bom.lines].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (b.pct ?? 0) - (a.pct ?? 0));
-  const needs = new Map(needsFor({ ...bom, lines }, valid ? parts : 0).map((n) => [n.line.itemId, n]));
-  const kg = [...needs.values()].reduce((a, x) => a + (x.line.pct !== null ? x.qty : 0), 0);
+  const stageAt = (l: (typeof bom.lines)[number]) => STAGE_ORDER.indexOf(stageFor(l.kind, l.stage));
+  const lines = [...bom.lines].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || stageAt(a) - stageAt(b) || (b.pct ?? 0) - (a.pct ?? 0));
+  const needs = needsFor({ ...bom, lines }, valid ? parts : 0); // one per line, in line order (a material can be on two stages)
+  const kg = needs.reduce((a, x) => a + (x.line.pct !== null ? x.qty : 0), 0);
   const perPart = bom.partWeightG + bom.runnerWeightG / Math.max(1, bom.cavities); // g from the hopper for one part, runner included
 
   const pctOf = (kind: string) => bom.lines.filter((l) => l.kind === kind).reduce((a, l) => a + (l.pct ?? 0), 0);
@@ -65,20 +68,23 @@ export function BomMaterials({ bom }: { bom: BomRow }) {
       <DataTable>
         <thead>
           <tr>
-            <th>Type</th><th>Material</th><th>Supplier</th><th>In the BOM</th><th className="text-right">Per part</th>
+            <th>Type</th><th>Material</th><th>Supplier</th><th>Needed for</th><th>In the BOM</th><th className="text-right">Per part</th>
             <th className="text-right">For {valid ? num(parts) : "—"}</th><th className="text-right">In stores</th><th>Stores</th>
           </tr>
         </thead>
         <tbody>
-          {lines.map((line) => {
-            const need = needs.get(line.itemId), qty = need?.qty ?? 0;
-            const stock = bom.stock[line.itemId] ?? 0, before = Math.min(stock, bom.before[line.itemId] ?? 0), short = shortBy(qty, stock, before);
+          {lines.map((line, i) => {
+            const need = needs[i], qty = need?.qty ?? 0;
+            // The same material at an earlier stage of this BOM takes its share of the stock first.
+            const earlier = needs.slice(0, i).reduce((a, x) => a + (x.line.itemId === line.itemId ? x.qty : 0), 0);
+            const stock = bom.stock[line.itemId] ?? 0, before = Math.min(stock, (bom.before[line.itemId] ?? 0) + earlier), short = shortBy(qty, stock, before);
             const one = line.pct !== null ? `${num(Math.round(line.pct * perPart * 10) / 1000)} g` : `${counted(line.uom) ? num(line.qtyPerPart!) : Number(line.qtyPerPart!.toFixed(4))} ${unit(line.uom, line.qtyPerPart!)}`;
             return (
-              <tr key={line.itemId}>
+              <tr key={`${line.itemId}-${line.stage ?? ""}`}>
                 <td data-sort={ORDER.indexOf(line.kind)}><TypeTag category={line.category} /></td>
                 <td data-sort={line.code}><span className="flex flex-col"><strong>{line.code}</strong><span className="text-xs text-ink-3">{line.name}</span></span></td>
                 <td>{line.supplier ?? <span className="text-ink-3">—</span>}</td>
+                <td data-sort={STAGE_ORDER.indexOf(stageFor(line.kind, line.stage))}>{stageLabel(stageFor(line.kind, line.stage))}</td>
                 <td data-sort={line.pct ?? line.qtyPerPart ?? 0}>{amountText(line)}</td>
                 <td className="whitespace-nowrap text-right font-mono" data-sort={line.pct !== null ? line.pct * perPart : line.qtyPerPart ?? 0}>{one}</td>
                 <td className="whitespace-nowrap text-right" data-sort={qty}>

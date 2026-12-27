@@ -18,6 +18,7 @@ import { createDispatch, scanBox, completeDispatch, cancelDispatch, recordReturn
 import { importDemand } from "../src/server/services/demand";
 import { addGrade, createGroup, decideGrade } from "../src/server/services/equivalents";
 import { blockMachine, mondayOf, placeJobs, planContext } from "../src/server/services/planning";
+import { PLAN_OEE } from "../src/lib/machine-plan";
 import { dayStart, HOUR } from "../src/lib/plant-time";
 import { returnMaterial } from "../src/server/services/returns";
 import { returnToVendor } from "../src/server/services/rtv";
@@ -514,10 +515,10 @@ async function loadPlanning() {
     ["M-07", 7, "FG-DT220"], ["M-07", 8, "FG-DT220"], ["M-03", 7, "FG-HX14"], ["M-03", 8, "FG-HX14"], ["M-05", 9, "FG-BZ31"], ["M-01", 8, "FG-CP08"], ["M-09", 10, "FG-HS40"],
   ];
   const { parts } = await planContext();
-  for (const [m, d, fg] of plan) { // each about 17 hours of moulding; days already gone queue up from now
+  for (const [m, d, fg] of plan) { // each about 20 hours of moulding; days already gone queue up from now
     const fgItemId = await item(fg), sec = parts[fgItemId]?.secPerPart;
     if (!sec) continue;
-    await placeJobs([{ machineId: await mid(m), start: dayStart(dayOf(d)) + 6 * HOUR, fgItemId, qty: Math.floor((17 * 3600) / sec) }], { userId: admin, anyMaterial: true })
+    await placeJobs([{ machineId: await mid(m), start: dayStart(dayOf(d)) + 6 * HOUR, fgItemId, qty: Math.floor((20 * 3600 * PLAN_OEE) / sec) }], { userId: admin, anyMaterial: true })
       .catch((e) => { if (!(e instanceof DomainError)) throw e; });
   }
   await blockMachine({ machineId: await mid("M-09"), start: dayStart(dayOf(11)) + 9 * HOUR, hours: 4, kind: "TRIAL", note: "MD-212 trial", userId: admin });

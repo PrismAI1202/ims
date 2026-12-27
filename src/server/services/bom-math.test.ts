@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectedConsumption, regrindLimit, regrindShare, runnerKg, splitRegrind, validateAlternates, validateBomLines, validateBooking, type BomLineInput } from "./bom-math";
+import { expectedConsumption, forMoulding, stageFor, regrindLimit, regrindShare, runnerKg, splitRegrind, validateAlternates, validateBomLines, validateBooking, type BomLineInput } from "./bom-math";
 
 describe("regrind on the shop floor", () => {
   it("takes the strictest limit among the resins, ignoring other lines and resins without one", () => {
@@ -46,7 +46,7 @@ describe("validateBomLines", () => {
   });
 
   it("flags a repeated item", () => {
-    expect(validateBomLines([...good, { itemId: "pp", kind: "BOP", qtyPerPart: 1 }]).join()).toMatch(/more than one line/);
+    expect(validateBomLines([...good, { itemId: "pp", kind: "BOP", qtyPerPart: 1 }]).join()).toMatch(/twice for the same stage/);
   });
 });
 
@@ -107,5 +107,43 @@ describe("validateBooking", () => {
     expect(validateBooking({ shots: 0, goodParts: 0, rejectParts: 0, cavities: 4 })).not.toEqual([]);
     expect(validateBooking({ shots: 10, goodParts: -1, rejectParts: 0, cavities: 4 })).not.toEqual([]);
     expect(validateBooking({ shots: 1.5, goodParts: 1, rejectParts: 0, cavities: 4 })).not.toEqual([]);
+  });
+});
+
+describe("the stage a BOM material is needed for", () => {
+  it("moulds resin and masterbatch always, inserts unless chosen, and packs packaging unless chosen", () => {
+    expect(stageFor("RESIN", "PACKING")).toBe("MOULDING");
+    expect(stageFor("MASTERBATCH")).toBe("MOULDING");
+    expect(stageFor("BOP")).toBe("MOULDING");
+    expect(stageFor("BOP", "ASSEMBLY")).toBe("ASSEMBLY");
+    expect(stageFor("PACKAGING")).toBe("PACKING");
+    expect(stageFor("PACKAGING", null)).toBe("PACKING");
+    expect(stageFor("PACKAGING", "ASSEMBLY")).toBe("ASSEMBLY");
+  });
+
+  it("keeps only what moulding needs", () => {
+    const lines = [
+      { itemId: "pp", kind: "RESIN", stage: null }, { itemId: "nut", kind: "BOP", stage: "MOULDING" },
+      { itemId: "clip", kind: "BOP", stage: "ASSEMBLY" }, { itemId: "box", kind: "PACKAGING" }, { itemId: "foam", kind: "PACKAGING", stage: "MOULDING" },
+    ];
+    expect(forMoulding(lines).map((l) => l.itemId)).toEqual(["pp", "nut", "foam"]);
+  });
+
+  it("refuses resin or masterbatch for a later stage", () => {
+    const lines: BomLineInput[] = [{ itemId: "pp", kind: "RESIN", pct: 100, stage: "ASSEMBLY" }];
+    expect(validateBomLines(lines)).toContain("Resin and masterbatch are needed for moulding.");
+  });
+});
+
+describe("one material at two stages", () => {
+  const base: BomLineInput[] = [{ itemId: "pp", kind: "RESIN", pct: 100 }];
+  it("allows the same insert moulded in and fitted at assembly, but not twice at one stage", () => {
+    expect(validateBomLines([...base, { itemId: "nut", kind: "BOP", qtyPerPart: 2 }, { itemId: "nut", kind: "BOP", qtyPerPart: 1, stage: "ASSEMBLY" }])).toEqual([]);
+    expect(validateBomLines([...base, { itemId: "nut", kind: "BOP", qtyPerPart: 2 }, { itemId: "nut", kind: "BOP", qtyPerPart: 1, stage: "MOULDING" }]))
+      .toContain("The same item appears twice for the same stage. Put it on one line, or pick another stage.");
+  });
+  it("still allows a resin once", () => {
+    expect(validateBomLines([{ itemId: "pp", kind: "RESIN", pct: 50 }, { itemId: "pp", kind: "RESIN", pct: 50 }]))
+      .toContain("The same item appears twice for the same stage. Put it on one line, or pick another stage.");
   });
 });

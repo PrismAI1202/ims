@@ -10,7 +10,7 @@ import { Card, headerBtnCls } from "@/components/ui";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 import { DayJump } from "@/components/ui/date-picker";
-import { closeGaps, insertRun, machineFits, mouldClashes, moveRun, type PlanContext, type PlanRun, type Spot } from "@/lib/machine-plan";
+import { canRunOn, closeGaps, insertRun, mouldClashes, moveRun, whyNotOn, type PlanContext, type PlanRun, type Spot } from "@/lib/machine-plan";
 import { DAY, dayStart, dueEnd, fmtDay, fmtDuration, fmtMoment, fmtTime, HOUR, MIN, plantDay } from "@/lib/plant-time";
 import { freeStock, mostParts, newShorts, planNeeds, readyAt, shortFor, stopped, stopText } from "@/lib/plan-materials";
 import { coverPart } from "@/lib/plan-orders";
@@ -127,8 +127,8 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
     const count = Number(qty);
     if (!(Number.isInteger(count) && count > 0)) { setNote({ error: "Enter a whole number above 0 for the quantity." }); return; }
     const m = ctx.machines.find((x) => x.id === machineId)!;
-    if (!machineFits(m, part)) { setNote({ error: `${m.code} is ${m.tonnage ?? "?"} T. ${part.mould} needs at least ${part.minTonnage} T.` }); return; }
-    if (!part.secPerPart) return;
+    const why = whyNotOn(part, m);
+    if (why) { setNote({ error: why }); return; }
     const short = shortFor(job.fgItemId, count, free, materials);
     if (stopped(short)) { setNote({ error: stopText(`${count.toLocaleString("en-IN")} ${part.code}`, short, mostParts(job.fgItemId, count, free, materials)) }); return; }
     const goal = pickedFor(what, job.demandLineId), id = "new:placed";
@@ -156,7 +156,8 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
       setTimeout(() => { suppressClick.current = false; }, 0);
       const run = ctx.runs.find((r) => r.id === drag.id), p = run?.fgItemId ? ctx.parts[run.fgItemId] : undefined, m = ctx.machines.find((x) => x.id === drag.machineId);
       if (!run || !m) return;
-      if (p && !machineFits(m, p)) { setNote({ error: `${m.code} is ${m.tonnage ?? "?"} T. ${p.mould} needs at least ${p.minTonnage} T.` }); return; }
+      const why = p ? whyNotOn(p, m) : null;
+      if (why) { setNote({ error: why }); return; }
       act(() => moveAction(drag.id, drag.machineId, drag.start), undefined, () => moveRun(ctx, drag.id, drag.machineId, drag.start));
     };
   });
@@ -221,7 +222,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
 
   /** One machine's stretch of time: a row when machines run down the board, a column when they run across it. */
   const lane = (m: PlanContext["machines"][number]) => {
-    const fits = !part || machineFits(m, part);
+    const fits = !part || canRunOn(m, part);
     const runs = ctx.runs.filter((r) => r.machineId === m.id && r.end > r.start && r.end > t0 && r.start < t1);
     const cell = (
       <div key={m.id} data-machine={m.id} className={cn("relative flex-1", vertical ? "min-w-[7rem] border-l border-line first:border-l-0" : "min-h-14", !fits && "opacity-35", part && fits && manage && "cursor-copy bg-primary-soft/30")}
@@ -305,7 +306,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
             {manage && <div className="flex flex-wrap gap-1">
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => act(closeGapsAction, undefined, () => closeGaps(ctx))}>Close gaps</Button>
               <Button variant="ghost" size="sm" onClick={() => show("block")}><Wrench size={16} aria-hidden />Block a machine</Button>
-              <Button variant="ghost" size="sm" onClick={() => show("change")}><Timer size={16} aria-hidden />Mould change: {fmtDuration(ctx.changeMin)}</Button>
+              <Button variant="ghost" size="sm" onClick={() => show("change")}><Timer size={16} aria-hidden />Mould change: {fmtDuration(ctx.changeMin)} · OEE {Math.round((ctx.oee ?? 0.85) * 100)}%</Button>
             </div>}
           </div>
 
@@ -322,7 +323,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
                 <div className="sticky top-0 z-30 flex border-b border-line bg-surface">
                   <div className="sticky left-0 z-10 w-[4.5rem] flex-none border-r border-line bg-surface" />
                   {ctx.machines.map((m) => (
-                    <div key={m.id} className={cn("min-w-[7rem] flex-1 border-l border-line px-2.5 py-1.5 first:border-l-0", part && !machineFits(m, part) && "opacity-35")}>
+                    <div key={m.id} className={cn("min-w-[7rem] flex-1 border-l border-line px-2.5 py-1.5 first:border-l-0", part && !canRunOn(m, part) && "opacity-35")}>
                       <span className="text-sm font-semibold">{m.code}</span> <span className="text-xs text-ink-3">{m.tonnage ?? "?"} T</span>
                     </div>
                   ))}
@@ -358,7 +359,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
               </div>
             )}
           </div>
-          {ctx.machines.length === 0 && <p className="text-sm text-ink-3">There are no machines yet. Add them under Maintenance, Machines.</p>}
+          {ctx.machines.length === 0 && <p className="text-sm text-ink-3">There are no machines yet. Add them under Moulds &amp; Machines, Machines.</p>}
           <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-ink-2" aria-label="What the colours mean">
             {([["waiting", "Waiting"], ["running", "Running now"], ["late", "Finishes late"], ["blocked", "Maintenance or trial"], ["done", "Finished"], ["notDone", "Not done"]] as const).map(([k, t]) => <li key={k} className="flex items-center gap-1.5"><span aria-hidden className={cn("size-3.5 rounded border", STYLE[k])} />{t}</li>)}
             <li className="flex items-center gap-1.5"><span aria-hidden className="h-3.5 w-5 rounded border border-border-strong text-ink-2" style={{ background: HATCH }} />Mould change</li>

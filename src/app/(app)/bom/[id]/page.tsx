@@ -2,7 +2,7 @@ import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { db } from "@/server/db";
-import { bomSecPerPart, secPerPart } from "@/lib/machine-plan";
+import { ratesOf } from "@/lib/run-time";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { approvedGrades, listGroups } from "@/server/services/equivalents";
@@ -11,7 +11,9 @@ import { BomMaterials } from "@/components/bom/bom-materials";
 import { bomForEditor, bomTitle } from "@/server/services/bom-view";
 import { BomForm } from "@/components/bom-form";
 import { Tabs } from "@/components/ui/nav";
-import { saveBomAction } from "../actions";
+import { duplicateBomAction, saveBomAction } from "../actions";
+import { SidePanel } from "@/components/side-panel";
+import { DuplicateBomForm } from "@/components/bom/duplicate-bom-form";
 import { bomRun } from "@/server/services/bom-variance";
 import { TOLERANCE_PCT, type BomKind } from "@/lib/bom-variance";
 import { DownloadLink } from "@/components/download-link";
@@ -50,15 +52,21 @@ function Block({ color, title, note, children, aside }: { color: string; title: 
  */
 export default async function BomDetail({
   params, searchParams,
-}: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; edit?: string; from?: string; to?: string; error?: string; ok?: string }> }) {
+}: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; edit?: string; from?: string; to?: string; error?: string; ok?: string; copy?: string }> }) {
   const user = await requireView("bom");
   const [{ id }, sp] = await Promise.all([params, searchParams]);
-  const bom = await db.bom.findUnique({ where: { id }, include: { fgItem: true, mould: true, lines: { include: { item: true } }, customers: { include: { customer: true } }, alternates: { include: { item: true, grade: { include: { supplier: true } } }, orderBy: { createdAt: "asc" } } } });
+  const bom = await db.bom.findUnique({ where: { id }, include: { fgItem: true, mould: { include: { runTimes: { include: { machine: { select: { code: true } } } } } }, lines: { include: { item: true } }, customers: { include: { customer: true } }, alternates: { include: { item: true, grade: { include: { supplier: true } } }, orderBy: { createdAt: "asc" } } } });
   if (!bom) notFound();
 
   const canEdit = can(user, "bom.manage"), canVariance = can(user, "reports.view");
   const tab = sp.tab === "variance" && canVariance ? "variance" : "bom";
   const editing = tab === "bom" && canEdit && sp.edit === "1";
+  const copying = tab === "bom" && canEdit && !editing && sp.copy === "1";
+  // Parts a copy can go to: finished parts in use with no BOM, no draft and not an assembly.
+  const copyTo = copying ? await db.item.findMany({
+    where: { category: "FG", active: true, id: { not: bom.fgItemId }, boms: { none: {} }, masterBom: null, bomDrafts: { none: { kind: "PART" } } },
+    orderBy: { code: "asc" }, select: { id: true, code: true, name: true },
+  }) : [];
   const base = `/bom/${bom.id}`;
   const today = new Date();
   const from = parse(sp.from, new Date(today.getTime() - 30 * 86_400_000));
@@ -70,7 +78,7 @@ export default async function BomDetail({
     tab === "bom" && !editing ? bomRows() : null,
     editing ? Promise.all([
       db.item.findMany({ where: { category: { in: ["RM_RESIN", "RM_MASTERBATCH", "REGRIND", "BOP", "PACKAGING"] }, active: true }, orderBy: { code: "asc" } }),
-      db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" } }),
+      db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" }, include: { runTimes: { include: { machine: { select: { code: true } } } } } }),
       db.supplier.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
       approvedGrades(),
       db.customer.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
@@ -88,7 +96,7 @@ export default async function BomDetail({
   const allowed = new Set(bom.alternates.flatMap((a) => (a.gradeId ? [a.gradeId] : [])));
   const notAllowed = mine.flatMap((g) => g.grades.filter((x) => x.status === "APPROVED" && !allowed.has(x.id)).map((x) => ({ ...x, itemCode: g.itemCode })));
   const pending = mine.reduce((a, g) => a + g.grades.filter((x) => x.status === "PENDING_QA").length, 0);
-  const w = Number(bom.partWeightG), sec = bomSecPerPart(bom);
+  const w = Number(bom.partWeightG), rates = ratesOf(bom.mould);
   // What one part takes from the hopper: its own weight and its share of the runner, as What to bring counts it.
   const shotPerPart = w + Number(bom.mould.runnerWeightG ?? 0) / Math.max(1, bom.mould.cavities);
   const fmtG = (g: number) => (Math.round(g * 100) / 100).toLocaleString("en-IN");
@@ -100,15 +108,24 @@ export default async function BomDetail({
       <CrumbTail items={[{ label: bomTitle(bom.model, bom.fgItem) }]} />
       <PageHeader title={bomTitle(bom.model, bom.fgItem)}
         subtitle={[bom.model ? bom.fgItem.name : bom.fgItem.code, `${/^mould\b/i.test(bom.mould.name) ? "" : "Mould "}${bom.mould.name === bom.mould.code ? bom.mould.code : `${bom.mould.name} (${bom.mould.code})`}`, `${bom.mould.cavities} cav`].join(" · ")}
-        right={canEdit && tab === "bom" && !editing ? <Link href={`${base}?edit=1`} scroll={false} className={btnCls}>Edit BOM</Link> : undefined}>
+        right={canEdit && tab === "bom" && !editing ? (
+          <span className="flex flex-wrap gap-2">
+            <Link href={`${base}?copy=1`} scroll={false} className={btnSecondaryCls}>Duplicate</Link>
+            <Link href={`${base}?edit=1`} scroll={false} className={btnCls}>Edit BOM</Link>
+          </span>
+        ) : undefined}>
         <dl className="flex flex-wrap items-end gap-x-8 gap-y-2">
           <div>
             <dt className="text-xs font-semibold text-ink-3">Net part weight</dt>
             <dd className="text-xl font-semibold tabular-nums">{fmtG(w)} g</dd>
           </div>
           <div>
-            <dt className="text-xs font-semibold text-ink-3">Time to make 1 part</dt>
-            <dd className="text-xl font-semibold tabular-nums">{sec === null ? <span className="text-sm font-normal text-warn-ink">Not set</span> : `${sec} s`}</dd>
+            <dt className="text-xs font-semibold text-ink-3">Parts per hour</dt>
+            <dd title="The mould's run times, set under Moulds & Machines">{rates.length === 0 ? <span className="text-sm text-warn-ink">No run time</span> : (
+              <ul className="space-y-0.5">
+                {rates.map((r) => <li key={r.machine ?? "any"} className="flex items-baseline gap-1.5"><span className="text-xl font-semibold tabular-nums">{r.perHour.toLocaleString("en-IN")}</span><span className="text-xs text-ink-3">{r.machine === null ? "default" : `on ${r.machine}`}</span></li>)}
+              </ul>
+            )}</dd>
           </div>
           <div>
             <dt className="text-xs font-semibold text-ink-3">{customers.length === 1 ? "Customer" : "Customers"}</dt>
@@ -135,17 +152,23 @@ export default async function BomDetail({
         { href: base, label: "BOM", active: tab === "bom" },
         { href: `${base}?tab=variance`, label: "BOM variance", active: tab === "variance" },
       ]} />}
-      {!editing && <Flash error={sp.error} ok={sp.ok} />}
+      {!editing && !copying && <Flash error={sp.error} ok={sp.ok} />}
+      {copying && (
+        <SidePanel narrow closeHref={base} title={`Duplicate ${bomTitle(bom.model, bom.fgItem)}`} subtitle="A draft copy for each variant: another colour, a customer's own marking">
+          <Flash error={sp.error} />
+          <DuplicateBomForm action={duplicateBomAction} fromFgItemId={bom.fgItemId} fromCode={bom.fgItem.code} parts={copyTo} />
+        </SidePanel>
+      )}
 
       {editing && options && (
         <section className="space-y-3 rounded-2xl border border-line bg-white p-4" aria-label="Edit BOM">
           <h2 className="text-sm font-semibold">Edit BOM</h2>
           <Flash error={sp.error} />
           <div>
-            <BomForm action={saveBomAction} back={`${base}?edit=1`} canAddItems={can(user, "masters.manage")} canGroups grades={options[3]}
+            <BomForm action={saveBomAction} back={`${base}?edit=1`} canAddItems={can(user, "masters.manage") || can(user, "bom.manage")} canSetup={can(user, "masters.manage")} canGroups grades={options[3]}
               suppliers={options[2].map((x) => ({ id: x.id, name: x.name }))}
               fgItems={[{ id: bom.fgItemId, code: bom.fgItem.code, name: bom.fgItem.name }]}
-              moulds={options[1].map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities, secPerPart: secPerPart(m.cavities, m.idealCycleSec === null ? null : Number(m.idealCycleSec)) }))}
+              moulds={options[1].map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities, rates: ratesOf(m) }))}
               customers={options[4]} prices={options[5]}
               items={options[0].map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom, category: it.category, polymerGrade: it.polymerGrade, maxRegrindPct: it.maxRegrindPct === null ? null : Number(it.maxRegrindPct) }))}
               initial={options[6] ?? undefined}

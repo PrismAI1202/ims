@@ -15,7 +15,7 @@ import { StockSection } from "./stock-section";
 export const instant = false;
 
 type Search = {
-  store?: string; view?: string; error?: string; ok?: string; status?: string; cat?: string; bin?: string; item?: string; q?: string; edit?: string; new?: string; label?: string; move?: string; to?: string;
+  store?: string; view?: string; error?: string; ok?: string; status?: string; cat?: string; bin?: string; item?: string; q?: string; edit?: string; new?: string; label?: string; qa?: string; move?: string; to?: string;
 };
 
 /** Old links carry no store: a bin opens the store it is in, an item the store it is kept in; otherwise RM. */

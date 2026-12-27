@@ -25,10 +25,12 @@ const ABOUT: Record<CheckTab, { from: string; ref: string; what: string }> = {
 
 /** The four checks, and the check of a load before it goes on the truck (PDIR, tabs/pdir.tsx). Each of the four is one table of what waits; a row opens the check in its place, and every decision is kept under QC log. */
 export default async function Quality({ searchParams }: {
-  searchParams: Promise<{ tab?: string; show?: string; q?: string; lot?: string; report?: string; check?: string; error?: string; ok?: string }>;
+  searchParams: Promise<{ tab?: string; show?: string; q?: string; lot?: string; report?: string; check?: string; error?: string; ok?: string; from?: string }>;
 }) {
   const user = await requireView("quality");
-  const { tab, show, q, lot, report, check, error, ok } = await searchParams;
+  const { tab, show, q, lot, report, check, error, ok, from: rawFrom } = await searchParams;
+  // A check opened from Stores staging goes back there (its back link, and the save). Only a Stores address is taken.
+  const from = rawFrom?.startsWith("/stock?") ? rawFrom : undefined;
   const allowed = qualityTabs(user.permissions);
   const asked = readTab(tab);
   // Every tab shows, with or without data. Someone who doesn't decide at a check sees what waits and its QC log, and nothing to press.
@@ -55,7 +57,7 @@ export default async function Quality({ searchParams }: {
 
   const list = async () => {
     if (log && report) return <ReportDetail stage={stage} id={report} back={`${href}&show=log`} canReturn={can(user, "rtv.manage")} canEdit={mayCheck} />;
-    if (!log && lot) return <CheckDetail tab={active} id={lot} user={user} mayCheck={mayCheck} back={href} />;
+    if (!log && lot) return <CheckDetail tab={active} id={lot} user={user} mayCheck={mayCheck} back={from ?? href} />;
     const hit = (r: { code: string; name: string; lotNumber: string | null }, more: (string | null)[]) => matches(q, r.lotNumber ?? "", r.code, r.name, ...more.map((m) => m ?? ""));
     const logHref = `${href}&show=log`;
     const rows = log ? [] : (await QUEUES[stage]()).filter((r) => hit(r, [r.from, r.ref]));

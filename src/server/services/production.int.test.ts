@@ -4,6 +4,7 @@ import { createMaterialRequest, issueStock, pickableLots } from "./inventory";
 import { bomRows } from "./bom-view";
 import { bookProduction, saveBom, varianceReport } from "./production";
 import { setRule } from "./settings";
+import { planMaterials } from "./planning";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
 const db = new PrismaClient({ datasourceUrl: url });
@@ -185,6 +186,48 @@ describe("bookProduction", () => {
     ).rejects.toThrow(/exceed/);
     await expect(bookProduction({ ...booking(), bomId: bom.id, machineId: "nope" }, db)).rejects.toThrow(/machine/);
     expect(await db.productionBooking.count()).toBe(0); // nothing half-written
+  });
+});
+
+describe("the stage each material is needed for", () => {
+  it("saves it, keeps it when a file leaves it out, and only moulding materials are planned, asked for and used at the press", async () => {
+    const clip = (await db.item.create({ data: { code: "BOP-CLIP", name: "Clip", category: "BOP", uom: "NOS" } })).id;
+    const lines = [
+      { itemId: ids.pp, kind: "RESIN" as const, pct: 95 }, { itemId: ids.mb, kind: "MASTERBATCH" as const, pct: 5 },
+      { itemId: ids.insert, kind: "BOP" as const, qtyPerPart: 2 }, // moulded in: moulding, the kind's usual step
+      { itemId: clip, kind: "BOP" as const, qtyPerPart: 1, stage: "ASSEMBLY" as const },
+      { itemId: ids.box, kind: "PACKAGING" as const, qtyPerPart: 0.01 }, // packing, the kind's usual step
+    ];
+    const bom = await saveBom({ ...goodBom(), lines }, db);
+    const stages = async () => Object.fromEntries((await db.bomLine.findMany({ where: { bomId: bom.id } })).map((l) => [l.itemId, l.stage]));
+    expect(await stages()).toEqual({ [ids.pp]: "MOULDING", [ids.mb]: "MOULDING", [ids.insert]: "MOULDING", [clip]: "ASSEMBLY", [ids.box]: "PACKING" });
+    await saveBom({ ...goodBom(), lines: lines.map((l) => ({ itemId: l.itemId, kind: l.kind, pct: l.pct, qtyPerPart: l.qtyPerPart })) }, db); // an import with no stage column
+    expect((await stages())[clip]).toBe("ASSEMBLY");
+
+    const plan = await planMaterials(db);
+    expect(plan.boms[ids.fg].lines.map((l) => l.itemId).sort()).toEqual([ids.pp, ids.mb, ids.insert].sort());
+
+    const { booking: b } = await bookProduction({ machineId: ids.machine, shift: "A", shots: 100, goodParts: 400, rejectParts: 0, bomId: bom.id }, db);
+    expect(b.consumption.map((c) => c.itemId).sort()).toEqual([ids.pp, ids.mb, ids.insert].sort());
+  });
+});
+
+describe("one material at two stages", () => {
+  it("saves both lines, and the press is asked for and uses only the moulded-in share", async () => {
+    const lines = [
+      { itemId: ids.pp, kind: "RESIN" as const, pct: 100 },
+      { itemId: ids.insert, kind: "BOP" as const, qtyPerPart: 2, stage: "MOULDING" as const, supplierId: null },
+      { itemId: ids.insert, kind: "BOP" as const, qtyPerPart: 1, stage: "ASSEMBLY" as const, supplierId: null },
+    ];
+    const bom = await saveBom({ ...goodBom(), lines }, db);
+    const saved = await db.bomLine.findMany({ where: { bomId: bom.id, itemId: ids.insert } });
+    expect(saved.map((l) => [l.stage, Number(l.qtyPerPart)]).sort()).toEqual([["ASSEMBLY", 1], ["MOULDING", 2]]);
+    await saveBom({ ...goodBom(), lines }, db); // saved again: still two lines, not merged
+    expect(await db.bomLine.count({ where: { bomId: bom.id, itemId: ids.insert } })).toBe(2);
+    const plan = await planMaterials(db);
+    expect(plan.boms[ids.fg].lines.filter((l) => l.itemId === ids.insert).map((l) => l.qtyPerPart)).toEqual([2]);
+    await expect(saveBom({ ...goodBom(), lines: [...lines, { itemId: ids.insert, kind: "BOP" as const, qtyPerPart: 3, stage: "ASSEMBLY" as const, supplierId: null }] }, db))
+      .rejects.toThrow(/twice for the same stage/);
   });
 });
 

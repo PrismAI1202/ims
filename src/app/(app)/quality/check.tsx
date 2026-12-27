@@ -23,6 +23,12 @@ const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 })
 const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 /** Label and value pairs: what the inspector needs to know about the lot before deciding. */
+/** Back to Stores staging when the check was opened there, else to the check's own list. */
+const fromStores = (back: string) => back.startsWith("/stock?");
+const labelOf = (back: string, own: string) => (fromStores(back) ? "Back to staging" : own);
+/** Sends the save back to Stores staging when the check was opened there. */
+const FromField = ({ back }: { back: string }) => (fromStores(back) ? <input type="hidden" name="from" value={back} /> : null);
+
 export function Facts({ items }: { items: [string, React.ReactNode][] }) {
   return (
     <dl className="grid grid-cols-2 gap-x-6 gap-y-3 rounded-xl bg-surface-sunken p-4 text-sm md:grid-cols-4">
@@ -52,7 +58,7 @@ export async function CheckDetail({ tab, id, user, back, mayCheck }: { tab: Chec
   const row = (await QUEUES[TAB_STAGE[tab]]()).find((r) => r.key === id);
   if (!row) {
     return (
-      <DetailView back={back} backLabel="Back to the list" title={id.startsWith("B:") ? "Press rejects" : id}>
+      <DetailView back={back} backLabel={labelOf(back, "Back to the list")} title={id.startsWith("B:") ? "Press rejects" : id}>
         <p className="text-sm text-ink-2">This isn&apos;t waiting here any more. It may have just been decided: look under <Link href={`${qualityHref(tab)}&show=log`} className="font-semibold text-accent underline">QC log</Link>.</p>
       </DetailView>
     );
@@ -86,7 +92,7 @@ async function Inward({ row, back, mayCheck }: { row: QcRow; back: string; mayCh
   const was = await earlier(lot.id, "IQC"), val = (v: unknown) => (v === null || v === undefined ? undefined : Number(v));
   const needsCoa = !grn?.coaUrl && !was?.coaUrl && (grn?.po.segment === "AUTOMOTIVE" || lot.item.requiresCoa);
   return (
-    <DetailView accent back={back} backLabel="Back to IQC" title={<>{mayCheck ? "Inspect" : "Received lot"} <Mono>{lot.lotNumber}</Mono></>} subtitle={`${lot.item.code} ${lot.item.name}`}
+    <DetailView accent back={back} backLabel={labelOf(back, "Back to IQC")} title={<>{mayCheck ? "Inspect" : "Received lot"} <Mono>{lot.lotNumber}</Mono></>} subtitle={`${lot.item.code} ${lot.item.name}`}
       right={<Badge tone={row.automotive ? "info" : "neutral"}>{row.automotive ? "Automotive" : "Non-auto"}</Badge>}>
       <Facts items={[
         ["Supplier", row.from], ["Quantity", `${n(row.qty)} ${row.uom}`], ["Supplier lot / heat no.", lot.supplierLotNo], ["Make", lot.make],
@@ -99,6 +105,7 @@ async function Inward({ row, back, mayCheck }: { row: QcRow; back: string; mayCh
         ))}</p>
       )}
       {!mayCheck ? <WithQa /> : <Form key={lot.id} action={decideInward} className="space-y-4">
+        <FromField back={back} />
         <input type="hidden" name="lotId" value={lot.id} />
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <label className="text-[13px]">MFI (g/10min)<input name="mfi" type="number" step="any" defaultValue={val(was?.mfi)} className={inputCls} /></label>
@@ -129,7 +136,7 @@ async function Rejected({ row, user, back }: { row: QcRow; user: HomeUser; back:
   const tests = l.qc ? ([["MFI", l.qc.mfi, "g/10min"], ["Moisture", l.qc.moisturePct, "%"], ["Density", l.qc.density, "g/cm³"], ["Tensile", l.qc.tensile, "MPa"]] as const).filter(([, v]) => v !== null) : [];
   const canReturn = can(user, "rtv.manage"), canScrap = can(user, "qc.inspect"), marked = row.status === "To send back";
   return (
-    <DetailView accent back={back} backLabel="Back to IQC" title={<>Rejected lot <Mono>{l.lotNumber}</Mono></>} subtitle={`${l.itemCode} ${l.itemName}`} right={<Badge tone="danger">{row.status}</Badge>}>
+    <DetailView accent back={back} backLabel={labelOf(back, "Back to IQC")} title={<>Rejected lot <Mono>{l.lotNumber}</Mono></>} subtitle={`${l.itemCode} ${l.itemName}`} right={<Badge tone="danger">{row.status}</Badge>}>
       <Facts items={[
         ["Supplier", l.supplier], ["Left in stock", `${n(l.onHand)} ${l.uom}`], ["Supplier lot / heat no.", l.supplierLotNo], ["GRN", l.grnNumber],
         ["Why it was rejected", l.qc?.remarks?.trim() || "No remarks"], ["Inspector", l.qc?.inspector], ["Rejected on", l.qc ? day(l.qc.decidedAt) : null],
@@ -173,7 +180,7 @@ async function PressRejects({ bookingId, row, back, mayCheck }: { bookingId: str
   const booking = await db.productionBooking.findUniqueOrThrow({ where: { id: p.bookingId }, select: { id: true, bookingNumber: true } });
   const regrind = await canRegrind(db, { id: "", supplierLotNo: booking.bookingNumber });
   return (
-    <DetailView accent back={back} backLabel="Back to First QC" title={<>Press rejects of <Mono>{p.bookingNumber}</Mono></>} subtitle={p.part} right={<Badge tone="danger">{`${n(p.remaining)} to decide`}</Badge>}>
+    <DetailView accent back={back} backLabel={labelOf(back, "Back to First QC")} title={<>Press rejects of <Mono>{p.bookingNumber}</Mono></>} subtitle={p.part} right={<Badge tone="danger">{`${n(p.remaining)} to decide`}</Badge>}>
       <Facts items={[["Machine", p.machine], ["Booked", day(row.since)], ["Rejected", `${n(p.rejectParts)} parts`], ["Part weight", `${n(p.partWeightG)} g`]]} />
       {mayCheck ? <PressSplit action={decidePressRejects} bookingId={p.bookingId} qty={p.remaining} noRegrind={regrind.ok ? undefined : regrind.why} /> : <WithQa />}
     </DetailView>
@@ -203,7 +210,7 @@ async function Parts({ row, tab, back, mayCheck }: { row: QcRow; tab: Exclude<Ch
   })).filter((b) => b.location.type === "STORAGE" && storeOfLocation(b.location) !== "WIP") : [];
   const held = tab === "finalqc" && lot.pdiStatus === "HOLD", boxed = boxes.reduce((a, b) => a + b.qty, 0);
   return (
-    <DetailView accent back={back} backLabel={t.back} title={<>{t.title} <Mono>{lot.lotNumber}</Mono></>} subtitle={`${row.code} ${row.name}`} right={<Badge tone={row.tone}>{row.status}</Badge>}>
+    <DetailView accent back={back} backLabel={labelOf(back, t.back)} title={<>{t.title} <Mono>{lot.lotNumber}</Mono></>} subtitle={`${row.code} ${row.name}`} right={<Badge tone={row.tone}>{row.status}</Badge>}>
       <Facts items={[
         ["Quantity", `${n(row.qty)} ${row.uom}`], ["Booking", booking?.bookingNumber ?? lot.supplierLotNo], ["Machine and shift", booking ? `${booking.machine.code}, shift ${booking.shift}` : null],
         ["Moulded", day(booking?.producedAt ?? lot.receivedAt)], ["Made for", lot.demandLine ? `${lot.demandLine.customer.name}, due ${day(lot.demandLine.dueDate)}` : "No customer order"],
@@ -216,7 +223,7 @@ async function Parts({ row, tab, back, mayCheck }: { row: QcRow; tab: Exclude<Ch
         : !mayCheck ? <WithQa />
         : tab === "pdi" ? <PdiSample key={lot.id} action={t.action} hold={holdAtPdi} lotNumber={lot.lotNumber} qty={row.qty} noRegrind={regrind.ok ? undefined : regrind.why}
           boxes={boxes.map((b) => ({ code: b.boxCode, qty: b.qty, bin: b.location.code }))} />
-        : <PartsCheck key={lot.id} action={t.action} lotNumber={lot.lotNumber} qty={row.qty} partial={tab === "finalqc"} noRegrind={regrind.ok ? undefined : regrind.why} passTo={t.passTo} size={size} />}
+        : <PartsCheck key={lot.id} from={fromStores(back) ? back : undefined} action={t.action} lotNumber={lot.lotNumber} qty={row.qty} partial={tab === "finalqc"} noRegrind={regrind.ok ? undefined : regrind.why} passTo={t.passTo} size={size} />}
     </DetailView>
   );
 }

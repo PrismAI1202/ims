@@ -2,6 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "../db";
 import { varianceRows, type VarBomLine, type VarItem } from "@/lib/bom-variance";
 import { gradeItemsOf } from "./equivalents";
+import { forMoulding } from "./bom-math";
 
 type Db = PrismaClient;
 
@@ -49,7 +50,7 @@ export async function bomRun(bomId: string, from: Date, to: Date, db: Db = defau
   const others = [...used.keys()].filter((id) => !bomItemIds.includes(id));
   const items = new Map<string, VarItem>((others.length ? await db.item.findMany({ where: { id: { in: others } }, select: { id: true, code: true, name: true, uom: true } }) : [])
     .map((it) => [it.id, { itemId: it.id, code: it.code, name: it.name, uom: it.uom }]));
-  const lines: VarBomLine[] = bom.lines
+  const lines: VarBomLine[] = forMoulding(bom.lines) // what the press uses; assembly and packing materials aren't issued to a machine
     .sort((a, b) => a.item.code.localeCompare(b.item.code))
     .map((l): VarBomLine => ({ itemId: l.itemId, code: l.item.code, name: l.item.name, uom: l.item.uom, kind: l.kind as VarBomLine["kind"], pct: l.pct === null ? null : Number(l.pct), qtyPerPart: l.qtyPerPart === null ? null : Number(l.qtyPerPart) }))
     // Regrind the BOM allows in place of a resin comes after the default lines.

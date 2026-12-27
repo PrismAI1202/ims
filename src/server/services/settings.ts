@@ -32,6 +32,23 @@ export async function saveMouldChangeMin(minutes: number, db: Db | Prisma.Transa
   await db.appSetting.upsert({ where: { key: "mouldChangeMin" }, update: { value: String(minutes) }, create: { key: "mouldChangeMin", value: String(minutes) } });
 }
 
+export const DEFAULT_PLAN_OEE_PCT = 85;
+
+/** The OEE the machine plan allows for: a job runs quantity x time per part / this share, so stops, start-up and rejects fit in. */
+export async function getPlanOeePct(db: Db | Prisma.TransactionClient = defaultDb): Promise<number> {
+  const n = Number((await db.appSetting.findUnique({ where: { key: "planOeePct" } }))?.value ?? NaN);
+  return Number.isInteger(n) && n >= MIN_OEE_PCT && n <= 100 ? n : DEFAULT_PLAN_OEE_PCT;
+}
+export const MIN_OEE_PCT = 30;
+export const checkOeePct = (pct: number, field = "oeePct") => {
+  if (!Number.isInteger(pct) || pct < MIN_OEE_PCT || pct > 100) throw new DomainError(`OEE must be a whole % from ${MIN_OEE_PCT} to 100.`, [field]);
+};
+/** Use `setPlanOee` in planning.ts, which also works the plan out again. */
+export async function savePlanOeePct(pct: number, db: Db | Prisma.TransactionClient = defaultDb) {
+  checkOeePct(pct);
+  await db.appSetting.upsert({ where: { key: "planOeePct" }, update: { value: String(pct) }, create: { key: "planOeePct", value: String(pct) } });
+}
+
 // Plant rules an admin can switch on or off under Settings. Stored as "1" / "0" in AppSetting.
 export const PLANT_RULES = {
   requirePdi: { label: "Final inspection (PDI) required before packing", default: true },

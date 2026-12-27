@@ -100,7 +100,7 @@ export const VIEWS: ViewDef[] = [
     { tab: "crates", label: "Crates", what: "Returnable crates and trolleys issued to and returned by customers", permission: "crates.manage" },
   ] },
   { key: "planning", href: "/planning", name: "Planning", what: "Which job runs on which machine, and when", group: "STORE & SHOP FLOOR", bar: "#4B5563", actions: ["plan.manage"] },
-  { key: "maintenance", href: "/maintenance", name: "Maintenance", what: "Machines and moulds: shot life, PM, repairs, MTBF / MTTR; add, edit and remove them", group: "STORE & SHOP FLOOR", bar: "#7A4E14", actions: ["maintenance.manage", "equipment.manage"] },
+  { key: "maintenance", href: "/maintenance", name: "Moulds & Machines", what: "Machines and moulds: shot life, PM, repairs, MTBF / MTTR; add, edit and remove them", group: "STORE & SHOP FLOOR", bar: "#7A4E14", actions: ["maintenance.manage", "equipment.manage"] },
 
   { key: "quality", href: "/quality", name: "Quality", what: "The four checks: IQC, First QC, Final QC and PDI, each with its QC reports, and the check before loading. Everyone with this screen sees all of them, and decides only where given below", group: "QUALITY", bar: "#1D4ED8", tabs: [
     { tab: "inward", label: "IQC", what: "Inspect received lots: approve, accept on deviation, or reject to the supplier or scrap", permission: "qc.inspect" },

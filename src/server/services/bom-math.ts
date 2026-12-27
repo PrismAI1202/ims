@@ -8,7 +8,25 @@ export interface BomLineInput {
   pct?: number; // blend lines (RESIN / MASTERBATCH / REGRIND), by weight
   qtyPerPart?: number; // BOP / PACKAGING
   supplierId?: string | null; // first choice of supplier (alternate grades from others are alternates)
+  stage?: BomStage; // when it is needed; left out, the kind's usual step (stageFor)
 }
+
+/** The step of making a part a material is needed for. Only MOULDING materials hold up moulding; the rest are needed after First QC. */
+export type BomStage = "MOULDING" | "ASSEMBLY" | "PACKING";
+export const BOM_STAGES: { key: BomStage; label: string }[] = [
+  { key: "MOULDING", label: "Moulding" }, { key: "ASSEMBLY", label: "Assembly" }, { key: "PACKING", label: "Packaging" },
+];
+export const stageLabel = (s: BomStage | string) => BOM_STAGES.find((x) => x.key === s)?.label ?? s;
+
+/** A line's step: resin and masterbatch are always moulded; inserts default to moulding and packaging to packing unless chosen. */
+export function stageFor(kind: BomLineKind, stage?: BomStage | null): BomStage {
+  if (isBlend(kind)) return "MOULDING";
+  return stage ?? (kind === "PACKAGING" ? "PACKING" : "MOULDING");
+}
+
+/** Lines needed to mould the part (the plan's material check, material requests, booking). Assembly and packing come later. */
+export const forMoulding = <T extends { kind: string; stage?: string | null }>(lines: T[]): T[] =>
+  lines.filter((l) => stageFor(l.kind as BomLineKind, (l.stage ?? null) as BomStage | null) === "MOULDING");
 
 const BLEND: BomLineKind[] = ["RESIN", "MASTERBATCH", "REGRIND"];
 export const isBlend = (k: BomLineKind) => BLEND.includes(k);
@@ -35,13 +53,16 @@ export function validateBomLines(lines: BomLineInput[]): string[] {
 
   const seen = new Set<string>();
   for (const l of lines) {
-    if (seen.has(l.itemId)) errors.push("The same item appears on more than one line.");
-    seen.add(l.itemId);
+    // A material can be on the BOM once per stage: a screw moulded in and the same screw fitted at assembly are two lines.
+    const key = `${l.itemId}|${stageFor(l.kind, l.stage)}`;
+    if (seen.has(key)) errors.push("The same item appears twice for the same stage. Put it on one line, or pick another stage.");
+    seen.add(key);
     if (isBlend(l.kind)) {
       if (!(l.pct !== undefined && l.pct > 0 && l.pct <= 100)) errors.push("Blend lines need a percentage between 0 and 100.");
     } else if (!(l.qtyPerPart !== undefined && l.qtyPerPart > 0)) {
       errors.push("Insert and packaging lines need a quantity per part greater than 0.");
     }
+    if (isBlend(l.kind) && l.stage && l.stage !== "MOULDING") errors.push("Resin and masterbatch are needed for moulding.");
   }
 
   const blendTotal = lines.filter((l) => isBlend(l.kind)).reduce((s, l) => s + (l.pct ?? 0), 0);

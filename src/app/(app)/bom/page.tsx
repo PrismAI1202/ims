@@ -1,6 +1,6 @@
 import { Form } from "@/components/form";
 import { db } from "@/server/db";
-import { secPerPart } from "@/lib/machine-plan";
+import { ratesOf } from "@/lib/run-time";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { DomainError } from "@/server/services/inventory";
@@ -88,7 +88,7 @@ type Search = { error?: string; ok?: string; edit?: string; new?: string; import
 const formOptions = () => Promise.all([
   db.item.findMany({ where: { category: "FG", active: true }, orderBy: { code: "asc" } }),
   db.item.findMany({ where: { category: { in: [...BOM_CATEGORIES] }, active: true }, orderBy: { code: "asc" } }),
-  db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" } }),
+  db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" }, include: { runTimes: { include: { machine: { select: { code: true } } } } } }),
   db.supplier.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
   approvedGrades(),
   db.customer.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
@@ -108,6 +108,7 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
   if (edit) redirect(`/bom/${edit}?edit=1`);
   const q = rawQ?.trim() || undefined;
   const canAddItems = can(user, "masters.manage");
+  const canNewItems = canAddItems || can(user, "bom.manage"); // in the editor: a code and name, the admin completes the rest
   const canEdit = can(user, "bom.manage");
   const { all, planned } = await bomRows();
 
@@ -174,7 +175,7 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
             <h3 className="font-display text-sm font-bold text-ink">What goes in the file</h3>
             <p><b>Required on every row:</b> <code>fg_code</code>, <code>mould_code</code>, <code>part_weight_g</code> (once per part is enough), <code>material_code</code>, and the amount: <code>pct</code> for resin, masterbatch and regrind (they must total 100%), or <code>qty_per_part</code> for inserts and packaging. Rows with the same <code>fg_code</code> make one BOM. A regrind row isn&apos;t kept in the recipe: it becomes regrind allowed in place of the main resin, up to its %, and its % goes onto that resin. Approved grades are added on the BOM afterwards.</p>
             <p><b>To add something new</b> (with the option ticked): <code>fg_name</code> for a new part; <code>material_name</code> and <code>material_type</code> (resin, masterbatch, regrind, insert or packaging) for a new material; and optionally <code>uom</code>, <code>polymer_grade</code>, <code>max_regrind_pct</code>, <code>min_stock</code>, <code>reorder_point</code>, <code>max_stock</code>, <code>supplier_code</code> and <code>price</code>.</p>
-            <p>Moulds must already exist (Maintenance → Moulds → Edit list).</p>
+            <p>Moulds must already exist (Moulds &amp; Machines → Moulds → Edit list).</p>
           </Card>
         </DetailView>
       )}
@@ -187,15 +188,15 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
             {draft && <p role="status" className="rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn-ink">A draft{draft.note ? ` (${draft.note})` : ""}, saved {draft.updatedAt.toISOString().slice(0, 10)}{draft.createdBy ? ` by ${draft.createdBy}` : ""}. Saving the BOM finishes it.</p>}
             <BomForm key={draft?.id ?? requested?.id ?? existing?.id ?? (part ? `p-${part}` : "new")} action={saveBomAction} draftAction={saveBomDraftAction} draftId={draft?.id}
               back={draft ? `/bom?draft=${draft.id}` : requested ? `/bom?request=${requested.id}` : existing ? `/bom?new=1&part=${existing.fgItemId}` : "/bom?new=1"}
-              initial={draft ? (draftData as never) : existing ?? (part ? { fgItemId: part, lines: [] } : undefined)} withBom={draft ? [] : withBom} pickExisting={draft ? undefined : "/bom?new=1&part="} suppliers={suppliers.map((x) => ({ id: x.id, name: x.name }))} canAddItems={canAddItems}
+              initial={draft ? (draftData as never) : existing ?? (part ? { fgItemId: part, lines: [] } : undefined)} withBom={draft ? [] : withBom} pickExisting={draft ? undefined : "/bom?new=1&part="} suppliers={suppliers.map((x) => ({ id: x.id, name: x.name }))} canAddItems={canNewItems} canSetup={canAddItems}
               grades={grades} canGroups
               requested={requested ? { id: requested.id, code: requested.code, name: requested.item?.name ?? requested.name, have: !!requested.item } : undefined}
               fgItems={fgItems.map((x) => ({ id: x.id, code: x.code, name: x.name }))}
-              moulds={moulds.map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities, secPerPart: secPerPart(m.cavities, m.idealCycleSec === null ? null : Number(m.idealCycleSec)) }))} customers={customers} prices={prices}
+              moulds={moulds.map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities, rates: ratesOf(m) }))} customers={customers} prices={prices}
               items={items.map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom, category: it.category, polymerGrade: it.polymerGrade, maxRegrindPct: it.maxRegrindPct === null ? null : Number(it.maxRegrindPct) }))}
               />
           </Card>
-          <p className="max-w-3xl text-xs text-ink-3">Resin + masterbatch must add up to 100% by weight. Regrind is never in the recipe: allow it under Allowed alternates, within the resin&apos;s max-regrind limit. {can(user, "equipment.manage") && <>The mould isn&apos;t in the list? <Link href="/maintenance" className="font-semibold text-accent">Add it under Maintenance</Link> first.</>}</p>
+          <p className="max-w-3xl text-xs text-ink-3">Resin + masterbatch must add up to 100% by weight. Regrind is never in the recipe: allow it under Allowed alternates, within the resin&apos;s max-regrind limit. {can(user, "equipment.manage") && <>The mould isn&apos;t in the list? <Link href="/maintenance" className="font-semibold text-accent">Add it under Moulds &amp; Machines</Link> first.</>}</p>
         </DetailView>
       )}
 

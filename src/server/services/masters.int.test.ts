@@ -93,6 +93,27 @@ describe("items", () => {
   });
 });
 
+describe("items added from a BOM", () => {
+  const bare = (over: Record<string, unknown> = {}) => item({ minStock: 0, reorderPoint: 0, maxStock: 0, ...over });
+
+  it("go on the admin's list when stock levels or a supplier price are left out, and leave it once the admin saves them", async () => {
+    const sup = await createSupplier({ code: "S1", name: "Supplier 1", leadTimeDays: "7" }, db);
+    const a = await createItemWithSupplier(bare(), null, db, "Added from the BOM of FG-1 by Asha");
+    expect([a.setupNeeded, a.setupNote]).toEqual([true, "Added from the BOM of FG-1 by Asha. Still needs stock levels and a supplier and price."]);
+    // Levels given, no supplier: still needs the supplier.
+    const b = await createItemWithSupplier(item({ code: "RM-2" }), null, db, "Added from a BOM");
+    expect(b.setupNote).toBe("Added from a BOM. Still needs a supplier and price.");
+    // Everything given: nothing to complete. A finished part needs no supplier.
+    expect((await createItemWithSupplier(item({ code: "RM-3" }), { supplierId: sup.id, price: 90 }, db, "Added from a BOM")).setupNeeded).toBe(false);
+    expect((await createItemWithSupplier(item({ code: "FG-9", category: "FG", uom: "NOS" }), null, db, "Added from a BOM")).setupNeeded).toBe(false);
+    // Made in Masters (no `from`): never on the list.
+    expect((await createItemWithSupplier(bare({ code: "RM-4" }), null, db)).setupNeeded).toBe(false);
+
+    const saved = await saveItemWithSuppliers(a.id, item(), [{ supplierId: sup.id, price: 95 }], db);
+    expect([saved.setupNeeded, saved.setupNote]).toEqual([false, null]);
+  });
+});
+
 describe("other masters", () => {
   it("creates suppliers and customers with validation", async () => {
     const s = await createSupplier({ code: "sup-1", name: "Poly Co", leadTimeDays: "12" }, db);

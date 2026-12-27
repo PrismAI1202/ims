@@ -5,6 +5,7 @@ import { DomainError } from "./inventory";
 import { aggregate, reliability } from "./oee";
 import { recalculatePlan } from "./planning";
 import { getShiftMinutes } from "./settings";
+import { hoursBetween, machinePmStatus, pmChecksOf, type MachinePmStatus } from "@/lib/machine-pm";
 
 type Db = PrismaClient;
 
@@ -159,10 +160,46 @@ export async function updateMouldSettings(input: MouldSettingsInput, db: Db = de
   const saved = await db.mould.update({
     where: { id: input.mouldId },
     data: {
-      idealCycleSec: input.idealCycleSec ?? null, minTonnage: input.minTonnage ?? null, changeMin: input.changeMin ?? null,
+      // Left out (undefined): kept. The cycle and change time are set with the run times, on the same screen.
+      ...(input.idealCycleSec !== undefined && { idealCycleSec: input.idealCycleSec }), minTonnage: input.minTonnage ?? null,
+      ...(input.changeMin !== undefined && { changeMin: input.changeMin }),
       pmIntervalShots: input.pmIntervalShots, lifeShots: input.lifeShots, openingShots: input.openingShots,
     },
   });
   await recalculatePlan(db); // the plan's times come from these figures
   return saved;
+}
+
+// ───────── Preventive maintenance of the presses ─────────
+
+export interface MachinePmRow { status: MachinePmStatus; lastPm: Date | null; hoursRun: number; checks: string[]; everyDays: number | null; everyHours: number | null }
+
+/** Each machine against its PM plan: running hours are its jobs on the plan since the last PM (else since the plan was set). */
+export async function machinePmRows(db: Db = defaultDb, now = new Date()): Promise<Map<string, MachinePmRow>> {
+  const machines = await db.machine.findMany({ include: { pmRecords: { orderBy: { doneAt: "desc" }, take: 1 } } });
+  const sinceOf = (m: (typeof machines)[number]) => m.pmRecords[0]?.doneAt ?? m.pmSince;
+  const earliest = machines.reduce<Date | null>((a, m) => { const s = sinceOf(m); return s && (!a || s < a) ? s : a; }, null);
+  const runs = earliest ? await db.planSlot.findMany({ where: { kind: "JOB", endAt: { gt: earliest }, startAt: { lt: now } }, select: { machineId: true, startAt: true, endAt: true } }) : [];
+  return new Map(machines.map((m) => {
+    const since = sinceOf(m);
+    const hoursRun = since ? hoursBetween(runs.filter((r) => r.machineId === m.id).map((r) => ({ start: r.startAt.getTime(), end: r.endAt.getTime() })), since.getTime(), now.getTime()) : 0;
+    const plan = { everyDays: m.pmEveryDays, everyHours: m.pmEveryHours };
+    return [m.id, { status: machinePmStatus(plan, since?.getTime() ?? null, hoursRun, now.getTime()), lastPm: m.pmRecords[0]?.doneAt ?? null, hoursRun, checks: pmChecksOf(m.pmChecks), ...plan }];
+  }));
+}
+
+/** Machines whose PM is due soon or over, for the inbox. */
+export async function machinesDueForPm(db: Db = defaultDb, now = new Date()): Promise<number> {
+  const active = new Set((await db.machine.findMany({ where: { active: true }, select: { id: true } })).map((m) => m.id));
+  return [...(await machinePmRows(db, now))].filter(([id, r]) => active.has(id) && (r.status.state === "OVERDUE" || r.status.state === "DUE_SOON")).length;
+}
+
+/** Records a PM on a press. Every step of its checklist must be ticked; the running hours and days start again. */
+export async function recordMachinePm(input: { machineId: string; checks: string[]; note?: string; userId?: string }, db: Db = defaultDb, now = new Date()) {
+  const m = await db.machine.findUnique({ where: { id: input.machineId } });
+  if (!m || !m.active) throw new DomainError("That machine isn't in service.");
+  const steps = pmChecksOf(m.pmChecks), missing = steps.filter((c) => !input.checks.includes(c));
+  if (missing.length) throw new DomainError(`${steps.length - missing.length} of ${steps.length} checks done. Tick every step.`, ["checks"]);
+  const row = (await machinePmRows(db, now)).get(m.id);
+  return db.machinePm.create({ data: { machineId: m.id, doneAt: now, runHours: row?.hoursRun ?? 0, checks: steps.join("\n"), note: input.note?.trim() || null, userId: input.userId ?? null } });
 }

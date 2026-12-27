@@ -69,7 +69,11 @@ function place(path: string, p: URLSearchParams): { screen: string; tail: Crumb[
     }
     case "planning": return { screen: "/planning", tail: b === "import" ? [{ label: "Upload a plan" }] : [] };
     case "production": return { screen: "/production", tail: get("view") === "history" ? [{ label: "History" }] : [] };
-    case "maintenance": return { screen: "/maintenance", tail: get("id") ? [{ label: "Mould" }] : get("tab") === "machines" ? [{ label: "Machines", tab: true }] : [{ label: "Moulds", tab: true }] };
+    case "maintenance": {
+      const tab = get("id") ? "moulds" : get("machine") ? "machines" : get("tab");
+      const list = tab === "moulds" ? { label: "Moulds", href: "/maintenance?tab=moulds", tab: true } : tab === "machines" ? { label: "Machines", href: "/maintenance?tab=machines", tab: true } : { label: "Run times", href: "/maintenance", tab: true };
+      return { screen: "/maintenance", tail: get("id") ? [list, { label: "Mould" }] : get("machine") ? [list, { label: "Machine" }] : [list] };
+    }
     case "trace": return { screen: "/trace", tail: get("q").trim() ? [{ label: get("q").trim() }] : [] };
     case "scan": {
       const step = { issue: "Issue", transfer: "Transfer", dispatch: "Load a truck" }[b ?? ""];

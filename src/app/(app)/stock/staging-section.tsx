@@ -1,12 +1,14 @@
-import { checkHref, qualityTabs, reportHref } from "@/lib/quality-tabs";
-import { latestReports } from "@/server/services/quality";
+import { checkHref, qualityTabs } from "@/lib/quality-tabs";
+import { latestReports, qcReports, STAGE_LABEL, type QcStageKey } from "@/server/services/quality";
 import Link from "next/link";
 import { db } from "@/server/db";
 import { can, canView } from "@/server/auth/permissions";
 import { returnSourceLabel, storeOfLocation, type StoreDef } from "@/lib/stores";
 import { defaultPackSize, stageOf, waitingOf } from "@/lib/staging";
 import { stagingFor } from "@/server/services/stores";
-import { Flash } from "@/components/flash";
+import { btnCls, Flash } from "@/components/flash";
+import { Badge, Mono } from "@/components/ui";
+import { Facts } from "../quality/check";
 import { headerBtnCls, ScrollArea } from "@/components/ui";
 import { DetailView } from "@/components/detail-view";
 import { CountLabelForm, StagingTable, type LabelLot, type StagingItem } from "@/components/stores-staging";
@@ -19,9 +21,11 @@ import { ReceiveReturnForm } from "./returns-section";
  * has decided and the store has counted it, labelled it (one label per pack) and put it in a bin of this store.
  */
 export async function StagingSection({ user, store, sp }: {
-  user: HomeUser; store: StoreDef; sp: { error?: string; ok?: string; label?: string; new?: string };
+  user: HomeUser; store: StoreDef; sp: { error?: string; ok?: string; label?: string; new?: string; qa?: string };
 }) {
   const base = `/stock?store=${store.key}&view=staging`;
+  // Opening a check in Quality from here comes back here: its back link and its save.
+  const inQuality = (tab: Parameters<typeof checkHref>[0], lot: string) => `${checkHref(tab, lot)}&from=${encodeURIComponent(base)}`;
   const [rows, bins, held] = await Promise.all([
     stagingFor(store.kind),
     db.location.findMany({ where: { type: "STORAGE", active: true }, orderBy: { code: "asc" } }),
@@ -42,22 +46,17 @@ export async function StagingSection({ user, store, sp }: {
   const items: StagingItem[] = rows.map((r) => {
     const stage = stageOf(store.kind, { qc: r.qc, count: r.count, returned: !!r.returnSource });
     const next: StagingItem["next"] =
-      r.qc === "PENDING_QC" ? (mayCheck(r) ? { kind: "qc", label: "Do QC", href: checkHref(checkOf(r), r.lotNumber) } : { kind: "wait", label: "With QA" })
-      : r.qc === "REJECTED" ? (canRtv ? { kind: "rtv", label: "Send back", href: checkHref("inward", r.lotNumber) } : { kind: "rtv", label: "Rejected" })
+      r.qc === "PENDING_QC" ? (mayCheck(r) ? { kind: "qc", label: "Do QC", href: inQuality(checkOf(r), r.lotNumber) } : { kind: "wait", label: "With QA" })
+      : r.qc === "REJECTED" ? (canRtv ? { kind: "rtv", label: "Send back", href: inQuality("inward", r.lotNumber) } : { kind: "rtv", label: "Rejected" })
       : r.count === "SUBMITTED" ? (canApprove ? { kind: "approve", label: "Confirm count", href: `/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(r.locationCode)}` } : { kind: "wait", label: "Count to confirm" })
       : { kind: "count", label: store.kind === "REGRIND" ? "Weigh & label" : "Count & label" };
-    // Each step opens its record where the viewer may: the PO, the GRN, the lot in inward QC, then Count & label (or the older count to confirm).
+    // Each step opens its record where the viewer may: the PO, the GRN, QA's answer (a panel here, so the store stays on its staging), then Count & label (or the older count to confirm).
     const step = (name: string): string | null => {
       const lot = encodeURIComponent(r.lotNumber);
       switch (name) {
         case "PO": return r.poId && canPo ? `/purchase/${r.poId}` : null;
         case "GRN": return r.grnNumber && canGrn ? `/grn?store=${store.key}&q=${encodeURIComponent(r.grnNumber)}` : null;
-        case "IQC": case "QA": case "First QC": {
-          if (r.qc === "PENDING_QC") return mayCheck(r) ? checkHref(checkOf(r), r.lotNumber) : null;
-          // Regrind from a check carries that check's report; anything else has its own.
-          const report = r.returnSource && r.reportRef?.startsWith("QR-") ? { id: r.reportRef, stage: r.returnSource } : reports.get(r.lotNumber);
-          return report && canView(user, "quality") ? reportHref(report.stage, report.id) : null;
-        }
+        case "IQC": case "QA": case "First QC": return `${base}&qa=${lot}`;
         case "Count": case "Weigh": case "Label":
           return r.count === "SUBMITTED" ? (canApprove ? `/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(r.locationCode)}` : null) : next.kind === "count" && canStore ? `${base}&label=${lot}` : null;
         default: return null;
@@ -96,6 +95,14 @@ export async function StagingSection({ user, store, sp }: {
     };
   });
 
+  // QA's answer for one lot, in a panel over staging: what waits, or the report of the check that decided it.
+  const qaRow = sp.qa ? rows.find((r) => r.lotNumber === sp.qa) : undefined;
+  const qaRef = qaRow && (qaRow.returnSource && qaRow.reportRef?.startsWith("QR-") ? { id: qaRow.reportRef, stage: qaRow.returnSource as QcStageKey } : reports.get(qaRow.lotNumber));
+  const qaReport = qaRow && qaRow.qc !== "PENDING_QC" && qaRef ? (await qcReports(qaRef.stage, { id: qaRef.id }))[0] : undefined;
+  const qaItem = qaRow && items.find((i) => i.lotNumber === qaRow.lotNumber);
+  const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 });
+  const WENT: Record<string, string> = { RETURN: "Return to supplier", SCRAP: "Scrap", REGRIND: "Regrind" };
+
   const released = items.filter((i) => i.next.kind === "count").length;
   const late = items.filter((i) => i.waiting.late).length;
   const receiving = sp.new === "return" && takesReturns && canStore;
@@ -109,6 +116,42 @@ export async function StagingSection({ user, store, sp }: {
           title={`${store.kind === "REGRIND" ? "Weigh" : "Count"} & label · ${toLabel.length} lot${toLabel.length === 1 ? "" : "s"}`}
           subtitle="Enter the physical count, set the pack size per label, confirm the bin.">
           <CountLabelForm lots={toLabel} back={base} action={countAndLabelAction} />
+        </DetailView>
+      ) : qaRow && qaItem ? (
+        // QA's answer takes the list's place, like Count & label; "Back to staging list" (or the browser's back) returns to it.
+        <DetailView back={base} backLabel="Back to staging list" accent title={`QA · ${qaRow.lotNumber}`} subtitle={`${qaRow.itemCode} ${qaRow.itemName} · ${n(qaRow.qty)} ${qaRow.uom}`}>
+          {qaRow.qc === "PENDING_QC" ? (
+            <div className="space-y-3 rounded-[14px] bg-white p-4">
+              <div className="flex items-center justify-between gap-2"><span className="font-semibold">Waiting for {checkOf(qaRow) === "firstqc" ? "First QC" : "IQC"}</span><Badge tone="warn">With QA</Badge></div>
+              {/* The button sits bottom right, on a bar, as in Count & label. */}
+              <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
+                <p className="mr-auto text-sm text-ink-2">QA hasn&apos;t decided on this lot yet. It has waited {qaItem.waiting.label}. Once QA passes it, it can be counted, labelled and put away here.</p>
+                {mayCheck(qaRow) && <Link href={inQuality(checkOf(qaRow), qaRow.lotNumber)} className={btnCls}>Do the check in Quality →</Link>}
+              </div>
+            </div>
+          ) : qaReport ? (
+            <div className="space-y-3 rounded-[14px] bg-white p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold">{STAGE_LABEL[qaRef!.stage]} report <Mono>{qaReport.reportNumber ?? ""}</Mono></span>
+                <Badge tone={qaReport.decision === "REJECTED" ? "danger" : qaReport.decision === "DEVIATED" || qaReport.fail ? "warn" : "ok"}>{qaReport.decision === "REJECTED" ? "Failed" : qaReport.decision === "DEVIATED" ? "On deviation" : qaReport.fail ? "Part failed" : "Passed"}</Badge>
+              </div>
+              <Facts items={[
+                ["Checked on", qaReport.at.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })], ["Inspector", qaReport.inspector],
+                ["Passed", qaReport.pass === null ? "Not recorded" : `${n(qaReport.pass)} ${qaReport.uom}`], ["Failed", qaReport.fail === null ? "Not recorded" : `${n(qaReport.fail)} ${qaReport.uom}`],
+                ["Failed went to", qaReport.regrind > 0 && qaReport.scrap > 0 ? `${n(qaReport.regrind)} to regrind, ${n(qaReport.scrap)} to scrap` : qaReport.action ? WENT[qaReport.action] : null],
+                ["Remarks", qaReport.remarks],
+              ]} />
+              <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
+              <p className="mr-auto text-sm text-ink-2">{qaRow.qc === "REJECTED" ? "Rejected: it goes back to the supplier or to scrap, not into a bin."
+                : qaRow.returnSource ? `This ${store.kind === "REGRIND" ? "regrind" : "lot"} came back from this check (what failed it). ${store.kind === "REGRIND" ? "Weigh" : "Count"}, label and put it away here.`
+                : "Passed by QA: count, label and put it away here."}</p>
+                {qaItem.next.kind === "count" && canStore && <Link href={`${base}&label=${encodeURIComponent(qaRow.lotNumber)}`} className={btnCls}>{store.kind === "REGRIND" ? "Weigh & label" : "Count & label"}</Link>}
+                {qaItem.next.kind === "rtv" && qaItem.next.href && <Link href={qaItem.next.href} className={btnCls}>Send back</Link>}
+              </div>
+            </div>
+          ) : (
+            <p className="rounded-[14px] bg-white p-4 text-sm text-ink-2">{qaRow.qc === "APPROVED" || qaRow.qc === "DEVIATED" ? "Released without a QC report on file (made before reports were kept, or not checked at this stage)." : "No QC report on file for this lot."}</p>
+          )}
         </DetailView>
       ) : receiving ? (
         <DetailView back={base} backLabel="Back to staging list" accent title={store.kind === "REGRIND" ? "Receive regrind" : "Receive returned BOPs"}

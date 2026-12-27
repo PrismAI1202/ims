@@ -4,9 +4,12 @@ import { DAY, dueEnd, MIN } from "./plant-time";
 //
 // A machine runs jobs one after another, day and night, every day of the year. There are no shifts or day slots:
 //   job time = mould change + quantity x time per part
+// Both come from the mould on that machine (Moulds & Machines, Run times) when it has a time there, else from the mould's own figures.
 // The mould change (taking the old mould out and fitting the new one) is 0 when the machine already has that mould. Running another
 // colour on the same mould only needs a purge. Times are ms since the epoch; durations are minutes.
 
+/** Share of the time a press really makes parts at its standard cycle: run times are standard, the plan allows for stops. */
+export const PLAN_OEE = 0.85;
 /** Cleaning the barrel when the next job on the same mould is another colour. */
 export const PURGE_MIN = 15;
 
@@ -14,38 +17,63 @@ export type RunKind = "JOB" | "PM" | "TRIAL";
 export interface PlanMachine { id: string; code: string; tonnage: number | null }
 export interface PlanPart {
   fgItemId: string; code: string; name: string; mouldId: string; mould: string; minTonnage: number | null;
-  secPerPart: number | null;      // seconds to make one part, from its BOM; null when nobody has set it
+  secPerPart: number | null;      // the mould's own seconds per part, for machines with no time of their own; null without a cycle time
   changeMin: number | null;       // this mould's own change time; null = the plant's default
+  times?: Record<string, MachineTime>; // by machine id: how fast the mould runs on that machine
   homeMachineId: string | null;   // where the mould usually runs
   colourKey: string; colour: string;
 }
+export interface MachineTime { secPerPart: number; changeMin: number | null }
 export interface PlanRun {
   id: string; machineId: string; kind: RunKind; start: number; end: number;
   setupMin: number;               // mould change or purge at the start of the run, inside start..end
   qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; note: string;
   forStock?: boolean;             // made for stock: no order gets its parts
+  oeePct?: number | null;         // the OEE the planner allows for on this job; null = the plant's (`PlanContext.oee`)
 }
 export interface PlanContext {
   now: number; changeMin: number; machines: PlanMachine[]; parts: Record<string, PlanPart>; runs: PlanRun[];
+  oee?: number; // the plant's planning OEE as a share (0.85); left out, PLAN_OEE
   ready?: Record<string, number>; // jobs that wait for a delivery: the day after it. Nothing moves them up to before that (lib/plan-materials.ts)
 }
 
 export const secPerPart = (cavities: number, cycleSec: number | null) => (cycleSec && cycleSec > 0 && cavities > 0 ? cycleSec / cavities : null);
-/** Seconds to make one part: the BOM's own time, else what its mould's cycle time gives. */
-export const bomSecPerPart = (b: { secPerPart: unknown; mould: { cavities: number; idealCycleSec: unknown } }) =>
-  b.secPerPart === null ? secPerPart(b.mould.cavities, b.mould.idealCycleSec === null ? null : Number(b.mould.idealCycleSec)) : Number(b.secPerPart);
-/** Minutes of moulding for `qty` parts: quantity x time per part and nothing added, up to the next whole minute. */
-export const mouldingMin = (qty: number, sec: number) => Math.max(1, Math.ceil(Math.round(qty * sec * 1000) / 60_000));
+/**
+ * Seconds to make one part of a BOM, as the BOM screens show it: its mould's own run time ("Default" on Moulds & Machines), which
+ * is what the plan uses where the mould has no time of its own on a machine. `Bom.secPerPart` is no longer read (Dec 2026: run times
+ * belong to the mould and machine); the plan itself uses `secOn`.
+ */
+export const bomSecPerPart = (b: { mould: { cavities: number; idealCycleSec: unknown } }) =>
+  secPerPart(b.mould.cavities, b.mould.idealCycleSec === null ? null : Number(b.mould.idealCycleSec));
+/** Minutes of moulding for `qty` parts at an OEE (a share, the plant's 85% unless given). At least one minute. */
+export const mouldingMin = (qty: number, sec: number, oee = PLAN_OEE) => Math.max(1, Math.ceil(Math.round((qty * sec) / oee * 1000) / 60_000));
+/** The OEE a run is planned at, as a share: its own, else the plant's. */
+export const oeeOf = (r: Pick<PlanRun, "oeePct">, ctx: Pick<PlanContext, "oee">) => (r.oeePct ? r.oeePct / 100 : ctx.oee ?? PLAN_OEE);
+/** The parts the machine time of `qty` good parts at an OEE would make at full speed, beyond `qty`: what the allowance leaves room for. */
+export const extraParts = (qty: number, oee: number) => Math.max(0, Math.ceil(Math.round((qty / oee) * 1000) / 1000) - qty);
 export const machineFits = (m: PlanMachine, p: Pick<PlanPart, "minTonnage">) => !p.minTonnage || (m.tonnage ?? 0) >= p.minTonnage;
+/** Seconds per part on a machine: its own run time, else the mould's. Without a machine, the mould's. */
+export const secOn = (p: Pick<PlanPart, "secPerPart" | "times">, machineId?: string | null): number | null =>
+  (machineId ? p.times?.[machineId]?.secPerPart : undefined) ?? p.secPerPart;
+/** The mould change on a machine: its own setup, else the mould's change time; null = the plant's default. */
+export const changeOn = (p: Pick<PlanPart, "changeMin" | "times">, machineId?: string | null): number | null =>
+  (machineId ? p.times?.[machineId]?.changeMin : undefined) ?? p.changeMin;
+/** The quickest the part is made anywhere, for estimates before a machine is picked. */
+export const fastestSec = (p: Pick<PlanPart, "secPerPart" | "times">): number | null => {
+  const all = [p.secPerPart, ...Object.values(p.times ?? {}).map((t) => t.secPerPart)].filter((n): n is number => !!n && n > 0);
+  return all.length ? Math.min(...all) : null;
+};
+/** The machine is big enough and the plan knows how long the part takes there. */
+export const canRunOn = (m: PlanMachine, p: PlanPart) => machineFits(m, p) && !!secOn(p, m.id);
 /** A job that has begun stays where it is; maintenance and trials are fixed to their time. Everything else can shift. */
 export const isPinned = (r: Pick<PlanRun, "kind" | "start">, now: number) => r.kind !== "JOB" || r.start < now;
 /** The earliest a job can be planned: the next five minutes on the clock. */
 export const soonest = (now: number) => Math.ceil(now / (5 * MIN)) * 5 * MIN;
 
 /** Time to get the machine ready for `next` after `prev` (the last run that had a mould in). */
-export function setupBetween(prev: PlanRun | null, next: Pick<PlanRun, "mouldId" | "fgItemId">, ctx: Pick<PlanContext, "changeMin" | "parts">): number {
+export function setupBetween(prev: PlanRun | null, next: Pick<PlanRun, "mouldId" | "fgItemId"> & { machineId?: string }, ctx: Pick<PlanContext, "changeMin" | "parts">): number {
   const part = next.fgItemId ? ctx.parts[next.fgItemId] : undefined;
-  if (!prev || !prev.mouldId || prev.mouldId !== next.mouldId) return part?.changeMin ?? ctx.changeMin;
+  if (!prev || !prev.mouldId || prev.mouldId !== next.mouldId) return (part ? changeOn(part, next.machineId) : null) ?? ctx.changeMin;
   const before = prev.fgItemId ? ctx.parts[prev.fgItemId] : undefined;
   return before && part && before.colourKey !== part.colourKey ? PURGE_MIN : 0;
 }
@@ -64,9 +92,10 @@ function mouldBefore(runs: PlanRun[], at: number, self?: string): PlanRun | null
 }
 
 /** Moulding minutes of a run: from its quantity when we can, else the length it has. */
-function workMin(r: PlanRun, ctx: Pick<PlanContext, "parts">): number {
-  const sec = r.fgItemId ? ctx.parts[r.fgItemId]?.secPerPart : null;
-  return r.qty && sec ? mouldingMin(r.qty, sec) : Math.max(1, (r.end - r.start) / MIN - r.setupMin);
+function workMin(r: PlanRun, ctx: Pick<PlanContext, "parts" | "oee">): number {
+  const part = r.fgItemId ? ctx.parts[r.fgItemId] : undefined;
+  const sec = part ? secOn(part, r.machineId) : null;
+  return r.qty && sec ? mouldingMin(r.qty, sec, oeeOf(r, ctx)) : Math.max(1, (r.end - r.start) / MIN - r.setupMin);
 }
 
 /**
@@ -184,12 +213,13 @@ export interface Spot { machineId: string; start: number; end: number; setupMin:
 
 /** The free places for a job on one machine that disturb nothing: after each run, or from `ready` (now, or when its material is in), where it fits before the next one. */
 function spotsOn(ctx: PlanContext, m: PlanMachine, part: PlanPart, qty: number, due: number | null, ready: number): Spot[] {
-  if (!part.secPerPart || !machineFits(m, part)) return [];
-  const runs = onMachine(ctx, m.id), work = mouldingMin(qty, part.secPerPart);
+  const sec = secOn(part, m.id);
+  if (!sec || !machineFits(m, part)) return [];
+  const runs = onMachine(ctx, m.id), work = mouldingMin(qty, sec, ctx.oee ?? PLAN_OEE);
   const elsewhere = ctx.runs.filter((r) => r.mouldId === part.mouldId && r.machineId !== m.id && r.end > ctx.now);
   const from = Math.max(soonest(ctx.now), ready);
   const starts = new Set([from, ...runs.map((r) => r.end), ...elsewhere.map((r) => r.end)].filter((t) => t >= from));
-  const me = { mouldId: part.mouldId, fgItemId: part.fgItemId };
+  const me = { mouldId: part.mouldId, fgItemId: part.fgItemId, machineId: m.id };
   const out: Spot[] = [];
   for (const start of [...starts].sort((a, b) => a - b)) {
     if (runs.some((r) => r.start <= start && r.end > start)) continue;
@@ -257,8 +287,14 @@ function planIn(order: Order, ctx: PlanContext, jobs: JobToPlan[], readyAt?: Rea
   return { suggestions, ctx: cur };
 }
 export const whyNot = (part: PlanPart, machines: PlanMachine[]) =>
-  !part.secPerPart ? `${part.code} has no time per part. Add it on its BOM.`
-    : !machines.some((m) => machineFits(m, part)) ? `No machine is big enough. ${part.mould} needs at least ${part.minTonnage} T.` : "No free place found.";
+  !fastestSec(part) ? `${part.mould} has no cycle time. Add it under Moulds & Machines.`
+    : !machines.some((m) => machineFits(m, part)) ? `No machine is big enough. ${part.mould} needs at least ${part.minTonnage} T.`
+    : !machines.some((m) => canRunOn(m, part)) ? `${part.mould} has no run time on a machine big enough for it. Add one under Moulds & Machines.` : "No free place found.";
+/** Why a part can't go on this machine, or null. */
+export const whyNotOn = (part: PlanPart, m: PlanMachine): string | null =>
+  !machineFits(m, part) ? `${m.code} is ${m.tonnage ?? "?"} T. ${part.mould} needs at least ${part.minTonnage} T.`
+    : !fastestSec(part) ? `${part.mould} has no cycle time. Add it under Moulds & Machines.`
+    : !secOn(part, m.id) ? `${part.mould} has no run time on ${m.code}. Add it under Moulds & Machines.` : null;
 
 // ── Reading a plan ──
 

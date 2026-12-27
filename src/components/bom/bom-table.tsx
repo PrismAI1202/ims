@@ -1,4 +1,5 @@
 "use client";
+import { ratesText } from "@/lib/run-time";
 
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui";
@@ -51,7 +52,7 @@ export function BomTable({ rows, plan, footer, empty }: { rows: BomRow[]; plan: 
     ) },
   ] : [
     part,
-    { key: "shot", header: "Shot", card: "meta", cell: (r) => <span className="text-ink-2">{plural(r.cavities, "cavity", "cavities")}, {num(r.partWeightG)} g a part<span className="block">{r.secPerPart === null ? "No time per part" : `${r.secPerPart} s to make 1`}</span></span> },
+    { key: "shot", header: "Shot", card: "meta", cell: (r) => <span className="text-ink-2">{plural(r.cavities, "cavity", "cavities")}, {num(r.partWeightG)} g a part<span className="block">{r.rates.length ? ratesText(r.rates) : "No run time"}</span></span> },
     blend, extras,
     { key: "plan", header: "On the machines", card: "meta", cell: (r) => r.plan ? <span><b className="font-semibold">{machines(r.plan.runs)}</b> <span className="text-ink-3">{when(r.plan.runs)}</span></span> : <span className="text-ink-3">Not this week</span> },
   ];
