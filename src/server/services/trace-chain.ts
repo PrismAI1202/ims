@@ -3,7 +3,8 @@ import { db as defaultDb } from "@/server/db";
 import { poKeyOf, basePo } from "@/lib/po-key";
 import { fmtTime } from "@/lib/plant-time";
 import { storeOfLocation } from "@/lib/stores";
-import { AT, creditShipments, resolveStages, STAGES, statusLine, traceHref, type RawState, type StageState } from "@/lib/trace";
+import { checkHref, type QualityTab } from "@/lib/quality-tabs";
+import { AT, creditShipments, flowOf, resolveStages, STAGES, statusLine, traceHref, type FlowPart, type RawState, type StageState } from "@/lib/trace";
 import { bookingOf } from "./fg";
 import { whereKey } from "./po-tracker";
 import { recallView, type RecallView, type Tone } from "./trace-recall";
@@ -19,7 +20,8 @@ type Db = PrismaClient;
 
 export interface Fact { label: string; value: string; /** A code to trace next. */ q?: string; href?: string; /** QA's answer, opened inside the stage: a report by its id, or a lot still waiting. */ qa?: FactQa }
 export interface FactQa { stage: QcStageKey; id: string; waits?: boolean }
-export interface Note { tone: Tone; text: string }
+/** `action`: where the warning is dealt with, for whoever may decide at that check. */
+export interface Note { tone: Tone; text: string; action?: { label: string; href: string; tab: QualityTab } }
 export interface MaterialCard {
   code: string; name: string; used: string | null; lot: string; sourceLabel: string; source: string; sourceQ: string; supplier: string; receipt: string; receiptQ: string | null; bins: string;
   qa: { text: string; tone: Tone }; coa: string | null; details: Fact[];
@@ -33,7 +35,8 @@ export interface IssuedItem { code: string; name: string; uom: string; issued: n
 export interface LotChoice { code: string; state: string; href: string; on: boolean }
 export interface ChainView {
   kind: "CHAIN"; type: string; code: string; line: string; status: string; sub: string; stages: StageView[];
-  qty: { label: string; value: string; sub: string; tone: "plain" | "bad" | "pending" }[];
+  /** Where the parts of the run are; empty before a run. */
+  flow: FlowPart[];
   lots: { label: string; more: number; rows: LotChoice[] }; parts: { code: string; href: string; on: boolean }[];
   /** The lot a QA hold applies to, when some of it is still here. */
   hold: { lot: string; left: number } | null; held: { by: string | null; at: string; reason: string | null } | null;
@@ -51,6 +54,7 @@ const when = (d: Date) => `${day(d)} · ${fmtTime(d.getTime())}`;
 const uniq = <T,>(xs: T[]) => [...new Set(xs)];
 const some = (xs: (string | null | undefined)[], max = 4) => { const u = uniq(xs.filter((x): x is string => !!x)); return u.slice(0, max).join(", ") + (u.length > max ? ` +${u.length - max} more` : "") || "—"; };
 const plural = (k: number, one: string, many = `${one}s`) => `${fmt(k)} ${k === 1 ? one : many}`;
+const REPORT: Record<QcStageKey, string> = { IQC: "IQC report", FIRST_QC: "First QC report", FINAL_QC: "Final QC report", PDI: "PDI report" };
 const STATE_CHIP: Record<StageState, string> = { done: "Done", active: "In progress", next: "Up next", todo: "Not started", gap: "No record" };
 
 // ───────── What to trace ─────────
@@ -279,7 +283,7 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
   // ── quantities ──
   const live = boxes.filter((b) => b.status === "IN_STOCK" || b.status === "DISPATCHED"), inStock = live.filter((b) => b.status === "IN_STOCK"), gone = live.filter((b) => b.status === "DISPATCHED");
   const parts = (bs: { qty: number }[]) => bs.reduce((a, b) => a + b.qty, 0);
-  const held = family.reduce((a, l) => a + left(l), 0), sent = parts(gone), packed = parts(live);
+  const held = family.reduce((a, l) => a + left(l), 0), sent = parts(gone);
   const inFg = family.flatMap((l) => atStore(l, ["FG"])), fgQty = inFg.reduce((a, b) => a + n(b.qty), 0);
   const inWip = family.flatMap((l) => atStore(l, ["WIP"])), out = family.flatMap((l) => l.balances.filter((b) => b.location.type === "ASSEMBLY")), staged = family.flatMap((l) => l.balances.filter((b) => b.location.type === "STAGING"));
   const total = (bs: { qty: unknown }[]) => bs.reduce((a, b) => a + n(b.qty), 0);
@@ -293,7 +297,7 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
   const raw: RawState[] = [];
   const st: Omit<StageView, "name" | "short" | "state" | "chip" | "here">[] = [];
   const put = (state: RawState, x: Partial<(typeof st)[number]> & { doc: string }) => { raw.push(state); st.push({ who: "", when: "", facts: [], notes: [], materials: [], ...x }); };
-  const qcFacts = (rs: typeof reports): Fact[] => rs.flatMap((r) => [{ label: "Report", value: `${r.reportNumber ?? "No number"} · ${n(r.passQty) ? `${fmt(n(r.passQty))} passed` : r.decision.toLowerCase()}${n(r.failQty) ? `, ${fmt(n(r.failQty))} failed` : ""}`, qa: { stage: r.stage, id: r.id } }]);
+  const qcFacts = (rs: typeof reports): Fact[] => rs.flatMap((r) => [{ label: REPORT[r.stage], value: `${r.reportNumber ?? "No number"} · ${n(r.passQty) ? `${fmt(n(r.passQty))} passed` : r.decision.toLowerCase()}${n(r.failQty) ? `, ${fmt(n(r.failQty))} failed` : ""}`, qa: { stage: r.stage, id: r.id } }]);
 
   // 1 · Customer PO
   const firm = po?.lines.filter((l) => l.type !== "FORECAST") ?? [], lines = firm.length ? firm : po?.lines ?? [];
@@ -367,7 +371,7 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
   else put("todo", { doc: made ? "No run recorded" : "Not run yet", who: "Production" });
 
   // 7 · First QC
-  const pressNote: Note[] = undecided > 0 ? [{ tone: "warn", text: `${plural(undecided, "part")} rejected at the press still ${undecided === 1 ? "waits" : "wait"} for a decision: regrind or scrap.` }] : [];
+  const pressNote: Note[] = undecided > 0 ? [{ tone: "warn", text: `${plural(undecided, "part")} rejected at the press still ${undecided === 1 ? "waits" : "wait"} for a decision: regrind or scrap.`, action: { label: "Decide now", href: checkHref("firstqc", `B:${run!.id}`), tab: "firstqc" } }] : [];
   const waiting = family.find((l) => l.qcStatus === "PENDING_QC");
   if (waitsFirst) put("active", { doc: "Waiting for First QC", who: "QA inspector", facts: [{ label: "In staging", value: `${fmt(total(staged))} parts`, qa: waiting && { stage: "FIRST_QC", id: waiting.lotNumber, waits: true } }], notes: pressNote });
   else if (first.length || (made && run)) put("done", { doc: some(first.map((r) => r.reportNumber)) === "—" ? "Passed at the press" : some(first.map((r) => r.reportNumber)), who: name(first[0]?.inspectedById) ?? "QA inspector", when: first[0] ? when(first[0].inspectedAt) : "", facts: [...qcFacts(first), ...(run?.scrap.length ? [{ label: "Press rejects", value: some(run.scrap.map((x) => `${fmt(x.parts)} ${x.kind === "REGRIND" ? "to regrind" : "scrapped"}`)) }] : [])], notes: pressNote });
@@ -434,14 +438,11 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
     status: statusLine(states),
     sub: hold ? "On QA hold" : sent > 0 && held <= 0 ? "Shipped · no proof of delivery recorded" : sent > 0 ? `${fmt(sent)} shipped, ${fmt(held)} still here` : held > 0 ? `${fmt(held)} parts here` : made ? "Nothing left in stock" : `Up next: ${STAGES[Math.max(states.indexOf("next"), states.indexOf("active"), 0)].name}`,
     stages,
-    qty: [
-      { label: "Shots", value: run ? fmt(run.shots) : "—", sub: run ? "" : "not run yet", tone: run ? "plain" : "pending" },
-      { label: "Good", value: run ? fmt(run.goodParts) : "—", sub: run?.rejectParts ? `−${fmt(run.rejectParts)} rejected` : "", tone: !run ? "pending" : run.rejectParts ? "bad" : "plain" },
-      { label: "Packed", value: live.length ? fmt(packed) : "—", sub: live.length ? plural(live.length, "box", "boxes") : "not yet", tone: live.length ? "plain" : "pending" },
-      { label: "In FG store", value: fgQty > 0 ? fmt(fgQty) : fgIn.length ? "0" : "—", sub: fgQty > 0 ? some(inFg.map((b) => b.location.code), 2) : fgIn.length ? "all moved on" : "not yet", tone: fgQty > 0 || fgIn.length ? "plain" : "pending" },
-      { label: "Dispatched", value: fmt(sent), sub: sent ? plural(loads.length, "dispatch", "dispatches") : "not yet", tone: sent ? "plain" : "pending" },
-      { label: "Delivered", value: "—", sub: sent ? "no POD recorded" : "not yet", tone: "pending" },
-    ],
+    flow: flowOf({
+      made: run ? run.goodParts + run.rejectParts : 0,
+      rejected: (run?.rejectParts ?? 0) + [...first, ...final, ...pdi].reduce((a, r) => a + n(r.failQty), 0),
+      shipped: sent, inFg: fgQty, here: held,
+    }),
     lots: { label: choices?.label ?? "", more: choices?.more ?? 0, rows: choices && (choices.lots.length > 1 || s.choices) ? choices.lots : [] },
     parts: s.parts ?? [], recall: s.recall ?? null,
     hold: main && family.some((l) => left(l) > 0 && l.pdiStatus !== "HOLD" && l.qcStatus !== "REJECTED") ? { lot: main.lotNumber, left: held } : null,
@@ -487,7 +488,7 @@ async function materialCards(db: Db, lots: MaterialLot[], used: Map<string, numb
     const tests = qc ? [["MFI", v(qc.mfi)], ["moisture", v(qc.moisturePct) && `${v(qc.moisturePct)}%`], ["density", v(qc.density)], ["tensile", v(qc.tensile)]].filter(([, x]) => x).map(([k, x]) => `${k} ${x}`).join(", ") : "";
     return {
       code: l.item.code, name: l.item.name.startsWith(l.item.code) ? l.item.name.slice(l.item.code.length).trim() : l.item.name, used: used.has(l.id) ? `${fmt(used.get(l.id)!)} ${l.item.uom}` : null, lot: l.lotNumber,
-      sourceLabel: regrind ? "Made from run" : "Heat / mfr lot", source: l.supplierLotNo, sourceQ: l.supplierLotNo, supplier: g?.po.supplier.name ?? (regrind ? "In-house regrind" : "Opening stock"),
+      sourceLabel: regrind ? "Made from run" : "Heat no.", source: l.supplierLotNo, sourceQ: l.supplierLotNo, supplier: g?.po.supplier.name ?? (regrind ? "In-house regrind" : "Opening stock"),
       receipt: g ? `${g.grnNumber} · ${day(g.createdAt)}` : `${regrind ? "Crushed" : "Added"} ${day(l.receivedAt)}`, receiptQ: g?.grnNumber ?? null,
       bins: l.balances.length ? some(l.balances.map((b) => b.location.code), 3) : last ? `${last} (used up)` : "—",
       qa: l.qcStatus === "REJECTED" ? { text: "Rejected", tone: "danger" } : l.qcStatus === "PENDING_QC" ? { text: "Waiting for QA", tone: "warn" } : l.qcStatus === "DEVIATED" ? { text: "Accepted on deviation", tone: "warn" } : { text: regrind ? "Approved" : "IQC approved", tone: "ok" },

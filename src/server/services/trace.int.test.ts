@@ -276,7 +276,8 @@ describe("the sequence from PO to POD", () => {
     expect(t.stages[10]).toMatchObject({ state: "active" });
     expect(t.stages[4].notes.some((n) => n.text.includes("Older sack torn"))).toBe(true);
     expect(t.stages[2].materials.map((m) => m.source)).toEqual(["HEAT-MB-1", "HEAT-PP-1"]);
-    expect(t.qty.find((q) => q.label === "Dispatched")!.value).toBe("1,000");
+    expect(t.flow.find((f) => f.key === "shipped")!.qty).toBe(1000);
+    expect(t.flow.map((f) => [f.key, f.qty])).toEqual([["shipped", 1000], ["store", 2800], ["rejected", 100]]); // a part-shipped run with rejects adds up to the 3,900 made
   });
 
   it("never claims a delivery it has no proof of", async () => {

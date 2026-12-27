@@ -1,71 +1,131 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { flushSync } from "react-dom";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Circle, CircleAlert, CircleCheck, CircleDashed, CircleHelp, Contrast } from "lucide-react";
+import { TraceButton } from "@/components/trace/trace-button";
 import { cn } from "@/components/ui/cn";
-import type { StageState } from "@/lib/trace";
+import { groupAt, STAGE_GROUPS, stageParam, type StageState } from "@/lib/trace";
 
-interface Step { name: string; short: string; doc: string; state: StageState; chip: string; here: boolean }
+/** `alert`: done, with something in it that still needs somebody. */
+export interface Step { name: string; doc: string; state: StageState; alert: boolean; here: boolean }
 
-const Picked = createContext<{ at: number; pick: (i: number) => void }>({ at: 0, pick: () => {} });
+/** `dir`: which way the last move went, for the slide. `report`: a QA report is open in its stage (`?qa=`). */
+const Picked = createContext<{ at: number; dir: -1 | 0 | 1; report: boolean; pick: (i: number) => void }>({ at: 0, dir: 0, report: false, pick: () => {} });
 
-/** Which of the 12 stages is open: the searched one to begin with. The strip and the panel under it share it. */
+/** Which stage is open. The address says it (`?stage=`), so a reload, a shared link and Back all agree with the screen. */
 export function StagePick({ start, children }: { start: number; children: React.ReactNode }) {
-  const [at, pick] = useState(start);
-  return <Picked value={{ at, pick }}>{children}</Picked>;
+  const path = usePathname(), params = useSearchParams(), address = params.toString();
+  const [dir, setDir] = useState<-1 | 0 | 1>(0);
+  // The router takes the new address a moment after the click: until then the click itself says which stage is open.
+  const [clicked, setClicked] = useState<number | null>(null), [seen, setSeen] = useState(address);
+  if (seen !== address) { setSeen(address); setClicked(null); }
+  const waiting = clicked !== null && seen === address;
+  const at = waiting ? clicked : stageParam(params.get("stage")) ?? start, report = !waiting && params.has("qa");
+  function pick(to: number) {
+    if (to === at) return;
+    setDir(to > at ? 1 : -1); setClicked(to);
+    const p = new URLSearchParams(window.location.search);
+    p.set("stage", String(to)); p.delete("qa"); // another stage closes an open report
+    window.history.replaceState(null, "", `${path}?${p}`); // replace: Back leaves the trace, it doesn't replay twelve clicks
+  }
+  return <Picked value={{ at, dir, report, pick }}>{children}</Picked>;
 }
 
-/** The stages side by side: how far it got, the document of each, and a click (or the arrow keys) opens one. */
-export function StageStrip({ stages }: { stages: Step[] }) {
-  const { at, pick } = useContext(Picked);
-  const box = useRef<HTMLDivElement>(null);
-  // On a narrow screen the strip scrolls sideways: bring the open stage into it, without moving the page.
+/** The report while the address asks for it, else the stage itself. Paper always gets the stage. */
+export function StageOrReport({ report, stage }: { report: React.ReactNode; stage: React.ReactNode }) {
+  const open = useContext(Picked).report;
+  return <>{open && <div className="print:hidden">{report}</div>}<div className={open ? "hidden print:block" : ""}>{stage}</div></>;
+}
+
+/** How a stage stands: an icon, the words for it, and whether the words are shown or only read out. */
+function look(s: Step) {
+  if (s.state === "done") return s.alert ? { Icon: CircleAlert, tone: "text-warn-ink", words: "Done, needs attention", show: false } : { Icon: CircleCheck, tone: "text-ok-ink", words: "Done", show: false };
+  if (s.state === "active") return { Icon: Contrast, tone: "text-primary-ink", words: "In progress", show: true };
+  if (s.state === "next") return { Icon: Circle, tone: "text-primary-ink", words: "Up next", show: true };
+  return s.state === "gap" ? { Icon: CircleHelp, tone: "text-warn-ink", words: "No record", show: true } : { Icon: CircleDashed, tone: "text-ink-3", words: "Not started", show: false };
+}
+
+/**
+ * The twelve stages in their four groups: how each stands and its document. A click or the arrow keys open one. Beside the details on a
+ * laptop, where it stays in view; on a phone one group at a time, picked from the row above it.
+ */
+export function StageList({ stages, status }: { stages: Step[]; status: string }) {
+  const { at, dir, pick } = useContext(Picked);
+  const box = useRef<HTMLElement>(null), group = groupAt(at), last = stages.length - 1;
+  // Bring the open stage into the list's own view, without moving the page.
   useEffect(() => {
-    const el = box.current, tab = el?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (el && tab) el.scrollLeft = tab.offsetLeft - (el.clientWidth - tab.offsetWidth) / 2;
+    const el = box.current, on = el?.querySelector<HTMLElement>('[aria-current="step"]');
+    if (!el || !on || el.scrollHeight <= el.clientHeight) return;
+    const top = on.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+    if (top < el.scrollTop) el.scrollTop = top - 8; else if (top + on.offsetHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + on.offsetHeight - el.clientHeight + 8;
   }, [at]);
   function onKey(e: React.KeyboardEvent) {
-    const to = { ArrowRight: Math.min(at + 1, stages.length - 1), ArrowLeft: Math.max(at - 1, 0), Home: 0, End: stages.length - 1 }[e.key];
+    const to = { ArrowDown: Math.min(at + 1, last), ArrowUp: Math.max(at - 1, 0), Home: 0, End: last }[e.key];
     if (to === undefined) return;
-    e.preventDefault(); pick(to);
-    document.getElementById(`stage-tab-${to}`)?.focus({ preventScroll: true });
+    e.preventDefault();
+    flushSync(() => pick(to)); // on a phone the stage may be in a group that shows only now
+    box.current?.querySelector<HTMLElement>('[aria-current="step"]')?.focus({ preventScroll: true });
   }
   return (
-    <div ref={box} className="relative overflow-x-auto p-1 print:overflow-visible">
-      <div role="tablist" aria-label="Stages" onKeyDown={onKey} className="grid min-w-[1010px] grid-cols-12 gap-1 print:min-w-0">
-        {stages.map((s, i) => {
-          const on = i === at, done = s.state === "done", active = s.state === "active";
-          return (
-            <button key={s.name} id={`stage-tab-${i}`} type="button" role="tab" aria-selected={on} aria-controls={`stage-panel-${i}`} tabIndex={on ? 0 : -1} onClick={() => pick(i)} title={`${s.name}: ${s.chip} · ${s.doc}`}
-              className={cn("flex min-h-[72px] min-w-0 flex-col gap-1 rounded-lg border px-2 pt-2 pb-2 text-left text-ink",
-                on ? "border-ink bg-surface ring-1 ring-ink print:border-line print:ring-0" : s.here ? "border-primary/50 bg-primary-soft" : done || active ? "border-line bg-surface hover:bg-surface-sunken" : "border-dashed border-border-strong/60 bg-surface-sunken/50 hover:bg-surface-sunken")}>
-              <span className={cn("block h-1.5 w-full rounded-[3px] print:[print-color-adjust:exact]", done ? "bg-ok" : active ? "bg-primary" : "bg-line")} />
-              <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap">
-                <span aria-hidden className={cn("size-2 flex-none rounded-full", done ? "bg-ok" : active ? "bg-primary" : "border-[1.5px] border-dashed border-border-strong")} />{s.short}
-              </span>
-              <span className="w-full truncate font-mono text-[11px] text-ink-3 print:hidden">{s.doc}</span>
-              {s.here && <span className="text-[10px] font-bold text-primary-ink">SEARCHED</span>}
-              <span className="sr-only">{s.chip}</span>
-            </button>
-          );
-        })}
+    <nav ref={box} aria-label="Stages"
+      className="flex min-w-0 flex-col gap-3 print:hidden lg:sticky lg:top-[9.5rem] lg:max-h-[calc(100dvh-10.5rem)] lg:self-start lg:overflow-y-auto lg:overscroll-contain lg:rounded-[10px] lg:bg-surface lg:p-2 xl:top-[7.25rem] xl:max-h-[calc(100dvh-8.25rem)]">
+      <p className="text-sm font-semibold lg:px-2 lg:pt-1.5">{status}</p>
+      <div role="group" aria-label="Groups of stages" className="grid grid-cols-4 gap-1.5 lg:hidden">
+        {STAGE_GROUPS.map((g, i) => (
+          <button key={g.name} type="button" aria-pressed={i === group} onClick={() => { const here = stages.findIndex((s) => s.here); if (i !== group) pick(groupAt(here) === i ? here : g.from); }}
+            className={cn("min-h-11 min-w-0 cursor-pointer truncate rounded-[10px] px-1 text-[15px] font-semibold transition-colors duration-150 motion-reduce:transition-none", i === group ? "bg-primary-soft text-primary-ink" : "bg-surface text-ink-2")}>{g.name}</button>
+        ))}
       </div>
-    </div>
+      {STAGE_GROUPS.map((g, i) => (
+        <div key={g.name} role="group" aria-label={g.name} className={cn("flex-col gap-0.5", i === group ? "flex" : "hidden lg:flex")}>
+          <p aria-hidden className="hidden px-2 text-sm text-ink-2 lg:block">{g.name}</p>
+          {stages.slice(g.from, g.to + 1).map((s, k) => {
+            const no = g.from + k, on = no === at, { Icon, tone, words, show } = look(s);
+            return (
+              <button key={s.name} type="button" aria-current={on ? "step" : undefined} tabIndex={on ? 0 : -1} onClick={() => pick(no)} onKeyDown={onKey}
+                className={cn("flex min-h-11 w-full cursor-pointer items-start gap-2.5 rounded-[10px] px-2 py-2 text-left transition-colors duration-150 -outline-offset-2 motion-reduce:transition-none",
+                  on ? "bg-primary text-on-primary outline-on-primary!" : "bg-surface text-ink hover:bg-primary-soft")}>
+                <Icon size={20} aria-hidden className={cn("mt-px flex-none", !on && tone)} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex flex-wrap items-baseline justify-between gap-x-2">
+                    <span className="text-[15px] font-semibold">{s.name}</span>
+                    <span className={show ? cn("text-sm", !on && "text-ink-2") : "sr-only"}>{words}</span>
+                  </span>
+                  <span className={cn("font-mono text-sm [overflow-wrap:anywhere]", !on && "text-ink-2")}>{s.doc}</span>
+                  {s.here && <span className={cn("mt-1 self-start rounded-md px-1.5 text-sm font-semibold", on ? "bg-surface text-primary-ink" : "bg-primary-soft text-primary-ink")}>Searched</span>}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      <span aria-live="polite" className="sr-only">{dir !== 0 && `Stage ${at + 1} of ${stages.length}, ${stages[at].name}`}</span>
+    </nav>
   );
 }
 
-/** The open stage, with the ones before and after it a click away. Paper gets all of them. */
+/** The open stage, with the ones before and after it a click away: Next stays in one place through all of them. Paper gets every stage. */
 export function StagePanels({ names, children }: { names: string[]; children: React.ReactNode[] }) {
-  const { at, pick } = useContext(Picked);
+  const { at, dir, pick } = useContext(Picked);
   const last = names.length - 1;
+  // Moving to the first or last stage turns the button off, which would drop the focus: the other one takes it.
+  const foot = useRef<HTMLDivElement>(null);
+  function step(to: number) {
+    flushSync(() => pick(to));
+    if (to === 0 || to === last) foot.current?.querySelector<HTMLElement>("button:enabled")?.focus({ preventScroll: true });
+  }
   return (
-    <section aria-label="Stage detail" className="flex flex-col gap-2.5">
-      <div className="flex flex-wrap items-center gap-2.5 print:hidden">
-        <Button variant="secondary" size="sm" disabled={at === 0} onClick={() => pick(at - 1)}>← {at > 0 ? names[at - 1] : "Start"}</Button>
-        <span className="order-last w-full text-center text-[13px] text-ink-3 sm:order-none sm:w-auto">Stage {at + 1} of {names.length} · pick any step above</span>
-        <Button variant="secondary" size="sm" disabled={at === last} onClick={() => pick(at + 1)} className="ml-auto">{at < last ? names[at + 1] : "End"} →</Button>
+    <section aria-label="Stage details" className="flex min-w-0 flex-col rounded-[10px] bg-surface lg:min-h-[calc(100dvh-10.5rem)] xl:min-h-[calc(100dvh-8.25rem)] print:min-h-0 print:gap-4">
+      <div className="min-w-0 flex-1 overflow-x-clip p-4 lg:p-6 print:overflow-visible print:p-0">
+        {children.map((c, i) => <div key={names[i]} className={i === at ? cn(dir > 0 && "trace-from-next", dir < 0 && "trace-from-prev") : "hidden print:mt-5 print:block"}>{c}</div>)}
       </div>
-      {children.map((c, i) => <div key={names[i]} id={`stage-panel-${i}`} role="tabpanel" aria-labelledby={`stage-tab-${i}`} className={i === at ? "" : "hidden print:block"}>{c}</div>)}
+      <div ref={foot} className="flex items-center justify-between gap-2 rounded-b-[10px] border-t border-line bg-surface px-1 py-1.5 lg:sticky lg:bottom-0 lg:z-10 lg:px-3 print:hidden">
+        <TraceButton level="text" disabled={at === 0} onClick={() => step(at - 1)}>← Previous</TraceButton>
+        <span className="text-sm text-ink-2">{at + 1} of {names.length}</span>
+        <TraceButton level="text" disabled={at === last} onClick={() => step(at + 1)}>Next →</TraceButton>
+      </div>
     </section>
   );
 }
