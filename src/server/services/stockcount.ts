@@ -20,17 +20,17 @@ export function differences(lines: { lotNumber: string; systemQty: number; count
 export async function startCount(input: { locationCode: string; userId?: string }, db: Db = defaultDb) {
   const loc = await db.location.findFirst({ where: { code: input.locationCode.trim(), active: true } });
   if (!loc) throw new DomainError(`Unknown bin ${input.locationCode}.`);
-  const open = await db.stockCount.findFirst({ where: { locationId: loc.id, status: { in: ["OPEN", "SUBMITTED"] } } });
-  if (open) throw new DomainError(`${loc.code} already has count ${open.countNumber} in progress.`);
-  const balances = await db.stockBalance.findMany({ where: { locationId: loc.id, qty: { gt: 0 } } });
-  return db.$transaction(async (tx) =>
-    tx.stockCount.create({
+  return db.$transaction(async (tx) => {
+    const open = await tx.stockCount.findFirst({ where: { locationId: loc.id, status: { in: ["OPEN", "SUBMITTED"] } } });
+    if (open) throw new DomainError(`${loc.code} already has count ${open.countNumber} in progress.`);
+    const balances = await tx.stockBalance.findMany({ where: { locationId: loc.id, qty: { gt: 0 } } });
+    return tx.stockCount.create({
       data: {
         countNumber: await nextNumber(tx, "SC", "stockCount"), locationId: loc.id, countedById: input.userId,
         lines: { create: balances.map((b) => ({ lotId: b.lotId, systemQty: b.qty })) },
       },
-    }),
-  );
+    });
+  });
 }
 
 /** Saves counted quantities, by lot number. A lot not on the sheet (found in the bin) is added with system quantity 0. */
