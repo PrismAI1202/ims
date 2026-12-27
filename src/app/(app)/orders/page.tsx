@@ -283,9 +283,9 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
     return list.length ? { note: list.join(", "), urgent: true, badge: mine || undefined } : { note: "None late" };
   };
   const rail: RailItem[] = [
-    { key: "in", group: "In, what we buy", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...waits([[latePo, "late"], [toApprove, "to approve"]], work.late + toApprove) },
-    { key: "pos", group: "Out, what customers order", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...waits([[customerPos.overdue, "overdue"], [customerPos["at-risk"], "at risk"]], work.overdue + work.atRisk) },
-    { key: "dispatches", group: "Out, what customers order", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
+    { key: "in", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...waits([[latePo, "late"], [toApprove, "to approve"]], work.late + toApprove) },
+    { key: "pos", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...waits([[customerPos.overdue, "overdue"], [customerPos["at-risk"], "at risk"]], work.overdue + work.atRisk) },
+    { key: "dispatches", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
   ];
   const openKey = side === "in" ? "in" : outView;
 
