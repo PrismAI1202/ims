@@ -5,7 +5,7 @@ import { Layers } from "lucide-react";
 import { signIn } from "@/auth";
 
 export const instant = false;
-export const metadata: Metadata = { title: "Sign in · IMS" };
+export const metadata: Metadata = { title: "Sign in" };
 
 async function login(formData: FormData) {
   "use server";

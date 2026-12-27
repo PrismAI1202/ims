@@ -32,7 +32,7 @@ export function Breadcrumbs({ menu, home, className }: { menu: CrumbMenu[]; home
   const path = usePathname(), params = useSearchParams(), { own } = use(Tail);
   const trail = trailFor(path, new URLSearchParams(params), menu, home, own?.path === path ? own.tail : null);
   const parent = parentOf(trail);
-  // The browser tab says the same as the bar. React puts <title> in the head; the root layout sets none, or there would be two.
+  // The browser tab names the page the bar ends on. React puts <title> in the head; the root layout sets none, or there would be two.
   const title = <title>{tabTitle(trail, home)}</title>;
   if (!parent) return title;
   return (

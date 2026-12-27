@@ -55,11 +55,11 @@ describe("trailFor", () => {
 
 describe("tabTitle", () => {
   const tab = (url: string, own?: Crumb[]) => tabTitle(at(url, all, own), "My work");
-  it("names the view first, then the screens above it", () => {
-    expect(tab("/dashboard")).toBe("My work · IMS");
-    expect(tab("/trace")).toBe("Traceability · IMS");
-    expect(tab("/stock?store=wip&view=bins")).toBe("Bins · WIP store · Stores · IMS");
+  it("names only the page the user is on", () => {
+    expect(tab("/dashboard")).toBe("My work");
+    expect(tab("/trace")).toBe("Traceability");
+    expect(tab("/stock?store=wip&view=bins")).toBe("Bins");
   });
-  it("names the open record", () => expect(tab("/purchase/abc", [{ label: "Supplier POs", href: "/orders?dir=buy" }, { label: "PO-1" }])).toBe("PO-1 · Supplier POs · Orders · IMS"));
-  it("follows the name the menu gives a screen", () => expect(tabTitle(at("/masters", [{ href: "/masters", name: "Admin · Renamed" }]), "My work")).toBe("Renamed · IMS"));
+  it("names the open record", () => expect(tab("/purchase/abc", [{ label: "Supplier POs", href: "/orders?dir=buy" }, { label: "PO-1" }])).toBe("PO-1"));
+  it("follows the name the menu gives a screen", () => expect(tabTitle(at("/masters", [{ href: "/masters", name: "Admin · Renamed" }]), "My work")).toBe("Renamed"));
 });
