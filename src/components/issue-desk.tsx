@@ -72,7 +72,7 @@ export function MrSlipTable({ rows, canIssue }: { rows: MrSlipRow[]; canIssue: b
             {r.lines.length} item{r.lines.length === 1 ? "" : "s"}: {r.lines.slice(0, 2).map((l) => l.code).join(", ")}{r.lines.length > 2 ? ` +${r.lines.length - 2}` : ""}
           </span>
           {r.lines.filter((l) => l.short > 0).map((l) => (
-            <span key={l.code} className="text-xs font-semibold text-danger-ink">{l.code}: needs {n(l.qty - l.issued)} {l.uom}, {l.have > 0 ? `only ${n(l.have)} in store` : "none in store"}</span>
+            <span key={l.code} className="whitespace-normal text-xs font-semibold text-danger-ink">{l.code}: needs {n(l.qty - l.issued)} {l.uom}, {l.have > 0 ? `only ${n(l.have)} in store` : "none in store"}</span>
           ))}
           <span className="flex gap-1">{[...new Set(r.lines.map((l) => l.store))].map((st) => <StoreChip key={st} store={st} />)}</span>
         </span>

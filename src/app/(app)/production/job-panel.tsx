@@ -8,7 +8,6 @@ import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, ProgressBar } from "@/components/ui";
 import { ShortList, WaitList } from "@/components/planning/short-list";
-import { WeightInput } from "@/components/weight-input";
 import { JobChange } from "@/components/production/job-change";
 import { JobOutcome } from "@/components/production/job-outcome";
 import { suggestBooking } from "@/lib/booking-suggestion";
@@ -124,7 +123,7 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
             </div>
             <details><summary className="cursor-pointer text-[13px] font-semibold text-accent">Runner weight and note</summary>
               <div className="grid gap-3 pt-2 sm:grid-cols-2">
-                <div className={label}>Runner weighed (kg)<WeightInput name="runnerKg" placeholder="Worked out from the mould" className={inputCls} /></div>
+                <label className={label}>Runner weighed (kg)<input name="runnerKg" type="number" step="any" min="0" placeholder="Worked out from the mould" className={inputCls} /></label>
                 <label className={label}>Note<input name="note" className={inputCls} /></label>
               </div>
             </details>
