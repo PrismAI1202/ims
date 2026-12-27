@@ -8,7 +8,7 @@ import { useTheme } from "next-themes";
 import { Bell, Check, ChevronDown, Factory, LogOut, Monitor, Moon, Sun } from "lucide-react";
 import { Breadcrumbs, CrumbProvider } from "@/components/breadcrumbs";
 import { ScanButton } from "@/components/scan-button";
-import { TraceSearch } from "@/components/trace-search";
+import { rememberSearch, TraceSearch } from "@/components/trace-search";
 import { litPath, type NavGroup, type Tab } from "@/components/nav-data";
 import { codeOf } from "@/lib/scan-parse";
 import { traceHref } from "@/lib/trace";
@@ -31,7 +31,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
   const pathname = usePathname();
   const router = useRouter();
   const [signingOut, startSignOut] = useTransition();
-  const toTrace = (code: string) => { router.push(traceHref(codeOf(code))); };
+  const toTrace = (scan: string) => { const code = codeOf(scan); if (code) rememberSearch(code); router.push(traceHref(code)); };
   const railHrefs = ["/dashboard", ...groups.flatMap((g) => g.items.map((i) => i.href))];
   const lit = litPath(pathname, railHrefs);
   const tabHrefs = tabs.filter((t) => t.href !== "/more").map((t) => t.href);
@@ -61,8 +61,9 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
         {/* Search, bell and profile stay together: when the menu is long the search gets narrower, and nothing drops to a row of its own. */}
         <div className="ml-auto flex min-w-0 flex-1 items-center justify-end gap-1 xl:min-w-56">
         <div className="flex min-w-0 flex-1 justify-end xl:max-w-72">
-          <TraceSearch variant="bar" label={labels.search} scanTitle={labels.scanTitle} scanHint={labels.scanHint} scanLabel={labels.scanLabel}
-          suggest={groups.some((g) => g.items.some((i) => i.view === "trace"))} />
+          {/* Traceability has the search on the page itself. */}
+          {pathname !== "/trace" && <TraceSearch variant="bar" label={labels.search} scanTitle={labels.scanTitle} scanHint={labels.scanHint} scanLabel={labels.scanLabel}
+          suggest={groups.some((g) => g.items.some((i) => i.view === "trace"))} />}
         </div>
         <div className="flex flex-none items-center gap-1">
           <Link href="/dashboard" aria-label={labels.notifications} className="flex size-11 items-center justify-center rounded-full text-ink-2 hover:bg-surface-sunken">
