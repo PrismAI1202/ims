@@ -188,8 +188,8 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
       {tab === "times" && (
         <>
           <p className="flex-none text-xs text-ink-3">
-            Give each mould&apos;s parts per hour. The machine plan takes the rate on the machine a job runs on (else the mould&apos;s own rate on
-            <b> Any machine</b>), runs it at the planning OEE ({planOee}%, set on Planning), and adds the setup. Cavities are the mould&apos;s own: change them in its details on the Moulds tab.{!canTime && " Read only."}
+            Give each mould&apos;s parts per hour. The machine plan takes the rate on the machine a job runs on (else the mould&apos;s
+            <b>Default</b> rate), runs it at the planning OEE ({planOee}%, set on Planning), and adds the setup. Cavities are the mould&apos;s own: change them in its details on the Moulds tab.{!canTime && " Read only."}
           </p>
           <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 rounded-[14px] bg-white px-3 py-2 text-sm">
             <span className="font-semibold">Plant default setup</span>
@@ -328,7 +328,7 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
                   <tbody className="divide-y divide-line">
                     {[t.own, ...t.machines].filter((r) => r.cycleSec !== null).map((r) => {
                       const sec = r.cycleSec! / Math.max(1, t.cavities);
-                      return <tr key={r.id ?? "own"}><td className="py-1.5">{r.machine ?? "Any machine"}</td><td className="text-right font-mono">{showPerHour(perHourOf(sec))}</td><td className="text-right font-mono">{r.setupMin === null ? "—" : `${r.setupMin} min`}</td></tr>;
+                      return <tr key={r.id ?? "own"}><td className="py-1.5">{r.machine ?? "Default"}</td><td className="text-right font-mono">{showPerHour(perHourOf(sec))}</td><td className="text-right font-mono">{r.setupMin === null ? "—" : `${r.setupMin} min`}</td></tr>;
                     })}
                   </tbody>
                 </table>
@@ -435,7 +435,7 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
                     })}
                   </tbody>
                 </table>
-              ) : <p className="text-[13px] text-ink-3">No mould has a time of its own on this machine: the plan uses each mould&apos;s time on Any machine.</p>}
+              ) : <p className="text-[13px] text-ink-3">No mould has a time of its own on this machine: the plan uses each mould&apos;s default time.</p>}
             </Card>
             <MachinePmCard row={pmOf(m.id)} machineId={m.id} back={back} canRecord={m.active && (manage || canEdit)} canPlan={canEdit} booked={r?.nextPm} />
             {canEdit && (

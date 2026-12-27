@@ -59,7 +59,7 @@ export async function planContext(db: Tx = defaultDb, now = new Date(), from = n
   for (const b of boms) {
     parts[b.fgItemId] = {
       fgItemId: b.fgItemId, code: b.fgItem.code, name: b.fgItem.name, mouldId: b.mouldId, mould: b.mould.code, minTonnage: b.mould.minTonnage,
-      // The mould's own run time ("Any machine" on Moulds & Machines); `times` are its run times on each machine.
+      // The mould's own run time ("Default" on Moulds & Machines); `times` are its run times on each machine.
       secPerPart: secPerPart(b.mould.cavities, b.mould.idealCycleSec === null ? null : Number(b.mould.idealCycleSec)),
       changeMin: b.mould.changeMin, homeMachineId: b.mould.machineId, ...colourOf(b.lines),
       times: Object.fromEntries(b.mould.runTimes.map((t) => [t.machineId, { secPerPart: Number(t.cycleSec) / Math.max(1, b.mould.cavities), changeMin: t.setupMin }])),

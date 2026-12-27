@@ -39,7 +39,7 @@ export interface PlanContext {
 
 export const secPerPart = (cavities: number, cycleSec: number | null) => (cycleSec && cycleSec > 0 && cavities > 0 ? cycleSec / cavities : null);
 /**
- * Seconds to make one part of a BOM, as the BOM screens show it: its mould's own run time ("Any machine" on Moulds & Machines), which
+ * Seconds to make one part of a BOM, as the BOM screens show it: its mould's own run time ("Default" on Moulds & Machines), which
  * is what the plan uses where the mould has no time of its own on a machine. `Bom.secPerPart` is no longer read (Dec 2026: run times
  * belong to the mould and machine); the plan itself uses `secOn`.
  */

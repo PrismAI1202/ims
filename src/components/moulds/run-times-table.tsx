@@ -7,7 +7,7 @@ import type { FormAction } from "@/lib/action-result";
 import { perHourOf, RUN_GRID, secPerPartOf, showPerHour, showSec } from "@/lib/run-time";
 import type { RunTimeMould, RunTimeRow } from "@/server/services/run-times";
 
-// The run times table: one block per mould, its own time ("Any machine") and a row for each machine it has a time on. Each row is its
+// The run times table: one block per mould, its own time ("Default") and a row for each machine it has a time on. Each row is its
 // own form. People give the speed as parts per hour (what they know from the shop floor); the exact seconds per part behind it
 // figure is posted (exactSec) so a round number of parts per hour stays round.
 
@@ -28,7 +28,7 @@ export function RunTimesTable({ moulds, machines, canEdit, back, save, remove, p
 }
 
 function MouldBlock({ m, machines, canEdit, back, save, remove, plantSetup }: { m: RunTimeMould; machines: Machine[]; canEdit: boolean; back: string; save: FormAction; remove: FormAction; plantSetup: number }) {
-  // An empty setup falls back: Any machine to the plant's default, a machine to the mould's own setup (else the plant's).
+  // An empty setup falls back: Default to the plant's default, a machine to the mould's own setup (else the plant's).
   const ownFall = { min: plantSetup, from: "Plant default" }, machineFall = m.own.setupMin === null ? ownFall : { min: m.own.setupMin, from: "Mould's setup" };
   const [adding, setAdding] = useState(false);
   const listed = new Set(m.machines.map((r) => r.machineId));
@@ -78,7 +78,7 @@ function Row({ r, pick, fall, canEdit, back, save, remove, none = false, onCance
       </select>
     </label>
   ) : own ? (
-    <span className="flex flex-col text-sm"><span className="font-semibold">Any machine</span><span className="text-[11px] text-ink-3">{none ? "No time yet: the plan can't place it" : "Where it has no time of its own"}</span></span>
+    <span className="flex flex-col text-sm"><span className="font-semibold">Default</span><span className="text-[11px] text-ink-3">{none ? "No time yet: the plan can't place it" : "On a machine with no time of its own"}</span></span>
   ) : (
     <span className="flex flex-col text-sm">
       <span className="font-mono font-semibold">{r.machine}{r.tonnage ? <span className="font-sans text-xs font-normal text-ink-3"> · {r.tonnage} T</span> : null}</span>
@@ -111,11 +111,11 @@ function Row({ r, pick, fall, canEdit, back, save, remove, none = false, onCance
       {/* Cavities belong to the mould and are changed in its details (Moulds tab), never here. */}
       <Cell label="Cavities">{r.cavities}</Cell>
       <label><span className={cap}>Parts per hour</span>
-        <input name="perHour" type="number" min="0" step="any" inputMode="decimal" value={hourText} onChange={(e) => typedHour(e.target.value)} placeholder="/h" aria-label={`Parts per hour, ${r.mould} ${own ? "any machine" : r.machine ?? "new machine"}`} className={box} />
+        <input name="perHour" type="number" min="0" step="any" inputMode="decimal" value={hourText} onChange={(e) => typedHour(e.target.value)} placeholder="/h" aria-label={`Parts per hour, ${r.mould} ${own ? "default" : r.machine ?? "new machine"}`} className={box} />
       </label>
       <Cell label="Cycle per shot">{cycle}</Cell>
       <label className="relative"><span className={cap}>Setup (min)</span>
-        <input name="setupMin" type="number" min="0" max="1440" step="1" value={setup} onChange={(e) => setSetup(e.target.value)} placeholder={String(fall.min)} title={setup ? undefined : `${fall.from}: ${fall.min} min. Type a number to give this row its own.`} aria-label={`Setup minutes, ${r.mould} ${own ? "any machine" : r.machine ?? "new machine"}`} className={`${box} placeholder:text-ink-2`} />
+        <input name="setupMin" type="number" min="0" max="1440" step="1" value={setup} onChange={(e) => setSetup(e.target.value)} placeholder={String(fall.min)} title={setup ? undefined : `${fall.from}: ${fall.min} min. Type a number to give this row its own.`} aria-label={`Setup minutes, ${r.mould} ${own ? "default" : r.machine ?? "new machine"}`} className={`${box} placeholder:text-ink-2`} />
         {!setup && <span className="pointer-events-none absolute -bottom-3.5 right-1 text-[10px] text-ink-3">{fall.from}</span>}
       </label>
       {/* Save, then a fixed slot for ✕ (empty on rows without one), so Save lines up on every row. */}

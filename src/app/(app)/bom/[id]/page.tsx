@@ -123,7 +123,7 @@ export default async function BomDetail({
             <dt className="text-xs font-semibold text-ink-3">Parts per hour</dt>
             <dd title="The mould's run times, set under Moulds & Machines">{rates.length === 0 ? <span className="text-sm text-warn-ink">No run time</span> : (
               <ul className="space-y-0.5">
-                {rates.map((r) => <li key={r.machine ?? "any"} className="flex items-baseline gap-1.5"><span className="text-xl font-semibold tabular-nums">{r.perHour.toLocaleString("en-IN")}</span><span className="text-xs text-ink-3">{r.machine === null ? "any machine" : `on ${r.machine}`}</span></li>)}
+                {rates.map((r) => <li key={r.machine ?? "any"} className="flex items-baseline gap-1.5"><span className="text-xl font-semibold tabular-nums">{r.perHour.toLocaleString("en-IN")}</span><span className="text-xs text-ink-3">{r.machine === null ? "default" : `on ${r.machine}`}</span></li>)}
               </ul>
             )}</dd>
           </div>

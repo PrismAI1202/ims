@@ -51,7 +51,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   canGroups?: boolean; // may open Equivalent groups
   cancel?: React.ReactNode;
   fgItems: { id: string; code: string; name: string }[];
-  moulds: { id: string; code: string; name: string; cavities: number; rates: MachineRate[] }[]; // parts per hour: any machine, then machines with their own (Moulds & Machines)
+  moulds: { id: string; code: string; name: string; cavities: number; rates: MachineRate[] }[]; // parts per hour: default, then machines with their own (Moulds & Machines)
   items: BomItem[];
   suppliers: { id: string; name: string }[];
   canAddItems: boolean; // may create new parts and materials (Masters, or BOM editing: then with a code and name only)
@@ -190,7 +190,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
           Parts per hour
           <div className="mt-1 flex min-h-12 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg border border-border bg-canvas px-3 py-1.5 text-ink-2 md:min-h-10">
             {rates.length === 0 ? <span className="text-warn-ink">No run time yet</span>
-              : rates.map((r) => <span key={r.machine ?? "any"} className="whitespace-nowrap"><b className="font-semibold tabular-nums">{r.perHour.toLocaleString("en-IN")}</b> <span className="text-xs text-ink-3">{r.machine === null ? "any machine" : `on ${r.machine}`}</span></span>)}
+              : rates.map((r) => <span key={r.machine ?? "any"} className="whitespace-nowrap"><b className="font-semibold tabular-nums">{r.perHour.toLocaleString("en-IN")}</b> <span className="text-xs text-ink-3">{r.machine === null ? "default" : `on ${r.machine}`}</span></span>)}
           </div>
           <p className="mt-1 text-xs text-ink-3">The mould&apos;s run times, set per machine under Moulds &amp; Machines. The plan uses them.</p>
         </div>

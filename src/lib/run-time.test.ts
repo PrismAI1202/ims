@@ -25,9 +25,9 @@ describe("run time", () => {
 
 describe("parts per hour by machine", () => {
   const m = { cavities: 2, idealCycleSec: 24, runTimes: [{ cycleSec: 18, machine: { code: "M-10" } }, { cycleSec: 20, machine: { code: "M-2" } }] };
-  it("lists any machine first, then each machine with its own time", () => {
+  it("lists the default first, then each machine with its own time", () => {
     expect(ratesOf(m)).toEqual([{ machine: null, perHour: 300 }, { machine: "M-2", perHour: 360 }, { machine: "M-10", perHour: 400 }]);
-    expect(ratesText(ratesOf(m))).toBe("300 an hour on any machine · M-2: 360 · M-10: 400");
+    expect(ratesText(ratesOf(m))).toBe("300 an hour default · M-2: 360 · M-10: 400");
   });
   it("says only the machines when the mould has no time of its own, and nothing when none is set", () => {
     expect(ratesText(ratesOf({ ...m, idealCycleSec: null }))).toBe("M-2: 360 an hour · M-10: 400");

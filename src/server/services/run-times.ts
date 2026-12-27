@@ -10,7 +10,7 @@ import { recalculatePlan } from "./planning";
 type Db = PrismaClient;
 
 export interface RunTimeRow {
-  /** null on the mould's own row ("Any machine"). */
+  /** null on the mould's own row ("Default"). */
   id: string | null;
   mouldId: string; mould: string; mouldName: string; parts: string[]; cavities: number; minTonnage: number | null; active: boolean;
   machineId: string | null; machine: string | null; tonnage: number | null; home: boolean;

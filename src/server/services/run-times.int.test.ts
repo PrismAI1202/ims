@@ -42,7 +42,7 @@ describe("run times", () => {
     expect((slot.endAt.getTime() - slot.startAt.getTime()) / 60000).toBe(260);
   });
 
-  it("set the mould's own time on Any machine, use the mould's cavities, and keep the shot when the cavities change", async () => {
+  it("set the mould's own time on Default, use the mould's cavities, and keep the shot when the cavities change", async () => {
     await saveRunTime({ mouldId: ids.mould, machineId: ids.fast, secPerPart: 12, setupMin: null }, db);
     await saveRunTime({ mouldId: ids.mould, machineId: null, secPerPart: 15, setupMin: 45 }, db);
     let mould = await db.mould.findUniqueOrThrow({ where: { id: ids.mould } });

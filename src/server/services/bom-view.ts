@@ -28,7 +28,7 @@ export interface BomRow extends BomSpec {
   defaultQty: number;
   /** Seconds to make one part; null when neither the BOM nor its mould says. */
   secPerPart: number | null;
-  /** Parts per hour where they are set: any machine (the mould's own), then machines with a time of their own (Moulds & Machines). */
+  /** Parts per hour where they are set: default (the mould's own), then machines with a time of their own (Moulds & Machines). */
   rates: MachineRate[];
   customers: { id: string; code: string; name: string }[];
   alternates: BomAltView[];
