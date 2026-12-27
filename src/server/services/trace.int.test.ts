@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
+import { addProof, podPos } from "./pod";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { completeDispatch, createDispatch, scanBox } from "./dispatch";
 import { packBoxes } from "./fg";
@@ -285,6 +287,15 @@ describe("the sequence from PO to POD", () => {
     const pod = (await chain(lot.lotNumber)).stages[11];
     expect(pod.state).not.toBe("done");
     expect(pod.doc).toBe("No proof of delivery recorded");
+  });
+
+  it("shows the proof of delivery on the load it was signed for", async () => {
+    const { lot, d } = await story(), [po] = (await podPos(db)).filter((p) => p.poNumber === "CPO-0871");
+    await addProof({ poKey: po.key, dispatchIds: [d.id], number: "R-77", receivedOn: new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10), fileRef: `file:${randomUUID()}.pdf` }, db);
+    const t = await chain(lot.lotNumber);
+    expect(t.stages[11]).toMatchObject({ doc: "R-77", state: "active" }); // the rest of the run is still here
+    expect(t.stages[11].facts[0].href).toMatch(/^\/api\/v1\/files\//);
+    expect(t.stages[11].notes).toEqual([]);
   });
 
   it("shows an order nothing was made for, with the stages to come", async () => {

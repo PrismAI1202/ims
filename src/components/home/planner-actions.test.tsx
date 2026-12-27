@@ -24,12 +24,11 @@ describe("PlannerActions (Quick actions)", () => {
     ]);
   });
 
-  it("marks the actions that are not built yet as coming soon", () => {
+  it("has no action left that is not built yet", () => {
     render(<PlannerActions user={userFor("PLANNER")} />);
     const nav = screen.getByRole("navigation", { name: "Quick actions" });
-    expect(within(nav).getByRole("link", { name: /Month Planning/ }).textContent).not.toMatch(/Coming soon/);
-    expect(within(nav).getByRole("link", { name: /Close order/ }).textContent).toMatch(/Coming soon/);
-    expect(within(nav).getByRole("link", { name: /^Materials to buy/ }).textContent).not.toMatch(/Coming soon/);
+    expect(within(nav).getByRole("link", { name: /Close order/ })).toHaveAttribute("href", "/orders/close");
+    expect(nav.textContent).not.toMatch(/Coming soon/);
   });
 
   it("shows nothing to a role that can open none of these screens", () => {

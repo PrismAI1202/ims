@@ -100,7 +100,7 @@ async function plannedJobs(db: Db, reqs: { id: string; planSlotId: string | null
   return new Map(asked.flatMap((r) => {
     const job = r.planSlotId ? labels.get(r.planSlotId) : undefined;
     const stages = r.lines.map((l) => l.stage), after = stages.includes("MOULDING") ? "" : stages.includes("ASSEMBLY") ? ", for assembly" : stages.includes("PACKING") ? ", for packing" : "";
-    const what = job ? `${job.run} · ${job.part} · ${job.po === "stock" ? "For stock" : job.po}, ${job.end <= now.getTime() ? "ended" : job.start <= now.getTime() ? "running" : `starts ${fmtMoment(job.start)}`}${after}` : r.poNumbers.join(", ");
+    const what = job ? `${job.run} · ${job.part} · ${job.po === "stock" ? "For stock" : job.po}, ${job.end <= now.getTime() ? "ended" : job.start <= now.getTime() ? "planned for now" : `starts ${fmtMoment(job.start)}`}${after}` : r.poNumbers.join(", ");
     return what ? [[r.id, { text: r.reason ? `${what} (${r.reason})` : what, start: job?.start ?? null }] as const] : [];
   }));
 }

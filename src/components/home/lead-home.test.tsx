@@ -22,7 +22,7 @@ describe("Production lead's My work", () => {
   });
   it("shows each machine now and next, with a way to ask for the material, and names the idle ones", () => {
     const m: LeadMachine[] = [
-      { id: "1", code: "M-01", now: { id: "a", kind: "JOB", part: "Cap", po: "PO-1", end: 0, qty: 1000, booked: 200, due: 600, behind: true, state: "given" }, next: { id: "b", kind: "JOB", part: "Nozzle", start: 0, setupMin: 60, qty: 500, state: "ask", short: 1 } },
+      { id: "1", code: "M-01", now: { id: "a", kind: "JOB", part: "Cap", po: "PO-1", end: 0, qty: 1000, booked: 200, due: 600, behind: true, notStarted: false, state: "given" }, next: { id: "b", kind: "JOB", part: "Nozzle", start: 0, setupMin: 60, qty: 500, state: "ask", short: 1 } },
       { id: "2", code: "M-02", now: null, next: null },
     ];
     render(<LeadMachinesView machines={m} planLink askLink />);

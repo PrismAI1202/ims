@@ -10,6 +10,7 @@ import { requireViewWith, requirePermission, runAction } from "@/server/auth/gua
 import { DomainError } from "@/server/services/inventory";
 import { cancelDispatch, completeDispatch, dispatchProgress, scanBox, unscanBox, updateTransport } from "@/server/services/dispatch";
 import { boxesToLoad, loadCheck, requestPdir } from "@/server/services/pdir";
+import { fileUrl } from "@/server/services/storage";
 import { pushAfter } from "@/server/push";
 import { qualityHref } from "@/lib/quality-tabs";
 import { DispatchCheck } from "@/components/dispatch-check";
@@ -89,7 +90,7 @@ export default async function DispatchDetail({
 }: { params: Promise<{ id: string }>; searchParams: Promise<{ error?: string; ok?: string }> }) {
   const user = await requireViewWith("orders", "dispatch.manage");
   const [{ id }, { error, ok }] = await Promise.all([params, searchParams]);
-  const d = await db.dispatch.findUnique({ where: { id }, include: { customer: true } });
+  const d = await db.dispatch.findUnique({ where: { id }, include: { customer: true, proofs: { where: { removedAt: null } } } });
   if (!d) notFound();
   const [progress, check, crates] = await Promise.all([
     dispatchProgress(id), d.pdirRequired ? loadCheck(id) : null, db.item.findMany({ where: { category: "RETURNABLE", active: true }, orderBy: { code: "asc" } }),
@@ -227,6 +228,8 @@ export default async function DispatchDetail({
           <div className="flex flex-wrap gap-2">
             <Link className={btnSecondaryCls} target="_blank" href={`/dispatch/${d.id}/dc`}>Delivery challan &amp; packing list</Link>
             <DownloadLink href={`/api/v1/dispatch/${d.id}/eway`}>Download e-way bill data (JSON)</DownloadLink>
+            {d.proofs.map((p) => <a key={p.id} className={btnSecondaryCls} target="_blank" rel="noreferrer" href={fileUrl(p.fileRef)}>Proof of delivery{p.number ? ` ${p.number}` : ""}</a>)}
+            {d.status === "DISPATCHED" && d.proofs.length === 0 && <Link className={btnSecondaryCls} href={`/orders/close?q=${encodeURIComponent(d.dcNumber)}`}>Upload proof of delivery</Link>}
           </div>
         </Card>
       )}

@@ -85,7 +85,8 @@ export function allocatePart(lines: LineIn[], pools: PartPools, today: Date): Ma
   return out;
 }
 
-export type PoState = "delivered" | "overdue" | "at-risk" | "on-track" | "not-started";
+/** `delivered`: all sent, waiting for proof of delivery. `closed`: proved too (lib/pod.ts; the loader sets it, not `poStatus`). */
+export type PoState = "closed" | "delivered" | "overdue" | "at-risk" | "on-track" | "not-started";
 
 /** Where a PO stands, from its delivery weeks: the worst of them. */
 export function poStatus(weeks: (Omit<LineProgress, "toDo" | "mouldingNow" | "linked"> & { dueDate: string; qty: number })[], today: Date): PoState {

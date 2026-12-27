@@ -21,7 +21,7 @@ import { WeightInput } from "@/components/weight-input";
 import { RANGES, shiftAt, type Range } from "@/lib/production-day";
 import { fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { href, matches } from "@/lib/url";
-import { extraWorkAction, logStopAction, undoBookingAction } from "./actions";
+import { startAction, extraWorkAction, logStopAction, undoBookingAction } from "./actions";
 import { TakeBack } from "@/components/production/take-back";
 import { JobPanel } from "./job-panel";
 
@@ -61,13 +61,14 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
         <CreatePanel id="extra"><ExtraWork machines={machines} shift={shiftAt(now.getTime())} /></CreatePanel>
         {canLog && <CreatePanel id="downtime"><StopForm machines={machines} moulds={moulds} today={plantDay(now.getTime())} shift={shiftAt(now.getTime())} /></CreatePanel>}
         </div>
-        {history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} mr={sp.mr} now={now} plan={plan} material={material} demandLink={canView(user, "demand")} />}
+        {history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} mr={sp.mr} now={now} plan={plan} material={material} demandLink={canView(user, "demand")} canStart={can(user, "production.book")} />}
       </ProductionFrame>
     </CreateProvider>
   );
 }
 
-async function Plan({ range, open, mr, now, plan, material, demandLink }: {
+async function Plan({ range, open, mr, now, plan, material, demandLink, canStart }: {
+  canStart: boolean;
   range: Range; open?: string; mr?: string; now: Date; plan: Awaited<ReturnType<typeof loadPlan>>; /** Null for someone who doesn't ask for material. */ material: Awaited<ReturnType<typeof jobMaterials>> | null; demandLink: boolean;
 }) {
   const { jobs, today, unanswered, idle } = await productionPlan(range, db, now, plan);
@@ -75,8 +76,9 @@ async function Plan({ range, open, mr, now, plan, material, demandLink }: {
   const asks = Object.fromEntries((material?.jobs ?? []).map((j) => [j.id, j.state])), slip = material ? await findRun(plan, material.jobs, mr) : undefined;
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
         <StatTile n={today.running + today.behind} label="Running now" className={TONE_CLASS.info} />
+        <StatTile n={today.notStarted} label="Not started on time" className={TONE_CLASS[today.notStarted ? "warn" : "neutral"]} />
         <StatTile n={today.behind} label="Behind the plan" className={TONE_CLASS[today.behind ? "danger" : "neutral"]} />
         <StatTile n={today.done} label="Done today" className={TONE_CLASS[today.done ? "ok" : "neutral"]} />
         <StatTile n={today.notDone} label="Not done today" className={TONE_CLASS[today.notDone ? "warn" : "neutral"]} />
@@ -85,7 +87,7 @@ async function Plan({ range, open, mr, now, plan, material, demandLink }: {
       {unanswered > 0 && (range === "past"
         ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "is" : "are"} marked Time over. Book the production, then say if each one is done.</p>
         : <p className="text-sm text-ink-2">{n(unanswered)} past job{unanswered === 1 ? " is" : "s are"} not marked done or not done. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See them</Link></p>)}
-      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} canRequest={!!material} />
+      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} canRequest={!!material} start={canStart ? startAction : undefined} />
       {slip && <JobRequestPanel job={slip} today={material!.today} back={base} demandLink={demandLink} />}
       {job && <JobPanel key={job.id} job={job} range={range} closeHref={base} now={now.getTime()} />}
       {((open && !job) || (mr && !slip)) && <p role="status" className="text-sm text-ink-3">That job is not in this list any more. <Link href={base} scroll={false} className="font-semibold text-accent">Close</Link></p>}

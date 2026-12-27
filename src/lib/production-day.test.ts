@@ -24,6 +24,13 @@ describe("jobStatus", () => {
     expect(jobStatus(r, null, 100, NOW, 480)).toBe("behind"); // 167 were due four hours in
     expect(jobStatus(r, null, 160, NOW, 480)).toBe("running");
   });
+  it("runs only once it is started: Start pressed, or parts booked", () => {
+    const j = run("1", 11, 24);
+    expect(jobStatus(j, null, 0, NOW, 480)).toBe("notStarted");
+    expect(jobStatus(j, null, 0, NOW, 480, j.start + 40 * 60_000)).toBe("running");
+    expect(jobStatus(j, null, 5, NOW, 480)).toBe("running");
+    expect(jobStatus(j, null, 0, NOW, 480, j.start - 5 * HOUR)).toBe("notStarted"); // started, then moved to a later time
+  });
   it("asks for an answer once the time is over, and then shows it", () => {
     expect(jobStatus(run("1", 0, 11), null, 900, NOW, 480)).toBe("over");
     expect(jobStatus(run("1", 0, 11), null, 1000, NOW, 480)).toBe("done");

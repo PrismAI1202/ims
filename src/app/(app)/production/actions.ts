@@ -6,7 +6,7 @@ import { requirePermission, runAction } from "@/server/auth/guard";
 import { pushAfter } from "@/server/push";
 import { logDowntime } from "@/server/services/downtime";
 import { DomainError } from "@/server/services/inventory";
-import { closeJob, editJob, giveMoreTime, reopenJob, undoBooking, type PlanNews } from "@/server/services/job-run";
+import { closeJob, editJob, giveMoreTime, reopenJob, startJob, undoBooking, undoStart, type PlanNews } from "@/server/services/job-run";
 import { mouldRows, pmStatus } from "@/server/services/maintenance";
 import { bookProduction, type BookProductionInput } from "@/server/services/production";
 import { fromInput } from "@/lib/plant-time";
@@ -80,6 +80,22 @@ export async function extraWorkAction(f: FormData) {
     if (note.length < 3) throw new DomainError("Say why this work is not on the plan.", ["note"]);
     said = await book(f, user.id, { note });
   });
+}
+
+export async function startAction(f: FormData) {
+  const user = await requirePermission("production.book");
+  const what = await nameOf.job(text(f, "job"));
+  let early = false;
+  return runAction(back(f), () => `Started: ${what}.${early ? " It was planned for later, so the plan moved up and the planner will see it." : ""}`, async () => {
+    const news = await startJob(text(f, "job"), user.id);
+    early = !!news;
+    tellPlanner(news, user.id);
+  });
+}
+export async function undoStartAction(f: FormData) {
+  await requirePermission("production.book");
+  const what = await nameOf.job(text(f, "job"));
+  return runAction(back(f), `Not started: ${what}.`, async () => { await undoStart(text(f, "job")); });
 }
 
 async function close(f: FormData, result: "DONE" | "NOT_DONE") {

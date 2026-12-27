@@ -9,7 +9,7 @@ import { Form } from "@/components/form";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { Badge, Card, Eyebrow, Mono, ScrollArea } from "@/components/ui";
 import type { HomeUser } from "@/components/home/types";
-import { backToWipAction, sendForAssemblyAction, sendToFgAction } from "./actions";
+import { assemblyFinishedAction, assemblyNotFinishedAction, backToWipAction, sendForAssemblyAction, sendToFgAction } from "./actions";
 
 const DAY = 86_400_000;
 const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 });
@@ -37,8 +37,8 @@ function assemblyLots(rows: AtAssembly[]): AssemblyLot[] {
   const lots = new Map<string, AssemblyLot & { nos: { lot: string; no: number }[] }>();
   for (const r of rows) {
     const name = r.parent ?? r.lotNumber, key = `${name}:${r.passed}`;
-    const lot = lots.get(key) ?? lots.set(key, { lotNumber: name, code: r.code, qty: 0, since: r.since.toISOString().slice(0, 10), note: r.note, hold: false, passed: r.passed, packs: [], nos: [] }).get(key)!;
-    lot.qty += r.qty; lot.hold ||= r.hold;
+    const lot = lots.get(key) ?? lots.set(key, { lotNumber: name, code: r.code, qty: 0, assembled: 0, since: r.since.toISOString().slice(0, 10), note: r.note, hold: false, passed: r.passed, packs: [], nos: [] }).get(key)!;
+    lot.qty += r.qty; lot.assembled += r.assembled; lot.hold ||= r.hold;
     lot.nos.push({ lot: r.lotNumber, no: r.packNo ?? 0 });
   }
   return [...lots.values()].map(({ nos, ...l }) => ({ ...l, packs: nos.sort((a, b) => a.no - b.no).map((p) => p.lot) }));
@@ -148,11 +148,11 @@ export async function SendSection({ user, store, error, ok }: { user: HomeUser; 
 
       <section id="assembly" className="scroll-mt-4 space-y-2">
         <Eyebrow>AT ASSEMBLY</Eyebrow>
-        <p className="max-w-3xl text-sm text-ink-2">These parts still count as ours. When they are assembled, QA checks them (Quality › Final QC): bad parts leave stock, and passed lots wait here for you to put away in WIP or move to FG.</p>
+        <p className="max-w-3xl text-sm text-ink-2">These parts still count as ours. Press Assembly finished when they are assembled, all or part of a lot, and QA checks them (Quality › Final QC): bad parts leave stock, and passed lots wait here for you to put away in WIP or move to FG.</p>
         {out.length === 0 ? <Card><p className="text-sm text-ink-3">Nothing is at assembly. Use “Send for assembly” on a WIP lot above.</p></Card> : (
           <ul className="divide-y divide-line overflow-hidden rounded-[14px] bg-white text-sm">
             {assemblyLots(out).map((t) => (
-              <AssemblyRow key={t.lotNumber} lot={t} back={back} action={backToWipAction} canMove={canMove}
+              <AssemblyRow key={`${t.lotNumber}:${t.passed}:${t.assembled}`} lot={t} back={back} action={backToWipAction} finished={assemblyFinishedAction} notFinished={assemblyNotFinishedAction} canMove={canMove}
                 wipBins={binChoices(wipBins, t.code, inBins)} fgBins={binChoices(fgBins, t.code, inBins)} />
             ))}
           </ul>

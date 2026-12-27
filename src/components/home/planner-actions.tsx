@@ -8,7 +8,7 @@ const ACTIONS: HomeAction[] = [
   { href: "/mrp", label: "Materials to buy", sub: "Stock vs need: what to ask the store for, by when", view: "mrp", icon: Calculator },
   { href: "/planning/month", label: "Month Planning", sub: "The next 30 days on every machine", view: "planning", icon: CalendarRange },
   { href: "/planning", label: "Plan", sub: "Which job runs on which machine, and when", view: "planning", icon: CalendarDays },
-  { href: "/orders/close", label: "Close order", sub: "Upload the customer's proof of delivery", view: "orders", icon: FileCheck2, soon: true },
+  { href: "/orders/close", label: "Close order", sub: "Upload the customer's proof of delivery", view: "orders", icon: FileCheck2 },
 ];
 
 export const PlannerActions = ({ user }: HomeProps) => <ActionCards user={user} actions={ACTIONS} />;

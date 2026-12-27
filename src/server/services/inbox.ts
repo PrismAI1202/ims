@@ -1,3 +1,4 @@
+import { needsPod, podPos } from "./pod";
 import { requestsToIssue } from "./issue-desk";
 import { qualityHref } from "@/lib/quality-tabs";
 import { storeByKind, storeOfCategory, type StoreKind } from "@/lib/stores";
@@ -152,7 +153,11 @@ const TASKS: TaskDef[] = [
     count: (db) => pdirWaiting(db),
   },
   {
-    key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("finalqc"), title: "Parts at assembly waiting for Final QC", sub: "Good ones go back to the store, failed ones to regrind or scrap",
+    key: "pod", view: "orders", perm: "dispatch.manage", kind: "act", href: "/orders/close", title: "Orders waiting for proof of delivery", sub: "Upload the copy the customer signed to close the order",
+    count: async (db) => (await podPos(db)).filter(needsPod).length,
+  },
+  {
+    key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("finalqc"), title: "Assembled parts waiting for Final QC", sub: "Good ones go back to the store, failed ones to regrind or scrap",
     count: async (db) => (await pendingCounts(db)).FINAL_QC,
   },
   {

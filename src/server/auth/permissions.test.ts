@@ -85,7 +85,7 @@ describe("role home and tabs", () => {
     expect(tasksFor(role("STORE_INCHARGE"))).not.toContain("qc");
     expect(tasksFor(role("QA_INSPECTOR"))).toEqual(expect.arrayContaining(["qc", "scrap", "grades"]));
     expect(tasksFor(role("PRODUCTION_LEAD"))).toEqual(expect.arrayContaining(["my-requests", "pm"]));
-    expect(tasksFor(role("DISPATCH_OFFICER"))).toEqual(["loading", "fg-ready"]);
+    expect(tasksFor(role("DISPATCH_OFFICER"))).toEqual(["pod", "loading", "fg-ready"]);
     // the new hand-overs: counts go to Admin and Store, rejects to Store, every check to QA
     expect(tasksFor(role("ADMIN"))).toContain("adjustments");
     expect(tasksFor(role("STORE_INCHARGE"))).toContain("adjustments");

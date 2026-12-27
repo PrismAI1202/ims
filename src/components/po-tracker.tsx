@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { ChevronRight, Play } from "lucide-react";
 import type { PartRow, PoSummary, WeekCell } from "@/server/services/po-tracker";
@@ -16,7 +17,7 @@ import { useSort } from "@/components/use-sort";
 
 const STATUS: Record<PoState, { label: string; tone: "danger" | "warn" | "ok" | "info" | "neutral" }> = {
   overdue: { label: "Overdue", tone: "danger" }, "at-risk": { label: "At risk", tone: "warn" }, "on-track": { label: "On track", tone: "info" },
-  "not-started": { label: "Not started", tone: "neutral" }, delivered: { label: "Delivered", tone: "ok" },
+  "not-started": { label: "Not started", tone: "neutral" }, delivered: { label: "Waiting for POD", tone: "warn" }, closed: { label: "Closed", tone: "ok" },
 };
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const day = (iso: string) => `${Number(iso.slice(8, 10))} ${MON[Number(iso.slice(5, 7)) - 1]}`;
@@ -57,7 +58,7 @@ const poColumns = (today: string, openKey: string | null): Column<PoSummary>[] =
   { key: "notPlanned", header: "Not planned", card: "meta", align: "right", cell: (r) => <Qty v={r.notPlanned} label="Not planned" tone="font-semibold text-danger-ink" /> },
   { key: "ordered", header: "Ordered", card: "meta", align: "right", cell: (r) => <Qty v={r.qty} label="Ordered" /> },
 ];
-const RANK: PoState[] = ["overdue", "at-risk", "on-track", "not-started", "delivered"];
+const RANK: PoState[] = ["overdue", "at-risk", "on-track", "not-started", "delivered", "closed"];
 const poSort: SortBy<PoSummary> = {
   po: { of: (r) => r.poNumber, first: "asc" }, customer: { of: (r) => r.customer, first: "asc" }, due: { of: (r) => r.nextDue, first: "asc" }, left: { of: (r) => r.left, first: "desc" },
   partsLeft: { of: (r) => r.partsLeft, first: "desc" }, ready: { of: (r) => r.ready, first: "desc" }, qc: { of: (r) => r.waitingQc, first: "desc" }, wip: { of: (r) => r.wip + r.assembly, first: "desc" }, planned: { of: (r) => r.planned, first: "desc" },
@@ -163,6 +164,7 @@ function PoDetail({ po, got, today, onRetry }: { po: PoSummary; got: Loaded; tod
           {n(po.delivered)} of {n(po.qty)} delivered{po.poDate && `. PO date ${day(po.poDate)}`}{po.closeDate && `, closes by ${day(po.closeDate)}`}{po.forecast > 0 && `. Next month, not firm yet: ${n(po.forecast)}`}
           {po.notes && <span className="block text-xs text-ink-3">{po.notes}</span>}
         </span>
+        {po.delivered > 0 && <Link href={`/orders/close?po=${encodeURIComponent(po.key)}`} className={cn(btnSecondaryCls, "inline-flex items-center")}>{po.status === "closed" ? "See proof of delivery" : "Upload proof of delivery"}</Link>}
         {unfinished.length > 0 && unfinished.length < parts.length && (
           <button type="button" aria-pressed={all} onClick={() => setAll(!all)} className="min-h-10 cursor-pointer font-semibold text-accent">{all ? `Show only the ${unfinished.length} not finished` : `Show all ${parts.length} parts`}</button>
         )}

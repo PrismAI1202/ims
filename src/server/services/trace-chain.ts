@@ -6,6 +6,7 @@ import { storeOfLocation } from "@/lib/stores";
 import { checkHref, type QualityTab } from "@/lib/quality-tabs";
 import { AT, creditShipments, flowOf, resolveStages, STAGES, statusLine, traceHref, type FlowPart, type RawState, type StageState } from "@/lib/trace";
 import { bookingOf } from "./fg";
+import { fileUrl } from "./storage";
 import { whereKey } from "./po-tracker";
 import { recallView, type RecallView, type Tone } from "./trace-recall";
 import { findCode, type Found } from "./trace-find";
@@ -418,9 +419,19 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
     });
   } else put("todo", { doc: "Not dispatched yet", who: "Dispatch", facts: due && made ? [{ label: "Due", value: dueDay(due.dueDate) }] : [] });
 
-  // 12 · Proof of delivery. Nothing in the system records one yet, so this stage never claims to be done.
+  // 12 · Proof of delivery: done when every load these parts went on has one and none are left here.
   const back = lines.length ? await db.lot.findMany({ where: { podRef: { not: null }, returnForId: { in: lines.map((l) => l.id) } }, select: { podRef: true, lotNumber: true } }) : [];
-  put("todo", { doc: sent > 0 ? "No proof of delivery recorded" : "After dispatch", who: po?.lines[0]?.customer.name ?? "Customer", facts: back.map((b) => ({ label: `Return ${b.lotNumber}`, value: `POD ${b.podRef}`, q: b.lotNumber })), notes: sent > 0 ? [{ tone: "info", text: "The system doesn't keep delivery proofs yet, so it can't say whether the customer received and signed for this load." }] : [] });
+  const loadIds = loads.map((l) => l.d.id), pods = loadIds.length ? await db.proofOfDelivery.findMany({ where: { removedAt: null, dispatches: { some: { id: { in: loadIds } } } }, orderBy: { receivedOn: "asc" }, include: { dispatches: { select: { id: true, dcNumber: true } } } }) : [];
+  const unproved = loads.filter((l) => !pods.some((p) => p.dispatches.some((x) => x.id === l.d.id))), delivered = loads.length > 0 && unproved.length === 0 && held <= 0;
+  put(delivered ? "done" : pods.length ? "active" : "todo", {
+    doc: pods.length ? (some(pods.map((p) => p.number), 3) === "—" ? "Signed copy on file" : some(pods.map((p) => p.number), 3)) : sent > 0 ? "No proof of delivery recorded" : "After dispatch",
+    who: po?.lines[0]?.customer.name ?? "Customer", when: pods.length ? dueDay(pods.at(-1)!.receivedOn) : "",
+    facts: [
+      ...pods.map((p) => ({ label: p.number ? `POD ${p.number}` : "Signed copy", value: `Received ${dueDay(p.receivedOn)}, for ${p.dispatches.map((x) => x.dcNumber).join(", ")}${p.note ? `. ${p.note}` : ""}`, href: fileUrl(p.fileRef) })),
+      ...back.map((b) => ({ label: `Return ${b.lotNumber}`, value: `POD ${b.podRef}`, q: b.lotNumber })),
+    ],
+    notes: unproved.length ? [{ tone: "info", text: `No signed proof yet for ${some(unproved.map((l) => l.d.dcNumber))}. The Planner or Dispatch uploads it under Orders, Close order.` }] : [],
+  });
 
   const states = resolveStages(raw);
   const stages = STAGES.map((x, i): StageView => ({ ...x, ...st[i], state: states[i], chip: STATE_CHIP[states[i]], here: i === s.at }));
@@ -438,7 +449,7 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
     kind: "CHAIN", type: s.type, code: s.code,
     line: [partCode, po?.lines[0]?.customer.name, poNo, lead && lead !== s.code ? lead : null, !s.choices && choices && choices.lots.length > 1 && at >= 0 ? `lot ${at + 1} of ${choices.lots.length}` : null].filter(Boolean).join(" · "),
     status: statusLine(states),
-    sub: hold ? "On QA hold" : sent > 0 && held <= 0 ? "Shipped · no proof of delivery recorded" : sent > 0 ? `${fmt(sent)} shipped, ${fmt(held)} still here` : held > 0 ? `${fmt(held)} parts here` : made ? "Nothing left in stock" : `Up next: ${STAGES[Math.max(states.indexOf("next"), states.indexOf("active"), 0)].name}`,
+    sub: hold ? "On QA hold" : sent > 0 && held <= 0 ? (delivered ? "Delivered · proof on file" : pods.length ? "Shipped · some proof of delivery missing" : "Shipped · no proof of delivery recorded") : sent > 0 ? `${fmt(sent)} shipped, ${fmt(held)} still here` : held > 0 ? `${fmt(held)} parts here` : made ? "Nothing left in stock" : `Up next: ${STAGES[Math.max(states.indexOf("next"), states.indexOf("active"), 0)].name}`,
     stages,
     flow: flowOf({
       made: run ? run.goodParts + run.rejectParts : 0,

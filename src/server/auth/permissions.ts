@@ -191,6 +191,9 @@ export function canView(user: Viewer, view: string): boolean {
   return !!user && isViewKey(view) && user.views.includes(view);
 }
 
+/** May add proof of delivery, which closes a customer PO: whoever keeps the customer orders, and dispatch. The store plans purchases too, but not this. */
+export const mayCloseOrders = (user: (Holder & Viewer)) => can(user, "dispatch.manage") || (canView(user, "demand") && can(user, "mrp.plan"));
+
 /** May see what we pay suppliers. The planner asks for material without it: choosing who to buy from, and for how much, is the store's. */
 export const seesCosts = (user: Holder) => (["po.manage", "po.approve", "price.buy", "price.approve", "masters.manage"] as const).some((p) => can(user, p));
 

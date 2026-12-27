@@ -180,6 +180,7 @@ model Customer {
   bomCustomers       BomCustomer[]
   masterBomCustomers MasterBomCustomer[]
   pdirRequired       Boolean             @default(false) // QA checks every load before it goes on the truck (automotive customers by default)
+  proofs             ProofOfDelivery[]
 }
 
 model Supplier {
@@ -840,12 +841,15 @@ enum RejectAction {
 // ───────── Stock ─────────
 
 model StockBalance {
-  id         String   @id @default(cuid())
-  lotId      String
-  lot        Lot      @relation(fields: [lotId], references: [id])
-  locationId String
-  location   Location @relation(fields: [locationId], references: [id])
-  qty        Decimal  @db.Decimal(14, 3)
+  id            String    @id @default(cuid())
+  lotId         String
+  lot           Lot       @relation(fields: [lotId], references: [id])
+  locationId    String
+  location      Location  @relation(fields: [locationId], references: [id])
+  qty           Decimal   @db.Decimal(14, 3)
+  assembledQty  Decimal   @default(0) @db.Decimal(14, 3) // at assembly only: how many of `qty` are assembled, so QA can check them
+  assembledAt   DateTime? // when the last of them were marked finished
+  assembledById String?
 
   @@unique([lotId, locationId])
 }
@@ -984,6 +988,27 @@ model Dispatch {
   returnables   ReturnableLedger[]
   pdirRequired  Boolean            @default(false) // the customer's setting when the load was made
   pdir          Pdir?
+  proofs        ProofOfDelivery[]
+}
+
+/// The customer's signed proof (POD) that deliveries of one PO arrived. A PO is closed once all of it is sent and every delivery has
+/// one (services/pod.ts); nothing stores "closed", so taking a wrong POD off opens the order again.
+model ProofOfDelivery {
+  id          String     @id @default(cuid())
+  poKey       String // lib/po-key.ts: the CustomerPo id, or "customerId|PO number" for older lines
+  customerId  String
+  customer    Customer   @relation(fields: [customerId], references: [id])
+  dispatches  Dispatch[] // the deliveries it proves; empty for goods sent before dispatches were recorded
+  number      String? // the customer's receipt or gate entry number
+  receivedOn  DateTime   @db.Date // when the customer received the goods
+  fileRef     String
+  note        String?
+  createdById String?
+  createdAt   DateTime   @default(now())
+  removedAt   DateTime? // uploaded by mistake; the file is kept
+  removedById String?
+
+  @@index([poKey])
 }
 
 /// The pre-dispatch check (PDIR) of one load. See services/pdir.ts.
@@ -1338,6 +1363,10 @@ model PlanSlot {
   resultNote String? // why it is not done, or was finished with fewer parts
   closedAt   DateTime?
   closedById String?
+
+  // When someone at the machine pressed Start, and who. Null with parts booked = it ran, nobody pressed Start.
+  startedAt   DateTime?
+  startedById String?
 
   materialRequests MaterialRequest[]
   bookings         ProductionBooking[]

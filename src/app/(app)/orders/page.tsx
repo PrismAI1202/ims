@@ -220,7 +220,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const parties = orderParties(sideRows);
 
   // Customer POs: the same tracker as Customer demand, so a PO opens into its parts and weeks.
-  const trackFilter = (TRACKER_FILTERS.find(([k]) => k === sp.state)?.[0] ?? (sp.state === "closed" ? "delivered" : "open")) as TrackerFilter;
+  const trackFilter = (TRACKER_FILTERS.find(([k]) => k === sp.state)?.[0] ?? "open") as TrackerFilter;
   const track = side === "out" && outView === "pos" ? await poTracker({ filter: trackFilter, q: sp.q?.trim() || undefined, customerId: sp.party || undefined }) : null;
   const customers = side === "out" && outView === "pos" ? await db.customer.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : [];
   const drafts = track && canCustomer && !sp.q && !sp.party ? await draftPos() : [];

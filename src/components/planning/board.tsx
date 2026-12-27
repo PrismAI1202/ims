@@ -362,7 +362,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
           </div>
           {ctx.machines.length === 0 && <p className="text-sm text-ink-3">There are no machines yet. Add them under Moulds &amp; Machines, Machines.</p>}
           <ul className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-ink-2" aria-label="What the colours mean">
-            {([["waiting", "Waiting"], ["running", "Running now"], ["late", "Finishes late"], ["blocked", "Maintenance or trial"], ["done", "Finished"], ["notDone", "Not done"]] as const).map(([k, t]) => <li key={k} className="flex items-center gap-1.5"><span aria-hidden className={cn("size-3.5 rounded border", STYLE[k])} />{t}</li>)}
+            {([["waiting", "Not started"], ["running", "Running now"], ["late", "Finishes late"], ["blocked", "Maintenance or trial"], ["done", "Finished"], ["notDone", "Not done"]] as const).map(([k, t]) => <li key={k} className="flex items-center gap-1.5"><span aria-hidden className={cn("size-3.5 rounded border", STYLE[k])} />{t}</li>)}
             <li className="flex items-center gap-1.5"><span aria-hidden className="h-3.5 w-5 rounded border border-border-strong text-ink-2" style={{ background: HATCH }} />Mould change</li>
             <li className="flex items-center gap-1.5"><span aria-hidden className="h-3.5 w-0.5 bg-danger" />Now</li>
             <li className="flex items-center gap-1.5"><TriangleAlert size={13} aria-hidden />Late or not enough material</li>
@@ -384,13 +384,13 @@ function Bar({ run, ctx, lines, box, vertical, pxDay, t0, late, clash, short, wa
 }) {
   const part = run.fgItemId ? ctx.parts[run.fgItemId] : undefined;
   const name = run.kind === "JOB" ? part?.code ?? "Job" : run.kind === "PM" ? "Maintenance" : "Trial";
-  const kind = outcome?.result === "NOT_DONE" ? "notDone" : run.end <= ctx.now ? "done" : run.kind !== "JOB" ? "blocked" : late || clash ? "late" : run.start < ctx.now ? "running" : "waiting";
+  const kind = outcome?.result === "NOT_DONE" ? "notDone" : run.end <= ctx.now ? "done" : run.kind !== "JOB" ? "blocked" : late || clash ? "late" : run.start < ctx.now && outcome?.started ? "running" : "waiting";
   const shown = run.end - Math.max(run.start, t0), setup = Math.max(0, run.start + run.setupMin * MIN - Math.max(run.start, t0));
   const room = vertical ? ((shown - setup) / DAY) * pxDay : Infinity; // height left for text under the mould change
   const amount = run.qty ? `${run.qty.toLocaleString("en-IN")} pcs` : run.note;
   const what = `${name}${run.qty ? ` ${run.qty.toLocaleString("en-IN")} pcs` : ""}`;
   const who = lines ? `, for ${lines[0].customer}, ${poName(lines[0])}${lines.length > 1 ? ` and ${lines.length - 1} more deliver${lines.length === 2 ? "y" : "ies"}` : ""}` : run.forStock ? ", for stock" : "";
-  const about = `${machine}, ${fmtMoment(run.start)} to ${fmtMoment(run.end)}${run.setupMin ? `, mould change ${fmtDuration(run.setupMin)}` : ""}${late ? ", finishes late" : ""}${clash ? ", mould in two places" : ""}${short ? ", not enough material" : waits ? ", waits for a delivery" : ""}${outcome ? `, ${outcome.made.toLocaleString("en-IN")} made` : ""}${kind === "notDone" ? ", not done" : ""}${who}`;
+  const about = `${machine}, ${fmtMoment(run.start)} to ${fmtMoment(run.end)}${run.setupMin ? `, mould change ${fmtDuration(run.setupMin)}` : ""}${late ? ", finishes late" : ""}${clash ? ", mould in two places" : ""}${short ? ", not enough material" : waits ? ", waits for a delivery" : ""}${outcome ? `, ${outcome.made.toLocaleString("en-IN")} made` : ""}${kind === "notDone" ? ", not done" : run.kind === "JOB" && run.start < ctx.now && run.end > ctx.now && !outcome?.started ? ", not started yet" : ""}${who}`;
   return (
     <button type="button" title={`${what}, ${about}`} aria-label={`${what}, ${about}`} onClick={onOpen}
       onPointerDown={(e) => { if (draggable && e.button === 0 && e.pointerType !== "touch") { e.preventDefault(); e.currentTarget.focus(); onGrab(vertical ? e.clientY : e.clientX); } }}

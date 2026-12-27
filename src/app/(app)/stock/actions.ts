@@ -4,7 +4,7 @@ import type { ReturnSource } from "@prisma/client";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
 import { DomainError, transferMany, transferStock, type BulkMove } from "@/server/services/inventory";
 import { addBin, removeBin, removeRack, renameBin, renameRack, renameShelf } from "@/server/services/masters";
-import { leaveAssembly, sendForAssembly } from "@/server/services/assembly";
+import { finishAssembly, leaveAssembly, sendForAssembly, undoFinish } from "@/server/services/assembly";
 import { saveDayCount } from "@/server/services/consumables";
 import { countAndStoreMany, receiveReturn, sendToFg } from "@/server/services/stores";
 import { pushAfter } from "@/server/push";
@@ -94,10 +94,24 @@ export async function sendToFgAction(formData: FormData) {
 
 export async function sendForAssemblyAction(formData: FormData) {
   const user = await requirePermission("stock.transfer");
-  return runAction(backOf(formData), `Sent ${qtyText(num(formData, "qty"))} of ${text(formData, "lotLabel") || text(formData, "lotNumber")} for assembly. QA checks them when they are assembled.`, async () => {
+  return runAction(backOf(formData), `Sent ${qtyText(num(formData, "qty"))} of ${text(formData, "lotLabel") || text(formData, "lotNumber")} for assembly. Press Assembly finished when they are assembled, and QA checks them.`, async () => {
     await sendForAssembly({ lotNumbers: formData.getAll("lotNumber").map(String), fromCode: text(formData, "fromCode"), qty: num(formData, "qty"), note: text(formData, "note"), userId: user.id });
-    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Parts sent for assembly", body: `${num(formData, "qty")} of ${text(formData, "lotLabel") || text(formData, "lotNumber")}. Check them once they are assembled.`, url: "/quality?tab=finalqc", tag: "assembly" });
   });
+}
+
+/** The parts are assembled (all, or as many as typed): they go to QA's Final QC list. */
+export async function assemblyFinishedAction(formData: FormData) {
+  const user = await requirePermission("stock.transfer");
+  const lot = text(formData, "lotLabel");
+  let done = 0;
+  return runAction(backOf(formData), () => `${qtyText(done)} of ${lot} assembled. QA checks them next.`, async () => {
+    done = await finishAssembly({ lotNumbers: formData.getAll("lotNumber").map(String), qty: num(formData, "qty"), userId: user.id });
+    pushAfter({ view: "quality", perm: "pdi.release", exceptUserId: user.id }, { title: "Assembled parts to check", body: `${qtyText(done)} of ${lot} are assembled and wait for Final QC.`, url: "/quality?tab=finalqc", tag: "assembly" });
+  });
+}
+export async function assemblyNotFinishedAction(formData: FormData) {
+  await requirePermission("stock.transfer");
+  return runAction(backOf(formData), `${text(formData, "lotLabel")} is being assembled again.`, async () => { await undoFinish(formData.getAll("lotNumber").map(String)); });
 }
 
 /** From assembly: back to WIP (sent by mistake, or kept in WIP once QA passed it), or to FG once QA passed it. */

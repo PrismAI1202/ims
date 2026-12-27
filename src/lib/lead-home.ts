@@ -12,7 +12,7 @@ export interface LeadBooking { machineId: string; fgItemId: string; at: number; 
 export interface LeadNow {
   id: string; kind: PlanRun["kind"]; part: string; po: string | null; end: number; qty: number; booked: number;
   due: number;                // parts the plan had made one shift ago, so a booking for them should be in by now
-  behind: boolean; state: JobState | null;
+  behind: boolean; /** Its time has come, but nobody pressed Start and no parts are booked. */ notStarted: boolean; state: JobState | null;
 }
 export interface LeadNext { id: string; kind: PlanRun["kind"]; part: string; start: number; setupMin: number; qty: number; state: JobState | null; short: number }
 export interface LeadMachine { id: string; code: string; now: LeadNow | null; next: LeadNext | null }
@@ -21,7 +21,7 @@ const KIND = { PM: "Maintenance", TRIAL: "Trial" } as const;
 
 /** Every machine with what it runs now and next (within 7 days): running ones first, then by when they start; idle ones last. */
 export function leadMachines(inp: {
-  now: number; shiftMin: number; machines: { id: string; code: string }[]; runs: PlanRun[]; jobs: LeadJob[]; partName: (fgItemId: string) => string; booked: LeadBooking[];
+  now: number; shiftMin: number; machines: { id: string; code: string }[]; runs: PlanRun[]; jobs: LeadJob[]; partName: (fgItemId: string) => string; booked: LeadBooking[]; /** Jobs someone pressed Start on. */ started: ReadonlySet<string>;
 }): LeadMachine[] {
   const jobs = new Map(inp.jobs.map((j) => [j.id, j]));
   const name = (r: PlanRun) => (r.kind === "JOB" ? (r.fgItemId ? inp.partName(r.fgItemId) : "Job") : KIND[r.kind]);
@@ -30,9 +30,10 @@ export function leadMachines(inp: {
     const cur = runs.find((r) => r.start <= inp.now), next = runs.find((r) => r.start > inp.now);
     const now = cur ? (() => {
       const booked = inp.booked.filter((b) => b.machineId === m.id && b.fgItemId === cur.fgItemId && b.at >= cur.start).reduce((a, b) => a + b.good, 0);
+      const notStarted = cur.kind === "JOB" && booked === 0 && !inp.started.has(cur.id);
       const due = qtyBetween(cur, cur.start, inp.now - inp.shiftMin * MIN), job = jobs.get(cur.id);
       // Parts are booked once a shift, and a little under the plan is normal.
-      return { id: cur.id, kind: cur.kind, part: name(cur), po: job?.po ?? null, end: cur.end, qty: cur.qty ?? 0, booked, due, behind: due > 0 && booked < due * 0.9, state: job?.state ?? null };
+      return { id: cur.id, kind: cur.kind, part: name(cur), po: job?.po ?? null, end: cur.end, qty: cur.qty ?? 0, booked, due, behind: !notStarted && due > 0 && booked < due * 0.9, notStarted, state: job?.state ?? null };
     })() : null;
     const job = next && jobs.get(next.id);
     return { id: m.id, code: m.code, now, next: next ? { id: next.id, kind: next.kind, part: name(next), start: next.start, setupMin: next.setupMin, qty: next.qty ?? 0, state: job?.state ?? null, short: job?.short ?? 0 } : null };
@@ -49,7 +50,8 @@ export function leadKpis(inp: {
   now: number; jobs: LeadJob[]; machines: LeadMachine[]; today: { good: number; reject: number }; moulds: { overdue: number; soon: number };
 }): KpiTile[] {
   const toAsk = inp.jobs.filter(notAsked), soon = toAsk.filter((j) => j.start < inp.now + DAY).length, later = toAsk.length - soon;
-  const behind = inp.machines.filter((m) => m.now?.behind), running = inp.machines.filter((m) => m.now?.kind === "JOB").length;
+  const behind = inp.machines.filter((m) => m.now?.behind), idle = inp.machines.filter((m) => m.now?.notStarted), running = inp.machines.filter((m) => m.now?.kind === "JOB" && !m.now.notStarted).length;
+  const some = (ms: LeadMachine[]) => `${ms.map((m) => m.code).slice(0, 4).join(", ")}${ms.length > 4 ? ` and ${ms.length - 4} more` : ""}`;
   const short = inp.jobs.filter((j) => j.short > 0).length;
   const made = inp.today.good + inp.today.reject;
   const tiles: KpiTile[] = [
@@ -58,8 +60,8 @@ export function leadKpis(inp: {
       sub: soon ? `Jobs running or starting in 24 hours${later ? `, ${n(later)} more this week` : ""}` : later ? `Next 24 hours covered, ${n(later)} later this week` : "Asked for every planned job",
     },
     {
-      key: "behind", label: "Behind the plan", value: n(behind.length), href: "/production", tone: behind.length ? "danger" : "ok", needsYou: behind.length > 0,
-      sub: behind.length ? `${behind.map((m) => m.code).slice(0, 4).join(", ")}${behind.length > 4 ? ` and ${behind.length - 4} more` : ""}: book production or log a stop` : running ? `${n(running)} running, bookings up to date` : "No job is running",
+      key: "behind", label: "Behind the plan", value: n(behind.length + idle.length), href: "/production", tone: behind.length + idle.length ? "danger" : "ok", needsYou: behind.length + idle.length > 0,
+      sub: behind.length + idle.length ? [behind.length && `${some(behind)}: book production or log a stop`, idle.length && `${some(idle)}: not started`].filter(Boolean).join(". ") : running ? `${n(running)} running, bookings up to date` : "No job is running",
     },
     {
       key: "moulds", label: inp.moulds.overdue ? "Moulds overdue for service" : "Moulds due for service", value: n(inp.moulds.overdue || inp.moulds.soon), href: "/maintenance",

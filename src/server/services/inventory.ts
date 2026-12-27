@@ -324,7 +324,8 @@ export async function moveWithin(
 ) {
   const from = await tx.stockBalance.findUnique({ where: { lotId_locationId: { lotId, locationId: fromId } } });
   if (!from || Number(from.qty) < qty) throw new DomainError("Insufficient stock in the source bin.");
-  await tx.stockBalance.update({ where: { id: from.id }, data: { qty: { decrement: qty } } });
+  // Leaving assembly, the parts not finished yet go first.
+  await tx.stockBalance.update({ where: { id: from.id }, data: { qty: { decrement: qty }, ...(Number(from.assembledQty) > 0 && { assembledQty: Math.min(Number(from.assembledQty), Number(from.qty) - qty) }) } });
   await tx.stockBalance.upsert({
     where: { lotId_locationId: { lotId, locationId: toId } },
     update: { qty: { increment: qty } },

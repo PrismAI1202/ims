@@ -82,6 +82,9 @@ async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: stri
       await add(tx, lot.id, undo.toLocationId!, -good, "TRANSFER", report, userId);
       await add(tx, from, undo.fromLocationId!, good, "TRANSFER", report, userId);
     }
+    // All of it had been assembled, so it waits for QA again, not for assembly.
+    const back = await tx.stockBalance.findUnique({ where: { lotId_locationId: { lotId: from, locationId: undo.fromLocationId! } } });
+    if (back) await tx.stockBalance.update({ where: { id: back.id }, data: { assembledQty: Math.min(Number(back.qty), Number(back.assembledQty) + Number(r.failQty ?? 0) + (from === lot.id ? 0 : good)) } });
     if (from === lot.id) {
       await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus ?? "PENDING", pdiNote: null, pdiById: null, pdiAt: null } });
       return lot.lotNumber;

@@ -12,7 +12,7 @@ import { JobOutcome } from "@/components/production/job-outcome";
 import { suggestBooking } from "@/lib/booking-suggestion";
 import { shiftAt, STATUS } from "@/lib/production-day";
 import { fmtMoment, HOUR, toInput } from "@/lib/plant-time";
-import { addPartsAction, doneAction, editJobAction, moreTimeAction, notDoneAction, reopenAction, undoBookingAction } from "./actions";
+import { addPartsAction, doneAction, editJobAction, moreTimeAction, notDoneAction, reopenAction, startAction, undoBookingAction, undoStartAction } from "./actions";
 import { TakeBack } from "@/components/production/take-back";
 
 const n = (x: number) => x.toLocaleString("en-IN");
@@ -44,12 +44,19 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
         </div>
         <ProgressBar value={Math.min(job.made, job.qty)} max={job.qty} />
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
-          {job.never ? <><dt className="text-ink-3">Time</dt><dd>Never started</dd></> : <><dt className="text-ink-3">Starts</dt><dd>{fmtMoment(job.start)}</dd><dt className="text-ink-3">{job.closedAt ? "Ended" : "Finishes"}</dt><dd>{fmtMoment(job.end)}</dd></>}
+          {job.never ? <><dt className="text-ink-3">Time</dt><dd>Never started</dd></> : <><dt className="text-ink-3">{started ? "Planned start" : "Starts"}</dt><dd>{fmtMoment(job.start)}</dd>{(job.startedAt || (started && job.made > 0)) && <><dt className="text-ink-3">Started</dt><dd>{job.startedAt ? `${fmtMoment(job.startedAt)}${job.startedBy ? ` by ${job.startedBy}` : ""}` : "Time not recorded"}</dd></>}<dt className="text-ink-3">{job.closedAt ? "Ended" : "Finishes"}</dt><dd>{fmtMoment(job.end)}</dd></>}
           <dt className="text-ink-3">For PO</dt><dd>{job.po === "stock" ? "Stock" : job.po}</dd>
           <dt className="text-ink-3">Mould</dt><dd>{job.mould}</dd>
           {job.note && <><dt className="text-ink-3">Reason</dt><dd>{job.note}</dd></>}
         </dl>
         {job.closedAt && <Form action={reopenAction}>{hidden}<button className={btnSecondaryCls}>Open again</button></Form>}
+        {(job.status === "notStarted" || job.status === "waiting") && (
+          <Form action={startAction} className="space-y-1.5">{hidden}
+            <button className={job.status === "notStarted" ? btnCls : btnSecondaryCls}>{job.status === "notStarted" ? "Start" : "Start now"}</button>
+            <p className="text-[13px] text-ink-3">{job.status === "notStarted" ? "Press it when work on the machine begins, mould change included." : "It is planned for later. If it is starting early, the plan moves up and the planner is told."}</p>
+          </Form>
+        )}
+        {job.startedAt && job.made === 0 && !job.closedAt && <Form action={undoStartAction}>{hidden}<button className="min-h-10 cursor-pointer text-[13px] font-semibold text-accent">Started by mistake? Take it back</button></Form>}
       </Card>
 
       {/* What was booked on this job, each with Take back for an entry made by mistake (twice, or on the wrong job). */}

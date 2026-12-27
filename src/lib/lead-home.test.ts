@@ -8,8 +8,8 @@ const run = (id: string, machineId: string, from: number, to: number, o: Partial
   ({ id, machineId, kind: "JOB", start: at(from), end: at(to), setupMin: 0, qty: (to - from) * 100, fgItemId: "cap", mouldId: null, demandLineId: null, note: "", ...o });
 const job = (id: string, start: number, o: Partial<LeadJob> = {}): LeadJob => ({ id, start: at(start), part: "Cap", po: "PO-1", state: "ask", short: 0, ...o });
 const machines = ["M-01", "M-02", "M-03", "M-04"].map((code) => ({ id: code, code }));
-const rows = (runs: PlanRun[], good = 0, from = -1) => leadMachines({
-  now: NOW, shiftMin: 480, machines, runs, jobs: runs.filter((r) => r.kind === "JOB").map((r) => job(r.id, 0)), partName: () => "Cap",
+const rows = (runs: PlanRun[], good = 0, from = -1, started = new Set(runs.map((r) => r.id))) => leadMachines({
+  now: NOW, shiftMin: 480, machines, runs, jobs: runs.filter((r) => r.kind === "JOB").map((r) => job(r.id, 0)), partName: () => "Cap", started,
   booked: good ? [{ machineId: "M-03", fgItemId: "cap", at: at(from), good, reject: 0 }] : [],
 });
 
@@ -25,6 +25,12 @@ describe("leadMachines", () => {
     expect(rows(at10h)[0].now).toMatchObject({ due: 200, booked: 0, behind: true });
     expect(rows(at10h, 185)[0].now).toMatchObject({ booked: 185, behind: false }); // close enough
     expect(rows(at10h, 500, -11)[0].now).toMatchObject({ booked: 0, behind: true }); // booked for an earlier run
+  });
+  it("says a job is not started until someone starts it or parts are booked", () => {
+    const none = new Set<string>(), r = [run("b", "M-03", -10, 10)];
+    expect(rows(r, 0, -1, none)[0].now).toMatchObject({ notStarted: true, behind: false });
+    expect(rows(r, 185, -1, none)[0].now).toMatchObject({ notStarted: false, behind: false });
+    expect(leadKpis({ now: NOW, jobs: [], machines: rows(r, 0, -1, none), today: { good: 0, reject: 0 }, moulds: { overdue: 0, soon: 0 } }).find((t) => t.key === "behind")).toMatchObject({ value: "1", sub: "M-03: not started", needsYou: true });
   });
   it("shows maintenance as maintenance, never behind", () => {
     expect(rows([run("p", "M-01", -20, 2, { kind: "PM", qty: null, fgItemId: null })])[0].now).toMatchObject({ part: "Maintenance", behind: false, state: null });
