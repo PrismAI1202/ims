@@ -13,7 +13,7 @@ export function ProductionFrame({ user, open, jobs, children }: { user: Who; ope
   const items = [
     ...(asksForMaterial(user) ? [{ key: "requests", label: "Requests", title: "Material requests", href: "/requests", note: ask ? `${ask} job${ask === 1 ? "" : "s"} to ask for` : "Nothing to ask for", urgent: ask > 0 }] : []),
     ...(canView(user, "production") ? [
-      { key: "plan", label: "Plan", title: "Plan", href: "/production", note: "Jobs to run and mark done" },
+      { key: "plan", label: "Scheduled", title: "Scheduled Production", href: "/production", note: "Jobs to run and mark done" },
       { key: "history", label: "History", title: "History", href: "/production?view=history", note: "What was made, and stops" },
     ] : []),
   ];

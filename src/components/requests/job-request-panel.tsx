@@ -6,7 +6,7 @@ import { fmtMoment } from "@/lib/plant-time";
 import { storeItems, type JobRow } from "@/server/services/job-materials";
 import { RunMaterials } from "./run-materials";
 
-/** One run's material: its MR slips, and the next one filled in from its BOM. Opens over Material requests and over the Production plan; `back` is where closing and saving go. */
+/** One run's material: its MR slips, and the next one filled in from its BOM. Opens over Material requests and over Scheduled Production; `back` is where closing and saving go. */
 export async function JobRequestPanel({ job, today, back, edit, demandLink }: { job: JobRow; today: string; back: string; edit?: string; demandLink: boolean }) {
   const items = await storeItems();
   return (

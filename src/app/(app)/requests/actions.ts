@@ -8,7 +8,7 @@ import { pushAfter } from "@/server/push";
 // Production's side of the flow: ask the store for material (request.create) and give back what is left (material.return). The store
 // issues the slips on the Issue desk (issue-desk/actions.ts). Each action re-checks its own permission.
 const BACK = "/requests";
-/** A job's request can be made from the Production plan too; it goes back there. */
+/** A job's request can be made from Scheduled Production too; it goes back there. */
 const backTo = (f: FormData) => { const s = String(f.get("from") ?? ""); return /^\/(production|requests)(\?|$)/.test(s) ? s : BACK; };
 
 const tellStore = (number: string, userId: string, count = 1) =>

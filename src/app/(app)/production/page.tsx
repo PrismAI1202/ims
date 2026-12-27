@@ -54,7 +54,7 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
     <CreateProvider defaultOpen={(sp.open === "extra" && "extra") || (sp.open === "stop" && "downtime")}>
       <ProductionFrame user={user} open={history ? "history" : "plan"} jobs={material?.jobs ?? []}>
         <CrumbTail items={[{ label: history ? "History" : "Plan", tab: true }]} />
-        <PageHeader title={history ? "Production history" : "Production plan"} subtitle={history ? "What was made, and when machines stopped" : "Add the parts made, and say if each job is done"}
+        <PageHeader title={history ? "Production history" : "Scheduled Production"} subtitle={history ? "What was made, and when machines stopped" : "Add the parts made, and say if each job is done"}
           right={<div className="flex flex-wrap justify-end gap-2">{canLog && <CreateButton id="downtime" label="Log a stop" />}<CreateButton id="extra" label="Work not on the plan" /></div>} />
         <Flash error={sp.error} ok={sp.ok} />
         <div className="empty:hidden">
