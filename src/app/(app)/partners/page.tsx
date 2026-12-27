@@ -6,7 +6,7 @@ import { Plus } from "lucide-react";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { can, seesCosts } from "@/server/auth/permissions";
-import { customerPage, customerRows, supplierPage, supplierRows } from "@/server/services/partners";
+import { customerPage, customerRows, partnersToComplete, supplierPage, supplierRows } from "@/server/services/partners";
 import { poTracker, summaryOf, TRACKER_FILTERS, type TrackerFilter } from "@/server/services/po-tracker";
 import { ENOUGH_DELIVERIES, periodDays, type OnTime, type Usual } from "@/lib/partner-stats";
 import { itemType } from "@/lib/item-types";
@@ -54,19 +54,24 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
   const waiting = (["price.approve", "price.buy", "price.sell"] as const).some((p) => can(user, p))
     ? await db.priceChange.count({ where: { status: "PENDING", side: { in: [...(seesCosts(user) ? ["BUY" as const] : []), ...(seesCustomers ? ["SELL" as const] : [])] } } }) : null;
 
-  const all = sup ? await supplierRows(days) : await customerRows(days);
+  // Only who edits the list is told what is missing on it.
+  const edits = can(user, "partners.manage"), gaps = edits ? await partnersToComplete() : { suppliers: 0, customers: 0 };
+  const known = <T extends { missing: string[] }>(rows: T[]) => (edits ? rows : rows.map((r) => ({ ...r, missing: [] })));
+  const all = sup ? known(await supplierRows(days)) : known(await customerRows(days));
   const [nSup, nCus] = seesCustomers ? await Promise.all([db.supplier.count({ where: { active: true } }), db.customer.count({ where: { active: true } })]) : [0, 0];
   const filters: [string, string, (r: (typeof all)[number]) => boolean][] = sup
     ? [["late", "Late POs", (r) => "latePos" in r && r.latePos > 0], ["open", "Open POs", (r) => "openPos" in r && r.openPos > 0], ["never", "Never ordered", (r) => !r.everOrdered], ["inactive", "Inactive", (r) => !r.active]]
     : [["overdue", "Overdue", (r) => "overdueQty" in r && r.overdueQty > 0], ["open", "Still to ship", (r) => "toShip" in r && r.toShip > 0], ["never", "No orders", (r) => !r.everOrdered], ["inactive", "Inactive", (r) => !r.active]];
+  if (sup ? gaps.suppliers : gaps.customers) filters.unshift(["missing", "Details missing", (r) => r.missing.length > 0]);
   const pick = filters.find(([k]) => k === sp.show)?.[2];
   const shown = all.filter((r) => (!pick || pick(r)) && matches(q, r.name, r.code, r.phone ?? "", r.contactName ?? "", ..."items" in r ? r.items : []));
+  const gap = (n: number) => (n > 0 ? { note: "Details missing", urgent: true, badge: n } : {});
   const query = new URLSearchParams({ tab, days: String(days) }).toString();
 
   return (
     <RailFrame name="Customers & suppliers" open={tab} items={seesCustomers ? [
-      { key: "suppliers", label: "Suppliers", title: "Suppliers", href: `/partners?tab=suppliers&days=${days}`, count: nSup, note: "Who we buy from" },
-      { key: "customers", label: "Customers", title: "Customers", href: `/partners?tab=customers&days=${days}`, count: nCus, note: "Who we sell to" },
+      { key: "suppliers", label: "Suppliers", title: "Suppliers", href: `/partners?tab=suppliers&days=${days}`, count: nSup, note: "Who we buy from", ...gap(gaps.suppliers) },
+      { key: "customers", label: "Customers", title: "Customers", href: `/partners?tab=customers&days=${days}`, count: nCus, note: "Who we sell to", ...gap(gaps.customers) },
     ] : []}>
       <PageHeader title={sup ? "Suppliers" : "Customers"} right={
         <>

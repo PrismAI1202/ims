@@ -36,7 +36,7 @@ export function ReviewForm({ g, x }: { g: GroupView; x: GradeView }) {
           <h3 className="text-base font-semibold lg:text-[19px]">Documents</h3>
           <div className="flex flex-wrap items-center gap-2">
             {x.datasheetUrl ? <a href={x.datasheetUrl} target="_blank" rel="noopener" className={actionButton("soft")}>Open datasheet</a>
-              : <p className="text-[15px] text-ink-2">{x.datasheetRef ? `Datasheet: ${x.datasheetRef}` : x.itemCode ? `No datasheet. It comes from Masters: ${x.itemCode}.` : "No datasheet."}</p>}
+              : <p className="text-[15px] text-ink-2">{x.datasheetRef ? `Datasheet: ${x.datasheetRef}` : x.itemCode ? `No datasheet. It comes from Materials: ${x.itemCode}.` : "No datasheet."}</p>}
             {x.trialUrl ? <a href={x.trialUrl} target="_blank" rel="noopener" className={actionButton("soft")}>Open trial report</a> : x.trialRef && <p className="text-[15px] text-ink-2">Trial report: {x.trialRef}</p>}
           </div>
         </section>

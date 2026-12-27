@@ -4,10 +4,7 @@ import { transferStock } from "./inventory";
 import { mouldRows, machineReliability } from "./maintenance";
 import { logDowntime } from "./downtime";
 import { saveBom } from "./production";
-import {
-  addBin, removeMachine, removeMould, reactivateEquipment, updateMachine, updateMould, removeBin, removeCustomer, removeSupplier, updateCustomer, updateSupplier, removeRack, renameBin, renameRack, renameShelf, createCustomer, createItem, createLocation, createMachine, createMould, createSupplier,
-  setActive, updateItem, createItemWithSupplier, saveItemWithSuppliers, syncItemSuppliers, syncSupplierCatalogue,
-} from "./masters";
+import { addBin, removeMachine, removeMould, reactivateEquipment, updateMachine, updateMould, removeBin, removeCustomer, removeSupplier, updateCustomer, updateSupplier, removeRack, renameBin, renameRack, renameShelf, createCustomer, createItem, createLocation, createMachine, createMould, createSupplier, setActive, updateItem, createItemWithSupplier, saveItemWithSuppliers, syncItemSuppliers, syncSupplierCatalogue, itemsToComplete, setSupplierPrice } from "./masters";
 import { DomainError } from "./inventory";
 
 const url = process.env.TEST_DATABASE_URL ?? "postgresql://ims:ims@localhost:5433/ims_test?schema=public";
@@ -106,11 +103,25 @@ describe("items added from a BOM", () => {
     // Everything given: nothing to complete. A finished part needs no supplier.
     expect((await createItemWithSupplier(item({ code: "RM-3" }), { supplierId: sup.id, price: 90 }, db, "Added from a BOM")).setupNeeded).toBe(false);
     expect((await createItemWithSupplier(item({ code: "FG-9", category: "FG", uom: "NOS" }), null, db, "Added from a BOM")).setupNeeded).toBe(false);
-    // Made in Masters (no `from`): never on the list.
+    // Made in Materials (no `from`): never on the list.
     expect((await createItemWithSupplier(bare({ code: "RM-4" }), null, db)).setupNeeded).toBe(false);
+
+    expect(await itemsToComplete(db)).toBe(2); // RM-1 and RM-2
+    // Saved half done: it can't be ordered yet, so it stays on the list.
+    expect((await saveItemWithSuppliers(a.id, item(), [], db)).setupNeeded).toBe(true);
+    expect(await itemsToComplete(db)).toBe(2);
+    // The price filled in on the supplier's page counts too.
+    await setSupplierPrice(b.id, { supplierId: sup.id, price: 80 }, db);
+    expect(await itemsToComplete(db)).toBe(1);
+    // A part made here, without stock levels: listed until the admin has looked at it.
+    const fg = await createItemWithSupplier(bare({ code: "FG-10", category: "FG", uom: "NOS" }), null, db, "Added from a BOM");
+    expect(await itemsToComplete(db)).toBe(2);
+    await saveItemWithSuppliers(fg.id, bare({ code: "FG-10", category: "FG", uom: "NOS" }), null, db);
+    expect(await itemsToComplete(db)).toBe(1);
 
     const saved = await saveItemWithSuppliers(a.id, item(), [{ supplierId: sup.id, price: 95 }], db);
     expect([saved.setupNeeded, saved.setupNote]).toEqual([false, null]);
+    expect(await itemsToComplete(db)).toBe(0);
   });
 });
 

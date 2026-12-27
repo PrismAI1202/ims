@@ -5,12 +5,13 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { cn } from "@/components/ui/cn";
+import { CountPill } from "@/components/ui/count-pill";
 
 const COOKIE = "side-panel"; // read in rail-frame.tsx
 
 /** One part of a screen in its left panel. `label` is the short name the folded strip shows. */
 export interface RailItem {
-  key: string; label: string; title: string; href?: string; count?: number; note?: string;
+  key: string; label: string; title: string; href?: string; count?: number; note?: string; /** How much waits for this user: a red number, in place of `count`. */ badge?: number;
   /** The note is work waiting for this user: red, and a dot when folded. */ urgent?: boolean;
   /** A small heading above the first item of each group. */ group?: string;
 }
@@ -51,13 +52,13 @@ export function SideRail({ name, items, open, onPick, folded: start }: RailProps
                     <>
                       <span aria-hidden className={cn("block text-[13px] leading-tight", on ? "font-semibold text-ink" : "font-medium text-ink-2")}>{s.label}</span>
                       <span className="sr-only">{s.title}{s.note && `, ${s.note}`}</span>
-                      {s.urgent && <span aria-hidden className="absolute right-1.5 top-1.5 size-2 rounded-full bg-danger" />}
+                      {s.badge ? <CountPill n={s.badge} quiet className="mt-1 inline-block" /> : s.urgent && <span aria-hidden className="absolute right-1.5 top-1.5 size-2 rounded-full bg-danger" />}
                     </>
                   ) : (
                     <>
                       <span className="flex items-baseline justify-between gap-2">
                         <span className={on ? "font-semibold text-ink" : "font-medium text-ink-2"}>{s.title}</span>
-                        {s.count !== undefined && <span className="text-[13px] tabular-nums text-panel-ink">{s.count.toLocaleString("en-IN")}</span>}
+                        {s.badge ? <CountPill n={s.badge} /> : s.count !== undefined && <span className="text-[13px] tabular-nums text-panel-ink">{s.count.toLocaleString("en-IN")}</span>}
                       </span>
                       {s.note && <span className={cn("block text-xs", s.urgent ? "font-semibold text-danger-ink" : "text-panel-ink")}>{s.note}</span>}
                     </>
@@ -81,7 +82,7 @@ export function RailPicker({ name, items, open, onPick }: RailProps) {
         {items.map((s) => (
           <Go key={s.key} item={s} onPick={onPick} aria-current={s.key === open ? "page" : undefined}
             className={cn("flex min-h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-1.5 text-center text-[14px] leading-tight", s.key === open ? "bg-surface font-semibold text-ink shadow-sm" : "font-medium text-ink-2")}>
-            <span>{s.title}</span>{s.urgent && <span aria-hidden className="size-2 flex-none rounded-full bg-danger" />}{s.urgent && <span className="sr-only">, {s.note}</span>}
+            <span>{s.title}</span>{s.badge ? <CountPill n={s.badge} quiet /> : s.urgent && <span aria-hidden className="size-2 flex-none rounded-full bg-danger" />}{s.urgent && <span className="sr-only">, {s.note}</span>}
           </Go>
         ))}
       </nav>

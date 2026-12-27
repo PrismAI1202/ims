@@ -6,7 +6,7 @@
 // oldest-due open line of the part, the same rule dispatch uses.
 
 export interface LineIn { id: string; customerId: string; dueDate: Date; qty: number; shipped: number }
-export interface PlannedDay { day: string; qty: number; machine: string } // a machine-day of this part on the plan, from today
+export interface PlannedDay { day: string; qty: number; machine: string; /** False while nobody has started the job (`hasStarted`): on the plan today, but not running. */ started?: boolean } // a machine-day of this part on the plan, from today
 export interface StagePools {
   packed: Map<string, number>; // boxed and not yet shipped, by customer
   qcPassed: number;            // final inspection passed (or not needed), not yet boxed
@@ -58,7 +58,7 @@ export function allocatePart(lines: LineIn[], pools: PartPools, today: Date): Ma
       if (t <= 0) continue;
       day.qty -= t; want -= t; p.planned += t;
       if (!p.readyBy || day.day > p.readyBy) p.readyBy = day.day;
-      if (day.day === todayIso && !p.mouldingNow.includes(day.machine)) p.mouldingNow.push(day.machine);
+      if (day.day === todayIso && day.started !== false && !p.mouldingNow.includes(day.machine)) p.mouldingNow.push(day.machine);
     }
     const given = left.get(l.id)! - want;
     left.set(l.id, want);
@@ -98,4 +98,30 @@ export function poStatus(weeks: (Omit<LineProgress, "toDo" | "mouldingNow" | "li
   if (open.some((w) => (w.readyBy && w.readyBy > w.dueDate) || (w.notPlanned > 0 && w.dueDate <= soon))) return "at-risk";
   if (weeks.every((w) => w.delivered + w.packed + w.qcPassed + w.waitingQc + w.assembly + w.wip + w.planned === 0)) return "not-started";
   return "on-track";
+}
+
+export type DeliveryStatus = "Late" | "On time" | "In production" | "Not planned" | "Delivered";
+export interface DeliveryState { status: DeliveryStatus; detail: string }
+
+const nice = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "UTC" });
+const daysBetween = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+const inDays = (k: number) => `${k} day${k === 1 ? "" : "s"}`;
+
+/**
+ * One delivery of a PO in one word, with the reason. The worst thing true of it wins: late (overdue, or the plan ends after the due date), then
+ * not planned, then in production. `sentOn` is the day its last load left; a delivery sent on an unknown day isn't called late or on time.
+ */
+export function deliveryState(w: LineProgress & { dueDate: string; qty: number }, today: string, sentOn: string | null): DeliveryState {
+  const n = (x: number) => x.toLocaleString("en-IN");
+  if (w.delivered >= w.qty) {
+    if (!sentOn) return { status: "Delivered", detail: "The day it left isn't recorded" };
+    const over = daysBetween(w.dueDate, sentOn);
+    return over > 0 ? { status: "Late", detail: `Sent ${nice(sentOn)}, ${inDays(over)} late` } : { status: "On time", detail: `Sent ${nice(sentOn)}` };
+  }
+  if (w.dueDate < today) return { status: "Late", detail: `${n(w.toDo)} to send, ${inDays(daysBetween(w.dueDate, today))} overdue` };
+  if (w.readyBy && w.readyBy > w.dueDate) return { status: "Late", detail: `The plan ends ${nice(w.readyBy)}` };
+  if (w.notPlanned > 0) return { status: "Not planned", detail: w.notPlanned < w.toDo ? `${n(w.notPlanned)} of ${n(w.toDo)} not planned` : "Nothing made or planned yet" };
+  const stages = [w.mouldingNow.length ? `On ${w.mouldingNow.join(", ")} now` : "", ...([[w.waitingQc, "at QA"], [w.assembly, "at assembly"], [w.wip, "in WIP"]] as const).map(([q, where]) => (q > 0 ? `${n(q)} ${where}` : ""))].filter(Boolean);
+  if (stages.length) return { status: "In production", detail: stages.join(", ") };
+  return { status: "On time", detail: w.readyBy ? `Planned to be made by ${nice(w.readyBy)}` : "Ready to send" };
 }

@@ -38,7 +38,7 @@ describe("trailFor", () => {
     expect(t.filter((c) => c.href).map((c) => c.href)).toEqual(["/dashboard"]);
     expect(parentOf(t)?.href).toBe("/dashboard");
   });
-  it("uses the name the user's own menu gives a screen", () => expect(text(at("/masters"))).toBe("My work > Masters"));
+  it("uses the name the user's own menu gives a screen", () => expect(text(at("/masters"))).toBe("My work > Materials"));
 
   // A new screen without a trail would show only "My work": this catches it.
   it("every screen in the app has a name in the trail", () => {

@@ -62,8 +62,8 @@ function OnTimeCell({ v }: { v: OnTime }) {
   return <span title={`${v.onTime} of ${v.due} lines`}><b className={v.pct >= 80 ? "text-ok-ink" : v.pct >= 50 ? "text-warn-ink" : "text-danger-ink"}>{v.pct}%</b> <span className="text-xs text-ink-3">of {v.due}</span></span>;
 }
 
-const Name = ({ name, code, active }: { name: string; code: string; active: boolean }) => (
-  <span className="flex min-w-0 flex-col md:max-w-72"><span className="truncate font-semibold" title={name}>{name}</span><span className="font-mono text-xs font-normal text-ink-3">{code}{!active && " · inactive"}</span></span>
+const Name = ({ name, code, active, missing }: { name: string; code: string; active: boolean; missing: string[] }) => (
+  <span className="flex min-w-0 flex-col md:max-w-72 md:py-1.5"><span className="truncate font-semibold" title={name}>{name}</span><span className="font-mono text-xs font-normal text-ink-3">{code}{!active && " · inactive"}</span>{missing.length > 0 && <span title={missing.join(", ")} className="text-xs font-normal text-warn-ink">{missing.length > 2 ? `${missing.length} details missing` : `Missing: ${missing.join(", ")}`}</span>}</span>
 );
 
 export function SupplierTable({ rows, days, query, costs }: { costs: boolean; rows: SupplierRow[]; days: number; query: string }) {

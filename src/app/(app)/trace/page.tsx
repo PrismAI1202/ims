@@ -23,7 +23,7 @@ import { traceHref } from "@/lib/trace";
 import { checkHref, qualityTabs } from "@/lib/quality-tabs";
 import { requireView } from "@/server/auth/guard";
 import { can, canView } from "@/server/auth/permissions";
-import { trace, type ChainView, type Fact, type FactQa, type ListView, type MaterialCard, type Note, type StageView } from "@/server/services/trace-chain";
+import { trace, type ChainView, type Fact, type FactQa, type ListView, type MaterialCard, type Note, type StageView, type TracedDelivery } from "@/server/services/trace-chain";
 import type { RecallView } from "@/server/services/trace-recall";
 import { ReportDetail } from "../quality/report";
 import { holdAction } from "./actions";
@@ -106,6 +106,26 @@ function Warning({ x, i, who }: { x: Note; i: number; who: Who }) {
   );
 }
 
+const DELIVERY_TONE = { Late: "danger", "On time": "ok", "In production": "info", "Not planned": "warn", Delivered: "neutral" } as const satisfies Record<TracedDelivery["status"], string>;
+
+/** Everything on the customer's PO: what is due when, what has left, and whether it is on time. */
+function Deliveries({ rows }: { rows: TracedDelivery[] }) {
+  return (
+    <DataTable>
+      <thead><tr><th>Part</th><th className="text-right!">Planned units</th><th className="text-right!">Delivered units</th><th>Due date</th><th>Status</th></tr></thead>
+      <tbody>{rows.map((d) => (
+        <tr key={d.id} className={cn(d.on && "bg-primary-soft")}>
+          <td data-sort={d.code}><span className="flex flex-col"><span className="flex flex-wrap items-center gap-x-2"><Code q={d.code}>{d.code}</Code>{d.on && <span className="text-sm font-semibold text-primary-ink">This trace</span>}</span>{d.name !== d.code && <span className="text-sm text-ink-2">{d.name}</span>}</span></td>
+          <td data-sort={d.qty} className="text-right font-mono">{qtyText(d.qty)}</td>
+          <td data-sort={d.delivered} className="text-right font-mono">{qtyText(d.delivered)}</td>
+          <td data-sort={d.due} className="whitespace-nowrap">{new Date(`${d.due}T00:00:00Z`).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" })}</td>
+          <td data-sort={d.status}><span className="flex flex-col items-end gap-0.5 md:items-start"><Badge tone={DELIVERY_TONE[d.status]}>{d.status}</Badge><span className="text-sm text-ink-2">{d.detail}</span></span></td>
+        </tr>
+      ))}</tbody>
+    </DataTable>
+  );
+}
+
 /** One stage in full. The list beside it opens one at a time (components/trace-stages.tsx); paper gets them all. */
 function Stage({ s, i, who }: { s: StageView; i: number; who: Who }) {
   const more = s.facts.slice(KEY_FACTS);
@@ -121,6 +141,7 @@ function Stage({ s, i, who }: { s: StageView; i: number; who: Who }) {
       {s.notes.map((x) => <Warning key={x.text} x={x} i={i} who={who} />)}
       {s.facts.length > 0 && <Facts large>{s.facts.slice(0, KEY_FACTS).map((f, k) => <FactRow key={`${f.label}${k}`} label={f.label} large><FactValue f={f} who={who} /></FactRow>)}</Facts>}
       {more.length > 0 && <MoreDetails><Facts>{more.map((f, k) => <FactRow key={`${f.label}${k}`} label={f.label}><FactValue f={f} who={who} /></FactRow>)}</Facts></MoreDetails>}
+      {!!s.deliveries?.length && <Deliveries rows={s.deliveries} />}
       {!!s.binned?.length && (
         <div className="flex flex-col gap-1.5">
           <DataTable>

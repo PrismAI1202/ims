@@ -84,7 +84,7 @@ const fieldCls = `${inputCls} bg-surface font-normal`;
 type ItemTab = Exclude<MatTab, "requests" | "consumables">;
 const EMPTY: Record<ItemTab, string> = {
   buy: "Nothing to buy. Stock and open orders cover the plan.",
-  stock: "No raw materials yet. Add them under Masters.",
+  stock: "No raw materials yet. Add them under Materials.",
   make: "Nothing to make. Stock and the machine plan cover the orders.",
   covered: "No product with an open order is covered yet.",
 };
@@ -222,9 +222,9 @@ export function MrpWorkspace({ rows, requests, asks, takeBack, consumables, mone
   const again = (ids: string[]) => { show("buy"); setOrdering(ids); };
   const opened = openId ? byId.get(openId) : undefined;
 
-  const note = (t: MatTab): Pick<RailItem, "note" | "urgent"> => {
+  const note = (t: MatTab): Pick<RailItem, "note" | "urgent" | "badge"> => {
     const n = count(t);
-    if (t === "buy") return n > 0 ? { note: "To order", urgent: true } : { note: "Nothing to buy" };
+    if (t === "buy") return n > 0 ? { note: "To order", urgent: true, badge: n } : { note: "Nothing to buy" };
     if (t === "consumables") return { note: n > 0 ? "Running low" : "None running low" };
     if (t === "requests") return { note: n > 0 ? "Not ordered yet" : "None waiting" };
     return { note: { stock: "Everything we keep", make: "Not on the plan yet", covered: "By stock and the plan" }[t] };

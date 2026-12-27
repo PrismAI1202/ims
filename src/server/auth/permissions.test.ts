@@ -1,6 +1,6 @@
 import { QUALITY_TABS, qualityTabs, readTab } from "@/lib/quality-tabs";
 import { describe, expect, it } from "vitest";
-import { assertCan, can, canView, ForbiddenError, resolveAccess, SYSTEM_ROLES, seesCosts } from "./permissions";
+import { assertCan, can, canView, ForbiddenError, PERMISSIONS, resolveAccess, SYSTEM_ROLES, seesCosts } from "./permissions";
 import { normalize } from "@/server/services/roles";
 import { hubTabs, levelOf, levelPermissions, VIEW_KEYS, viewDef } from "@/lib/views";
 import { tasksFor } from "@/server/services/inbox";
@@ -42,6 +42,12 @@ describe("default roles", () => {
     expect(demo.views).toEqual(VIEW_KEYS);
     expect(can(demo, "users.manage")).toBe(true);
     expect(can(demo, "dispatch.manage")).toBe(true);
+  });
+  it("gives Admin every view and permission, with its own Home", () => {
+    const admin = role("ADMIN");
+    expect(admin.views).toEqual(VIEW_KEYS);
+    expect(admin.permissions).toEqual(PERMISSIONS);
+    expect(admin.home).toEqual(["admin-kpis", "admin-actions"]);
   });
   it("denies unauthenticated and throws on assert", () => {
     expect(can(undefined, "stock.view")).toBe(false);
@@ -146,9 +152,6 @@ describe("Orders (Supplier PO and Dispatch merged in)", () => {
     expect(can(role("PLANNER"), "po.manage")).toBe(false); // asks the store, which chooses the supplier and orders
     expect(seesCosts(role("PLANNER"))).toBe(false);
     expect(seesCosts(role("STORE_INCHARGE"))).toBe(true);
-    // Admin can see every order but raises none
-    expect(canView(role("ADMIN"), "orders")).toBe(true);
-    expect(can(role("ADMIN"), "po.manage")).toBe(false);
     expect(viewDef("purchase")).toBeUndefined();
     expect(viewDef("dispatch")).toBeUndefined();
   });
@@ -169,11 +172,12 @@ describe("editing customers and suppliers", () => {
 });
 
 describe("prices and who sees customers", () => {
-  it("lets Store ask for supplier prices, the Planner for customer prices, and only Admin approve", () => {
+  it("lets Store ask for supplier prices, the Planner for customer prices, and only full-access roles (Admin) approve", () => {
     const who = (p: Parameters<typeof can>[1]) => SYSTEM_ROLES.filter((r) => !r.allAccess && can(resolveAccess(r), p)).map((r) => r.key).sort();
     expect(who("price.buy")).toEqual(["STORE_INCHARGE"]);
     expect(who("price.sell")).toEqual(["PLANNER"]);
-    expect(who("price.approve")).toEqual(["ADMIN"]);
+    expect(who("price.approve")).toEqual([]);
+    expect(can(role("ADMIN"), "price.approve")).toBe(true);
   });
   it("opens the screen to the Store Incharge without customers", () => {
     expect(canView(role("STORE_INCHARGE"), "partners")).toBe(true);
@@ -255,11 +259,11 @@ describe("merged screens: what each role does in them", () => {
     expect(stepsOf("fg", "DISPATCH_OFFICER")).toEqual(["pack", "crates"]);
     expect(can(role("PRODUCTION_LEAD"), "crates.manage")).toBe(false);
   });
-  it("stock counts live in Stores: Store counts and approves, Admin approves, nobody else does either", () => {
+  it("stock counts live in Stores: Store counts and approves, Admin does everything, nobody else does either", () => {
     expect(can(role("STORE_INCHARGE"), "stock.count")).toBe(true);
     expect(can(role("STORE_INCHARGE"), "stock.adjust")).toBe(true);
     expect(can(role("ADMIN"), "stock.adjust")).toBe(true);
-    expect(can(role("ADMIN"), "stock.count")).toBe(false);
+    expect(can(role("ADMIN"), "stock.count")).toBe(true);
     expect(can(role("PRODUCTION_LEAD"), "stock.count")).toBe(false);
     expect(normalize({ views: ["grn"], permissions: ["stock.count", "stock.adjust"] }).permissions).toEqual([]); // dropped without Stores
     expect(normalize({ views: ["stock"], permissions: ["stock.count"] }).permissions).toContain("stock.count");

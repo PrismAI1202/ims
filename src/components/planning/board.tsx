@@ -273,7 +273,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
         className={cn("grid min-h-0 flex-1 gap-4", jobs.length === 0 ? "grid-rows-[auto_minmax(0,1fr)]" : cn("lg:grid-rows-[minmax(0,1fr)]", vertical
           ? "lg:grid-cols-[minmax(20rem,1fr)_minmax(0,var(--board))]"
           : "lg:grid-cols-[19rem_minmax(0,1fr)] xl:grid-cols-[23rem_minmax(0,1fr)] 2xl:grid-cols-[26rem_minmax(0,1fr)]"))}>
-        <JobList free={free} materials={materials} jobs={jobs} found={filters.found} filtering={filters.filtering} cust={filters.cust} onClear={filters.clear} today={filters.today} weekOk={filters.weekOk} ctx={ctx} poWeeks={poWeeks} stock={stock} demandLink={demandLink} manage={manage} picked={picked} qty={qty} what={what} busy={busy} onPick={pick} onQty={setQty} onWhat={(w, q) => { setWhat(w); if (q) setQty(String(q)); }} onPlace={(_, s) => { setPreview(null); place(s.machineId, s.start); }} onPreview={setPreview} />
+        <JobList noBom={data.noBom} free={free} materials={materials} jobs={jobs} found={filters.found} filtering={filters.filtering} cust={filters.cust} onClear={filters.clear} today={filters.today} weekOk={filters.weekOk} ctx={ctx} poWeeks={poWeeks} stock={stock} demandLink={demandLink} manage={manage} picked={picked} qty={qty} what={what} busy={busy} onPick={pick} onQty={setQty} onWhat={(w, q) => { setWhat(w); if (q) setQty(String(q)); }} onPlace={(_, s) => { setPreview(null); place(s.machineId, s.start); }} onPreview={setPreview} />
 
         <Card className="flex min-h-0 min-w-0 flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">

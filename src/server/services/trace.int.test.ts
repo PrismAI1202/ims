@@ -282,6 +282,34 @@ describe("the sequence from PO to POD", () => {
     expect(t.flow.map((f) => [f.key, f.qty])).toEqual([["shipped", 1000], ["process", 2800], ["rejected", 100]]); // its bin is not in the FG store; a part-shipped run with rejects adds up to the 3,900 made
   });
 
+  it("lists every delivery of the PO, with when it is due and whether it is on time", async () => {
+    const { lot } = await story();
+    const other = await db.item.create({ data: { code: "FG-B", name: "Bracket", category: "FG", uom: "NOS" } });
+    await db.demandLine.create({ data: { customerId: ids.apex, fgItemId: other.id, qty: 200, dueDate: new Date("2099-01-01"), customerRef: "CPO-0871", type: "FIRM" } });
+    await db.demandLine.create({ data: { customerId: ids.apex, fgItemId: other.id, qty: 900, dueDate: new Date("2099-02-01"), customerRef: "CPO-0871", type: "FORECAST" } });
+    const s = (await chain("CPO-0871", { part: "FG-CLIP" })).stages[0];
+    expect(s.facts.map((f) => [f.label, f.value])).toEqual([["Customer", "Apex Motors"], ["Distinct FG ordered", "2"]]);
+    expect(s.deliveries!.map((d) => [d.code, d.due, d.qty, d.delivered, d.status, d.on])).toEqual([
+      ["FG-B", "2099-01-01", 200, 0, "Not planned", false], ["FG-CLIP", "2026-12-10", 1000, 1000, expect.stringMatching(/Late|On time/), true]]);
+    expect((await chain(lot.lotNumber)).stages[0].deliveries!.find((d) => d.on)!.code).toBe("FG-CLIP");
+  });
+
+  it("says parts came from stock when no run was planned for the PO, and names the job when one was", async () => {
+    const { r } = await story();
+    const plan = async () => (await chain("CPO-0871")).stages[1];
+    expect(await plan()).toMatchObject({ doc: "Picked from available stock", state: "done", notes: [{ text: expect.stringContaining("No production run was planned specifically for CPO-0871") }] });
+    const [mine, other] = await Promise.all(["CPO-0871", "CPO-0900"].map((customerRef) => db.demandLine.findFirstOrThrow({ where: { customerRef } })));
+    // The job was long before the booking: the booking's own link counts, not the dates.
+    const job = await db.planSlot.create({ data: { machineId: ids.machine, fgItemId: ids.fg, kind: "JOB", qty: 3800, startAt: new Date("2026-01-01"), endAt: new Date("2026-01-02"), demandLineId: mine.id } });
+    await db.productionBooking.update({ where: { id: r.booking.id }, data: { planSlotId: job.id } });
+    expect((await plan()).doc).toMatch(/^IMM-1/);
+    expect((await plan()).notes).toEqual([]);
+    await db.planSlot.update({ where: { id: job.id }, data: { demandLineId: other.id } });
+    expect((await plan()).facts).toContainEqual({ label: "That run was planned for", value: "CPO-0900", q: "CPO-0900" });
+    await db.planSlot.update({ where: { id: job.id }, data: { demandLineId: null, forStock: true } });
+    expect((await plan()).facts).toContainEqual({ label: "That run was planned for", value: "Stock" });
+  });
+
   it("never claims a delivery it has no proof of", async () => {
     const { lot } = await story();
     const pod = (await chain(lot.lotNumber)).stages[11];

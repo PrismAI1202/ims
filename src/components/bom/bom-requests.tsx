@@ -5,9 +5,10 @@ import { useState } from "react";
 import type { FormAction } from "@/lib/action-result";
 import { Form } from "@/components/form";
 import { btnCls, btnDangerCls, btnSecondaryCls, inputCls } from "@/components/flash";
+import { CountPill } from "@/components/ui/count-pill";
 import { Card } from "@/components/ui";
 
-export interface BomRequest { id: string; code: string; name: string; note: string | null; by: string | null; on: string; po: string | null; customer: string | null }
+export interface BomRequest { id: string; code: string; name: string; note: string | null; by: string | null; on: string; po: string | null; customer: string | null; /** Its BOM was started and saved as a draft. */ draftId: string | null }
 
 /** What the planner asked for: products on a customer PO that have no BOM. Each one is made here, or turned down with a reason. */
 export function BomRequests({ rows, refuse }: { rows: BomRequest[]; refuse: FormAction }) {
@@ -15,7 +16,7 @@ export function BomRequests({ rows, refuse }: { rows: BomRequest[]; refuse: Form
   if (rows.length === 0) return null;
   return (
     <Card className="space-y-1">
-      <h2 className="text-[17px] font-semibold">Asked for by the planner <span className="font-normal text-ink-3">{rows.length}</span></h2>
+      <h2 className="flex items-center gap-2 text-[17px] font-semibold">Asked for by the planner <CountPill n={rows.filter((r) => !r.draftId).length} /></h2>
       <p className="text-[13px] text-ink-3">The customer PO can&apos;t be confirmed until the product has a BOM.</p>
       <ul className="divide-y divide-line">
         {rows.map((r) => (
@@ -27,7 +28,7 @@ export function BomRequests({ rows, refuse }: { rows: BomRequest[]; refuse: Form
               </span>
               <span className="flex gap-2">
                 <button type="button" aria-expanded={no === r.id} onClick={() => setNo(no === r.id ? null : r.id)} className={btnSecondaryCls}>Refuse</button>
-                <Link href={`/bom?request=${r.id}`} scroll={false} className={btnCls}>Create BOM</Link>
+                <Link href={r.draftId ? `/bom?draft=${r.draftId}` : `/bom?request=${r.id}`} scroll={false} className={btnCls}>{r.draftId ? "Finish draft" : "Create BOM"}</Link>
               </span>
             </div>
             {no === r.id && (

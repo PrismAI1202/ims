@@ -15,9 +15,11 @@ import { litPath, type NavGroup, type Tab } from "@/components/nav-data";
 import { codeOf } from "@/lib/scan-parse";
 import { traceHref } from "@/lib/trace";
 import { cn } from "./cn";
+import { CountPill } from "./count-pill";
 import { iconFor } from "./nav-icons";
 import { isThemedRoute } from "./themed-routes";
 import { Toaster } from "./toaster";
+import { useWorkCounts } from "./use-work-counts";
 
 export type ShellLabels = {
   plant: string; home: string; search: string; scanTitle: string; scanHint: string; scanLabel: string;
@@ -27,12 +29,13 @@ export type ShellLabels = {
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
 
-export function AppShell({ plantName, groups, tabs, user, signOutAction, labels, children }: {
+export function AppShell({ plantName, groups: menu, tabs, user, signOutAction, labels, children }: {
   plantName: string; groups: NavGroup[]; tabs: Tab[]; user: { name: string; roleName: string }; signOutAction: () => Promise<void>;
   labels: ShellLabels; children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { groups, counts } = useWorkCounts(menu, pathname);
   const [signingOut, startSignOut] = useTransition();
   const toTrace = (scan: string) => { const code = codeOf(scan); if (code) rememberSearch(code); router.push(traceHref(code)); };
   const railHrefs = ["/dashboard", ...groups.flatMap((g) => g.items.map((i) => i.href))];
@@ -114,7 +117,7 @@ export function AppShell({ plantName, groups, tabs, user, signOutAction, labels,
           const link = (
             <Link key={t.href} href={t.href} aria-current={on ? "page" : undefined}
               className={cn("flex min-h-12 flex-col items-center justify-center gap-0.5 text-xs font-medium text-ink-3", on && "font-semibold text-primary-ink")}>
-              {createElement(iconFor(key), { size: 22, "aria-hidden": true })}<span className="max-w-full truncate px-1">{t.label}</span>
+              <span className="relative">{createElement(iconFor(key), { size: 22, "aria-hidden": true })}<CountPill n={t.view && counts[t.view]} className="absolute -top-2 left-3.5" /></span><span className="max-w-full truncate px-1">{t.label}</span>
             </Link>
           );
           if (i !== Math.floor(tabs.length / 2)) return [link];
@@ -158,8 +161,9 @@ const barLink = "flex min-h-10 flex-none items-center gap-2 whitespace-nowrap ro
 function BarLink({ href, label, icon, on, badge }: { href: string; label: string; icon?: string; on: boolean; badge?: number }) {
   return (
     <Link href={href} aria-current={on ? "page" : undefined} className={cn(barLink, on && "bg-primary-soft font-semibold text-ink")}>
-      {createElement(iconFor(icon), { size: 18, "aria-hidden": true, className: "flex-none" })}{label}
-      {badge ? <span className="min-w-5 rounded-full bg-danger px-1.5 text-center font-mono text-[11px] font-bold leading-5 text-white"><span className="sr-only">, waiting: </span>{badge}</span> : null}
+      {/* No icon on a middle-sized laptop: with the numbers in, the bar would need a second row. */}
+      {createElement(iconFor(icon), { size: 18, "aria-hidden": true, className: "flex-none xl:hidden min-[1700px]:block" })}{label}
+      <CountPill n={badge} />
     </Link>
   );
 }
@@ -180,7 +184,7 @@ function NavBucket({ group, lit }: { group: NavGroup; lit: string | undefined })
       <DropdownMenu.Trigger onPointerEnter={enter} onPointerLeave={leave} onPointerDown={(e) => { if (open && e.pointerType === "mouse") e.preventDefault(); }}
         className={cn(barLink, "cursor-pointer data-[state=open]:bg-surface-sunken", here && "bg-primary-soft font-semibold text-ink")}>
         {sentence(group.name)}
-        {waiting > 0 && <span className="min-w-5 rounded-full bg-danger px-1.5 text-center font-mono text-[11px] font-bold leading-5 text-white"><span className="sr-only">, waiting: </span>{waiting}</span>}
+        <CountPill n={waiting} />
         <ChevronDown size={14} aria-hidden className="text-ink-3" />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
@@ -191,7 +195,7 @@ function NavBucket({ group, lit }: { group: NavGroup; lit: string | undefined })
               <Link href={n.href} aria-current={n.href === lit ? "page" : undefined}
                 className={cn("flex min-h-10 items-center gap-2.5 rounded-md px-2.5 text-[15px] font-medium text-ink-2 outline-none data-[highlighted]:bg-surface-sunken", n.href === lit && "bg-primary-soft font-semibold text-ink")}>
                 {createElement(iconFor(n.view), { size: 18, "aria-hidden": true, className: "flex-none" })}<span className="truncate">{n.name}</span>
-                {n.badge ? <span className="ml-auto min-w-5 rounded-full bg-danger px-1.5 text-center font-mono text-[11px] font-bold leading-5 text-white"><span className="sr-only">, waiting: </span>{n.badge}</span> : null}
+                <CountPill n={n.badge} className="ml-auto" />
               </Link>
             </DropdownMenu.Item>
           ))}

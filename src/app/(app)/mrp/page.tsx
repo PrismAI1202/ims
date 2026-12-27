@@ -1,7 +1,7 @@
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
 import { DownloadLink } from "@/components/download-link";
 import { DomainError } from "@/server/services/inventory";
-import { createPosFromPlan, planMrp, type PlanRow } from "@/server/services/mrp";
+import { createPosFromPlan, planMrp, SCRAP_PCT, type PlanRow } from "@/server/services/mrp";
 import { horizonPresets, nextMonthDays } from "@/lib/horizon";
 import { roundUp } from "@/server/services/mrp-engine";
 import { consumableRows } from "@/server/services/consumables";
@@ -33,7 +33,7 @@ async function order(formData: FormData) {
   const user = await requirePermission("mrp.plan");
   const waits = !may(user, "po.approve"); // the Store Incharge approves what anyone else asks for
   const horizonDays = clamp(String(formData.get("horizon")), nextMonthDays(new Date()), 7, 365);
-  const scrapPct = clamp(String(formData.get("scrap")), 2, 0, 50);
+  const scrapPct = clamp(String(formData.get("scrap")), SCRAP_PCT, 0, 50);
   const type = typeOf(formData.get("type"));
   const back = `/mrp?horizon=${horizonDays}&scrap=${scrapPct}${type === "all" ? "" : `&type=${type}`}`;
   const by = { id: user.id, name: user.name };
@@ -78,7 +78,7 @@ export default async function MrpPage({
   const user = await requireView("mrp");
   const sp = await searchParams;
   const horizonDays = clamp(sp.horizon, nextMonthDays(new Date()), 7, 365);
-  const scrapPct = clamp(sp.scrap, 2, 0, 50);
+  const scrapPct = clamp(sp.scrap, SCRAP_PCT, 0, 50);
   const costs = seesCosts(user), none = { value: 0, items: 0, orders: 0 };
   const [{ rows, idle }, requests, asks, paid, money, consumables] = await Promise.all([planMrp({ horizonDays, scrapPct }), poRequests(), askedRequests(), stockPrices(), onOrderValue(), consumableRows()]);
   const priceOf = (itemId: string) => { const p = costs ? paid.get(itemId) : undefined; return { avg: p?.stock.avg ?? null, worth: p?.stock.value ?? 0, unpriced: p?.stock.unpriced ?? 0, lastPaid: p?.last ?? null }; };

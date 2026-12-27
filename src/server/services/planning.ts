@@ -194,14 +194,15 @@ export async function planMaterials(db: Tx = defaultDb, now = new Date()): Promi
 /** The plan, knowing which jobs wait for a delivery, so none is moved up to before it. */
 export const withReady = (ctx: PlanContext, mat: PlanMaterials): PlanContext => ({ ...ctx, ready: readyTimes(ctx.runs, mat, ctx.now) });
 
-export interface PlanBoardData { materials: PlanMaterials; ctx: PlanContext; jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; from: string; days: number }
+export interface PlanBoardData { materials: PlanMaterials; ctx: PlanContext; jobs: PlanJob[]; fresh: PlanJob[]; poWeeks: Record<string, PlanPoWeek[]>; stock: Record<string, number>; from: string; days: number; /** Parts ordered but without a BOM: they can't be planned, so they are in no list here. */ noBom: number }
 
 /** What the Planning screen shows: the runs of these plant days and everything still to come, and the jobs to plan. */
 export async function planBoard(from: string, days: number, db: Db = defaultDb, now = new Date()): Promise<PlanBoardData> {
   const [ctx, { jobs, fresh, poWeeks, stock }, materials] = await Promise.all([planContext(db, now, new Date(dayStart(from))), planJobs(db, now), planMaterials(db, now)]);
   const used = new Set([...jobs.map((j) => j.fgItemId), ...fresh.map((j) => j.fgItemId), ...ctx.runs.map((r) => r.fgItemId)]);
+  const noBom = Object.keys(poWeeks).filter((id) => !ctx.parts[id] && !used.has(id)).length;
   const keep = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([id]) => used.has(id)));
-  return { ctx: { ...withReady(ctx, materials), parts: keep(ctx.parts) }, jobs, fresh, poWeeks: keep(poWeeks), stock: keep(stock), materials: { ...materials, boms: keep(materials.boms) }, from, days };
+  return { ctx: { ...withReady(ctx, materials), parts: keep(ctx.parts) }, jobs, fresh, poWeeks: keep(poWeeks), stock: keep(stock), materials: { ...materials, boms: keep(materials.boms) }, from, days, noBom };
 }
 
 /** Each machine's hours for the next 7 days: on jobs (mould changes included) and blocked for maintenance or trials. */

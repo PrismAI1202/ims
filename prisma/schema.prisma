@@ -1159,9 +1159,25 @@ model CustomerPo {
   confirmedAt  DateTime?
   lines        DemandLine[]
   partRequests PartRequest[]
+  amendments   CustomerPoAmendment[]
 
   @@unique([customerId, poNumber])
   @@index([status])
+}
+
+/// An amendment the customer made to their PO (their own numbering): parts added, removed or given another price. The PO itself holds the
+/// latest version, and the prices in force are the customer's PriceChange rows; this is the record of what changed.
+model CustomerPoAmendment {
+  id           String     @id @default(cuid())
+  customerPoId String
+  customerPo   CustomerPo @relation(fields: [customerPoId], references: [id], onDelete: Cascade)
+  number       Int
+  reason       String
+  changes      Json // [{ code, name, was, now }]: prices per part; was = null: added, now = null: removed
+  createdAt    DateTime   @default(now())
+  createdBy    String?
+
+  @@unique([customerPoId, number])
 }
 
 enum PartRequestStatus {

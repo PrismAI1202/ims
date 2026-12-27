@@ -9,7 +9,7 @@ import { db } from "@/server/db";
 // price that make it orderable. The BOM editor calls this so a new part or material can be added without leaving the form.
 // Body: the item fields (code, name, category, uom, minStock, reorderPoint, maxStock, polymerGrade, maxRegrindPct...) plus optional supplierId and price, or a suppliers list.
 // `from: "bom"`: added while making a BOM. Whoever edits BOMs may do that with only a code and a name (stock levels and prices are
-// the admin's); an item left without levels or a supplier price goes on the admin's list ("New items to complete", Masters).
+// the admin's); an item left without levels or a supplier price goes on the admin's list ("New items to complete", Materials).
 export async function POST(req: Request) {
   const user = await getApiUser(req);
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   if (!masters && !(fromBom && can(user, "bom.manage"))) return Response.json({ error: "Forbidden" }, { status: 403 });
   const { supplierId: sid, price, suppliers: manyIn, forPart, minStock, reorderPoint, maxStock, ...rest } = body;
   delete rest.from;
-  // Without Masters, the levels and prices are left for the admin.
+  // Without Materials, the levels and prices are left for the admin.
   const fields: Record<string, unknown> = masters ? { ...rest, minStock, reorderPoint, maxStock } : { ...rest, minStock: 0, reorderPoint: 0, maxStock: 0 };
   const supplierId = masters ? sid : undefined, many = masters ? manyIn : undefined;
   // One supplier (supplierId + price) or several (suppliers: [{ supplierId, price }]).

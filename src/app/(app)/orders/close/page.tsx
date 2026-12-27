@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { CheckCircle2, Search } from "lucide-react";
 import { requireView } from "@/server/auth/guard";
-import { mayCloseOrders } from "@/server/auth/permissions";
+import { can, mayCloseOrders } from "@/server/auth/permissions";
+import { poAmendments } from "@/server/services/customer-po";
 import { needsPod, poChanges, podPos, type PodPo } from "@/server/services/pod";
 import { FileField } from "@/components/file-field";
 import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { Amendment, OrderAfter } from "@/components/amendment";
+import { CustomerPoAmendment } from "@/components/customer-po-amendments";
 import { SeeAmendments } from "@/components/see-amendments";
 import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, DataTable, Mono, PageHeader } from "@/components/ui";
@@ -71,21 +73,22 @@ export default async function CloseOrderPage({ searchParams }: { searchParams: P
         </DataTable>
       )}
       {closedTab && found.length > CLOSED_SHOWN && <p className="text-[13px] text-ink-3">The latest {CLOSED_SHOWN} of {n(found.length)}. Search to find an older one.</p>}
-      {open && <PodPanel po={open} today={plantDay(new Date().getTime())} closeHref={href("/orders/close", base)} error={sp.error} ok={sp.ok} />}
+      {open && <PodPanel prices={can(user, "customers.view")} po={open} today={plantDay(new Date().getTime())} closeHref={href("/orders/close", base)} error={sp.error} ok={sp.ok} />}
       {sp.po && !open && <p role="status" className="text-sm text-ink-3">Nothing has been sent on that PO yet, so there is no delivery to prove.</p>}
     </div>
   );
 }
 
-async function PodPanel({ po, today, closeHref, error, ok }: { po: PodPo; today: string; closeHref: string; error?: string; ok?: string }) {
-  const left = po.deliveries.filter((d) => !d.proved), changes = await poChanges(po.key);
+async function PodPanel({ po, today, closeHref, error, ok, prices }: { po: PodPo; today: string; closeHref: string; error?: string; ok?: string; prices: boolean }) {
+  const left = po.deliveries.filter((d) => !d.proved), [changes, amended] = await Promise.all([poChanges(po.key), poAmendments(po.key, prices)]);
   return (
     <SidePanel narrow title={po.poNumber ? `PO ${po.poNumber}` : "Order without a PO number"} subtitle={po.customer} closeHref={closeHref}>
       <Flash error={error} ok={ok} />
-      <SeeAmendments title={po.poNumber ? `Amendments to PO ${po.poNumber}` : "Amendments to this order"} count={changes.length}>
+      <SeeAmendments title={po.poNumber ? `Amendments to PO ${po.poNumber}` : "Amendments to this order"} count={changes.length + amended.length}>
         {changes.map((c) => (
           <Amendment key={c.id} title={c.what === "closed" ? "Closed without sending the rest" : "Opened again"} by={c.by} at={fmtMoment(c.at)} reason={c.note}><OrderAfter lines={c.lines} dates={false} /></Amendment>
         ))}
+        {amended.map((a) => <CustomerPoAmendment key={a.id} a={a} />)}
       </SeeAmendments>
       <Card className="space-y-3">
         <div className="flex items-center justify-between gap-2"><p><b className="font-display text-2xl font-bold tabular-nums">{n(po.sent)}</b> <span className="text-ink-2">of {n(po.qty)} sent</span></p><Badge tone={STATE[po.state].tone}>{STATE[po.state].label}</Badge></div>

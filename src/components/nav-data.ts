@@ -69,8 +69,8 @@ export function navFor(allViews: readonly string[], badges: Partial<Record<ViewK
 export type Tab = { href: string; label: string; view?: ViewKey };
 
 const TAB_LABEL: Partial<Record<ViewKey, string>> = {
-  masters: "Masters", settings: "Settings", partners: "Partners", demand: "Demand",
-  mrp: "Materials", grn: "Receive", quality: "Quality", stock: "Stores", requests: "Issue", bom: "BOMs", production: "Book", fg: "Goods",
+  masters: "Materials", settings: "Settings", partners: "Partners", demand: "Demand",
+  mrp: "To buy", grn: "Receive", quality: "Quality", stock: "Stores", requests: "Issue", bom: "BOMs", production: "Book", fg: "Goods",
   maintenance: "Maint.", trace: "Trace", scan: "Scan",
 };
 

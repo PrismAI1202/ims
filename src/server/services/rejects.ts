@@ -58,7 +58,7 @@ export async function rejectParts(tx: Tx, input: {
   if (!booking) throw new DomainError(`No production booking was found for ${lot.lotNumber}, so its weight isn't known. Scrap the parts instead.`, at);
   if (booking.bom.lines.some((l) => l.kind === "BOP")) throw new DomainError("These parts contain inserts (metal or other bought-out parts), so they can't be reground. Scrap them instead.", at);
   const regrindItemId = await findRegrindItemId(tx as PrismaClient, booking.bom.lines, booking.bom.alternates);
-  if (!regrindItemId) throw new DomainError("There is no regrind item for this resin grade. Add one in Masters, or scrap the parts.", at);
+  if (!regrindItemId) throw new DomainError("There is no regrind item for this resin grade. Add one in Materials, or scrap the parts.", at);
   const staging = await tx.location.findFirst({ where: { type: "STAGING", active: true }, orderBy: { code: "asc" } });
   if (!staging) throw new DomainError("There is no staging area set up.");
   const kg = round((regrindParts * Number(booking.bom.partWeightG)) / 1000, 3);
