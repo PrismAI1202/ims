@@ -28,7 +28,7 @@ describe("needsLogin", () => {
     expect(needsLogin("/scan/issue", SESSION)).toBe(false);
   });
   it("never blocks the login page or the files the PWA needs to install", () => {
-    for (const p of ["/login", "/manifest.webmanifest", "/sw.js", "/icon.svg", "/favicon.ico"]) expect(needsLogin(p, [])).toBe(false);
+    for (const p of ["/login", "/manifest.webmanifest", "/sw.js", "/icon.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/.well-known/assetlinks.json", "/favicon.ico"]) expect(needsLogin(p, [])).toBe(false);
   });
   it("leaves API routes to answer for themselves, since devices use Bearer tokens and send no cookie", () => {
     for (const p of ["/api/v1/sync", "/api/health", "/api/auth/signin", "/api/v1/export/stock", "/api"]) expect(needsLogin(p, [])).toBe(false);

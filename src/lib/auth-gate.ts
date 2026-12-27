@@ -2,7 +2,7 @@
 // This is only a fast first gate: it checks that a session cookie EXISTS. Pages and actions still validate the session
 // fully (signature, user still active, role), so a forged cookie gets past here but no further.
 
-const PUBLIC_PAGES = new Set(["/login", "/manifest.webmanifest", "/sw.js", "/icon.svg", "/favicon.ico"]);
+const PUBLIC_PAGES = new Set(["/login", "/manifest.webmanifest", "/sw.js", "/icon.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/.well-known/assetlinks.json", "/favicon.ico"]);
 
 export const SESSION_COOKIES = ["authjs.session-token", "__Secure-authjs.session-token"];
 
