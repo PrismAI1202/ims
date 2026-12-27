@@ -226,7 +226,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
         <p className="text-sm text-ink-2">{why(r)}</p>
         {r.pendingQc > 0 && <p className="text-sm text-ink-2">{num(r.pendingQc)} {r.uom} more is waiting for quality check and is not counted yet. {can.quality && <Link href="/quality?tab=inward" className={link}>Open quality check</Link>}</p>}
         {r.forStock > 0 && <p className="text-sm text-ink-2">{num(r.forStock)} {r.uom} more is being made for stock. It fills the stock back up and is not counted for customer orders.</p>}
-        {r.plannedDays > 0 && r.inProduction + r.forStock === 0 && <p className="text-sm text-ink-2">This part is planned on a machine, but its mould has no cycle time, so the output can&apos;t be counted.</p>}
+        {r.plannedDays > 0 && r.inProduction + r.forStock === 0 && <p className="text-sm text-ink-2">This part is planned on a machine, but its mould has no run time, so the output can&apos;t be counted.</p>}
         {r.rejected && <p className="rounded-[10px] bg-danger-bg px-3 py-2.5 text-sm text-danger-ink"><strong>Last request rejected{r.rejected.by ? ` by ${r.rejected.by}` : ""}:</strong> {r.rejected.reason}</p>}
         <div className="flex flex-wrap gap-4">
           {can.stock && <Link href={`/stock?q=${encodeURIComponent(r.code)}`} className={link}>See it in Stores</Link>}

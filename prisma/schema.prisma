@@ -322,6 +322,27 @@ model Machine {
   planSlots PlanSlot[]
   firstOffs FirstOff[]
   runTimes  MouldMachine[]
+  // Preventive maintenance of the press: due every pmEveryDays and/or every pmEveryHours of running (jobs on the plan), counted from
+  // the last MachinePm, else from pmSince (when the plan was set). pmChecks: the checklist, one step per line.
+  pmEveryDays  Int?
+  pmEveryHours Int?
+  pmChecks     String?
+  pmSince      DateTime?
+  pmRecords    MachinePm[]
+}
+
+// A preventive maintenance done on a press.
+model MachinePm {
+  id        String   @id @default(cuid())
+  machineId String
+  machine   Machine  @relation(fields: [machineId], references: [id], onDelete: Cascade)
+  doneAt    DateTime @default(now())
+  runHours  Decimal  @db.Decimal(10, 1) // hours the machine ran since the PM before
+  checks    String // the steps ticked, one per line
+  note      String?
+  userId    String?
+
+  @@index([machineId, doneAt])
 }
 
 model Mould {
@@ -400,6 +421,7 @@ model Bom {
   mouldId     String
   mould       Mould               @relation(fields: [mouldId], references: [id])
   partWeightG Decimal             @db.Decimal(10, 3) // net weight of one moulded part
+  secPerPart  Decimal?            @db.Decimal(10, 3) // seconds to make one part: what the machine plan uses. Empty = the mould's cycle time / cavities
   model       String? // the customer's model or project (Sierra, Tiago MCE II): with the part number it names the BOM
   defaultQty  Int? // parts to make the BOM page opens with (the monthly schedule); typing another there doesn't change it
   customers   BomCustomer[]
@@ -1280,6 +1302,7 @@ model PlanSlot {
   endAt        DateTime
   setupMin     Int         @default(0) // mould change or purge at the start, inside startAt..endAt
   qty          Int? // parts to make, for JOB runs
+  oeePct       Int? // JOB runs: the OEE the planner allows for on this job (stops, start-up, rejects); null = the plant's planning OEE
   kind         PlanKind    @default(JOB)
   mouldId      String?
   mould        Mould?      @relation(fields: [mouldId], references: [id])

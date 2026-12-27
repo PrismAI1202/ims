@@ -1,7 +1,7 @@
 "use server";
 
 import { requireAnyPermission, requirePermission, runAction } from "@/server/auth/guard";
-import { completePm, logRepair, updateMouldSettings } from "@/server/services/maintenance";
+import { completePm, logRepair, recordMachinePm, updateMouldSettings } from "@/server/services/maintenance";
 import { createMachine, createMould, reactivateEquipment, removeMachine, removeMould, updateMachine, updateMould } from "@/server/services/masters";
 import { removeRunTime, saveRunTime } from "@/server/services/run-times";
 import { setMouldChange } from "@/server/services/planning";
@@ -66,6 +66,12 @@ export async function mouldSettingsAction(f: FormData) {
   });
 }
 
+export async function machinePmAction(f: FormData) {
+  const user = await requireAnyPermission("maintenance.manage", "equipment.manage");
+  return runAction(backOf(f), "PM recorded. Its days and running hours start again.", async () => {
+    await recordMachinePm({ machineId: String(f.get("machineId")), checks: f.getAll("check").map(String), note: String(f.get("note") || ""), userId: user.id });
+  });
+}
 export async function addMachineAction(f: FormData) {
   await requirePermission("equipment.manage");
   return runAction(backOf(f, "/maintenance?tab=machines"), "Machine added.", async () => { await createMachine(rawOf(f)); });

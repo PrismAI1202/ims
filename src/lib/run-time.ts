@@ -31,3 +31,18 @@ export function runTimeProblem(i: RunTimeInput): { message: string; fields: stri
   if (i.setupMin !== null && !(Number.isInteger(i.setupMin) && i.setupMin >= 0 && i.setupMin <= MAX_SETUP_MIN)) return { message: "Setup must be whole minutes from 0 to 1,440.", fields: ["setupMin"] };
   return null;
 }
+
+/** A mould's parts per hour where it is set: "Any machine" (its own time) first, then each machine with a time of its own, by code. */
+export interface MachineRate { machine: string | null; perHour: number } // machine null = any machine
+export function ratesOf(m: { cavities: number; idealCycleSec: unknown; runTimes?: { cycleSec: unknown; machine: { code: string } }[] }): MachineRate[] {
+  const per = (cycle: unknown) => { const c = cycle === null || cycle === undefined ? 0 : Number(cycle); return c > 0 && m.cavities > 0 ? Math.round(HOUR_SEC * m.cavities / c) : 0; };
+  const own = per(m.idealCycleSec);
+  const machines = (m.runTimes ?? []).map((t) => ({ machine: t.machine.code, perHour: per(t.cycleSec) })).filter((r) => r.perHour > 0)
+    .sort((a, b) => a.machine.localeCompare(b.machine, "en", { numeric: true }));
+  return [...(own ? [{ machine: null, perHour: own }] : []), ...machines];
+}
+/** "300 an hour on any machine · M-1: 400", or "M-1: 400 an hour · M-2: 350" when the mould has no time of its own; "" when none is set. */
+export function ratesText(rates: MachineRate[]): string {
+  const n = (x: number) => x.toLocaleString("en-IN");
+  return rates.map((r, i) => r.machine === null ? `${n(r.perHour)} an hour on any machine` : `${r.machine}: ${n(r.perHour)}${i === 0 ? " an hour" : ""}`).join(" · ");
+}

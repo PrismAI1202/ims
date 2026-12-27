@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cycleOf, perHourOf, runTimeProblem, secPerPartOf, showPerHour, showSec } from "./run-time";
+import { cycleOf, perHourOf, ratesOf, ratesText, runTimeProblem, secPerPartOf, showPerHour, showSec } from "./run-time";
 
 describe("run time", () => {
   it("turns seconds per part into parts an hour and back", () => {
@@ -20,5 +20,17 @@ describe("run time", () => {
     expect(runTimeProblem({ cavities: 2, secPerPart: 0, setupMin: 30 })?.fields).toContain("perHour");
     expect(runTimeProblem({ cavities: 8, secPerPart: 600, setupMin: 30 })?.message).toMatch(/more than an hour/);
     expect(runTimeProblem({ cavities: 1, secPerPart: 30, setupMin: 1.5 })?.fields).toEqual(["setupMin"]);
+  });
+});
+
+describe("parts per hour by machine", () => {
+  const m = { cavities: 2, idealCycleSec: 24, runTimes: [{ cycleSec: 18, machine: { code: "M-10" } }, { cycleSec: 20, machine: { code: "M-2" } }] };
+  it("lists any machine first, then each machine with its own time", () => {
+    expect(ratesOf(m)).toEqual([{ machine: null, perHour: 300 }, { machine: "M-2", perHour: 360 }, { machine: "M-10", perHour: 400 }]);
+    expect(ratesText(ratesOf(m))).toBe("300 an hour on any machine · M-2: 360 · M-10: 400");
+  });
+  it("says only the machines when the mould has no time of its own, and nothing when none is set", () => {
+    expect(ratesText(ratesOf({ ...m, idealCycleSec: null }))).toBe("M-2: 360 an hour · M-10: 400");
+    expect(ratesText(ratesOf({ cavities: 2, idealCycleSec: null }))).toBe("");
   });
 });

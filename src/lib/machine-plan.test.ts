@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestSpots, canRunOn, changeQty, fastestSec, whyNot, whyNotOn, closeGaps, insertRun, mouldClashes, mouldingMin, moveRun, qtyBetween, qtyByDay, recalculate, removeRuns, setupBetween, suggestPlan, type PlanContext, type PlanPart, type PlanRun } from "./machine-plan";
+import { bestSpots, canRunOn, changeQty, extraParts, oeeOf, fastestSec, whyNot, whyNotOn, closeGaps, insertRun, mouldClashes, mouldingMin, moveRun, qtyBetween, qtyByDay, recalculate, removeRuns, setupBetween, suggestPlan, type PlanContext, type PlanPart, type PlanRun } from "./machine-plan";
 import { dayStart, DAY, fmtDuration, fromInput, HOUR, MIN, parseMoment, plantDay, toInput } from "./plant-time";
 
 const NOW = dayStart("2026-12-21") + 8 * HOUR;
@@ -21,6 +21,13 @@ describe("job time", () => {
   it("is mould change + quantity x time per part", () => {
     expect(mouldingMin(3600, 0.85)).toBe(60);
     expect(mouldingMin(1, 0.85)).toBe(1);
+    expect(mouldingMin(100, 0.85)).toBe(2); // 100 seconds at 85%, up to the whole minute
+    expect(mouldingMin(3600, 1, 0.5)).toBe(120); // at 50% OEE the hour's parts take two
+    expect(extraParts(100, 0.85)).toBe(18); // the time of 118 parts at full speed
+    expect(extraParts(100, 1)).toBe(0);
+    expect(oeeOf({ oeePct: 70 }, { oee: 0.85 })).toBe(0.7);
+    expect(oeeOf({ oeePct: null }, { oee: 0.9 })).toBe(0.9);
+    expect(oeeOf({}, {})).toBe(0.85);
     expect(at(build(job("a", "A", 1, 3)), "a")).toEqual([1, 5, 60]);
   });
   it("needs no change for the same mould, a purge for another colour, and a mould's own time when it has one", () => {

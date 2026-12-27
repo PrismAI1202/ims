@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { requirePermission } from "@/server/auth/guard";
 import { DomainError } from "@/server/services/inventory";
-import { blockMachine, closePlanGaps, importPlan, moveJob, placeJobs, removeJob, setMouldChange, updateJob, type NewJob } from "@/server/services/planning";
+import { blockMachine, closePlanGaps, importPlan, moveJob, placeJobs, removeJob, setMouldChange, setPlanOee, updateJob, type NewJob } from "@/server/services/planning";
 import { askToBuy } from "@/server/services/buy-requests";
 import { askLines } from "@/server/line-form";
 import { tellBuyers } from "@/server/po-approval-push";
@@ -54,8 +54,11 @@ export async function savePlanAction(jobs: NewJob[], clear: boolean) {
 export async function moveAction(id: string, machineId: string, start: number) {
   return run("Job moved.", async () => { await moveJob({ id: str(id), machineId: str(machineId), start: Number(start) }); });
 }
-export async function updateAction(id: string, qty: number, demandLineId: string | null, forStock = false) {
-  return run("Job updated.", async () => { await updateJob({ id: str(id), qty: Number(qty), demandLineId: str(demandLineId) || null, forStock: forStock === true }); });
+/** `oeePct`: the OEE the job allows for; null = the plant's; left out, unchanged. */
+export async function updateAction(id: string, qty: number, demandLineId: string | null, forStock = false, oeePct?: number | null) {
+  return run("Job updated.", async () => {
+    await updateJob({ id: str(id), qty: Number(qty), demandLineId: str(demandLineId) || null, forStock: forStock === true, ...(oeePct !== undefined && { oeePct: oeePct === null ? null : Number(oeePct) }) });
+  });
 }
 export async function removeAction(id: string) {
   return run("Taken off the plan.", async () => { await removeJob(str(id)); });
@@ -70,6 +73,9 @@ export async function seenAction(ids: string[]) {
 }
 export async function closeGapsAction() {
   return run("Gaps closed.", async () => { await closePlanGaps(null); });
+}
+export async function planOeeAction(pct: number) {
+  return run("Planning OEE saved. Waiting jobs were worked out again.", async () => { await setPlanOee(Number(pct)); });
 }
 export async function changeTimeAction(minutes: number) {
   return run("Mould change time saved. Waiting jobs were worked out again.", async () => { await setMouldChange(Number(minutes)); });

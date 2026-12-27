@@ -6,7 +6,8 @@ import { TypeTag } from "@/components/mrp-table";
 import { num, plural } from "@/components/partners/format";
 import { BLEND_COLORS, Badge, DataTable, StackedBar } from "@/components/ui";
 import { amountText, counted, needsFor, shortBy, shotsFor } from "@/lib/bom-need";
-import { fmtMoment } from "@/lib/plant-time";
+import { mouldingMin } from "@/lib/machine-plan";
+import { fmtDuration, fmtMoment } from "@/lib/plant-time";
 import type { BomRow } from "@/server/services/bom-view";
 import { stageFor, stageLabel } from "@/server/services/bom-math";
 
@@ -43,7 +44,7 @@ export function BomMaterials({ bom }: { bom: BomRow }) {
             className={`${inputCls} block w-40`} />
         </label>
         <p id="bom-sum" className="pb-2.5 text-sm text-ink-3" aria-live="polite">
-          {valid ? <>{plural(shotsFor(parts, bom.cavities), "shot")}, <b className="font-semibold text-ink">{num(kg)} kg</b> of blend with runners</> : <span className="text-danger-ink">Enter a whole number above 0.</span>}
+          {valid ? <>{plural(shotsFor(parts, bom.cavities), "shot")}, <b className="font-semibold text-ink">{num(kg)} kg</b> of blend with runners{bom.secPerPart !== null && <>, <b className="font-semibold text-ink">{fmtDuration(mouldingMin(parts, bom.secPerPart))}</b> on the machine plus the mould change</>}</> : <span className="text-danger-ink">Enter a whole number above 0.</span>}
         </p>
         <span className="flex flex-wrap items-center gap-2 pb-2.5 text-[13px]">
           {parts !== bom.defaultQty && <button type="button" onClick={() => setText(String(bom.defaultQty))} className="cursor-pointer font-semibold text-accent">Back to {num(bom.defaultQty)}</button>}

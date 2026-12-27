@@ -63,7 +63,13 @@ export const locationSchema = z.object({
   store: z.enum(["RM", "CONSUMABLES", "PKG", "REGRIND", "WIP", "FG"]).optional(),
 });
 
-export const machineSchema = z.object({ code, name, tonnage: optionalNumber(z.coerce.number().int().positive()) });
+export const machineSchema = z.object({
+  code, name, tonnage: optionalNumber(z.coerce.number().int().positive()),
+  // Preventive maintenance: every N days and/or every N running hours, whichever first; the checklist one step per line.
+  pmEveryDays: optionalNumber(z.coerce.number().int().min(1, "PM every: at least 1 day").max(3650, "PM every: at most 3,650 days")),
+  pmEveryHours: optionalNumber(z.coerce.number().int().min(1, "PM every: at least 1 running hour").max(100000, "PM every: at most 100,000 running hours")),
+  pmChecks: z.string().max(3000, "Keep the PM checklist under 3,000 characters").optional().transform((s) => s?.split("\n").map((l) => l.trim()).filter(Boolean).join("\n") || undefined),
+});
 
 export const mouldSchema = z.object({
   code, name,

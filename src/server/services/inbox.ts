@@ -8,7 +8,7 @@ import type { ViewKey } from "@/lib/views";
 import { draftPos } from "./customer-po";
 import { toOrderCount } from "./buy-requests";
 import { consumableRows } from "./consumables";
-import { mouldRows } from "./maintenance";
+import { machinesDueForPm, mouldRows } from "./maintenance";
 import { planJobs } from "./planning";
 import { pendingCounts } from "./quality";
 import { pdirWaiting } from "./pdir";
@@ -174,6 +174,10 @@ const TASKS: TaskDef[] = [
   {
     key: "pm", view: "maintenance", kind: "act", href: "/maintenance", title: "Moulds due for PM", sub: "Due soon or overdue by shot count",
     count: async (db) => (await mouldRows(db)).filter((m) => m.state !== "OK").length,
+  },
+  {
+    key: "machine-pm", view: "maintenance", kind: "act", href: "/maintenance?tab=machines&show=due", title: "Machines due for PM", sub: "Due soon or overdue by days or running hours",
+    count: (db, { now }) => machinesDueForPm(db, now),
   },
   {
     key: "loading", view: "orders", perm: "dispatch.manage", kind: "act", href: "/orders?kind=dispatch&state=active", title: "Dispatches still loading", sub: "Pick list open, not yet completed",

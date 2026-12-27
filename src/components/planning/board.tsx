@@ -306,7 +306,7 @@ export function PlanBoard({ data, outcomes, news, view, manage, demandLink, flas
             {manage && <div className="flex flex-wrap gap-1">
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => act(closeGapsAction, undefined, () => closeGaps(ctx))}>Close gaps</Button>
               <Button variant="ghost" size="sm" onClick={() => show("block")}><Wrench size={16} aria-hidden />Block a machine</Button>
-              <Button variant="ghost" size="sm" onClick={() => show("change")}><Timer size={16} aria-hidden />Mould change: {fmtDuration(ctx.changeMin)}</Button>
+              <Button variant="ghost" size="sm" onClick={() => show("change")}><Timer size={16} aria-hidden />Mould change: {fmtDuration(ctx.changeMin)} · OEE {Math.round((ctx.oee ?? 0.85) * 100)}%</Button>
             </div>}
           </div>
 

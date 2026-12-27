@@ -239,7 +239,7 @@ export function JobList({ jobs, found, filtering, cust, onClear, today, weekOk, 
                 <span className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @min-[34rem]:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_7rem]">
                   <span className="truncate font-semibold">{part.name}</span>
                   <span className="whitespace-nowrap text-right @min-[34rem]:col-start-3 @min-[34rem]:row-span-2"><Badge tone={late ? "danger" : "neutral"}>{late ? "Late, due" : "Due"} {fmtDate(due)}</Badge></span>
-                  <span className="col-span-2 mt-0.5 truncate text-[13px] text-ink-2 @min-[34rem]:col-span-1 @min-[34rem]:col-start-2 @min-[34rem]:row-span-2 @min-[34rem]:row-start-1 @min-[34rem]:mt-0 @min-[34rem]:text-sm">{n(j.qty)} pcs{fastestSec(part) ? `, about ${fmtDuration(mouldingMin(j.qty, fastestSec(part)!))}` : ""}</span>
+                  <span className="col-span-2 mt-0.5 truncate text-[13px] text-ink-2 @min-[34rem]:col-span-1 @min-[34rem]:col-start-2 @min-[34rem]:row-span-2 @min-[34rem]:row-start-1 @min-[34rem]:mt-0 @min-[34rem]:text-sm">{n(j.qty)} pcs{fastestSec(part) ? `, about ${fmtDuration(mouldingMin(j.qty, fastestSec(part)!, ctx.oee))}` : ""}</span>
                   <span className="col-span-2 truncate text-[13px] text-ink-3 @min-[34rem]:col-span-1 @min-[34rem]:col-start-1 @min-[34rem]:row-start-2">{who(j, poWeeks[j.fgItemId], cust)}</span>
                 </span>
                 {stops.length > 0 && <span className="mt-0.5 block truncate text-[13px] font-medium text-danger-ink">{can > 0 ? `Material for only ${n(can)} of ${n(j.qty)}` : "No material to start"}: {stops.map((x) => x.code).join(", ")}</span>}
@@ -279,7 +279,7 @@ function Place({ job, jobs, free, materials, ctx, weeks, stock, demandLink, mana
   const cover = useMemo(() => (valid ? coverPart(ctx, job.fgItemId, weeks, stock, { id: NEW, qty: count, ...pickedFor(what, job.demandLineId) }) : null), [ctx, job, weeks, stock, count, valid, what]);
   // For a request to the store: the customer POs it is for, and the day before the job has to start to finish in time (material counts from the day after it comes).
   const forPos = what === STOCK ? [] : [...new Set(open.filter((l) => what === ALL || l.delivery.id === what).map((l) => poName(l.delivery)))];
-  const wantedBy = plantDay(Math.max(ctx.now, dueEnd(due ?? job.due) - (sec ? mouldingMin(count, sec) : 0) * MIN - DAY));
+  const wantedBy = plantDay(Math.max(ctx.now, dueEnd(due ?? job.due) - (sec ? mouldingMin(count, sec, ctx.oee) : 0) * MIN - DAY));
   const choose = (v: string) => onWhat(v, v === STOCK ? undefined : v === ALL ? job.qty : Math.ceil(open.find((l) => l.delivery.id === v)?.left ?? job.qty));
   const code = new Map(ctx.machines.map((m) => [m.id, m.code]));
   return (
@@ -298,7 +298,7 @@ function Place({ job, jobs, free, materials, ctx, weeks, stock, demandLink, mana
             </label>
           )}
           {manage && <label className="block text-[13px] font-semibold">Quantity to make<input value={qty} onChange={(e) => onQty(e.target.value)} inputMode="numeric" aria-invalid={!valid || undefined} className={inputCls} /></label>}
-          {valid ? <p className="text-ink-2">{n(count)} parts at {Math.round(3600 / sec).toLocaleString("en-IN")} an hour, at 85% efficiency = <b className="font-semibold">{fmtDuration(mouldingMin(count, sec))}</b>{Object.keys(part.times ?? {}).length > 0 ? " on the fastest machine" : ""}, plus the mould change.</p>
+          {valid ? <p className="text-ink-2">{n(count)} parts at {Math.round(3600 / sec).toLocaleString("en-IN")} an hour, at {Math.round((ctx.oee ?? 0.85) * 100)}% OEE = <b className="font-semibold">{fmtDuration(mouldingMin(count, sec, ctx.oee))}</b>{Object.keys(part.times ?? {}).length > 0 ? " on the fastest machine" : ""}, plus the mould change.</p>
             : <p className="text-danger-ink">Enter a whole number above 0.</p>}
           {short.length > 0 && <ShortList short={short} links={manage}>
             <div className="flex flex-wrap items-center gap-2">

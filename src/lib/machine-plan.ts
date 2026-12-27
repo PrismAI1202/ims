@@ -8,7 +8,7 @@ import { DAY, dueEnd, MIN } from "./plant-time";
 // The mould change (taking the old mould out and fitting the new one) is 0 when the machine already has that mould. Running another
 // colour on the same mould only needs a purge. Times are ms since the epoch; durations are minutes.
 
-/** Share of the time a press really makes parts at its standard cycle. */
+/** Share of the time a press really makes parts at its standard cycle: run times are standard, the plan allows for stops. */
 export const PLAN_OEE = 0.85;
 /** Cleaning the barrel when the next job on the same mould is another colour. */
 export const PURGE_MIN = 15;
@@ -29,15 +29,28 @@ export interface PlanRun {
   setupMin: number;               // mould change or purge at the start of the run, inside start..end
   qty: number | null; fgItemId: string | null; mouldId: string | null; demandLineId: string | null; note: string;
   forStock?: boolean;             // made for stock: no order gets its parts
+  oeePct?: number | null;         // the OEE the planner allows for on this job; null = the plant's (`PlanContext.oee`)
 }
 export interface PlanContext {
   now: number; changeMin: number; machines: PlanMachine[]; parts: Record<string, PlanPart>; runs: PlanRun[];
+  oee?: number; // the plant's planning OEE as a share (0.85); left out, PLAN_OEE
   ready?: Record<string, number>; // jobs that wait for a delivery: the day after it. Nothing moves them up to before that (lib/plan-materials.ts)
 }
 
 export const secPerPart = (cavities: number, cycleSec: number | null) => (cycleSec && cycleSec > 0 && cavities > 0 ? cycleSec / cavities : null);
-/** Minutes of moulding for `qty` parts, at the planning efficiency. At least one minute. */
-export const mouldingMin = (qty: number, sec: number) => Math.max(1, Math.ceil((qty * sec) / PLAN_OEE / 60));
+/**
+ * Seconds to make one part of a BOM, as the BOM screens show it: its mould's own run time ("Any machine" on Moulds & Machines), which
+ * is what the plan uses where the mould has no time of its own on a machine. `Bom.secPerPart` is no longer read (Dec 2026: run times
+ * belong to the mould and machine); the plan itself uses `secOn`.
+ */
+export const bomSecPerPart = (b: { mould: { cavities: number; idealCycleSec: unknown } }) =>
+  secPerPart(b.mould.cavities, b.mould.idealCycleSec === null ? null : Number(b.mould.idealCycleSec));
+/** Minutes of moulding for `qty` parts at an OEE (a share, the plant's 85% unless given). At least one minute. */
+export const mouldingMin = (qty: number, sec: number, oee = PLAN_OEE) => Math.max(1, Math.ceil(Math.round((qty * sec) / oee * 1000) / 60_000));
+/** The OEE a run is planned at, as a share: its own, else the plant's. */
+export const oeeOf = (r: Pick<PlanRun, "oeePct">, ctx: Pick<PlanContext, "oee">) => (r.oeePct ? r.oeePct / 100 : ctx.oee ?? PLAN_OEE);
+/** The parts the machine time of `qty` good parts at an OEE would make at full speed, beyond `qty`: what the allowance leaves room for. */
+export const extraParts = (qty: number, oee: number) => Math.max(0, Math.ceil(Math.round((qty / oee) * 1000) / 1000) - qty);
 export const machineFits = (m: PlanMachine, p: Pick<PlanPart, "minTonnage">) => !p.minTonnage || (m.tonnage ?? 0) >= p.minTonnage;
 /** Seconds per part on a machine: its own run time, else the mould's. Without a machine, the mould's. */
 export const secOn = (p: Pick<PlanPart, "secPerPart" | "times">, machineId?: string | null): number | null =>
@@ -79,10 +92,10 @@ function mouldBefore(runs: PlanRun[], at: number, self?: string): PlanRun | null
 }
 
 /** Moulding minutes of a run: from its quantity when we can, else the length it has. */
-function workMin(r: PlanRun, ctx: Pick<PlanContext, "parts">): number {
+function workMin(r: PlanRun, ctx: Pick<PlanContext, "parts" | "oee">): number {
   const part = r.fgItemId ? ctx.parts[r.fgItemId] : undefined;
   const sec = part ? secOn(part, r.machineId) : null;
-  return r.qty && sec ? mouldingMin(r.qty, sec) : Math.max(1, (r.end - r.start) / MIN - r.setupMin);
+  return r.qty && sec ? mouldingMin(r.qty, sec, oeeOf(r, ctx)) : Math.max(1, (r.end - r.start) / MIN - r.setupMin);
 }
 
 /**
@@ -202,7 +215,7 @@ export interface Spot { machineId: string; start: number; end: number; setupMin:
 function spotsOn(ctx: PlanContext, m: PlanMachine, part: PlanPart, qty: number, due: number | null, ready: number): Spot[] {
   const sec = secOn(part, m.id);
   if (!sec || !machineFits(m, part)) return [];
-  const runs = onMachine(ctx, m.id), work = mouldingMin(qty, sec);
+  const runs = onMachine(ctx, m.id), work = mouldingMin(qty, sec, ctx.oee ?? PLAN_OEE);
   const elsewhere = ctx.runs.filter((r) => r.mouldId === part.mouldId && r.machineId !== m.id && r.end > ctx.now);
   const from = Math.max(soonest(ctx.now), ready);
   const starts = new Set([from, ...runs.map((r) => r.end), ...elsewhere.map((r) => r.end)].filter((t) => t >= from));

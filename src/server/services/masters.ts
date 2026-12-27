@@ -359,7 +359,8 @@ export async function renameRack(rack: string, to: unknown, db: Db = defaultDb) 
 
 export async function createMachine(raw: unknown, db: Db = defaultDb) {
   const v = parse(machineSchema, raw);
-  return guarded("A machine", () => db.machine.create({ data: v }));
+  // PM is counted from when its plan was set, until the first PM is recorded.
+  return guarded("A machine", () => db.machine.create({ data: { ...v, pmSince: v.pmEveryDays || v.pmEveryHours ? new Date() : null } }));
 }
 
 const activeMachine = async (db: Db | Prisma.TransactionClient, id: string | undefined) => {
@@ -377,7 +378,12 @@ export async function createMould(raw: unknown, db: Db = defaultDb) {
 // The code is the identity (it is on labels, plans and history), so an edit changes the details but never the code.
 export async function updateMachine(id: string, raw: unknown, db: Db = defaultDb) {
   const v = parse(machineSchema, raw);
-  return guarded("A machine", () => db.machine.update({ where: { id }, data: { name: v.name, tonnage: v.tonnage ?? null } }));
+  const was = await db.machine.findUnique({ where: { id }, select: { pmSince: true } });
+  const planned = !!(v.pmEveryDays || v.pmEveryHours);
+  return guarded("A machine", () => db.machine.update({ where: { id }, data: {
+    name: v.name, tonnage: v.tonnage ?? null, pmEveryDays: v.pmEveryDays ?? null, pmEveryHours: v.pmEveryHours ?? null, pmChecks: v.pmChecks ?? null,
+    ...(planned && !was?.pmSince && { pmSince: new Date() }), // a new plan counts from today
+  } }));
 }
 
 export async function updateMould(id: string, raw: unknown, db: Db = defaultDb) {

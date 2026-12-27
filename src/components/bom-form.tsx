@@ -10,6 +10,7 @@ import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { NewItemCard } from "@/components/new-item-card";
 import { MultiSelect } from "@/components/ui/multi-select";
 import { BOM_STAGES, isBlend, kindForCategory, stageFor, stageLabel, validateAlternates, validateBomLines, type BomAltInput, type BomLineInput, type BomLineKind, type BomStage } from "@/server/services/bom-math";
+import type { MachineRate } from "@/lib/run-time";
 import { BomAlternates, type AltState, type ApprovedGrade } from "@/components/bom/bom-alternates";
 
 // The BOM editor: the default recipe as one numbered, colour-coded card per material, with the blend rules checked live, then the
@@ -19,7 +20,7 @@ import { BomAlternates, type AltState, type ApprovedGrade } from "@/components/b
 
 export interface BomItem { id: string; code: string; name: string; uom: string; category: string; polymerGrade: string | null; maxRegrindPct: number | null }
 export interface BomInitial {
-  fgItemId?: string; mouldId?: string; partWeightG?: number; lines: { itemId: string; value: number; supplierId?: string | null; stage?: BomStage | null }[];
+  fgItemId?: string; mouldId?: string; partWeightG?: number; secPerPart?: number; lines: { itemId: string; value: number; supplierId?: string | null; stage?: BomStage | null }[];
   model?: string; defaultQty?: number | null; customerIds?: string[];
   alternates?: ({ kind: "GRADE"; forItemId: string; gradeId: string } | { kind: "REGRIND"; forItemId: string; itemId: string; maxPct: number })[];
 }
@@ -50,7 +51,7 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   canGroups?: boolean; // may open Equivalent groups
   cancel?: React.ReactNode;
   fgItems: { id: string; code: string; name: string }[];
-  moulds: { id: string; code: string; name: string; cavities: number }[];
+  moulds: { id: string; code: string; name: string; cavities: number; rates: MachineRate[] }[]; // parts per hour: any machine, then machines with their own (Moulds & Machines)
   items: BomItem[];
   suppliers: { id: string; name: string }[];
   canAddItems: boolean; // may create new parts and materials (Masters, or BOM editing: then with a code and name only)
@@ -82,6 +83,9 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
   });
   const [customerIds, setCustomerIds] = useState<string[]>(initial?.customerIds ?? []);
   const [weight, setWeight] = useState(initial?.partWeightG ? String(initial.partWeightG) : "");
+  // How fast the part is made belongs to the mould and machine (Moulds & Machines run times), not the BOM: shown here, not typed.
+  const [mouldId, setMouldId] = useState(initial?.mouldId ?? moulds[0]?.id ?? "");
+  const rates = moulds.find((m) => m.id === mouldId)?.rates ?? [];
   const [alts, setAlts] = useState<AltState>(() => ({
     grades: (initial?.alternates ?? []).flatMap((a) => (a.kind === "GRADE" ? [`${a.forItemId}|${a.gradeId}`] : [])),
     regrind: (initial?.alternates ?? []).flatMap((a, i) => (a.kind === "REGRIND" ? [{ key: i + 1, forItemId: a.forItemId, itemId: a.itemId, pct: String(a.maxPct) }] : [])),
@@ -175,13 +179,21 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
           <input name="model" maxLength={60} defaultValue={initial?.model ?? ""} placeholder="e.g. Sierra" className={inputCls} />
         </label>
         <label className="text-[13px]">Mould
-          <select name="mouldId" required defaultValue={initial?.mouldId} className={inputCls}>
+          <select name="mouldId" required value={mouldId} onChange={(e) => setMouldId(e.target.value)} className={inputCls}>
             {moulds.map((m) => <option key={m.id} value={m.id}>{m.name && m.name !== m.code ? `${m.name} (${m.code})` : m.code} · {m.cavities}-cavity</option>)}
           </select>
         </label>
         <label className="text-[13px]">Net part weight (g)
           <input name="partWeightG" type="number" step="any" min="0" required value={weight} onChange={(e) => setWeight(e.target.value)} className={inputCls} />
         </label>
+        <div className="text-[13px]">
+          Parts per hour
+          <div className="mt-1 flex min-h-12 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg border border-border bg-canvas px-3 py-1.5 text-ink-2 md:min-h-10">
+            {rates.length === 0 ? <span className="text-warn-ink">No run time yet</span>
+              : rates.map((r) => <span key={r.machine ?? "any"} className="whitespace-nowrap"><b className="font-semibold tabular-nums">{r.perHour.toLocaleString("en-IN")}</b> <span className="text-xs text-ink-3">{r.machine === null ? "any machine" : `on ${r.machine}`}</span></span>)}
+          </div>
+          <p className="mt-1 text-xs text-ink-3">The mould&apos;s run times, set per machine under Moulds &amp; Machines. The plan uses them.</p>
+        </div>
         <label className="text-[13px]">Parts to make (default)
           <input name="defaultQty" type="number" step="1" min="1" inputMode="numeric" defaultValue={initial?.defaultQty ?? ""} placeholder="1000" className={inputCls} />
         </label>

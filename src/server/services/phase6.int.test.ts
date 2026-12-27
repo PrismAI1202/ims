@@ -3,8 +3,9 @@ import { coverPart, ordersOf } from "@/lib/plan-orders";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createGrn, createMaterialRequest, createPurchaseOrder, issueStock, recordQc } from "./inventory";
 import { addGrade, addItemGrades, createGroup, decideGrade, listGroups, moveGradeUp } from "./equivalents";
-import { completePm, logRepair, machineReliability, mouldRows, PM_CHECKS } from "./maintenance";
-import { blockMachine, closePlanGaps, importPlan, machineHours, moveJob, parseDay, placeJobs, planBoard, planContext, planJobs, removeJob, setMouldChange, updateJob } from "./planning";
+import { completePm, logRepair, machinePmRows, machineReliability, mouldRows, PM_CHECKS, recordMachinePm } from "./maintenance";
+import { updateMachine } from "./masters";
+import { blockMachine, closePlanGaps, importPlan, machineHours, moveJob, parseDay, placeJobs, planBoard, planContext, planJobs, removeJob, setMouldChange, setPlanOee, updateJob } from "./planning";
 import { BLANK_ROW, readPlanRows } from "@/lib/plan-sheet";
 import { readCells } from "./customer-po-file";
 import { planWorkbook } from "./plan-file";
@@ -155,6 +156,24 @@ describe("maintenance", () => {
     expect(row.state).toBe("OVERDUE");
   });
 
+  it("keeps a press's PM plan by days and running hours, and records a PM only with every check", async () => {
+    const T = Date.now(), H = 3_600_000;
+    await updateMachine(ids.big, { code: "M-BIG", name: "Big press", tonnage: 200, pmEveryDays: 30, pmEveryHours: 10, pmChecks: "Oil\nFilters" }, db);
+    // 12 hours of jobs on the plan since: over the 10 running hours.
+    await db.planSlot.create({ data: { machineId: ids.big, kind: "JOB", startAt: new Date(T - 13 * H), endAt: new Date(T - H), setupMin: 0, qty: 10, fgItemId: ids.fgA } });
+    await db.machine.update({ where: { id: ids.big }, data: { pmSince: new Date(T - 2 * 86_400_000) } });
+    let row = (await machinePmRows(db)).get(ids.big)!;
+    expect([row.status.state, row.hoursRun, row.checks]).toEqual(["OVERDUE", 12, ["Oil", "Filters"]]);
+    await expect(recordMachinePm({ machineId: ids.big, checks: ["Oil"] }, db)).rejects.toThrow(/1 of 2 checks/);
+    const pm = await recordMachinePm({ machineId: ids.big, checks: ["Oil", "Filters"], note: "Seal changed" }, db);
+    expect(Number(pm.runHours)).toBe(12);
+    row = (await machinePmRows(db)).get(ids.big)!;
+    expect([row.status.state, row.hoursRun]).toEqual(["OK", 0]);
+    // Clearing the plan: no PM state.
+    await updateMachine(ids.big, { code: "M-BIG", name: "Big press", tonnage: 200 }, db);
+    expect((await machinePmRows(db)).get(ids.big)!.status.state).toBe("NONE");
+  });
+
   it("completes a PM only with all checks and a photo, then resets the counter", async () => {
     await expect(completePm({ mouldId: ids.mouldA, checks: [...PM_CHECKS].slice(0, 2), photoRef: "p" }, db)).rejects.toThrow(/2 of 5/);
     await expect(completePm({ mouldId: ids.mouldA, checks: [...PM_CHECKS], photoRef: undefined }, db)).rejects.toThrow(/photo/);
@@ -251,6 +270,23 @@ describe("planning", () => {
     expect(await runs()).toMatchObject([{ from: 1, to: 12, setupMin: 60, qty: 6120 }]);
     await db.mould.update({ where: { id: ids.mouldB }, data: { idealCycleSec: null } });
     await expect(place({ fgItemId: ids.fgB })).rejects.toThrow(/MD-B has no cycle time/);
+  });
+
+  it("times a job at its own OEE, else the plant's, and keeps no figure of its own when it is the plant's", async () => {
+    await place(); // 6,120 x 5 s / 85% = 10 h, after the hour's mould change
+    const [job] = await runs();
+    try {
+      await updateJob({ id: job.id, qty: 6120, demandLineId: null, oeePct: 100 }, db, NOW); // 8.5 h at full speed
+      expect(await runs()).toMatchObject([{ from: 1, to: 10.5, oeePct: 100 }]);
+      await setPlanOee(50, db, NOW); // the job keeps its own
+      expect(await runs()).toMatchObject([{ to: 10.5 }]);
+      await updateJob({ id: job.id, qty: 6120, demandLineId: null, oeePct: 50 }, db, NOW); // the plant's: none of its own
+      expect(await runs()).toMatchObject([{ from: 1, to: 19, oeePct: null }]); // 17 h
+      await expect(updateJob({ id: job.id, qty: 6120, demandLineId: null, oeePct: 120 }, db, NOW)).rejects.toThrow(/OEE must be/);
+    } finally {
+      await setPlanOee(85, db, NOW);
+    }
+    expect(await runs()).toMatchObject([{ to: 12 }]);
   });
 
   it("queues, moves, changes and removes jobs, saving every knock-on time", async () => {

@@ -3,9 +3,11 @@ import { Plus, Search } from "lucide-react";
 import { db } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { requireView } from "@/server/auth/guard";
-import { machineReliability, mouldHistory, mouldRows, PM_CHECKS, type MouldMaint } from "@/server/services/maintenance";
+import { machinePmRows, machineReliability, mouldHistory, mouldRows, PM_CHECKS, type MachinePmRow, type MouldMaint } from "@/server/services/maintenance";
 import { runTimeMoulds, type RunTimeMould } from "@/server/services/run-times";
-import { getMouldChangeMin } from "@/server/services/settings";
+import { getMouldChangeMin, getPlanOeePct } from "@/server/services/settings";
+import { DEFAULT_MACHINE_PM_CHECKS } from "@/lib/machine-pm";
+import { fmtDate, plantDay } from "@/lib/plant-time";
 import { Form } from "@/components/form";
 import { btnCls, btnDangerCls, btnOkCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
@@ -16,7 +18,7 @@ import { perHourOf, RUN_GRID, showPerHour } from "@/lib/run-time";
 import { parseSort, sortRows, type SortBy } from "@/lib/sort";
 import { href, matches } from "@/lib/url";
 import {
-  addMachineAction, addMouldAction, completePmAction, logRepairAction, mouldSettingsAction, plantSetupAction, reactivateAction, removeMachineAction,
+  addMachineAction, addMouldAction, completePmAction, machinePmAction, logRepairAction, mouldSettingsAction, plantSetupAction, reactivateAction, removeMachineAction,
   removeMouldAction, removeRunTimeAction, saveMachineAction, saveMouldAction, saveRunTimeAction,
 } from "./actions";
 
@@ -55,13 +57,15 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
   const retired = canEdit && sp.retired === "1";
   const show = sp.show;
 
-  const [moulds, times, machines, rel, rawMoulds, plantSetup] = await Promise.all([
+  const [moulds, times, machines, rel, rawMoulds, plantSetup, machinePm, planOee] = await Promise.all([
     mouldRows(undefined, { includeRetired: true }),
     runTimeMoulds(undefined, { includeRetired: true }),
     db.machine.findMany({ orderBy: { code: "asc" }, include: { moulds: { where: { active: true }, select: { code: true } }, runTimes: { include: { mould: { select: { id: true, code: true, cavities: true } } } } } }),
     machineReliability(30),
     db.mould.findMany({ select: { id: true, name: true, cavities: true, shotWeightG: true, runnerWeightG: true, machineId: true, active: true, minTonnage: true, pmIntervalShots: true, lifeShots: true, openingShots: true } }),
     getMouldChangeMin(),
+    machinePmRows(),
+    getPlanOeePct(),
   ]);
   const raw = new Map(rawMoulds.map((m) => [m.id, m]));
   const timeOf = new Map(times.map((t) => [t.id, t]));
@@ -98,7 +102,9 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
     mttr: { of: (m) => relOf.get(m.id)?.mttrMin ?? null, first: "desc" },
   };
   const machineBy = tab === "machines" ? parseSort(sp.by, machineSort) : null;
-  const machineList = machines.filter((m) => (retired || m.active) && matches(q, m.code, m.name, ...m.moulds.map((x) => x.code)));
+  const pmOf = (id: string) => machinePm.get(id);
+  const pmDue = (id: string) => { const s = pmOf(id)?.status.state; return s === "OVERDUE" || s === "DUE_SOON"; };
+  const machineList = machines.filter((m) => (retired || m.active) && matches(q, m.code, m.name, ...m.moulds.map((x) => x.code)) && (show !== "due" || pmDue(m.id)));
   const machineShown = machineBy ? sortRows(machineList, machineSort[machineBy.key].of, machineBy.dir) : machineList;
 
   const sel = sp.id ? moulds.find((m) => m.id === sp.id) : undefined;
@@ -171,6 +177,10 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
             { href: u({ show: undefined }), label: "All", active: show !== "due" },
             { href: u({ show: "due" }), label: "PM due", n: live.filter((m) => m.state !== "OK").length, active: show === "due" },
           ])}
+          {tab === "machines" && chips([
+            { href: u({ show: undefined }), label: "All", active: show !== "due" },
+            { href: u({ show: "due" }), label: "PM due", n: activeMachines.filter((m) => pmDue(m.id)).length, active: show === "due" },
+          ])}
           {tab !== "times" && canEdit && chips([{ href: u({ retired: retired ? undefined : "1" }), label: "Show retired", active: retired }])}
         </div>
       </section>
@@ -179,7 +189,7 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
         <>
           <p className="flex-none text-xs text-ink-3">
             Give each mould&apos;s parts per hour. The machine plan takes the rate on the machine a job runs on (else the mould&apos;s own rate on
-            <b> Any machine</b>), runs it at 85% efficiency, and adds the setup. Cavities are the mould&apos;s own: change them in its details on the Moulds tab.{!canTime && " Read only."}
+            <b> Any machine</b>), runs it at the planning OEE ({planOee}%, set on Planning), and adds the setup. Cavities are the mould&apos;s own: change them in its details on the Moulds tab.{!canTime && " Read only."}
           </p>
           <div className="flex flex-none flex-wrap items-center gap-x-3 gap-y-1 rounded-[14px] bg-white px-3 py-2 text-sm">
             <span className="font-semibold">Plant default setup</span>
@@ -242,7 +252,7 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
           <p className="flex-none text-xs text-ink-3">Last 30 days · MTBF = run hours ÷ breakdowns · MTTR = repair minutes ÷ breakdowns. Log stops under <Link href="/production" className="font-semibold text-accent">Production → Log downtime</Link>.</p>
           <div role="region" aria-label="Machines" tabIndex={0} className={listCls}>
             <div className={`${headCls} ${MACHINE_GRID}`}>
-              {sortHead<Mc>([["machine", "Machine"], ["press", "Press"], ["fitted", "Moulds fitted"], ["times", "Run times"], ["breakdowns", "Breakdowns"], ["mtbf", "MTBF"], ["mttr", "MTTR"], ["next", "Next PM"]], machineBy, machineSort)}
+              {sortHead<Mc>([["machine", "Machine"], ["press", "Press"], ["fitted", "Moulds fitted"], ["times", "Run times"], ["breakdowns", "Breakdowns"], ["mtbf", "MTBF"], ["mttr", "MTTR"], ["next", "PM"]], machineBy, machineSort)}
             </div>
             <ul className="divide-y divide-line">
               {machineShown.map((m) => {
@@ -257,7 +267,7 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
                       <Mono className="text-xs"><span className={cap}>Breakdowns </span>{r?.breakdowns ?? 0}</Mono>
                       <Mono className="text-xs"><span className={cap}>MTBF </span>{!r || r.mtbfHours === null ? "—" : `${r.mtbfHours} h`}</Mono>
                       <Mono className={`text-xs ${r && r.mttrMin !== null && r.mttrMin > 60 ? "text-danger" : ""}`}><span className={cap}>MTTR </span>{!r || r.mttrMin === null ? "—" : `${r.mttrMin} min`}</Mono>
-                      <span className="text-xs"><span className={cap}>Next PM </span>{r?.nextPm ?? "—"}</span>
+                      <span className="text-xs"><span className={cap}>PM </span><PmCell row={pmOf(m.id)} booked={r?.nextPm} /></span>
                     </Link>
                   </li>
                 );
@@ -287,6 +297,7 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
             <label className="text-[13px]">Code<input name="code" required maxLength={30} placeholder="e.g. IMM-05" className={inputCls} /></label>
             <label className="text-[13px]">Tonnage<input name="tonnage" type="number" min="1" className={inputCls} /></label>
             <label className="text-[13px] sm:col-span-2">Name<input name="name" required placeholder="e.g. Injection Machine 120T" className={inputCls} /></label>
+            <MachinePmFields />
             <div className="sm:col-span-2"><button className={btnCls}>Create machine</button></div>
           </Form>
         </SidePanel>
@@ -426,6 +437,7 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
                 </table>
               ) : <p className="text-[13px] text-ink-3">No mould has a time of its own on this machine: the plan uses each mould&apos;s time on Any machine.</p>}
             </Card>
+            <MachinePmCard row={pmOf(m.id)} machineId={m.id} back={back} canRecord={m.active && (manage || canEdit)} canPlan={canEdit} booked={r?.nextPm} />
             {canEdit && (
               <Card className="space-y-3">
                 <Eyebrow>DETAILS</Eyebrow>
@@ -433,6 +445,7 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
                   <input type="hidden" name="id" value={m.id} /><input type="hidden" name="code" value={m.code} /><input type="hidden" name="kind" value="machine" /><input type="hidden" name="back" value={back} />
                   <label className="text-[13px]">Name<input name="name" required defaultValue={m.name} className={inputCls} /></label>
                   <label className="text-[13px]">Tonnage<input name="tonnage" type="number" min="1" defaultValue={m.tonnage ?? ""} className={inputCls} /></label>
+                  <MachinePmFields d={{ days: m.pmEveryDays, hours: m.pmEveryHours, checks: m.pmChecks }} />
                   <div className="flex flex-wrap items-center gap-3 sm:col-span-2">
                     <button className={btnCls}>Save</button>
                     {!m.active && <button name="intent" value="reactivate" formNoValidate className="min-h-12 cursor-pointer text-sm font-semibold text-accent">Put back in service</button>}
@@ -451,5 +464,68 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
         );
       })()}
     </div>
+  );
+}
+
+const PM_TONE = { OVERDUE: "danger", DUE_SOON: "warn", OK: "ok", NONE: "neutral" } as const;
+
+/** The PM column of the Machines table: where the press stands, and a PM block booked on the plan. */
+function PmCell({ row, booked }: { row?: MachinePmRow; booked?: string }) {
+  if (!row || row.status.state === "NONE") return <span className="text-ink-3">No PM plan</span>;
+  return (
+    <span className="flex flex-col items-start gap-0.5">
+      <Badge tone={PM_TONE[row.status.state]}>{row.status.state === "OVERDUE" ? "Overdue" : row.status.state === "DUE_SOON" ? "Due soon" : "OK"}</Badge>
+      <span className="text-ink-3">{row.status.text.replace(/^Overdue: /, "")}{booked && booked !== "—" ? ` · booked ${booked}` : ""}</span>
+    </span>
+  );
+}
+
+/** The PM plan on the new and edit machine forms: every N days and/or every N running hours, and the checklist. */
+function MachinePmFields({ d }: { d?: { days: number | null; hours: number | null; checks: string | null } }) {
+  return (
+    <fieldset className="space-y-3 rounded-[10px] border border-line p-3 sm:col-span-2">
+      <legend className="px-1 text-[13px] font-semibold">Preventive maintenance</legend>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-[13px]">Every (days)<input name="pmEveryDays" type="number" min="1" max="3650" step="1" defaultValue={d?.days ?? ""} placeholder="e.g. 30" className={inputCls} /></label>
+        <label className="text-[13px]">Or every (running hours)<input name="pmEveryHours" type="number" min="1" max="100000" step="1" defaultValue={d?.hours ?? ""} placeholder="e.g. 500" className={inputCls} /></label>
+      </div>
+      <label className="block text-[13px]">Checklist, one step per line
+        <textarea name="pmChecks" rows={6} defaultValue={d?.checks ?? DEFAULT_MACHINE_PM_CHECKS.join("\n")} className={`${inputCls} font-normal`} />
+      </label>
+      <p className="text-xs text-ink-3">Due at whichever comes first. Running hours are the machine&apos;s jobs on the plan since its last PM. Leave both empty for no PM plan.</p>
+    </fieldset>
+  );
+}
+
+/** The machine panel's PM card: where it stands, the last PM, and recording one with its checklist. */
+function MachinePmCard({ row, machineId, back, canRecord, canPlan, booked }: { row?: MachinePmRow; machineId: string; back: string; canRecord: boolean; canPlan: boolean; booked?: string }) {
+  const planned = !!row && row.status.state !== "NONE";
+  return (
+    <Card className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Eyebrow>PREVENTIVE MAINTENANCE</Eyebrow>
+        {planned && <Badge tone={PM_TONE[row.status.state]}>{row.status.state === "OVERDUE" ? "Overdue" : row.status.state === "DUE_SOON" ? "Due soon" : "OK"}</Badge>}
+      </div>
+      {!planned ? <p className="text-[13px] text-ink-3">No PM plan yet.{canPlan ? " Set every how many days or running hours in the details below." : ""}</p> : (
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-ink-3">Plan</dt><dd>{[row.everyDays && `every ${row.everyDays} days`, row.everyHours && `every ${row.everyHours} running hours`].filter(Boolean).join(" or ")}</dd>
+          <dt className="text-ink-3">Next</dt><dd className="font-semibold">{row.status.text}</dd>
+          <dt className="text-ink-3">Last PM</dt><dd>{row.lastPm ? fmtDate(plantDay(row.lastPm.getTime())) : "None recorded"}</dd>
+          <dt className="text-ink-3">Run since</dt><dd>{row.hoursRun.toLocaleString("en-IN")} h</dd>
+          {booked && booked !== "—" && <><dt className="text-ink-3">Booked</dt><dd>{booked}, on the machine plan</dd></>}
+        </dl>
+      )}
+      {planned && canRecord && (
+        <details className="rounded-[10px] bg-canvas p-3">
+          <summary className="cursor-pointer text-[13px] font-semibold">Record a PM done</summary>
+          <Form action={machinePmAction} className="mt-3 space-y-2">
+            <input type="hidden" name="machineId" value={machineId} /><input type="hidden" name="back" value={back} />
+            {row.checks.map((c) => <label key={c} className="flex items-start gap-2 text-[13px]"><input type="checkbox" name="check" value={c} required className="mt-0.5 size-4 accent-[#c2410c]" />{c}</label>)}
+            <label className="block text-[13px]">Note<input name="note" maxLength={500} placeholder="Parts changed, anything found" className={inputCls} /></label>
+            <button className={btnCls}>Save PM</button>
+          </Form>
+        </details>
+      )}
+    </Card>
   );
 }
