@@ -52,7 +52,7 @@ export async function decideGradeAction(formData: FormData) {
 export async function reopenGradeAction(formData: FormData) {
   const user = await requirePermission("qc.inspect");
   const gradeId = text(formData, "gradeId"), name = await nameOf(gradeId);
-  return runAction(groupPath(formData), `${name} is waiting for admin again.`, async () => { await reopenGrade({ gradeId, reason: text(formData, "reason"), userId: user.id }); });
+  return runAction(groupPath(formData), `${name} is waiting for QA again.`, async () => { await reopenGrade({ gradeId, reason: text(formData, "reason"), userId: user.id }); });
 }
 
 /** The arrows call this directly and stay where they are, so it answers with a message instead of redirecting. */

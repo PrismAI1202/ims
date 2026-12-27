@@ -180,7 +180,7 @@ const TASKS: TaskDef[] = [
     count: async (db) => (await pendingCounts(db)).FIRST_QC,
   },
   {
-    key: "grades", view: "bom", perm: "qc.inspect", kind: "act", href: "/bom/groups?show=waiting", title: "Alternate grades to approve", sub: "Waiting for admin",
+    key: "grades", view: "bom", perm: "qc.inspect", kind: "act", href: "/bom/groups?show=waiting", title: "Alternate grades to approve", sub: "Waiting for QA",
     count: (db) => db.equivalentGrade.count({ where: { status: "PENDING_QA" } }),
   },
   {

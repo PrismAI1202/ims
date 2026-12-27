@@ -8,9 +8,9 @@ const g = (statuses: string, x: Partial<GroupFacts> = {}): GroupFacts => ({
 
 describe("groupState", () => {
   it.each([
-    ["AA", {}, "ok", "2 approved sources"], ["AAP", {}, "warn", "1 grade waiting for admin"], ["AAPP", {}, "warn", "2 grades waiting for admin"],
-    ["A", {}, "warn", "Only one approved source"], ["AP", {}, "warn", "Only one approved source. 1 waiting for admin"],
-    ["P", {}, "warn", "No approved grade yet. 1 waiting for admin"], ["", {}, "danger", "No grades yet"], ["R", {}, "danger", "No approved grade"],
+    ["AA", {}, "ok", "2 approved sources"], ["AAP", {}, "warn", "1 grade waiting for QA"], ["AAPP", {}, "warn", "2 grades waiting for QA"],
+    ["A", {}, "warn", "Only one approved source"], ["AP", {}, "warn", "Only one approved source. 1 waiting for QA"],
+    ["P", {}, "warn", "No approved grade yet. 1 waiting for QA"], ["", {}, "danger", "No grades yet"], ["R", {}, "danger", "No approved grade"],
     ["AA", { onHand: 10 }, "danger", "Below minimum"], ["A", { onHand: 10 }, "danger", "Below minimum, and only one approved source"], ["", { onHand: 10 }, "danger", "Below minimum, and no approved grade"],
   ])("%s %o", (s, x, tone, text) => { expect(groupState(g(s, x))).toEqual({ tone, text }); });
 });

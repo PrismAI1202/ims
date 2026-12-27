@@ -202,7 +202,7 @@ export async function reopenGrade(input: { gradeId: string; reason: string; user
     where: { id: g.id, status: { in: ["APPROVED", "REJECTED"] } },
     data: { status: "PENDING_QA", autoApproved: false, decisionNote: reason.slice(0, 300), approvedById: input.userId ?? null, approvedAt: new Date() },
   });
-  if (done.count === 0) throw new DomainError(`${g.gradeName} is already waiting for admin.`);
+  if (done.count === 0) throw new DomainError(`${g.gradeName} is already waiting for QA.`);
 }
 
 /** Moves an approved grade one place in the priority order. At the end of the list nothing changes. */
