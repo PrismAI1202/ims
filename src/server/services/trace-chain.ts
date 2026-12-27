@@ -9,7 +9,7 @@ import { whereKey } from "./po-tracker";
 import { recallView, type RecallView, type Tone } from "./trace-recall";
 import { findCode, type Found } from "./trace-find";
 import type { QcStageKey } from "./quality";
-import { leftOnIssues } from "./stores";
+import { issueStates } from "./issue-returns";
 
 type Db = PrismaClient;
 
@@ -28,8 +28,8 @@ export interface MaterialCard {
 }
 export interface StageView { name: string; short: string; state: StageState; chip: string; doc: string; docQ?: string; who: string; when: string; facts: Fact[]; notes: Note[]; materials: MaterialCard[]; /** What went out on the issue slips, item by item. */ issued?: IssuedItem[]; /** Which bins the material went into, item by item. */ binned?: BinnedItem[]; here: boolean }
 export interface BinnedItem { code: string; name: string; uom: string; bin: string; /** What came into the bin, from staging or another bin. */ putIn: number; /** What is there now. */ now: number }
-/** `toReturn` is what is still out: issued, less used and brought back (null for consumables, which don't come back). */
-export interface IssuedItem { code: string; name: string; uom: string; issued: number; returned: number; toReturn: number | null }
+/** `withProduction`: for the job, not booked as used. `toReturn`: given beyond what the job needs and not back yet. Both null for consumables, which don't come back. */
+export interface IssuedItem { code: string; name: string; uom: string; issued: number; returned: number; withProduction: number | null; toReturn: number | null }
 export interface LotChoice { code: string; state: string; href: string; on: boolean }
 export interface ChainView {
   kind: "CHAIN"; type: string; code: string; line: string; status: string; sub: string; stages: StageView[];
@@ -343,10 +343,16 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
     const mrs = uniq(issues.map((i) => i.requestLine.request.requestNumber)), slips = uniq(issues.map((i) => i.slipNumber).filter(Boolean)), odd = issues.filter((i) => i.fifoOverrideReason || i.varianceReason);
     // The whole slip, not only the lots the run recorded: inserts and packing went out on it too.
     const onSlips = run && slips.length ? await db.issueLine.findMany({ where: { slipNumber: { in: slips as string[] }, id: { notIn: issues.map((i) => i.id) } }, include: issueInclude, orderBy: { issuedAt: "asc" } }) : [];
-    const given = [...issues, ...onSlips], perItem = Map.groupBy(given, (i) => i.lot.item.code), out = await leftOnIssues(given.map((i) => i.lotId), db);
+    const given = [...issues, ...onSlips], perItem = Map.groupBy(given, (i) => i.lot.item.code), out = await issueStates(given.map((i) => i.id), db);
     put(request && request.status !== "ISSUED" && !run ? "active" : "done", {
       doc: `${some(mrs, 2)}${slips.length ? ` → ${some(slips, 2)}` : ""}`, docQ: mrs.length === 1 && !slips.length ? mrs[0] : undefined, who: name(issues[0].issuedById) ?? "Store incharge", when: when(issues[0].issuedAt),
-      issued: [...perItem].map(([code, is]) => ({ code, name: is[0].lot.item.name, uom: is[0].lot.item.uom, issued: r3(is.reduce((a, i) => a + n(i.qty), 0)), toReturn: is[0].lot.item.category === "CONSUMABLE" ? null : r3(is.reduce((a, i) => a + (out.get(i.id)?.left ?? 0), 0)), returned: r3(is.reduce((a, i) => a + (out.get(i.id)?.returned ?? 0), 0)) })),
+      issued: [...perItem].map(([code, is]) => {
+        const item = is[0].lot.item, sum = (of: (i: (typeof is)[number]) => number) => r3(is.reduce((a, i) => a + of(i), 0)), keeps = item.category === "CONSUMABLE";
+        return {
+          code, name: item.name, uom: item.uom, issued: sum((i) => n(i.qty)), returned: sum((i) => out.get(i.id)!.returned),
+          withProduction: keeps ? null : sum((i) => out.get(i.id)!.left - out.get(i.id)!.toReturn), toReturn: keeps ? null : sum((i) => out.get(i.id)!.toReturn),
+        };
+      }),
       notes: [...(run ? [{ tone: "neutral" as const, text: "The last issue of this run's lots to this machine before the run. One issue can feed several runs, so it can be more than this run used." }] : []), ...odd.map((i) => ({ tone: "warn" as const, text: `${i.fifoOverrideReason ? "FIFO override" : "Not as the BOM"} on ${i.requestLine.item.code}: ${i.fifoOverrideReason ?? i.varianceReason}` }))],
     });
   } else if (request) put("active", { doc: request.requestNumber, who: name(request.requestedById) ?? "Production", when: when(request.createdAt), facts: [{ label: "Asked for", value: some(request.lines.map((l) => `${l.item.code} ${fmt(n(l.qty))} ${l.item.uom}`)) }, ...(machine ? [{ label: "Machine", value: machine.code }] : []), { label: "Status", value: request.status === "CANCELLED" ? "Cancelled" : "Waiting to be issued", href: "/issue-desk" }] });

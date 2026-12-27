@@ -77,7 +77,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   const binOf = new Map(lying.map((b) => [b.lot.lotNumber, b.location.code]));
   const out = outLines.map(({ s, l }) => {
     const label = labels.get(s.planSlotId ?? "");
-    return { key: `${s.slipNumber}|${l.lotNumber}`, slip: s.slipNumber, lot: l.lotNumber, code: l.itemCode, name: l.itemName, category: l.category, store: storeOfCategory(l.category), uom: l.uom, out: l.out, issued: l.issued,
+    return { key: `${s.slipNumber}|${l.lotNumber}`, slip: s.slipNumber, lot: l.lotNumber, code: l.itemCode, name: l.itemName, category: l.category, store: storeOfCategory(l.category), uom: l.uom, out: l.out, left: l.left, issued: l.issued, returned: l.returned,
       day: day(s.issuedAt), machine: s.machine, part: label?.part ?? null, po: label?.po ?? (s.poNumbers.join(", ") || null), bin: binOf.get(l.lotNumber) ?? null };
   });
 

@@ -67,3 +67,25 @@ export function leftOut(issues: SlipIssue[], used: { machineId: string; qty: num
   take(rest, () => true);
   return new Map([...left].map(([id, q]) => [id, r3(q)]));
 }
+
+// ── What production gives back: only what went out beyond what the job needs ──
+
+/** One material given for one job (or, with no job, on one request): approved grades and regrind count as the material they stood in for. */
+export interface GivenForJob {
+  issues: { id: string; qty: number; left: number; returned: number }[]; // oldest first; `left` as leftOut gives it
+  needed: number;
+}
+/** What the job takes of a material. `need` is the BOM's for the parts, null when the BOM can't say, and then it is what was asked for. */
+export function neededFor(x: { need: number | null; asked: number; askedExtra: number; used: number; closed: boolean; made: number }): number {
+  if (x.closed && x.used > 0) return x.used; // the job is over and what it used is booked
+  if (x.closed && x.made <= 0) return 0;
+  return Math.max(x.used, (x.need ?? x.asked) + x.askedExtra); // material for an extra request (spillage, start-up) is needed too
+}
+/** What is to come back on each issue: issued, less what the job needs, less what already came back. It comes off the last issue first. */
+export function toReturn({ issues, needed }: GivenForJob): Map<string, number> {
+  const sum = (of: "qty" | "returned") => issues.reduce((a, i) => a + i[of], 0);
+  let extra = Math.max(0, r3(sum("qty") - needed - sum("returned")));
+  const back = new Map(issues.map((i) => [i.id, 0]));
+  for (const i of [...issues].reverse()) { const t = Math.min(extra, i.left); back.set(i.id, r3(t)); extra = r3(extra - t); }
+  return back;
+}

@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { issueOnSlip, issueStock } from "./inventory";
 import { countAndStore, countAndStoreMany, stagingFor } from "./stores";
 import { issueLotsOnSlip, mrSlips, returnsToCheck, slipToIssue } from "./issue-desk";
+import { returnMaterial } from "./returns";
 
 // The Issue desk and Count & label: packs split from a lot, several lots on one issue slip, regrind in a resin's blend capped by the
 // BOM the machine runs, and the reasons logged when an issue leaves FIFO or the request.
@@ -136,7 +137,7 @@ describe("issuing by lot, bags optional", () => {
   it("offers a lot once per bin with its bags, issues scanned bags first, and shows the bag on Returns", async () => {
     await lotIn("LOT-B", ids.resin, ids.stg, 90, { receivedAt: new Date("2026-12-01") });
     await countAndStore({ lotNumber: "LOT-B", countedQty: 90, toCode: "R1-01-01", packSize: 25 }, db);
-    const req = await request(25, false);
+    const req = await request(20, false); // a whole bag of 25 goes out, so 5 come back
     const view = await slipToIssue(req.id, db);
     expect(view!.lines[0].lots.map((c) => [c.lotNumber, c.bin, c.available, c.bags.map((b) => b.lotNumber)]))
       .toEqual([["LOT-B", "R1-01-01", 90, ["LOT-B-P01", "LOT-B-P02", "LOT-B-P03", "LOT-B-P04"]]]);
@@ -144,7 +145,7 @@ describe("issuing by lot, bags optional", () => {
     const { slipNumber } = await issueLotsOnSlip([{ requestLineId: req.lines[0].id, lotNumber: "LOT-B", locationCode: "R1-01-01", qty: 25, bags: ["LOT-B-P03"] }], db);
     const issued = await db.issueLine.findMany({ where: { slipNumber }, include: { lot: true } });
     expect(issued.map((l) => [l.lot.lotNumber, Number(l.qty), l.bagTag])).toEqual([["LOT-B-P03", 25, "LOT-B-P03"]]);
-    expect((await returnsToCheck(db)).find((r) => r.slipNumber === slipNumber)?.bags).toEqual(["LOT-B-P03"]); // nothing booked as used yet, so the bag is out and named
+    expect((await returnsToCheck(db)).find((r) => r.slipNumber === slipNumber)?.bags).toEqual(["LOT-B-P03"]); // the bag the 5 come back in is named
   });
 
   it("spreads an unscanned quantity over the bags in order", async () => {
@@ -215,7 +216,26 @@ describe("the Issue desk lists", () => {
     const req = await request(60, false);
     await issueOnSlip([{ requestLineId: req.lines[0].id, lotNumber: "LOT-R", locationCode: "R1-01-02", qty: 75 }], db);
     const [r] = await returnsToCheck(db);
-    expect(r).toMatchObject({ lotNumber: "LOT-R", itemCode: "RM-PP", store: "RM", issued: 75, out: 75, from: "R1-01-02" });
+    expect(r).toMatchObject({ lotNumber: "LOT-R", itemCode: "RM-PP", store: "RM", issued: 75, returned: 0, out: 15, left: 75, from: "R1-01-02" });
     expect(r.bins.map((b) => b.code)).toEqual(["R1-01-02", "R1-01-01"]);
+  });
+
+  it("lists only what a job was given beyond its need, and what is left of that after a return", async () => {
+    // 35 parts take 35 inserts and 7 cartons; the stores give 40 and 7
+    const [insert, carton] = [await db.item.create({ data: { code: "BOP-1", name: "Insert", category: "BOP", uom: "NOS" } }), await db.item.create({ data: { code: "PKG-1", name: "Carton", category: "PACKAGING", uom: "NOS" } })];
+    const bom = await db.bom.findFirstOrThrow({ where: { fgItemId: ids.part } });
+    await db.bomLine.createMany({ data: [{ bomId: bom.id, itemId: insert.id, kind: "BOP", qtyPerPart: 1 }, { bomId: bom.id, itemId: carton.id, kind: "PACKAGING", qtyPerPart: 0.2, stage: "PACKING" }] });
+    const slot = await planToday();
+    await db.planSlot.update({ where: { id: slot.id }, data: { qty: 35 } });
+    const mr = await db.materialRequest.create({ data: { requestNumber: "MR-JOB", machineId: ids.machine, planSlotId: slot.id, fgItemId: ids.part, parts: 35, jobQty: 35, lines: { create: [{ itemId: insert.id, qty: 40 }, { itemId: carton.id, qty: 7 }] } }, include: { lines: true } });
+    const lots = [await lotIn("LOT-I", insert.id, ids.rm, 100), await lotIn("LOT-C", carton.id, ids.rm, 100)];
+    await db.issueLine.createMany({ data: mr.lines.map((l) => ({ requestLineId: l.id, lotId: l.itemId === insert.id ? lots[0].id : lots[1].id, qty: l.qty, slipNumber: "IS-JOB" })) });
+    const back = async () => (await returnsToCheck(db)).map((r) => [r.itemCode, r.issued, r.returned, r.out]);
+    expect(await back()).toEqual([["BOP-1", 40, 0, 5]]);
+    await returnMaterial({ lotNumber: "LOT-I", locationCode: "R1-01-01", qty: 3, slip: "IS-JOB" }, db);
+    expect(await back()).toEqual([["BOP-1", 40, 3, 2]]);
+    // Closed with nothing made: all of it comes back.
+    await db.planSlot.update({ where: { id: slot.id }, data: { result: "NOT_DONE" } });
+    expect((await back()).sort()).toEqual([["BOP-1", 40, 3, 37], ["PKG-1", 7, 0, 7]]);
   });
 });

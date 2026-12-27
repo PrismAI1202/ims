@@ -116,20 +116,21 @@ function Stage({ s, i, who }: { s: StageView; i: number; who: Who }) {
       {!!s.issued?.length && (
         <div className="flex flex-col gap-1.5">
           <DataTable>
-            <thead><tr><th>Item code</th><th className="text-right!">Issued</th><th className="text-right!">To be returned</th></tr></thead>
+            <thead><tr><th>Item code</th><th className="text-right!">Issued</th><th className="text-right!">With production</th><th className="text-right!">To be returned</th></tr></thead>
             <tbody>{s.issued.map((x) => (
               <tr key={x.code}>
                 <td><span className="flex flex-col"><Code q={x.code}>{x.code}</Code><span className="text-xs text-ink-3">{x.name}</span></span></td>
                 <td data-sort={x.issued} className="text-right font-mono">{qtyText(x.issued)} {x.uom}</td>
+                <td data-sort={x.withProduction ?? -1} className="text-right">{x.withProduction ? <span className="font-mono">{qtyText(x.withProduction)} {x.uom}</span> : <span className="text-sm text-ink-3">{x.withProduction === null ? "—" : "None"}</span>}</td>
                 <td data-sort={x.toReturn ?? -1} className="text-right"><span className="inline-flex flex-wrap justify-end gap-1.5">
-                  {!!x.toReturn && <Badge tone="warn">{qtyText(x.toReturn)} {x.uom} with production</Badge>}
+                  {!!x.toReturn && <Badge tone="warn">{qtyText(x.toReturn)} {x.uom} to return</Badge>}
                   {x.returned > 0 && <Badge tone="ok">{qtyText(x.returned)} {x.uom} returned to store</Badge>}
-                  {!x.toReturn && !x.returned && <span className="text-sm text-ink-3">{x.toReturn === null ? "—" : "Nothing, all used"}</span>}
+                  {!x.toReturn && !x.returned && <span className="text-sm text-ink-3">{x.toReturn === null ? "—" : "Nothing"}</span>}
                 </span></td>
               </tr>
             ))}</tbody>
           </DataTable>
-          <p className="text-xs text-ink-3">With production: still at the machine (issued, less what was used and what came back). Returned to store: already back in a bin.</p>
+          <p className="text-xs text-ink-3">With production: needed for the job and not booked as used. To return: given beyond what the job needs and not back yet. Returned to store: already back in a bin.</p>
         </div>
       )}
       {s.notes.map((x) => <p key={x.text} className={cn("rounded-md px-3 py-2.5 text-sm", TONE_CLASS[x.tone])}>{x.text}</p>)}

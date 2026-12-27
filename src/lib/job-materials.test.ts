@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BomSpec } from "./bom-need";
-import { askLimit, jobNeed, leftOut, toCome, type JobRequest } from "./job-materials";
+import { askLimit, jobNeed, leftOut, neededFor, toCome, toReturn, type JobRequest } from "./job-materials";
 
 // 1,000 parts = 1,000 shots x 50 g = 50 kg of resin (25 kg sacks) and 1,000 clips
 const bom: BomSpec = {
@@ -59,5 +59,33 @@ describe("leftOut", () => {
   });
   it("keeps the total right when a machine used another's material", () => {
     expect([...leftOut(issues, [{ machineId: "m2", qty: 80 }], []).values()].reduce((a, b) => a + b)).toBe(74);
+  });
+});
+
+describe("toReturn", () => {
+  const given = (returned: number) => [{ id: "a", qty: 40, left: 40 - returned, returned }];
+  it("is what went out beyond the need, less what came back", () => {
+    expect(toReturn({ issues: given(0), needed: 35 }).get("a")).toBe(5);
+    expect(toReturn({ issues: given(3), needed: 35 }).get("a")).toBe(2);
+    expect(toReturn({ issues: given(8), needed: 35 }).get("a")).toBe(0);
+  });
+  it("comes off the last issue first, and never more than is still out on it", () => {
+    const issues = [{ id: "a", qty: 50, left: 30, returned: 0 }, { id: "b", qty: 25, left: 10, returned: 0 }];
+    expect(Object.fromEntries(toReturn({ issues, needed: 60 }))).toEqual({ a: 5, b: 10 });
+  });
+});
+
+describe("neededFor", () => {
+  const x = { need: 35, asked: 40, askedExtra: 0, used: 0, closed: false, made: 0 };
+  it("is the BOM's need, plus what was asked for as extra, and never less than was used", () => {
+    expect(neededFor(x)).toBe(35);
+    expect(neededFor({ ...x, askedExtra: 4 })).toBe(39);
+    expect(neededFor({ ...x, used: 38 })).toBe(38);
+  });
+  it("is what was asked for when the BOM can't say", () => expect(neededFor({ ...x, need: null })).toBe(40));
+  it("is what was used once the job is closed, else the need of the parts made", () => {
+    expect(neededFor({ ...x, closed: true, used: 20, made: 30 })).toBe(20);
+    expect(neededFor({ ...x, closed: true, made: 30 })).toBe(35);
+    expect(neededFor({ ...x, closed: true })).toBe(0);
   });
 });

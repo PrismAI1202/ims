@@ -256,13 +256,13 @@ describe("the sequence from PO to POD", () => {
   it("lists what the slip issued and what is still to come back", async () => {
     const { pp } = await story();
     const issued = async () => (await chain("MR-5521")).stages[4].issued;
-    expect(await issued()).toMatchObject([{ issued: 30, returned: 0, toReturn: 0 }]); // the run used all 30
+    expect(await issued()).toMatchObject([{ issued: 30, returned: 0, withProduction: 0, toReturn: 0 }]); // the run used all 30
     const line = await db.issueLine.findFirstOrThrow({ where: { lotId: pp.id } });
     await db.issueLine.update({ where: { id: line.id }, data: { qty: 50 } });
     expect(await issued()).toMatchObject([{ issued: 50, returned: 0, toReturn: 20 }]);
     await db.stockTransaction.create({ data: { type: "RETURN", refType: "MACHINE_RETURN", refId: "IS-1", lotId: pp.id, qty: 15 } });
     expect(await issued()).toMatchObject([{ issued: 50, returned: 15, toReturn: 5 }]);
-    // Something on the same slip that the run never recorded is listed too, all of it still out.
+    // Something on the same slip that the run never recorded is listed too.
     const extra = await receivedLot(ids.mb, "HEAT-MB-9");
     await db.issueLine.create({ data: { requestLineId: line.requestLineId, lotId: extra.id, qty: 4, slipNumber: "IS-1" } });
     expect(await issued()).toMatchObject([{ issued: 50, toReturn: 5 }, { issued: 4, returned: 0, toReturn: 4 }]);

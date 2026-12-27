@@ -15,9 +15,9 @@ import { fmtDate } from "@/lib/plant-time";
 import { matches } from "@/lib/url";
 import { amount, unit } from "./wording";
 
-/** One lot still at a machine, on the slip it went out on. `po` is null for slips from before requests were for a job. */
+/** One lot with some of it to give back (`out`: beyond what the job needs; `left`: all that is not used or back), on the slip it went out on. `po` is null for slips from before requests were for a job. */
 export interface OutLot {
-  key: string; slip: string; lot: string; code: string; name: string; category: string; store: string; uom: string; out: number; issued: number;
+  key: string; slip: string; lot: string; code: string; name: string; category: string; store: string; uom: string; out: number; left: number; issued: number; returned: number;
   day: string; machine: string | null; part: string | null; po: string | null; bin: string | null;
 }
 const SHOWN = 25;
@@ -48,7 +48,7 @@ export function ReturnPanel({ lots, bins, store, closeHref, action }: { lots: Ou
                   {lot.part && <><dt className="text-ink-3">Product</dt><dd>{lot.part}</dd></>}
                   {lot.machine && <><dt className="text-ink-3">Machine</dt><dd>{lot.machine}</dd></>}
                   <dt className="text-ink-3">Lot</dt><dd className="break-all">{lot.lot}, on slip {lot.slip}</dd>
-                  <dt className="text-ink-3">Given</dt><dd>{amount(lot.issued, lot.uom)} on {fmtDate(lot.day)}, {amount(lot.out, lot.uom)} not booked as used</dd>
+                  <dt className="text-ink-3">Given</dt><dd>{amount(lot.issued, lot.uom)} on {fmtDate(lot.day)}, {amount(lot.out, lot.uom)} more than the job needs{lot.returned > 0 && `, after ${amount(lot.returned, lot.uom)} returned`}</dd>
                 </dl>
                 <input type="hidden" name="lot" value={lot.lot} /><input type="hidden" name="slip" value={lot.slip} />
               </Card>
@@ -57,8 +57,8 @@ export function ReturnPanel({ lots, bins, store, closeHref, action }: { lots: Ou
             )}
             <Card className="grid gap-3 sm:grid-cols-2">
               <label className="text-[13px]">How much is coming back?{lot && ` (${unit(lot.uom, 2)})`}
-                <input name="qty" type="number" step="any" min="0" max={lot?.out} defaultValue={lot?.out} required inputMode="decimal" className={inputCls} />
-                {lot && <span className="mt-1 block text-ink-3">Weigh or count it. At most {num(lot.out)}.</span>}
+                <input name="qty" type="number" step="any" min="0" max={lot?.left} defaultValue={lot?.out} required inputMode="decimal" className={inputCls} />
+                {lot && <span className="mt-1 block text-ink-3">Weigh or count it. At most {num(lot.left)}.</span>}
               </label>
               <label className="text-[13px]">Bin it goes into
                 <select name="bin" required defaultValue={choice.some((b) => b.code === lot?.bin) ? lot!.bin! : choice[0]?.code} className={inputCls}>{choice.map((b) => <option key={b.code} value={b.code}>{b.code}</option>)}</select>
@@ -79,8 +79,8 @@ export function ReturnPanel({ lots, bins, store, closeHref, action }: { lots: Ou
           </div>
           <Card className="space-y-2">
             <div>
-              <h3 className="font-semibold">At the machines now</h3>
-              <p className="text-[13px] text-ink-3">Given in the last 14 days and not booked as used.{found.length > SHOWN && ` Showing ${SHOWN} of ${num(found.length)}; search to find the rest.`}</p>
+              <h3 className="font-semibold">To give back</h3>
+              <p className="text-[13px] text-ink-3">Given in the last 14 days beyond what the job needs.{found.length > SHOWN && ` Showing ${SHOWN} of ${num(found.length)}; search to find the rest.`}</p>
             </div>
             <ul className="divide-y divide-line border-t border-line">
               {found.slice(0, SHOWN).map((l) => (
@@ -98,7 +98,7 @@ export function ReturnPanel({ lots, bins, store, closeHref, action }: { lots: Ou
                 </li>
               ))}
             </ul>
-            {found.length === 0 && <p className="text-sm text-ink-2">{lots.length === 0 ? "Nothing given in the last 14 days is still at a machine." : `Nothing matches. ${plural(lots.length, "lot is", "lots are")} out in all.`}</p>}
+            {found.length === 0 && <p className="text-sm text-ink-2">{lots.length === 0 ? "Nothing to give back. The stores gave only what the jobs need." : `Nothing matches. ${plural(lots.length, "lot is", "lots are")} to give back in all.`}</p>}
           </Card>
           <button type="button" onClick={() => setByHand(true)} className="min-h-11 cursor-pointer text-sm font-semibold text-accent">Return a lot that isn&apos;t listed</button>
         </>

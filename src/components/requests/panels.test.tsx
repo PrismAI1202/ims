@@ -11,7 +11,7 @@ const job = {
   orders: [{ shares: [{ delivery: { customer: "Acme" } }] }], pos: ["PO-77"], po: "PO-77", stock: { pp: 500 },
   lines: [{ line: { itemId: "pp", code: "RM-PP", name: "PP", category: "RM_RESIN", uom: "KG", packSize: 25 } }],
 } as unknown as JobRow;
-const lot = (o: Partial<OutLot>): OutLot => ({ key: "a", slip: "IS-1", lot: "L-1", code: "RM-PP", name: "PP", category: "RM_RESIN", store: "rm", uom: "KG", out: 12, issued: 25, day: "2026-12-19", machine: "M-01", part: "Nozzle", po: "PO-77", bin: "RM-02", ...o });
+const lot = (o: Partial<OutLot>): OutLot => ({ key: "a", slip: "IS-1", lot: "L-1", code: "RM-PP", name: "PP", category: "RM_RESIN", store: "rm", uom: "KG", out: 12, left: 20, issued: 25, returned: 0, day: "2026-12-19", machine: "M-01", part: "Nozzle", po: "PO-77", bin: "RM-02", ...o });
 
 describe("ExtraPanel", () => {
   it("asks for nothing until the PO and product are chosen", () => {
