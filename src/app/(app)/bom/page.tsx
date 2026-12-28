@@ -140,16 +140,19 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
   const existing = panel === "new" && !requested && !draft && part ? await bomForEditor(part) : null;
   const withBom = panel === "new" && !requested ? all.map((b) => b.fgItemId) : [];
 
+  // Beside the search, on one line with it; under it when the window is narrow.
+  const buttons = (
+    <>
+      <Link href="/bom/groups" className={`${btnSecondaryCls} inline-flex items-center gap-1.5`}>Equivalent groups<CountPill n={toApprove} /></Link>
+      {canEdit && <Link href="/bom?import=1" scroll={false} className={btnSecondaryCls}>Import from file</Link>}
+      {canEdit && <Link href="/bom?master=new" scroll={false} className={btnSecondaryCls}><Plus size={18} aria-hidden /> New master BOM</Link>}
+      {canEdit && <Link href="/bom?new=1" scroll={false} className={btnCls}><Plus size={18} aria-hidden /> New BOM</Link>}
+    </>
+  );
+
   return (
     <div className="space-y-4">
-      <PageHeader title="BOMs" subtitle="What goes into each part. Open one to see what to bring for a run." right={
-        <>
-          <Link href="/bom/groups" className={`${btnSecondaryCls} inline-flex items-center gap-1.5`}>Equivalent groups<CountPill n={toApprove} /></Link>
-          {canEdit && <Link href="/bom?import=1" scroll={false} className={btnSecondaryCls}>Import from file</Link>}
-          {canEdit && <Link href="/bom?master=new" scroll={false} className={btnSecondaryCls}><Plus size={18} aria-hidden /> New master BOM</Link>}
-          {canEdit && <Link href="/bom?new=1" scroll={false} className={btnCls}><Plus size={18} aria-hidden /> New BOM</Link>}
-        </>
-      } />
+      <PageHeader title="BOMs" subtitle="What goes into each part. Open one to see what to bring for a run." right={panel ? buttons : undefined} />
       {!panel && <Flash error={error ?? (request && canEdit ? "That request was already dealt with." : undefined)} ok={ok} />}
 
       {panel === "import" && (
@@ -218,7 +221,10 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
 
       {!panel && <>
       {/* Above everything it filters: the drafts and the list. */}
-      <SearchBar q={q} scan={{ title: "Scan a part or material" }} placeholder="Search every part by name, code, mould or material" clearHref="/bom" />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-[min(100%,26rem)] flex-1"><SearchBar q={q} scan={{ title: "Scan a part or material", inside: true }} placeholder="Search every part by name, code, mould or material" clearHref="/bom" /></div>
+        <div className="flex flex-wrap items-center gap-2 *:min-h-12!">{buttons}</div>
+      </div>
       <BomDrafts remove={removeDraftAction} total={drafts.length} rows={foundDrafts.map((d) => ({
         id: d.id, kind: d.kind, code: d.code, name: d.name, note: d.note, by: d.by, on: d.updatedAt.toISOString(),
         href: `/bom?draft=${d.id}`,

@@ -11,8 +11,8 @@ import { codeOf, normalizeCode } from "@/lib/scan-parse";
 //  - "locate": asks the server what the code is and takes you there: a bin label opens that bin, a lot tag or box label opens the
 //    bin it is in, an item code searches Stores for it. Used on Stores, where the person usually wants to know "where is it?".
 
-export function ScanSearch({ mode = "text", param = "q", keep = {}, title = "Scan a product", hint = "Point the camera at a lot tag, box label or bin label." }: {
-  mode?: "text" | "locate"; param?: string; keep?: Record<string, string | undefined>; title?: string; hint?: string;
+export function ScanSearch({ mode = "text", param = "q", keep = {}, title = "Scan a product", hint = "Point the camera at a lot tag, box label or bin label.", className = "min-h-11" }: {
+  mode?: "text" | "locate"; param?: string; keep?: Record<string, string | undefined>; title?: string; hint?: string; className?: string;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
   const router = useRouter();
@@ -49,5 +49,5 @@ export function ScanSearch({ mode = "text", param = "q", keep = {}, title = "Sca
     }
   }
 
-  return <span ref={anchor} className="contents"><ScanButton onScan={onScan} title={title} hint={hint} label={title} className="min-h-11" /></span>;
+  return <span ref={anchor} className="contents"><ScanButton onScan={onScan} title={title} hint={hint} label={title} className={className} /></span>;
 }
