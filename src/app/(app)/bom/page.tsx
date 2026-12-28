@@ -221,8 +221,8 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
 
       {!panel && <>
       {/* Above everything it filters: the drafts and the list. */}
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-[min(100%,26rem)] flex-1"><SearchBar q={q} scan={{ title: "Scan a part or material", inside: true }} placeholder="Search every part by name, code, mould or material" clearHref="/bom" /></div>
+      <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
+        <div className="min-w-[min(100%,26rem)] max-w-xl flex-1"><SearchBar q={q} scan={{ title: "Scan a part or material", inside: true }} placeholder="Search by name, code, mould or material" clearHref="/bom" /></div>
         <div className="flex flex-wrap items-center gap-2 *:min-h-12!">{buttons}</div>
       </div>
       <BomDrafts remove={removeDraftAction} total={drafts.length} rows={foundDrafts.map((d) => ({
