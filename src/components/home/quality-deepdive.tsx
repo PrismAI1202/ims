@@ -21,7 +21,7 @@ export async function QualityDeepDive({ user, dive, row }: HomeProps): Promise<R
     if (tab === "supplier") {
       if (!row) return <SupplierTable rows={await supplierDefects(DAYS)} />;
       const s = await supplierIssues(row, DAYS);
-      return <DetailView back={href("supplier")} backLabel="Back to suppliers" title={s.supplier} subtitle="Lots rejected or accepted on deviation"><SupplierLotTable rows={s.lots} canOpen={can(user, "qc.inspect") && reports.includes("inward")} /></DetailView>;
+      return <DetailView back={href("supplier")} backLabel="Back to suppliers" title={s.supplier} subtitle="Lots rejected or passed on deviation"><SupplierLotTable rows={s.lots} canOpen={can(user, "qc.inspect") && reports.includes("inward")} /></DetailView>;
     }
     if (tab === "product") {
       const here = dive!;

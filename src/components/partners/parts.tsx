@@ -1,3 +1,4 @@
+import { ExplainField } from "@/components/info-tip";
 import Link from "next/link";
 import { Mail, MapPin, Phone, UserRound } from "lucide-react";
 import { Form } from "@/components/form";
@@ -62,12 +63,12 @@ export function PartnerForm({ kind, v, back }: { kind: "supplier" | "customer"; 
           {v ? <p className="text-sm">Code<b className="mt-1 flex min-h-12 items-center font-mono md:min-h-10">{v.code}</b></p> : <label className={f}>Code<input name="code" required maxLength={30} className={inputCls} /></label>}
           <label className={f}>Name<input name="name" required defaultValue={v?.name} className={inputCls} /></label>
           {kind === "supplier" ? (
-            <label className={f}>Agreed delivery time (days)<input name="leadTimeDays" type="number" min="0" max="365" required defaultValue={v?.leadTimeDays ?? 7} className={inputCls} /></label>
+            <ExplainField word="Agreed delivery time (days)"><label className={f}>Agreed delivery time (days)<input name="leadTimeDays" type="number" min="0" max="365" required defaultValue={v?.leadTimeDays ?? 7} className={inputCls} /></label></ExplainField>
           ) : (
             <>
-              <label className={f}>Segment<select name="segment" defaultValue={v?.segment ?? "AUTOMOTIVE"} className={inputCls}><option value="AUTOMOTIVE">Automotive</option><option value="NON_AUTOMOTIVE">Non-automotive</option></select></label>
-              <label className={f}>Box label<select name="labelFormat" defaultValue={v?.labelFormat ?? "OEM"} className={inputCls}><option value="OEM">OEM QR label</option><option value="GENERIC">Our own label</option></select></label>
-              <label className={f}>QA check before loading (PDIR)<select name="pdirRequired" defaultValue={v?.pdirRequired === undefined ? "" : v.pdirRequired ? "YES" : "NO"} className={inputCls}>{!v && <option value="">Yes if automotive</option>}<option value="YES">Yes, every load</option><option value="NO">No</option></select></label>
+              <ExplainField word="Segment"><label className={f}>Segment<select name="segment" defaultValue={v?.segment ?? "AUTOMOTIVE"} className={inputCls}><option value="AUTOMOTIVE">Automotive</option><option value="NON_AUTOMOTIVE">Non-automotive</option></select></label></ExplainField>
+              <ExplainField word="Box label"><label className={f}>Box label<select name="labelFormat" defaultValue={v?.labelFormat ?? "OEM"} className={inputCls}><option value="OEM">OEM QR label</option><option value="GENERIC">Our own label</option></select></label></ExplainField>
+              <ExplainField word="QA check before loading (PDIR)"><label className={f}>QA check before loading (PDIR)<select name="pdirRequired" defaultValue={v?.pdirRequired === undefined ? "" : v.pdirRequired ? "YES" : "NO"} className={inputCls}>{!v && <option value="">Yes if automotive</option>}<option value="YES">Yes, every load</option><option value="NO">No</option></select></label></ExplainField>
             </>
           )}
         </Card>

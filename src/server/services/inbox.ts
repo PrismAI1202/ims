@@ -204,7 +204,7 @@ const TASKS: TaskDef[] = [
     count: (db) => db.fgBox.count({ where: { status: "IN_STOCK", lot: { pdiStatus: { notIn: ["PENDING", "HOLD"] } } } }),
   },
   {
-    key: "deviations", view: "quality", kind: "watch", href: "/quality?tab=inward&show=log", title: "QC deviations this week", sub: "Lots accepted on deviation",
+    key: "deviations", view: "quality", kind: "watch", href: "/quality?tab=inward&show=log", title: "QC deviations this week", sub: "Lots passed on deviation",
     count: (db, { now }) => db.qcInspection.count({ where: { decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   },
 ];

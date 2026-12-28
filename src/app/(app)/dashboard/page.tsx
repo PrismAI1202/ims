@@ -3,6 +3,7 @@ import { requireUser } from "@/server/auth/guard";
 import { WIDGET_COMPONENTS } from "@/components/home";
 import { PlanRisks } from "@/components/home/plan-risks";
 import { Flash } from "@/components/flash";
+import { HelpButton } from "@/components/help-panel";
 import { PageHeader } from "@/components/ui";
 import { ScreenButtons } from "@/components/screen-buttons";
 import { navFor, ownScreens } from "@/components/nav-data";
@@ -27,6 +28,7 @@ export default async function Dashboard({
         eyebrow="PLANT 2 · MOULDING SHOP"
         title={user.name ?? "Home"}
         subtitle={(user.name ?? "").toLowerCase() === user.roleName.toLowerCase() ? undefined : user.roleName}
+        right={<HelpButton />}
       />
       <Flash error={error} ok={ok} />
       <PlanRisks user={user} />

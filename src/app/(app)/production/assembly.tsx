@@ -84,7 +84,7 @@ function Lot({ lot, canFinish }: { lot: AssemblyLot; canFinish: number }) {
     <li className="space-y-3 pt-3 not-last:pb-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
         <Mono className="font-semibold">{lot.lotNumber}</Mono><span className="text-ink-3">{plural(lot.qty, "part")}, sent {lot.since}{lot.note && `, ${lot.note}`}</span>
-        <Badge tone={lot.hold ? "danger" : left > 0 ? "info" : "warn"}>{lot.hold ? "On hold" : left === 0 ? "Waiting for QA" : lot.assembled > 0 ? `${n(lot.assembled)} of ${n(lot.qty)} assembled` : "Being assembled"}</Badge>
+        <Badge tone={lot.hold ? "danger" : left > 0 ? "info" : "warn"}>{lot.hold ? "On hold" : left === 0 ? "Waiting for QC" : lot.assembled > 0 ? `${n(lot.assembled)} of ${n(lot.qty)} assembled` : "Being assembled"}</Badge>
       </div>
       {left > 0 && !lot.hold && now > 0 && (
         <Form action={assemblyFinishedAction} className="flex flex-wrap items-end gap-3">

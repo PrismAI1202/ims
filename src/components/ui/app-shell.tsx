@@ -1,5 +1,6 @@
 "use client";
 
+import { PermissionsProvider } from "@/components/permissions";
 import { ShortMessage } from "@/components/short-message";
 import { createElement, useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import Link from "next/link";
@@ -29,8 +30,8 @@ export type ShellLabels = {
 
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
 
-export function AppShell({ plantName, groups: menu, tabs, user, signOutAction, labels, children }: {
-  plantName: string; groups: NavGroup[]; tabs: Tab[]; user: { name: string; roleName: string }; signOutAction: () => Promise<void>;
+export function AppShell({ plantName, groups: menu, tabs, user, permissions, signOutAction, labels, children }: {
+  plantName: string; groups: NavGroup[]; tabs: Tab[]; user: { name: string; roleName: string }; /** For hints on the screen (Help), never for safety. */ permissions: readonly string[]; signOutAction: () => Promise<void>;
   labels: ShellLabels; children: React.ReactNode;
 }) {
   const pathname = usePathname();
@@ -44,6 +45,7 @@ export function AppShell({ plantName, groups: menu, tabs, user, signOutAction, l
   const tabLit = litPath(pathname, tabHrefs);
 
   return (
+    <PermissionsProvider permissions={permissions}>
     <CrumbProvider>
     <div className="flex min-h-dvh flex-col bg-canvas text-ink">
       <ShortMessage />
@@ -133,6 +135,7 @@ export function AppShell({ plantName, groups: menu, tabs, user, signOutAction, l
       <Toaster />
     </div>
     </CrumbProvider>
+    </PermissionsProvider>
   );
 }
 

@@ -61,7 +61,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
   const all = sup ? known(await supplierRows(days)) : known(await customerRows(days));
   const [nSup, nCus] = seesCustomers ? await Promise.all([db.supplier.count({ where: { active: true } }), db.customer.count({ where: { active: true } })]) : [0, 0];
   const filters: [string, string, (r: (typeof all)[number]) => boolean][] = sup
-    ? [["late", "Late POs", (r) => "latePos" in r && r.latePos > 0], ["open", "Open POs", (r) => "openPos" in r && r.openPos > 0], ["never", "Never ordered", (r) => !r.everOrdered], ["inactive", "Inactive", (r) => !r.active]]
+    ? [["late", "Overdue POs", (r) => "latePos" in r && r.latePos > 0], ["open", "Open POs", (r) => "openPos" in r && r.openPos > 0], ["never", "Never ordered", (r) => !r.everOrdered], ["inactive", "Inactive", (r) => !r.active]]
     : [["overdue", "Overdue", (r) => "overdueQty" in r && r.overdueQty > 0], ["open", "Still to ship", (r) => "toShip" in r && r.toShip > 0], ["never", "No orders", (r) => !r.everOrdered], ["inactive", "Inactive", (r) => !r.active]];
   if (sup ? gaps.suppliers : gaps.customers) filters.unshift(["missing", "Details missing", (r) => r.missing.length > 0]);
   const pick = filters.find(([k]) => k === sp.show)?.[2];
@@ -150,11 +150,11 @@ async function Supplier({ user, id, days, sp }: { user: User; id: string; days: 
       </section>
 
       <section className="space-y-2">
-        <SectionTitle>Still to come {p.coming.length > 0 && <span className="text-sm font-normal text-ink-3">{plural(p.coming.length, "PO")}{late > 0 && <b className="text-danger-ink">, {late} late</b>}</span>}</SectionTitle>
+        <SectionTitle>Still to come {p.coming.length > 0 && <span className="text-sm font-normal text-ink-3">{plural(p.coming.length, "PO")}{late > 0 && <b className="text-danger-ink">, {late} overdue</b>}</span>}</SectionTitle>
         {p.coming.length === 0 ? <p className="text-sm text-ink-3">Nothing on order.</p> : (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
             {p.coming.map((c) => <OrderCard key={c.poId} href={`/purchase/${c.poId}`} id={c.poNumber} what={c.lines.map((l) => `${num(l.toCome)} ${l.uom} ${l.code}`).join(", ")}
-              meta={c.due ? `${c.daysLate ? "Was due" : "Due"} ${day(c.due)}` : "No date given"} status={c.daysLate ? `${plural(c.daysLate, "day")} late` : "On order"} tone={c.daysLate ? "danger" : "info"} />)}
+              meta={c.due ? `${c.daysLate ? "Was due" : "Due"} ${day(c.due)}` : "No date given"} status={c.daysLate ? `${plural(c.daysLate, "day")} overdue` : "On order"} tone={c.daysLate ? "danger" : "info"} />)}
           </div>
         )}
       </section>
@@ -229,7 +229,7 @@ async function Customer({ user, id, days, sp }: { user: User; id: string; days: 
         <PeriodFilter days={days} params={{ tab: "customers", id, v: sp.v, state: sp.state }} />
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
           <StatTile label="Still to ship" value={num(p.toShip)} unit="pcs" note={p.nextDue ? `Next due ${day(p.nextDue)}` : "Nothing due ahead"} />
-          <StatTile label="Overdue" value={num(p.overdueQty)} unit="pcs" noteTone={p.overdueLines ? "danger" : "ok"} note={p.overdueLines ? plural(p.overdueLines, "order line") : "Nothing late"} />
+          <StatTile label="Overdue" value={num(p.overdueQty)} unit="pcs" noteTone={p.overdueLines ? "danger" : "ok"} note={p.overdueLines ? plural(p.overdueLines, "order line") : "Nothing overdue"} />
           <StatTile label="Shipped" value={num(p.shippedQty)} unit="pcs" note={`${shortRupees(p.shippedValue)}, ${plural(p.trips, "dispatch", "dispatches")}`} />
           <StatTile {...onTimeTile(p.onTime, days)} />
           <StatTile label="Crates they hold" value={num(crates)} note={p.crates.length ? p.crates.slice(0, 2).map((x) => `${num(x.qty)} ${x.code}`).join(", ") : "None out"} />

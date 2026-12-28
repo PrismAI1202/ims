@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { db } from "@/server/db";
 import { jobChanges, jobFeed, type JobLine } from "@/server/services/job-run";
 import { boughtParts, type BoughtPart } from "@/server/services/lot-use";
@@ -14,6 +15,8 @@ import { suggestBooking } from "@/lib/booking-suggestion";
 import { notGivenText, shiftAt, STATUS } from "@/lib/production-day";
 import { fmtMoment, HOUR, toInput } from "@/lib/plant-time";
 import { addPartsAction, doneAction, editJobAction, moreTimeAction, notDoneAction, reopenAction, startAction, undoBookingAction, undoStartAction } from "./actions";
+import { actionButton } from "@/components/action-button";
+import { JOB_STATE, type JobState } from "@/lib/job-materials";
 import { StartJob } from "@/components/production/start-job";
 import { TakeBack } from "@/components/production/take-back";
 
@@ -21,8 +24,19 @@ const n = (x: number) => x.toLocaleString("en-IN");
 const label = "block text-[13px] font-semibold [&_input]:font-normal [&_select]:font-normal";
 const REASONS = ["Machine down", "No material", "Mould problem", "No operator", "Quality problem", "Power cut", "Slow cycle"];
 
+/** The job's material, first thing in its panel: how far it is, and the way to its MR slips. */
+function JobMaterial({ state, href }: { state?: JobState; href: string }) {
+  const [text, button] = !state ? ["For assembly, packing, or extra", "Request material"] : state === "ask" ? ["Not asked for yet", "Generate MR"] : state === "more" ? ["The planner added parts: ask for the difference", "Generate MR"] : [null, "See MR slips"];
+  return (
+    <Card className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-1"><h3 className="font-semibold">Material</h3>{text ? <p className="text-[13px] text-ink-3">{text}</p> : state && <Badge tone={JOB_STATE[state].tone}>{JOB_STATE[state].label}</Badge>}</div>
+      <Link href={href} scroll={false} className={actionButton("soft")}>{button}</Link>
+    </Card>
+  );
+}
+
 /** One planned job: add what was made, say if it is done, or change it. */
-export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; range: string; closeHref: string; now: number }) {
+export async function JobPanel({ job, range, closeHref, now, asks }: { job: JobLine; range: string; closeHref: string; now: number; /** For someone who asks for material: how far this job's is (none once its moulding is over), and where its slips open. */ asks?: { state?: JobState; href: string } }) {
   const started = job.start <= now, over = job.status === "over", left = Math.max(0, job.qty - job.made), noMaterial = notGivenText(job.material, "book");
   const [feed, machines, mould, bought] = job.closedAt ? [null, [], null, []] : await Promise.all([
     started ? jobFeed(job.id) : null, db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findFirst({ where: { code: job.mould }, select: { minTonnage: true } }),
@@ -39,6 +53,7 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
   const hidden = <><input type="hidden" name="job" value={job.id} /><input type="hidden" name="range" value={range} /></>;
   return (
     <SidePanel narrow title={`${job.machine}: ${job.part}`} subtitle={`${job.run}, ${job.name}`} closeHref={closeHref}>
+      {asks && <JobMaterial {...asks} />}
       <SeeAmendments title={`Amendments to ${job.run}`} count={changes.length}>
         {changes.map((c) => <Amendment key={c.id} title={c.what} by={c.who} at={fmtMoment(c.at)} reason={c.reason} />)}
       </SeeAmendments>

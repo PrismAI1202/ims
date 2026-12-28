@@ -1,3 +1,4 @@
+import { ExplainField } from "@/components/info-tip";
 import { qcWord } from "@/lib/status-words";
 import { ScanField } from "@/components/scan-button";
 import { Form } from "@/components/form";
@@ -135,7 +136,7 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
                     <div className="text-ink-3">{l.item.name} · open <Mono>{Math.max(0, Number(l.qty) - Number(l.receivedQty)).toLocaleString("en-IN")}</Mono> {l.item.uom}</div></div>
                   <label className="text-[13px]">Received qty<input name={`qty_${l.id}`} type="number" step="any" min="0" className={inputCls} /></label>
                   <ScanField label="Mfr lot / heat no." name={`lot_${l.id}`} title="Scan the supplier's lot or heat number" hint="The barcode on the supplier's bag, box or certificate." />
-                  <label className="text-[13px]">Make / brand <span className="text-ink-3">(optional)</span><input name={`make_${l.id}`} maxLength={60} placeholder="if bought from a trader" className={inputCls} /></label>
+                  <ExplainField word="Make / brand"><label className="text-[13px]">Make / brand <span className="text-ink-3">(optional)</span><input name={`make_${l.id}`} maxLength={60} placeholder="if bought from a trader" className={inputCls} /></label></ExplainField>
                   <label className="text-[13px]">Bags<input name={`bags_${l.id}`} type="number" min="0" className={inputCls} /></label>
                 </div>
               ))}

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
+import { Explain } from "@/components/info-tip";
 import { CustomerPoDrafts } from "@/components/customer-po-drafts";
 import { draftPos } from "@/server/services/customer-po";
 import { plannerKpis } from "@/server/services/planner-kpis";
@@ -29,9 +30,9 @@ export function PlannerKpisView({ kpis, load }: { kpis: Kpi[]; load: MachineLoad
           {waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : "Business as usual"}
         </span>
       </div>
-      <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {kpis.map((k) => (
-          <li key={k.key}>
+          <li key={k.key} className="relative">
             <Link href={k.href} className={cn("flex h-full min-h-28 flex-col justify-between gap-2 rounded-[10px] px-3 py-2.5 text-left", TONE_CLASS[k.tone])}>
               <span className="flex items-start justify-between gap-2">
                 <span className="text-xs font-semibold">{k.label}</span>
@@ -42,6 +43,7 @@ export function PlannerKpisView({ kpis, load }: { kpis: Kpi[]; load: MachineLoad
                 <span className="mt-1 block text-xs opacity-85">{k.sub}</span>
               </span>
             </Link>
+            <span className="absolute bottom-2.5 right-2.5 leading-none"><Explain word={k.label} /></span>
           </li>
         ))}
       </ul>

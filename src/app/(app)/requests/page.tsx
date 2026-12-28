@@ -109,7 +109,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
           <h2 className="font-display text-lg font-bold">All requests</h2>
           <SearchBar q={q} scan={{ title: "Scan an item or lot" }} placeholder="Search by request, run, machine, part, PO, material or status" clearHref="/requests" />
           <DataTable scroll>
-            <thead><tr><th>Request</th><th>For</th><th>Given / asked for</th><th>Status</th></tr></thead>
+            <thead><tr><th>Request</th><th>For</th><th>Issued / asked for</th><th>Status</th></tr></thead>
             <tbody>
               {requests.filter((r) => matches(q, r.requestNumber, REQUEST_STATUS[r.status][1], machineCode.get(r.machineId ?? ""), r.reason, labels.get(r.planSlotId ?? "")?.part, labels.get(r.planSlotId ?? "")?.run, labels.get(r.planSlotId ?? "")?.po, ...r.poNumbers, ...r.lines.flatMap((l) => [l.item.code, l.item.name]))).map((r) => (
                 <tr key={r.id}>

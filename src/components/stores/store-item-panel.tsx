@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import type { FormAction } from "@/lib/action-result";
@@ -23,7 +24,7 @@ const MOVE: Record<string, string> = {
   TRANSFER: "Moved", PRODUCTION_IN: "Moulded in", DISPATCH: "Dispatched", ADJUST: "Count corrected", ISSUE: "Issued", RETURN: "Returned",
   QC_RELEASE: "Released from QA", GRN_IN: "Received", REGRIND_IN: "Regrind in", SCRAP: "Scrapped", RTV_OUT: "Back to supplier",
 };
-const QC: Record<string, { label: string; tone: "warn" | "danger" | "info" }> = { DEVIATED: { label: "Passed with deviation", tone: "warn" }, REJECTED: { label: "Rejected", tone: "danger" }, PENDING_QC: { label: "With QA", tone: "info" } };
+const QC: Record<string, { label: string; tone: "warn" | "danger" | "info" }> = { DEVIATED: { label: "Passed on deviation", tone: "warn" }, REJECTED: { label: "Rejected", tone: "danger" }, PENDING_QC: { label: "Waiting for QC", tone: "info" } };
 const H = ({ children, note }: { children: React.ReactNode; note?: string }) => <h3 className="text-base font-semibold">{children}{note && <span className="font-normal text-ink-3"> {note}</span>}</h3>;
 const more = "min-h-9 cursor-pointer text-[13px] font-semibold text-accent hover:underline";
 
@@ -83,8 +84,8 @@ export function StoreItemPanel({ item: i, state, store, can, flag, onClose }: {
       <Card className="space-y-3">
         <div className="flex items-start justify-between gap-3"><H>How much there is</H><StateTag s={state} /></div>
         <dl className="flex flex-wrap gap-x-7 gap-y-2">
-          {sums.map(([k, v]) => <div key={k}><dt className="text-[13px] text-ink-3">{k}</dt><dd className="text-xl font-semibold tabular-nums">{v}</dd></div>)}
-          <div><dt className="text-[13px] text-ink-3">= Left</dt><dd className={cn("text-xl font-semibold tabular-nums", left < 0 && "text-danger-ink")}>{left < 0 && "−"}{amount(Math.abs(left))} {i.uom}</dd></div>
+          {sums.map(([k, v]) => <div key={k}><dt className="text-[13px] text-ink-3">{k} <Explain word={k} /></dt><dd className="text-xl font-semibold tabular-nums">{v}</dd></div>)}
+          <div><dt className="text-[13px] text-ink-3">= Left <Explain word="Left" /></dt><dd className={cn("text-xl font-semibold tabular-nums", left < 0 && "text-danger-ink")}>{left < 0 && "−"}{amount(Math.abs(left))} {i.uom}</dd></div>
         </dl>
         <div className="space-y-0.5 text-[13px] text-ink-2">
           {i.staged > 0 && <p>{amount(i.staged)} {i.uom} of it is still in staging, <Link href={sectionHref(store.key, "staging")} className="font-semibold text-accent">give it a bin</Link>.</p>}

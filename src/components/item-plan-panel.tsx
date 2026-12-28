@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { addDays } from "@/lib/lead-time";
@@ -35,12 +36,12 @@ function Sum({ r }: { r: MatRow }) {
       {parts.map(([label, v, sign]) => (
         <div key={label} className="flex items-end gap-3">
           {sign && <span aria-hidden className="pb-0.5 text-lg text-ink-3">{sign}</span>}
-          <div><dt className="text-[13px] text-ink-3">{label}</dt><dd className="font-mono text-lg font-semibold">{num(v)} <span className="text-sm font-medium text-ink-3">{r.uom}</span></dd></div>
+          <div><dt className="text-[13px] text-ink-3">{label} <Explain word={label} /></dt><dd className="font-mono text-lg font-semibold">{num(v)} <span className="text-sm font-medium text-ink-3">{r.uom}</span></dd></div>
         </div>
       ))}
       <div className="flex items-end gap-3">
         <span aria-hidden className="pb-0.5 text-lg text-ink-3">=</span>
-        <div><dt className="text-[13px] text-ink-3">Left</dt><dd className={`font-mono text-lg font-semibold ${r.left < 0 ? "text-danger" : ""}`}>{num(r.left)} <span className="text-sm font-medium text-ink-3">{r.uom}</span></dd></div>
+        <div><dt className="text-[13px] text-ink-3">Left <Explain word="Left" /></dt><dd className={`font-mono text-lg font-semibold ${r.left < 0 ? "text-danger" : ""}`}>{num(r.left)} <span className="text-sm font-medium text-ink-3">{r.uom}</span></dd></div>
       </div>
     </dl>
   );
@@ -68,7 +69,7 @@ function PaidCard({ r, paid, today, orders }: { r: MatRow; paid: Plan["paid"]; t
     <Card className="space-y-3">
       <div><SectionTitle>What we paid</SectionTitle><p className="text-xs text-ink-3">₹ per {r.uom}, from goods received</p></div>
       <dl className="grid gap-3 sm:grid-cols-3">
-        {figures.map(([label, v, note]) => <div key={label}><dt className="text-[13px] text-ink-3">{label}</dt><dd className="font-mono text-lg font-semibold">{v}</dd><dd className="text-xs text-ink-2">{note}</dd></div>)}
+        {figures.map(([label, v, note]) => <div key={label}><dt className="text-[13px] text-ink-3">{label} <Explain word={label} /></dt><dd className="font-mono text-lg font-semibold">{v}</dd><dd className="text-xs text-ink-2">{note}</dd></div>)}
       </dl>
       {r.avg !== null && r.unpriced > 0 && <p className="text-xs text-ink-3">{num(r.unpriced)} {r.uom} more in stock has no purchase price and is left out of the average.</p>}
       {n > 0 && <div className="flex flex-wrap gap-2">{tab("graph", "price over time")}{tab("list", `purchases (${n})`)}</div>}
@@ -104,7 +105,7 @@ function MakeCards({ r, make, components, today, planning, qty, onQty, loading, 
         {make.deliveries.length === 0 ? <p className="text-sm text-ink-3">No customer order in this time.</p> : (
           <div className="-mx-4 overflow-x-auto border-y border-line">
             <table className="w-full min-w-[34rem] text-[13px]">
-              <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={`${cellCls} font-medium`}>Due</th><th className={`${cellCls} font-medium`}>Customer</th><th className={`${numCls} font-medium`}>To send</th><th className={`${numCls} font-medium`}>In stock</th><th className={`${numCls} font-medium`}>On the plan</th><th className={`${numCls} font-medium`}>To plan</th></tr></thead>
+              <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={`${cellCls} font-medium`}>Due <Explain word="Due" /></th><th className={`${cellCls} font-medium`}>Customer <Explain word="Customer" /></th><th className={`${numCls} font-medium`}>To send <Explain word="To send" /></th><th className={`${numCls} font-medium`}>In stock <Explain word="In stock" /></th><th className={`${numCls} font-medium`}>On the plan <Explain word="On the plan" /></th><th className={`${numCls} font-medium`}>To plan <Explain word="To plan" /></th></tr></thead>
               <tbody className="divide-y divide-line">
                 {make.deliveries.map((d, i) => {
                   const due = d.due.slice(0, 10), late = !d.estimate && due < today, readyLate = d.ready && Date.parse(d.ready) > dueEnd(due);
@@ -148,7 +149,7 @@ function MakeCards({ r, make, components, today, planning, qty, onQty, loading, 
           {make.materials.length === 0 ? <p className="text-sm text-ink-3">This product has no BOM yet, so its materials can&apos;t be worked out.</p> : (
             <div className="-mx-4 overflow-x-auto border-y border-line">
               <table className="w-full min-w-[34rem] text-[13px]">
-                <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={`${cellCls} font-medium`}>Material</th><th className={`${numCls} font-medium`}>Needs</th><th className={`${numCls} font-medium`}>In stock</th><th className={`${cellCls} font-medium`}>Coming</th><th className={`${cellCls} font-medium`}>For all products</th></tr></thead>
+                <thead className="bg-surface-sunken text-left text-ink-3"><tr><th className={`${cellCls} font-medium`}>Material <Explain word="Material" /></th><th className={`${numCls} font-medium`}>Needs <Explain word="Needs" /></th><th className={`${numCls} font-medium`}>In stock <Explain word="In stock" /></th><th className={`${cellCls} font-medium`}>Coming <Explain word="Coming" /></th><th className={`${cellCls} font-medium`}>For all products <Explain word="For all products" /></th></tr></thead>
                 <tbody className="divide-y divide-line">
                   {make.materials.map((m) => {
                     const all = components.get(m.itemId);
@@ -157,7 +158,7 @@ function MakeCards({ r, make, components, today, planning, qty, onQty, loading, 
                         <th scope="row" className={`${cellCls} text-left font-semibold`}>{all ? <button type="button" onClick={() => onOpenItem(m.itemId)} aria-label={`Open ${m.code}`} className="cursor-pointer text-left text-accent hover:underline">{m.code}</button> : m.code}<span className="block max-w-56 truncate font-normal text-ink-3">{m.name}</span></th>
                         <td className={numCls}>{num(roundUp(m.needs, m.uom))} {m.uom}</td>
                         <td className={`${numCls} ${m.have < m.needs ? "font-semibold text-danger-ink" : ""}`}>{num(m.have)} {m.uom}</td>
-                        <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {m.uom} {c.waiting ? "asked for" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "late since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
+                        <td className={cellCls}>{m.coming.length === 0 ? <span className="text-ink-3">Nothing</span> : m.coming.slice(0, 3).map((c, i) => <span key={i} className="block whitespace-nowrap">{num(c.qty)} {m.uom} {c.waiting ? "asked for" : c.on ? <span className={c.on.slice(0, 10) < today ? "text-danger-ink" : ""}>{c.on.slice(0, 10) < today ? "overdue since" : "on"} {shortDay(c.on)}</span> : "no date"}</span>)}{m.coming.length > 3 && <span className="text-ink-3">{m.coming.length - 3} more</span>}</td>
                         <td className={cellCls}>{all?.list === "buy" ? <button type="button" onClick={() => onOrderItems([m.itemId])} aria-label={`Order ${m.code}`} className="cursor-pointer"><Badge tone="danger">Buy {num(all.amount)} {m.uom}</Badge></button> : (all?.left ?? 0) < 0 ? <Badge tone="warn">Short</Badge> : <Badge tone="ok">Enough</Badge>}</td>
                       </tr>
                     );
@@ -272,7 +273,7 @@ export function ItemPlanPanel({ row: r, components, horizonDays, scrapPct, today
                       </span>
                       <span className="flex-none text-right">
                         <Mono className="font-semibold">{use(u.uses)} {r.uom}</Mono>
-                        <span className={`block text-xs ${u.firstDue.slice(0, 10) < today ? "font-semibold text-danger" : "text-ink-3"}`}>{u.firstDue.slice(0, 10) < today ? "Late since" : "From"} {shortDay(u.firstDue)}</span>
+                        <span className={`block text-xs ${u.firstDue.slice(0, 10) < today ? "font-semibold text-danger" : "text-ink-3"}`}>{u.firstDue.slice(0, 10) < today ? "Overdue since" : "From"} {shortDay(u.firstDue)}</span>
                       </span>
                     </li>
                   ))}

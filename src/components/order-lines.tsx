@@ -1,5 +1,6 @@
 "use client";
 
+import { ExplainField } from "@/components/info-tip";
 import type { FormAction } from "@/lib/action-result";
 import { Form } from "@/components/form";
 import { useState } from "react";
@@ -297,12 +298,12 @@ export function NewPoForm({ action, suppliers, items, pre, today, needsApproval 
         <details className="group border-t border-line pt-3">
           <summary className="flex min-h-9 w-fit cursor-pointer list-none items-center gap-1 text-sm font-semibold text-ink-2 [&::-webkit-details-marker]:hidden"><Plus size={14} className="group-open:rotate-45" aria-hidden /> More options</summary>
           <div className="mt-2 grid gap-3 md:grid-cols-2">
-            <label className="text-sm">Used for
+            <ExplainField word="Used for"><label className="text-sm">Used for
               <select name="segment" className={inputCls}><option value="NON_AUTOMOTIVE">Non-automotive</option><option value="AUTOMOTIVE">Automotive (quality certificate needed on receipt)</option></select>
-            </label>
-            <label className="text-sm">PO number in Tally or SAP <span className="text-ink-3">(optional)</span>
+            </label></ExplainField>
+            <ExplainField word="PO number in Tally or SAP"><label className="text-sm">PO number in Tally or SAP <span className="text-ink-3">(optional)</span>
               <input name="externalRef" maxLength={40} autoComplete="off" className={inputCls} />
-            </label>
+            </label></ExplainField>
           </div>
         </details>
       </section>

@@ -290,7 +290,7 @@ describe("the sequence from PO to POD", () => {
     const s = (await chain("CPO-0871", { part: "FG-CLIP" })).stages[0];
     expect(s.facts.map((f) => [f.label, f.value])).toEqual([["Customer", "Apex Motors"], ["Distinct FG ordered", "2"]]);
     expect(s.deliveries!.map((d) => [d.code, d.due, d.qty, d.delivered, d.status, d.on])).toEqual([
-      ["FG-B", "2099-01-01", 200, 0, "Not planned", false], ["FG-CLIP", "2026-12-10", 1000, 1000, expect.stringMatching(/Late|On time/), true]]);
+      ["FG-B", "2099-01-01", 200, 0, "Not planned", false], ["FG-CLIP", "2026-12-10", 1000, 1000, expect.stringMatching(/Overdue|On time/), true]]);
     expect((await chain(lot.lotNumber)).stages[0].deliveries!.find((d) => d.on)!.code).toBe("FG-CLIP");
   });
 

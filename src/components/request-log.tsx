@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import Link from "next/link";
 import { useState } from "react";
 import { askStage, num, shortDay, type AskedRow } from "@/components/mrp-table";
@@ -30,7 +31,7 @@ export function RequestLog({ rows }: { rows: AskedRow[] }) {
         <div className="overflow-x-auto rounded-[10px] border border-line bg-surface">
           <table className="w-full min-w-[56rem] text-sm">
             <caption className="sr-only">Requests from the planner</caption>
-            <thead className="bg-surface-sunken text-left text-[13px] text-ink-3"><tr><th className={th}>Requested</th><th className={th}>Request</th><th className={th}>Item</th><th className={cn(th, "text-right")}>Quantity</th><th className={th}>Needed by</th><th className={th}>What happened</th></tr></thead>
+            <thead className="bg-surface-sunken text-left text-[13px] text-ink-3"><tr><th className={th}>Requested <Explain word="Requested" /></th><th className={th}>Request <Explain word="Request" /></th><th className={th}>Item <Explain word="Item" /></th><th className={cn(th, "text-right")}>Quantity <Explain word="Quantity" /></th><th className={th}>Needed by <Explain word="Needed by" /></th><th className={th}>What happened <Explain word="What happened" /></th></tr></thead>
             <tbody className="divide-y divide-line">
               {list.map(({ r, l }) => {
                 const [text, tone] = askStage(l), who = decided(l);

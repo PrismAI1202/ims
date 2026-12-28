@@ -130,7 +130,7 @@ export async function recallView(f: Found, opts: { type: string }, db: Db = defa
     const bins = uniq(all.flatMap((x) => x.balances.map((b) => b.location.code)));
     return {
       lot: l.lotNumber, item: l.item.code, heat: l.supplierLotNo, grn: l.grnLine?.grn.grnNumber ?? null, left: `${fmt(left)} ${l.item.uom}`, bins: some(bins, 4),
-      chip: l.qcStatus === "REJECTED" ? "Rejected" : waits ? "Waiting for QA" : left > 0 ? "In stock" : "Used up", tone: l.qcStatus === "REJECTED" ? "danger" : waits || left > 0 ? "warn" : "neutral",
+      chip: l.qcStatus === "REJECTED" ? "Rejected" : waits ? "Waiting for QC" : left > 0 ? "In stock" : "Used up", tone: l.qcStatus === "REJECTED" ? "danger" : waits || left > 0 ? "warn" : "neutral",
     };
   });
 

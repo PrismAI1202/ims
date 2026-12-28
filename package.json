@@ -14,6 +14,7 @@
     "db:seed:demo": "tsx prisma/seed-demo.ts",
     "db:studio": "prisma studio",
     "test": "vitest run",
+    "test:all": "bash scripts/test-all.sh",
     "typecheck": "next typegen && tsc --noEmit",
     "token:create": "tsx scripts/create-api-token.ts",
     "admin:create": "tsx scripts/create-admin.ts",

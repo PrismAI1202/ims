@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
+import { Explain } from "@/components/info-tip";
 import { CoaRef } from "@/components/coa-ref";
 import { DetailView } from "@/components/detail-view";
 import { Flash } from "@/components/flash";
@@ -54,7 +55,7 @@ const Facts = ({ large = false, children }: { large?: boolean; children: React.R
   <dl className={cn("grid gap-x-6 gap-y-4", large ? "grid-cols-1 min-[420px]:grid-cols-2" : "grid-cols-2 xl:grid-cols-4")}>{children}</dl>
 );
 const FactRow = ({ label, large = false, children }: { label: string; large?: boolean; children: React.ReactNode }) => (
-  <div className="flex min-w-0 flex-col gap-0.5"><dt className="text-sm text-ink-2">{label}</dt><dd className={cn("min-h-6 [overflow-wrap:anywhere]", large ? "text-base font-semibold lg:text-[19px]" : "text-[15px] font-medium")}>{children}</dd></div>
+  <div className="flex min-w-0 flex-col gap-0.5"><dt className="text-sm text-ink-2">{label} <Explain word={label} /></dt><dd className={cn("min-h-6 [overflow-wrap:anywhere]", large ? "text-base font-semibold lg:text-[19px]" : "text-[15px] font-medium")}>{children}</dd></div>
 );
 
 function Material({ m, who }: { m: MaterialCard; who: Who }) {
@@ -106,7 +107,7 @@ function Warning({ x, i, who }: { x: Note; i: number; who: Who }) {
   );
 }
 
-const DELIVERY_TONE = { Late: "danger", "On time": "ok", "In production": "info", "Not planned": "warn", Delivered: "neutral" } as const satisfies Record<TracedDelivery["status"], string>;
+const DELIVERY_TONE = { Overdue: "danger", "At risk": "warn", "On time": "ok", "In production": "info", "Not planned": "warn", Delivered: "neutral" } as const satisfies Record<TracedDelivery["status"], string>;
 
 /** Everything on the customer's PO: what is due when, what has left, and whether it is on time. */
 function Deliveries({ rows }: { rows: TracedDelivery[] }) {
@@ -191,7 +192,7 @@ function Stage({ s, i, who }: { s: StageView; i: number; who: Who }) {
 function QaAnswer({ qa, back, who }: { qa: FactQa; back: string; who: Who }) {
   if (!qa.waits) return <ReportDetail stage={qa.stage} id={qa.id} back={back} backLabel="Back to the stage" canReturn={false} canEdit={false} />;
   return (
-    <DetailView back={back} backLabel="Back to the stage" title={<>First QC · <span className="font-mono">{qa.id}</span></>} right={<Badge tone="warn">With QA</Badge>}>
+    <DetailView back={back} backLabel="Back to the stage" title={<>First QC · <span className="font-mono">{qa.id}</span></>} right={<Badge tone="warn">Waiting for QC</Badge>}>
       <div className="flex flex-wrap items-center justify-end gap-3">
         <p className="mr-auto text-[15px] text-ink-2">QA hasn&apos;t decided on this lot yet. Its report shows here once they have.</p>
         {who.firstQc && <Link href={`${checkHref("firstqc", qa.id)}&from=${encodeURIComponent(back)}`} className={actionButton("soft")}>Do the check in Quality</Link>}

@@ -65,7 +65,7 @@ export default async function FgPage({ searchParams }: {
   const work = await workOfFg(user, undefined, data);
   const rail: (RailItem & { key: View })[] = [
     { key: "dispatch", label: "To load", title: "Dispatch by customer", count: readyCustomers.length, badge: work.load, note: readyParts ? `${num(readyParts)} parts ready to load` : "Nothing is ready yet" },
-    { key: "qa", label: "PDI", title: "Waiting for PDI", count: data.waiting.length, note: data.waiting.length ? lateLots ? `${lots(lateLots)} for late orders` : `${num(sumQty(data.waiting))} parts` : "Nothing to sample", urgent: lateLots > 0 },
+    { key: "qa", label: "PDI", title: "Waiting for PDI", count: data.waiting.length, note: data.waiting.length ? lateLots ? `${lots(lateLots)} for overdue orders` : `${num(sumQty(data.waiting))} parts` : "Nothing to sample", urgent: lateLots > 0 },
     { key: "pack", label: "To pack", title: "Orders to pack", count: toPack.length, badge: work.pack, note: toPack.length ? "Can be packed now" : `${num(byState.come.length)} wait for parts`, urgent: packer && toPack.length > 0 },
     { key: "ready", label: "To send", title: "Orders ready to send", count: ready.length, note: late(ready) ? `${num(late(ready))} past the due date` : "Packed and passed by QA", urgent: late(ready) > 0 },
     { key: "hold", label: "On hold", title: "On hold", count: data.held.length, note: data.held.length ? `Oldest for ${plural(data.held[0].days, "day")}` : "Nothing is on hold", urgent: data.held.length > 0 },

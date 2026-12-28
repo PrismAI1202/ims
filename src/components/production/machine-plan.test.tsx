@@ -39,10 +39,11 @@ describe("Start asks first", () => {
     expect(screen.queryByRole("button", { name: /^Start, / })).toBeNull();
     expect(screen.getByRole("link", { name: "Open, M-1 FG-a" })).toBeInTheDocument();
   });
-  it("takes the place of Generate MR, which stays as a link when the planner added parts", () => {
+  it("takes the place of Generate MR", () => {
     render(<MachinePlan jobs={[job("a", { material: rm(50) }), job("b", { machineId: "m2", machine: "M-2", material: rm(0) })]} range="today" now={NOW} base="/production" idle={[]} asks={{ a: "more", b: "ask" }} start={async () => ({ error: "", fields: [] }) as never} />);
     expect(screen.getAllByRole("button", { name: /^Start, / })).toHaveLength(1);
-    expect(screen.getAllByRole("link", { name: /^Generate MR, / })).toHaveLength(2);
+    expect(screen.getByRole("link", { name: "Generate MR, M-2 FG-b" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Generate MR, M-1 FG-a" })).toBeNull();
   });
 });
 
@@ -59,11 +60,12 @@ describe("Book production on the plan", () => {
 });
 
 describe("Generate MR on the plan", () => {
-  it("is on each job with material left to ask for, and says where the slip is after that", () => {
+  it("is on each job with material left to ask for, and says it is with the store after that", () => {
     plan([job("a"), job("b"), job("c")], { a: "ask", b: "more", c: "waiting" });
     expect(screen.getByRole("link", { name: "Generate MR, M-1 FG-a" })).toHaveAttribute("href", "/production?mr=a");
     expect(screen.getByRole("link", { name: "Generate MR, M-1 FG-b" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "MR slip, M-1 FG-c: Waiting for the store" })).toHaveTextContent("MR with store");
+    expect(screen.queryByRole("link", { name: /FG-c.*MR|MR.*FG-c/ })).toBeNull();
+    expect(screen.getByText("MR with store")).toBeInTheDocument();
   });
   it("is not there for someone who doesn't ask for material", () => {
     plan([job("a")], {});

@@ -342,7 +342,7 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
   const receivedAt = rows.map((l) => l.grnLine?.grn.createdAt ?? l.receivedAt).sort((a, b) => a.getTime() - b.getTime());
   if (rows.length) put(waits ? "active" : "done", {
     doc: run ? `${plural(rows.length, "lot")} used` : some(rows.map((l) => l.lotNumber), 2), who: "Store incharge · QA", when: receivedAt.length > 1 && day(receivedAt[0]) !== day(receivedAt.at(-1)!) ? `${day(receivedAt[0])} – ${day(receivedAt.at(-1)!)}` : day(receivedAt[0]),
-    facts: [{ label: "Supplier POs", value: some(bought.map((l) => l.grnLine!.grn.po.poNumber)) }, { label: "Suppliers", value: some([...bought.map((l) => l.grnLine!.grn.po.supplier.name), rows.some((l) => l.item.category === "REGRIND") ? "In-house regrind" : null]) }, { label: "IQC", value: waits ? "Waiting for QA" : rows.some((l) => l.qcStatus === "REJECTED") ? "Some rejected" : rows.some((l) => l.qcStatus === "DEVIATED") ? "Accepted, some on deviation" : "All approved" }, { label: "Heat lots", value: some(bought.map((l) => l.supplierLotNo)) }],
+    facts: [{ label: "Supplier POs", value: some(bought.map((l) => l.grnLine!.grn.po.poNumber)) }, { label: "Suppliers", value: some([...bought.map((l) => l.grnLine!.grn.po.supplier.name), rows.some((l) => l.item.category === "REGRIND") ? "In-house regrind" : null]) }, { label: "IQC", value: waits ? "Waiting for QC" : rows.some((l) => l.qcStatus === "REJECTED") ? "Some rejected" : rows.some((l) => l.qcStatus === "DEVIATED") ? "Passed, some on deviation" : "All approved" }, { label: "Heat lots", value: some(bought.map((l) => l.supplierLotNo)) }],
     notes: rows.filter((l) => l.qcStatus === "PENDING_QC" && l.pdiNote).map((l) => ({ tone: "danger" as const, text: `QA stopped ${l.lotNumber}${l.pdiAt ? ` on ${day(l.pdiAt)}` : ""}: ${l.pdiNote}. It waits for IQC.` })),
     materials,
   });
@@ -533,7 +533,7 @@ async function materialCards(db: Db, lots: MaterialLot[], used: Map<string, numb
       sourceLabel: regrind ? "Made from run" : out ? "Taken out of run" : "Heat no.", source: l.supplierLotNo, sourceQ: l.supplierLotNo, supplier: g?.po.supplier.name ?? (regrind ? "In-house regrind" : out ? "Taken out of rejected parts" : "Opening stock"),
       receipt: g ? `${g.grnNumber} · ${day(g.createdAt)}` : `${regrind ? "Crushed" : "Added"} ${day(l.receivedAt)}`, receiptQ: g?.grnNumber ?? null,
       bins: l.balances.length ? some(l.balances.map((b) => b.location.code), 3) : last ? `${last} (used up)` : "—",
-      qa: l.qcStatus === "REJECTED" ? { text: "Rejected", tone: "danger" } : l.qcStatus === "PENDING_QC" ? { text: "Waiting for QA", tone: "warn" } : l.qcStatus === "DEVIATED" ? { text: "Accepted on deviation", tone: "warn" } : { text: regrind || out ? "Approved" : "IQC approved", tone: "ok" },
+      qa: l.qcStatus === "REJECTED" ? { text: "Rejected", tone: "danger" } : l.qcStatus === "PENDING_QC" ? { text: "Waiting for QC", tone: "warn" } : l.qcStatus === "DEVIATED" ? { text: "Passed on deviation", tone: "warn" } : { text: regrind || out ? "Approved" : "IQC approved", tone: "ok" },
       coa: qc?.coaUrl ?? g?.coaUrl ?? null,
       details: [
         ...(g ? [{ label: "Supplier PO", value: g.po.poNumber, q: g.po.poNumber }, { label: "Invoice", value: g.gateEntry?.invoiceNumber ?? "—" }, { label: "Vehicle", value: g.gateEntry?.vehicleNumber ?? "—" }] : []),
@@ -543,7 +543,7 @@ async function materialCards(db: Db, lots: MaterialLot[], used: Map<string, numb
         { name: "Materials issued", text: src.lotUses.length ? "" : "That run recorded no material lots.", links: src.lotUses.map((u) => ({ code: u.lot.lotNumber, text: `${u.lot.item.code} ${fmt(n(u.qty))} ${u.lot.item.uom}` })) },
         { name: `Run ${src.bookingNumber}`, text: `${src.machine.code} · shift ${src.shift} · ${day(src.producedAt)} · ${src.bom.fgItem.code}`, links: [] },
         { name: "Crush & weigh", text: `Regrind lot ${l.lotNumber} · ${fmt(n(l.receivedQty))} ${l.item.uom} · ${l.returnReason ?? (src.regrindLotId === l.id ? "runner and sprue" : "rejected parts")}`, links: [] },
-        { name: "QA", text: l.qcStatus === "PENDING_QC" ? "Waiting for QA" : l.reportRef && l.reportRef !== src.bookingNumber ? `From report ${l.reportRef}` : "Approved: made from approved material", links: [] },
+        { name: "QA", text: l.qcStatus === "PENDING_QC" ? "Waiting for QC" : l.reportRef && l.reportRef !== src.bookingNumber ? `From report ${l.reportRef}` : "Approved: made from approved material", links: [] },
         { name: "Regrind store", text: last ? `Bin ${last}` : "Not in a bin yet", links: [] },
       ] : [{ name: "Source", text: "The run this came from isn't recorded.", links: [] }] } : null,
     };
@@ -577,7 +577,7 @@ async function itemList(db: Db, f: Extract<Found, { kind: "item" }>): Promise<Li
   const here = stock.reduce((a, l) => a + left(l), 0), usable = stock.filter((l) => l.qcStatus === "APPROVED" || l.qcStatus === "DEVIATED").reduce((a, l) => a + left(l), 0);
   const lotRows = [...stock.slice(0, 20), ...used].map((l) => ({
     code: l.lotNumber, text: [fg || item.category === "REGRIND" ? `Run ${l.supplierLotNo}` : `Heat ${l.supplierLotNo}`, left(l) > 0 ? `${fmt(left(l))} ${u} in ${some(l.balances.map((b) => b.location.code), 3)}` : "nothing left"].join(" · "),
-    chip: left(l) === 0 ? (fg ? "Shipped or used" : "Used up") : l.qcStatus === "PENDING_QC" ? "Waiting for QA" : l.qcStatus === "REJECTED" ? "Rejected" : l.pdiStatus === "HOLD" ? "On hold" : "In stock", tone: (left(l) === 0 ? "neutral" : l.qcStatus === "REJECTED" || l.pdiStatus === "HOLD" ? "danger" : "warn") as Tone, href: traceHref(l.lotNumber),
+    chip: left(l) === 0 ? (fg ? "Shipped or used" : "Used up") : l.qcStatus === "PENDING_QC" ? "Waiting for QC" : l.qcStatus === "REJECTED" ? "Rejected" : l.pdiStatus === "HOLD" ? "On hold" : "In stock", tone: (left(l) === 0 ? "neutral" : l.qcStatus === "REJECTED" || l.pdiStatus === "HOLD" ? "danger" : "warn") as Tone, href: traceHref(l.lotNumber),
   }));
   const bomRows = boms.map((b) => ({ code: b.fgItem.code, text: `${b.mould.code} · ${plural(b.lines.length, "material")}: ${some(b.lines.map((l) => `${l.item.code}${l.pct ? ` ${fmt(n(l.pct))}%` : ""}`), 5)}`, chip: "BOM", tone: "neutral" as Tone, href: `/bom/${b.id}` }));
   const runRows = runs.map((r) => ({ code: r.bookingNumber, text: `${r.machine.code} · ${day(r.producedAt)} · ${fg ? `${fmt(r.goodParts)} good, ${fmt(r.rejectParts)} rejected` : `${r.bom.fgItem.code} · ${fmt(r.lotUses.reduce((a, x) => a + n(x.qty), 0))} ${u} used`}`, chip: "Done", tone: "ok" as Tone, href: traceHref(r.bookingNumber) }));

@@ -44,7 +44,7 @@ export default async function IssueDeskPage({ searchParams }: {
   const subtitle = open.length === 0 ? "No MR slips waiting."
     : [
       fresh.length ? `${fresh.length} MR slip${fresh.length === 1 ? "" : "s"} to issue${late ? `, ${late} waiting over 30 min` : ""}. Oldest ${waited(oldest)}.` : "No new MR slips.",
-      now.length > fresh.length && `${now.length - fresh.length} part issued, with stock for the rest.`,
+      now.length > fresh.length && `${now.length - fresh.length} partly issued, with stock for the rest.`,
       stuck && `${stuck} more wait${stuck === 1 ? "s" : ""} for stock.`,
     ].filter(Boolean).join(" ");
 

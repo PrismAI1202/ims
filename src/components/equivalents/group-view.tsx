@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import { useState } from "react";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { moveGradeAction } from "@/app/(app)/bom/groups/actions";
@@ -18,7 +19,7 @@ import { usePanel } from "./use-panel";
 
 const days = (n: number | null) => (n === null ? "Not set" : `${n} day${n === 1 ? "" : "s"}`);
 const Title = ({ children }: { children: React.ReactNode }) => <h2 className="text-base font-semibold lg:text-[19px]">{children}</h2>;
-const Fact = ({ label, children }: { label: string; children: React.ReactNode }) => <div><dt className="text-sm text-ink-2">{label}</dt><dd className="text-[15px] font-semibold">{children}</dd></div>;
+const Fact = ({ label, children }: { label: string; children: React.ReactNode }) => <div><dt className="text-sm text-ink-2">{label} <Explain word={label} /></dt><dd className="text-[15px] font-semibold">{children}</dd></div>;
 
 /** A grade's papers: links to the uploaded ones, the words of a typed reference, or that it is a material of its own in Materials. */
 function Documents({ x }: { x: GradeView }) {

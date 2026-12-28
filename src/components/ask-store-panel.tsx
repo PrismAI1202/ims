@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain } from "@/components/info-tip";
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
@@ -32,7 +33,7 @@ export function AskStorePanel({ rows, today, about, action, hidden = {}, onClose
                   <input type="hidden" name="item" value={r.itemId} />
                   <span className="col-span-2 min-w-0 @min-[48rem]:col-span-1"><strong className="block">{r.code}</strong><span className="block truncate text-ink-2">{r.name}</span></span>
                   <dl className="col-span-3 flex flex-wrap gap-x-5 gap-y-1 text-[13px] @min-[48rem]:col-span-1">
-                    {r.figures.map((f) => <div key={f.label}><dt className="text-xs text-ink-3">{f.label}</dt><dd className="font-medium tabular-nums">{f.value}</dd></div>)}
+                    {r.figures.map((f) => <div key={f.label}><dt className="text-xs text-ink-3">{f.label} <Explain word={f.label} /></dt><dd className="font-medium tabular-nums">{f.value}</dd></div>)}
                   </dl>
                   <label className="flex min-w-0 items-center gap-2"><input name={`qty_${r.itemId}`} type="number" min="0.001" step="any" required aria-label={`Quantity of ${r.code}`} defaultValue={r.qty} className={`${inputCls} mt-0! min-w-0 flex-1 text-right font-mono`} /><span className="w-9 flex-none text-ink-3">{r.uom}</span></label>
                   <input type="date" name={`by_${r.itemId}`} required min={today} aria-label={`${r.code} needed by`} defaultValue={r.neededBy && r.neededBy > today ? r.neededBy : today} className={`${inputCls} mt-0! min-w-0 font-normal`} />

@@ -20,12 +20,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   await connection(); // session reads are request-time; opt out of prerendering
   const session = await auth();
   if (!session?.user) redirect("/login");
-  const { views, roleName, name } = session.user;
+  const { views, permissions, roleName, name } = session.user;
   // MR slips the store can issue now, for whoever issues them. Those waiting for stock aren't counted.
   const mr = views.includes("requests") && can(session.user, "stock.issue") ? (await requestsToIssue()).length : 0;
   const own = ownScreens(session.user);
   return (
-    <AppShell plantName={process.env.PLANT_NAME ?? "Plant 2 · Moulding shop"} user={{ name: name ?? "", roleName }}
+    <AppShell plantName={process.env.PLANT_NAME ?? "Plant 2 · Moulding shop"} user={{ name: name ?? "", roleName }} permissions={permissions}
       groups={navFor(views, { requests: mr }, own)} tabs={tabsFor(views, own)} signOutAction={signOutAction} labels={LABELS}>
       {children}
     </AppShell>

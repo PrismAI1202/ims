@@ -33,7 +33,7 @@ const Qty = ({ v, label, tone }: { v: number; label: string; tone?: string }) =>
 function Due({ date, today, label = "Due" }: { date: string | null; today: string; label?: string }) {
   if (!date) return <><On>{label}</On><span className="text-ink-3">—</span></>;
   const late = daysLate(date, today);
-  return <span className="inline-block leading-tight"><On>{label}</On>{day(date)}{late > 0 && <span className="ml-1 text-xs font-semibold text-danger-ink md:ml-0 md:block">{n(late)} day{late === 1 ? "" : "s"} late</span>}</span>;
+  return <span className="inline-block leading-tight"><On>{label}</On>{day(date)}{late > 0 && <span className="ml-1 text-xs font-semibold text-danger-ink md:ml-0 md:block">{n(late)} day{late === 1 ? "" : "s"} overdue</span>}</span>;
 }
 
 const poColumns = (today: string, openKey: string | null): Column<PoSummary>[] => [

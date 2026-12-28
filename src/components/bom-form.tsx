@@ -1,5 +1,6 @@
 "use client";
 
+import { ExplainField } from "@/components/info-tip";
 import type { FormAction } from "@/lib/action-result";
 import { Form } from "@/components/form";
 import { useState } from "react";
@@ -183,9 +184,9 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
             {moulds.map((m) => <option key={m.id} value={m.id}>{m.name && m.name !== m.code ? `${m.name} (${m.code})` : m.code} · {m.cavities}-cavity</option>)}
           </select>
         </label>
-        <label className="text-[13px]">Net part weight (g)
+        <ExplainField word="Net part weight (g)"><label className="text-[13px]">Net part weight (g)
           <input name="partWeightG" type="number" step="any" min="0" required value={weight} onChange={(e) => setWeight(e.target.value)} className={inputCls} />
-        </label>
+        </label></ExplainField>
         <div className="text-[13px]">
           Parts per hour
           <div className="mt-1 flex min-h-12 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-lg border border-border bg-canvas px-3 py-1.5 text-ink-2 md:min-h-10">
@@ -194,9 +195,9 @@ export function BomForm({ action, fgItems: fgProp, moulds, items: itemsProp, sup
           </div>
           <p className="mt-1 text-xs text-ink-3">The mould&apos;s run times, set per machine under Moulds &amp; Machines. The plan uses them.</p>
         </div>
-        <label className="text-[13px]">Parts to make (default)
+        <ExplainField word="Parts to make (default)"><label className="text-[13px]">Parts to make (default)
           <input name="defaultQty" type="number" step="1" min="1" inputMode="numeric" defaultValue={initial?.defaultQty ?? ""} placeholder="1000" className={inputCls} />
-        </label>
+        </label></ExplainField>
         {customers.length > 0 && <div className="[&>div]:font-normal">
           <MultiSelect label="Customers" all="No customer yet" noun="customers" options={customers.map((c) => ({ value: c.id, label: c.name }))} value={customerIds} onChange={setCustomerIds} />
           {customerIds.map((id) => <input key={id} type="hidden" name="customerId" value={id} />)}

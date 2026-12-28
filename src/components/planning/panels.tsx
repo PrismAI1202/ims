@@ -1,5 +1,6 @@
 "use client";
 
+import { Explain, ExplainField } from "@/components/info-tip";
 import { useState } from "react";
 import { Flash, inputCls } from "@/components/flash";
 import { SidePanel } from "@/components/side-panel";
@@ -12,6 +13,7 @@ import type { JobOutcome } from "@/server/services/job-run";
 import type { PlanPoWeek } from "@/server/services/planning";
 import { blockAction, changeTimeAction, moveAction, planOeeAction, removeAction, updateAction, type PlanResult } from "@/app/(app)/planning/actions";
 import { runLabel } from "@/lib/job-materials";
+import { planBadge } from "@/lib/production-day";
 import type { JobNeeds } from "@/lib/plan-materials";
 import { ShortList, WaitList } from "./short-list";
 import { ALL, deliveryOption, OrdersFor, pickedFor, STOCK } from "./orders-for";
@@ -28,7 +30,7 @@ export function RunPanel({ run, needs, outcome, poWeeks, cover, late, clash, man
   const machine = ctx.machines.find((m) => m.id === run.machineId);
   const [qty, setQty] = useState(String(run.qty ?? "")), [what, setWhat] = useState(run.forStock ? STOCK : run.demandLineId ?? ALL);
   const [machineId, setMachine] = useState(run.machineId), [start, setStart] = useState(toInput(run.start));
-  const done = run.end <= ctx.now, running = !done && run.start < ctx.now;
+  const done = run.end <= ctx.now, running = !done && run.start < ctx.now, badge = planBadge(run, outcome, ctx.now);
   // The OEE this job allows for: the machine runs quantity x time per part / OEE, so stops, start-up and rejects fit in.
   const plantPct = Math.round((ctx.oee ?? PLAN_OEE) * 100), jobPct = Math.round(oeeOf(run, ctx) * 100);
   const [oee, setOee] = useState(String(jobPct));
@@ -42,7 +44,7 @@ export function RunPanel({ run, needs, outcome, poWeeks, cover, late, clash, man
       <div className="space-y-4">
         <Flash error={error ?? undefined} />
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={outcome?.result === "NOT_DONE" ? "danger" : outcome?.result === "DONE" ? "ok" : running ? "info" : "neutral"}>{outcome?.result === "NOT_DONE" ? "Not done" : outcome?.result === "DONE" ? "Done" : done ? "Time over" : running ? "Running now" : "Waiting"}</Badge>
+          <Badge tone={badge.tone}>{badge.label}</Badge>
           {late && <Badge tone="danger">Due {fmtDate(late)}, finishes late</Badge>}
           {clash && <Badge tone="danger">Mould {part?.mould} is also on {clash} then</Badge>}
           {manage && !done && <Button size="sm" variant="danger-outline" className="ml-auto" loading={busy} onClick={() => send(() => removeAction(run.id), onClose)}>Take off the plan</Button>}
@@ -66,14 +68,14 @@ export function RunPanel({ run, needs, outcome, poWeeks, cover, late, clash, man
         <Card className="text-sm">
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
             <dt className="text-ink-3">Starts</dt><dd>{fmtMoment(run.start)}</dd>
-            {run.kind === "JOB" && <><dt className="text-ink-3">Mould change</dt><dd>{run.setupMin ? fmtDuration(run.setupMin) : "None, the mould is already in"}</dd></>}
-            {run.kind === "JOB" && <><dt className="text-ink-3">Moulding</dt><dd>{fmtDuration((run.end - run.start) / MIN - run.setupMin)}{run.qty ? ` for ${n(run.qty)} pcs` : ""}
+            {run.kind === "JOB" && <><dt className="text-ink-3">Mould change <Explain word="Mould change" /></dt><dd>{run.setupMin ? fmtDuration(run.setupMin) : "None, the mould is already in"}</dd></>}
+            {run.kind === "JOB" && <><dt className="text-ink-3">Moulding <Explain word="Moulding" /></dt><dd>{fmtDuration((run.end - run.start) / MIN - run.setupMin)}{run.qty ? ` for ${n(run.qty)} pcs` : ""}
               {run.qty ? <span className="ml-1.5 rounded bg-info-bg px-1.5 py-0.5 text-xs font-semibold text-info-ink">at {jobPct}% OEE</span> : null}
               {run.qty && sec ? <span className="block text-xs text-ink-3">Time for {n(run.qty + extraParts(run.qty, jobPct / 100))} pcs at full speed: {n(extraParts(run.qty, jobPct / 100))} extra for stops, start-up and rejects.</span> : null}
             </dd></>}
             <dt className="text-ink-3">Finishes</dt><dd className="font-semibold">{fmtMoment(run.end)}</dd>
             {part && <><dt className="text-ink-3">Mould</dt><dd>{part.mould}</dd><dt className="text-ink-3">Colour</dt><dd>{part.colour}</dd></>}
-            {outcome && <><dt className="text-ink-3">Made</dt><dd className="font-semibold">{n(outcome.made)} of {n(run.qty ?? 0)}</dd></>}
+            {outcome && <><dt className="text-ink-3">Made <Explain word="Made" /></dt><dd className="font-semibold">{n(outcome.made)} of {n(run.qty ?? 0)}</dd></>}
             {outcome?.note && <><dt className="text-ink-3">Reason</dt><dd>{outcome.note}</dd></>}
             {run.note && <><dt className="text-ink-3">Note</dt><dd>{run.note}</dd></>}
           </dl>
@@ -84,12 +86,12 @@ export function RunPanel({ run, needs, outcome, poWeeks, cover, late, clash, man
               <h3 className="font-semibold">Change the quantity, OEE or what it is for</h3>
               <label className={label}>Quantity<input value={qty} onChange={(e) => setQty(e.target.value)} inputMode="numeric" className={inputCls} /></label>
               <div className="rounded-lg border border-info-ink/20 bg-info-bg p-3">
-                <label className={label}>OEE for this job
+                <ExplainField word="OEE for this job"><label className={label}>OEE for this job
                   <span className="relative mt-1 block max-w-32">
                     <input value={oee} onChange={(e) => setOee(e.target.value)} type="number" min={MIN_OEE} max="100" step="1" inputMode="numeric" className={`${inputCls} mt-0 pr-8`} />
                     <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-ink-3">%</span>
                   </span>
-                </label>
+                </label></ExplainField>
                 <p className="mt-1.5 text-[13px] text-ink-2">
                   {!oeeOk ? `Enter a whole % from ${MIN_OEE} to 100.`
                     : !(Number.isInteger(count) && count > 0) || !sec ? "The machine runs quantity × time per part ÷ OEE, so stops, start-up and rejects fit in."
@@ -166,7 +168,7 @@ export function ChangeTimePanel({ ctx, send, busy, error, onClose }: Base) {
       <Card>
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); send(() => changeTimeAction(Number(min)), onClose); }}>
           <Flash error={error ?? undefined} />
-          <label className={label}>Minutes per mould change<input type="number" required min="0" max="1440" step="1" value={min} onChange={(e) => setMin(e.target.value)} className={inputCls} /></label>
+          <ExplainField word="Minutes per mould change"><label className={label}>Minutes per mould change<input type="number" required min="0" max="1440" step="1" value={min} onChange={(e) => setMin(e.target.value)} className={inputCls} /></label></ExplainField>
           <p className="text-sm text-ink-3">Used for every mould without its own time. A big mould can have its own, under Moulds &amp; Machines, Mould settings. Jobs that haven’t started are worked out again when you save.</p>
           <Button type="submit" loading={busy}>Save</Button>
         </form>
