@@ -76,18 +76,19 @@ export function levelBar(i: Pick<ShelfItem, "have" | "need" | "min" | "rop" | "m
   return { min: pct(i.min), rop: Math.max(pct(i.rop), pct(i.min)), left: pct(i.have - i.need) };
 }
 
-/** What waits in one store: lots passed by QA to count and store, items short or low, and consumables not counted today. */
-export interface StoreWork { toStore: number; attention: number; toCount: number; total: number }
-export function storeWork(store: Pick<StoreDef, "kind" | "sections">, shelf: { items: ShelfItem[]; toStore: number }, toCount = 0): StoreWork {
+/** What waits in one store: lots passed by QA to count and store, items short or low, consumables not counted today, and lots that have to move on from WIP. */
+export interface StoreWork { toStore: number; attention: number; toCount: number; toMove: number; total: number }
+export function storeWork(store: Pick<StoreDef, "kind" | "sections">, shelf: { items: ShelfItem[]; toStore: number }, { toCount = 0, toMove = 0 }: { toCount?: number; toMove?: number } = {}): StoreWork {
   const toStore = store.sections.includes("staging") ? shelf.toStore : 0, attention = shelf.items.filter((i) => needsAttention(shelfState(store.kind, i))).length;
-  return { toStore, attention, toCount, total: toStore + attention + toCount };
+  return { toStore, attention, toCount, toMove, total: toStore + attention + toCount + toMove };
 }
 
 /** The small line under a store's name in the left panel. */
-export function storeNote(s: { items: number; toStore: number; attention: number; toCount?: number }): { text: string; urgent: boolean } {
+export function storeNote(s: { items: number; toStore: number; attention: number; toCount?: number; toMove?: number }): { text: string; urgent: boolean } {
   const bits = [
     s.toStore > 0 && `${s.toStore} lot${s.toStore === 1 ? "" : "s"} to store`,
     s.attention > 0 && `${s.attention} item${s.attention === 1 ? " needs" : "s need"} attention`,
+    !!s.toMove && `${s.toMove} lot${s.toMove === 1 ? "" : "s"} to move on`,
     !!s.toCount && `${s.toCount} to count today`,
   ].filter(Boolean);
   return bits.length ? { text: bits.join(", "), urgent: true } : { text: s.items ? "All fine" : "Nothing kept here yet", urgent: false };

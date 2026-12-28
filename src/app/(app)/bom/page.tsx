@@ -29,6 +29,8 @@ import { href, matches } from "@/lib/url";
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { Card, Chips, PageHeader } from "@/components/ui";
+import { CountPill } from "@/components/ui/count-pill";
+import { gradesToApprove } from "@/server/services/work-counts";
 import { Pager } from "@/components/ui/data-table";
 
 export const instant = false;
@@ -112,7 +114,7 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
   const canAddItems = can(user, "masters.manage");
   const canNewItems = canAddItems || can(user, "bom.manage"); // in the editor: a code and name, the admin completes the rest
   const canEdit = can(user, "bom.manage");
-  const { all, planned } = await bomRows();
+  const [{ all, planned }, toApprove] = await Promise.all([bomRows(), can(user, "qc.inspect") ? gradesToApprove() : 0]);
 
   // A search always looks through every part.
   const masterView = show === "master";
@@ -142,7 +144,7 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
     <div className="space-y-4">
       <PageHeader title="BOMs" subtitle="What goes into each part. Open one to see what to bring for a run." right={
         <>
-          <Link href="/bom/groups" className={btnSecondaryCls}>Equivalent groups</Link>
+          <Link href="/bom/groups" className={`${btnSecondaryCls} inline-flex items-center gap-1.5`}>Equivalent groups<CountPill n={toApprove} /></Link>
           {canEdit && <Link href="/bom?import=1" scroll={false} className={btnSecondaryCls}>Import from file</Link>}
           {canEdit && <Link href="/bom?master=new" scroll={false} className={btnSecondaryCls}><Plus size={18} aria-hidden /> New master BOM</Link>}
           {canEdit && <Link href="/bom?new=1" scroll={false} className={btnCls}><Plus size={18} aria-hidden /> New BOM</Link>}

@@ -28,10 +28,10 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
     started ? jobFeed(job.id) : null, db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findFirst({ where: { code: job.mould }, select: { minTonnage: true } }),
     started ? boughtParts(job.id) : [],
   ]);
-  // Once the planned time is over, or some parts are booked already, offer the parts still to book, ready filled, to check and correct.
+  // Once the job runs (or its planned time is over), offer the parts still to book, ready filled, to check and correct.
   // The lots are the ones the last booking used, while they are still at the machine. What was booked before is never offered again.
   const last = feed ? await lastBooking(job.id) : null, ended = job.end <= now;
-  const sug = feed && (ended || last) && left > 0 && !job.never
+  const sug = feed && (job.status !== "notStarted" || last) && left > 0 && !job.never
     ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: feed.feed.map((m) => ({ ...m, lots: lastFirst(m.lots, last?.lots.get(m.itemId)) })) }) : null;
   const fill = sug && { ...sug, shift: shiftAt(ended ? job.end - 1 : now) };
   const entries = await db.productionBooking.findMany({ where: { planSlotId: job.id }, orderBy: { producedAt: "desc" }, select: { id: true, bookingNumber: true, producedAt: true, shift: true, goodParts: true, rejectParts: true } });
@@ -101,7 +101,7 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
             {sug && (
               <p role="note" className="rounded-[10px] bg-info-bg p-2.5 text-[13px] text-info-ink">
                 <b>Filled in from the plan.</b> The job was planned for {n(job.qty)} parts{job.made > 0 ? ` and ${n(job.made)} are booked, so this is the other ${n(left)}` : ""}. The material is what the store gave this machine.
-                {" "}{ended ? "If rejects, a stop or a different lot made it go otherwise, change the numbers before you save." : "If fewer were made since the last booking, change the numbers before you save."}
+                {" "}{ended ? "If rejects, a stop or a different lot made it go otherwise, change the numbers before you save." : last ? "If fewer were made since the last booking, change the numbers before you save." : "The job is still running: if not all of them are made yet, change the numbers before you save."}
               </p>
             )}
             {last && left <= 0 && (

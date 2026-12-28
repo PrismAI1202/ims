@@ -12,6 +12,7 @@ import { Form } from "@/components/form";
 import { btnCls, btnDangerCls, btnOkCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
 import { CrumbTail } from "@/components/breadcrumbs";
 import { RailFrame } from "@/components/rail-frame";
+import { workOfMaintenance } from "@/server/services/work-counts";
 import { SidePanel } from "@/components/side-panel";
 import { SortLink } from "@/components/sort-link";
 import { RunTimesTable } from "@/components/moulds/run-times-table";
@@ -83,6 +84,7 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
   const overdue = live.filter((m) => m.state === "OVERDUE").length;
   const machinesOverdue = activeMachines.filter((m) => machinePm.get(m.id)?.status.state === "OVERDUE").length;
 
+  const work = await workOfMaintenance(user);
   // ── Run times ──
   const timeRows = times.filter((t) => t.active && matches(q, t.code, t.name, ...t.parts, ...t.machines.map((r) => r.machine ?? "")) && (show !== "missing" || missing(t)));
   const nMissing = times.filter((t) => t.active && missing(t)).length;
@@ -146,8 +148,8 @@ export default async function MouldsMachinesPage({ searchParams }: { searchParam
     // Laptop: one screen, only the list scrolls. Phone: the page scrolls.
     <RailFrame name="Moulds & Machines" open={tab} items={[
       { key: "times", label: "Run times", title: "Run times", href: href("/maintenance", { q }), count: times.filter((t) => t.active).length, note: nMissing ? `${nMissing} without a run time` : "Every mould has one", urgent: nMissing > 0 },
-      { key: "moulds", label: "Moulds", title: "Moulds", href: href("/maintenance", { tab: "moulds", q }), count: live.length, note: overdue ? `${overdue} overdue for PM` : "No PM overdue", urgent: overdue > 0 },
-      { key: "machines", label: "Machines", title: "Machines", href: href("/maintenance", { tab: "machines", q }), count: activeMachines.length, note: machinesOverdue ? `${machinesOverdue} overdue for PM` : "No PM overdue", urgent: machinesOverdue > 0 },
+      { key: "moulds", label: "Moulds", title: "Moulds", href: href("/maintenance", { tab: "moulds", q }), count: live.length, badge: work.moulds, note: overdue ? `${overdue} overdue for PM` : work.moulds ? `${work.moulds} due for PM soon` : "No PM due", urgent: overdue > 0 || work.moulds > 0 },
+      { key: "machines", label: "Machines", title: "Machines", href: href("/maintenance", { tab: "machines", q }), count: activeMachines.length, badge: work.machines, note: machinesOverdue ? `${machinesOverdue} overdue for PM` : work.machines ? `${work.machines} due for PM soon` : "No PM due", urgent: machinesOverdue > 0 || work.machines > 0 },
     ]}>
     <div className="flex flex-col gap-3 lg:h-[calc(100dvh-11.25rem)] lg:min-h-96 xl:h-[calc(100dvh-9.25rem)]">
       {sel && <CrumbTail items={[{ label: "Moulds", href: href("/maintenance", { tab: "moulds" }) }, { label: sel.code }]} />}

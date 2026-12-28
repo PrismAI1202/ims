@@ -1,7 +1,7 @@
 "use server";
 
 import { requirePermission, runAction } from "@/server/auth/guard";
-import { askForJob, askForJobs, cancelRequest, editRequest, type AskLine } from "@/server/services/job-materials";
+import { askForAssembly, askForJob, askForJobs, cancelRequest, editRequest, type AskLine } from "@/server/services/job-materials";
 import { returnMaterial } from "@/server/services/returns";
 import { pushAfter } from "@/server/push";
 import { nameOf, num } from "@/server/names";
@@ -31,6 +31,16 @@ export async function askStore(formData: FormData) {
       lines: linesOf(formData), reason: String(formData.get("reason") ?? ""), userId: user.id,
     });
     number = req.requestNumber;
+    tellStore(number, user.id);
+  });
+}
+
+/** The parts lots at assembly still miss, on one slip. Back on Production, Assembly. */
+export async function askForAssemblyParts(formData: FormData) {
+  const user = await requirePermission("request.create");
+  let number = "";
+  return runAction("/production?view=assembly", () => `${number} sent to the store. Assembly can be finished once the parts are issued.`, async () => {
+    number = (await askForAssembly({ lotNumbers: formData.getAll("lotNumber").map(String), userId: user.id })).requestNumber;
     tellStore(number, user.id);
   });
 }

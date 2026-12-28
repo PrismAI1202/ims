@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useId, useState } from "react";
 import { ChevronUp, Plus } from "lucide-react";
+import { actionButton, type ActionLevel } from "@/components/action-button";
 
 const ease = "transition-[grid-template-rows,opacity] duration-200 ease-out motion-reduce:transition-none";
 
@@ -26,14 +27,14 @@ export function CreateProvider({ defaultOpen = false, children }: { defaultOpen?
   return <Ctx.Provider value={{ open, toggle: (k) => setOpen((o) => (o === k ? null : k)), base }}>{children}</Ctx.Provider>;
 }
 
-export function CreateButton({ label, id = "main" }: { label: string; id?: string }) {
+export function CreateButton({ label, id = "main", level }: { label: string; id?: string; /** Draws it as one of the four button levels (`action-button.tsx`). */ level?: ActionLevel }) {
   const c = useContext(Ctx);
   if (!c) return null;
   const open = c.open === id;
   return (
     <button
       type="button" onClick={() => c.toggle(id)} aria-expanded={open} aria-controls={`${c.base}-${id}`}
-      className={`flex min-h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3.5 text-[13px] font-semibold ${
+      className={level ? actionButton(level) : `flex min-h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[10px] px-3.5 text-[13px] font-semibold ${
         open ? "bg-shell-2 text-on-shell" : "bg-accent text-white hover:bg-accent-hover"
       }`}
     >

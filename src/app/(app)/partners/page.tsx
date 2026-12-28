@@ -1,3 +1,4 @@
+import { CountPill } from "@/components/ui/count-pill";
 import { statusWord } from "@/lib/status-words";
 import { CrumbTail } from "@/components/breadcrumbs";
 import Link from "next/link";
@@ -75,7 +76,7 @@ export default async function PartnersPage({ searchParams }: { searchParams: Pro
     ] : []}>
       <PageHeader title={sup ? "Suppliers" : "Customers"} right={
         <>
-          {waiting !== null && <Link href="/partners/prices" className={btnSecondaryCls}>Price changes{waiting > 0 && <span className="ml-1.5 rounded-full bg-warn-bg px-2 text-xs font-bold leading-5 text-warn-ink">{waiting} waiting</span>}</Link>}
+          {waiting !== null && <Link href="/partners/prices" className={btnSecondaryCls}>Price changes{can(user, "price.approve") ? <CountPill n={waiting} className="ml-1.5" /> : waiting > 0 && <span className="ml-1.5 text-xs text-ink-3">{waiting} waiting</span>}</Link>}
           {can(user, "partners.manage") && <Link href={at({ panel: "new" })} scroll={false} className={btnCls}><Plus size={18} aria-hidden /> Add {kind}</Link>}
         </>} />
       <Flash error={sp.error} ok={sp.ok} />

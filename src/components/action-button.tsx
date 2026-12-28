@@ -17,6 +17,9 @@ export const actionButton = (level: ActionLevel, className?: string) => cn(
   LEVEL[level], className,
 );
 
+/** The same levels at the size for a list row: every button in the row is one height. */
+export const rowAction = (level: ActionLevel, className?: string) => actionButton(level, cn("min-h-11 px-3 text-sm md:min-h-10", className));
+
 export function ActionButton({ level, busy = false, busyLabel, className, children, type = "button", disabled, ...rest }:
   React.ButtonHTMLAttributes<HTMLButtonElement> & { level: ActionLevel; busy?: boolean; busyLabel?: string }) {
   return (

@@ -297,7 +297,7 @@ export interface JobLine extends PlannedJob {
 }
 
 /** The jobs production works from in these days, the counts for today, and the machines with nothing in them. */
-export async function productionPlan(range: Range, db: Db = defaultDb, now = new Date(), loaded?: Awaited<ReturnType<typeof loadPlan>>): Promise<{ jobs: JobLine[]; today: Record<JobStatus, number>; unanswered: number; idle: string[] }> {
+export async function productionPlan(range: Range, db: Db = defaultDb, now = new Date(), loaded?: Awaited<ReturnType<typeof loadPlan>>): Promise<{ jobs: JobLine[]; today: Record<JobStatus, number>; unanswered: number; /** Today's jobs that are behind or haven't started on time. */ late: number; idle: string[] }> {
   const t = now.getTime(), { to } = rangeOf(range, t), today = rangeOf("today", t), past = rangeOf("past", t);
   const slots = await db.planSlot.findMany({
     where: {
@@ -326,7 +326,7 @@ export async function productionPlan(range: Range, db: Db = defaultDb, now = new
   const counts = Object.fromEntries(Object.keys(STATUS).map((k) => [k, 0])) as Record<JobStatus, number>;
   for (const j of all) if (j.in("today")) counts[j.line.status]++;
   const jobs = all.filter((j) => j.in(range)).map((j) => j.line), busy = new Set(jobs.map((j) => j.machineId));
-  return { jobs, today: counts, unanswered: all.filter((j) => j.in("past") && j.line.status === "over").length, idle: plan.ctx.machines.filter((m) => !busy.has(m.id)).map((m) => m.code) };
+  return { jobs, today: counts, unanswered: all.filter((j) => j.in("past") && j.line.status === "over").length, late: counts.behind + counts.notStarted, idle: plan.ctx.machines.filter((m) => !busy.has(m.id)).map((m) => m.code) };
 }
 
 export interface FeedLine { itemId: string; code: string; name: string; uom: string; regrind: boolean; pct: number | null; lots: string[] }

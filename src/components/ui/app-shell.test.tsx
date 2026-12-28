@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { toast } from "@/lib/toast";
 import { AppShell } from "./app-shell";
 
 let path = "/stock";
@@ -26,6 +27,17 @@ describe("work waiting", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: url.endsWith("work-counts"), json: async () => ({ stock: 7 }) })));
     shell();
     expect(await screen.findAllByRole("link", { name: /Stores.*7|7.*Stores/ })).toHaveLength(2);
+    vi.unstubAllGlobals();
+  });
+  it("asks for the numbers again after a save that stays on the same screen", async () => {
+    path = "/stock";
+    let waiting = 1;
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({ ok: url.endsWith("work-counts"), json: async () => ({ stock: waiting }) })));
+    shell();
+    expect(await screen.findAllByRole("link", { name: /Stores.*1|1.*Stores/ })).toHaveLength(2);
+    waiting = 0;
+    act(() => toast("QC saved."));
+    await waitFor(() => expect(screen.queryAllByRole("link", { name: /Stores.*1|1.*Stores/ })).toHaveLength(0));
     vi.unstubAllGlobals();
   });
 });

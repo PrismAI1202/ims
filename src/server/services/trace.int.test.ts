@@ -381,6 +381,19 @@ describe("recall check and QA hold", () => {
     }
   });
 
+  it("follows an insert taken out of rejects into the run that used it again, and only for that insert", async () => {
+    const ins = await db.item.create({ data: { code: "INS-R", name: "Insert", category: "BOP", uom: "NOS" } });
+    const heat = await receivedLot(ins.id, "HEAT-INS"), pp = await receivedLot(ids.pp, "HEAT-PP-7"), mb = await receivedLot(ids.mb, "HEAT-MB-7"), pp2 = await receivedLot(ids.pp, "HEAT-PP-8");
+    const first = await produce([{ lotNumber: pp.lotNumber, qty: 30 }, { lotNumber: mb.lotNumber, qty: 2 }]);
+    const second = await produce([{ lotNumber: pp2.lotNumber, qty: 30 }, { lotNumber: mb.lotNumber, qty: 2 }]);
+    const back = await db.lot.create({ data: { lotNumber: "LOT-BACK", itemId: ins.id, supplierLotNo: first.booking.bookingNumber, receivedQty: 8, qcStatus: "APPROVED", returnSource: "FIRST_QC" } });
+    await db.productionLotUse.createMany({ data: [{ bookingId: first.booking.id, lotId: heat.id, qty: 10 }, { bookingId: second.booking.id, lotId: back.id, qty: 8 }] });
+    const runs = async (q: string) => ((await trace(q, {}, db)) as RecallView).lots.map((x) => x.run).sort();
+    expect(await runs("HEAT-INS")).toEqual([first.booking.bookingNumber, second.booking.bookingNumber].sort());
+    expect(((await trace("HEAT-INS", {}, db)) as RecallView).regrind?.what).toContain("bought-out parts taken out of rejects");
+    expect(await runs("HEAT-PP-7")).toEqual([first.booking.bookingNumber]);
+  });
+
   it("counts packs split off a lot as that lot", async () => {
     const pp = await receivedLot(ids.pp, "HEAT-PP-9"), mb = await receivedLot(ids.mb, "HEAT-MB-9");
     const pack = await db.lot.create({ data: { lotNumber: "LOT-HEAT-PP-9-P01", itemId: ids.pp, parentLotId: pp.id, grnLineId: pp.grnLineId, supplierLotNo: "HEAT-PP-9", receivedQty: 25, qcStatus: "APPROVED" } });

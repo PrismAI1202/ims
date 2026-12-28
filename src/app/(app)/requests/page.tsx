@@ -82,7 +82,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   });
 
   return (
-    <ProductionFrame user={user} open="requests" jobs={jobs}>
+    <ProductionFrame user={user} open="requests" jobs={raise ? jobs : undefined} plan={plan}>
         <PageHeader
           title="Material requests" subtitle="Ask the store for what the planned jobs need, and give back what is left."
           right={<span className="flex flex-wrap gap-2">

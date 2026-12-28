@@ -73,12 +73,11 @@ function bagCount(c: LotChoice, sack: number | null) {
 export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: FormAction }) {
   const [picks, setPicks] = useState<Record<string, string[]>>({});
   const [typed, setTyped] = useState<Record<string, string>>({});
-  const [sacks, setSacks] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [bagTags, setBagTags] = useState<Record<string, string[]>>({});
 
   const views = slip.lines.map((line) => {
-    const sack = line.packSize ? Math.max(Number(sacks[line.id] ?? line.packSize) || line.packSize, 0.001) : null;
+    const sack = line.packSize || null;
     const target = targetOf(line, sack);
     const def = defaultPicks(line, target);
     const chosen = picks[line.id] ?? def;
@@ -144,21 +143,11 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
               <TypeTag category={v.line.category} />
               <span className="min-w-0">
                 <span className="block font-semibold">{v.line.code} <span className="font-normal text-ink-3">{v.line.name}</span></span>
-                <span className="block text-xs text-ink-3">{storeByKind(v.line.store).name}{v.line.issued > 0 ? ` · ${n(v.line.issued)} ${v.line.uom} already issued` : ""}</span>
+                <span className="block text-xs text-ink-3">{storeByKind(v.line.store).name}{v.line.issued > 0 ? ` · ${n(v.line.issued)} ${v.line.uom} already issued` : ""}{v.sack && v.target > v.line.remaining + 1e-9 ? ` · goes out in full packs of ${n(v.sack)} ${v.line.uom}` : ""}</span>
               </span>
             </span>
             <span className="flex flex-wrap items-center gap-3">
-              <span className="text-right">
-                <span className="block text-xs font-semibold text-ink-2">Need</span>
-                <span className="font-mono text-xl font-bold text-ink">{n(v.line.remaining)} <span className="text-sm font-semibold text-ink-3">{v.line.uom}</span></span>
-                {v.sack && v.target > v.line.remaining && <span className="block text-xs font-semibold text-ink-2">issue {n(v.target)} ({Math.round(v.target / v.sack)} × {n(v.sack)} {v.line.uom})</span>}
-              </span>
-              {v.sack && (
-                <label className="flex items-center gap-1.5 text-xs font-semibold text-ink-2">Pack
-                  <input type="number" min="0.001" step="any" value={sacks[v.line.id] ?? String(v.line.packSize)} onChange={(e) => setSacks((s) => ({ ...s, [v.line.id]: e.target.value }))}
-                    aria-label={`Pack size of ${v.line.code}`} className={`${inputCls} mt-0! w-20! text-right font-mono`} />{v.line.uom}
-                </label>
-              )}
+              <span className="text-sm text-ink-3">Need <span className="font-semibold tabular-nums text-ink">{n(v.line.remaining)} {v.line.uom}</span></span>
               <Badge tone={v.status.tone}>{v.status.t}</Badge>
             </span>
           </div>
@@ -184,7 +173,7 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
                       <input type="hidden" name="pick" value={k} />
                       <label className="flex items-center gap-1.5 text-xs text-ink-3">Issue
                         <input name={`q_${k}`} type="number" min="0" step="any" value={typed[k] !== undefined && Number(typed[k]) > c.available ? String(c.available) : typed[k] ?? String(Math.round((v.alloc[k] ?? 0) * 1000) / 1000)} onChange={(e) => setTyped((t) => ({ ...t, [k]: e.target.value }))}
-                          max={c.available} aria-label={`Quantity from ${c.lotNumber}`} aria-invalid={(v.alloc[k] ?? 0) > c.available + 1e-9 || undefined} className={`${inputCls} mt-0! w-28! text-right font-mono`} />{v.line.uom}
+                          max={c.available} aria-label={`Quantity from ${c.lotNumber}`} aria-invalid={(v.alloc[k] ?? 0) > c.available + 1e-9 || undefined} className={`${inputCls} mt-0! w-28! text-right tabular-nums`} /><span className="w-8">{v.line.uom}</span>
                       </label>
                     </>
                   ) : <span className="w-40 text-right text-xs text-ink-3">—</span>}

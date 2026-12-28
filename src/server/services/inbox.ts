@@ -1,5 +1,6 @@
-import { assemblyLots } from "@/lib/assembly-lots";
-import { atAssembly } from "./assembly";
+import { assemblyRuns, assemblyToDo } from "./assembly-parts";
+import { releaseWork } from "./release";
+import { draftsToFinish, gradesToApprove } from "./work-counts";
 import { needsPod, podPos } from "./pod";
 import { requestsToIssue } from "./issue-desk";
 import { qualityHref } from "@/lib/quality-tabs";
@@ -8,7 +9,6 @@ import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { can, canView, type Permission } from "@/server/auth/permissions";
 import type { ViewKey } from "@/lib/views";
-import { draftPos } from "./customer-po";
 import { toOrderCount } from "./buy-requests";
 import { consumableRows } from "./consumables";
 import { itemsToComplete } from "./masters";
@@ -74,7 +74,7 @@ const TASKS: TaskDef[] = [
   },
   {
     key: "drafts-ready", view: "demand", perm: "mrp.plan", kind: "act", href: "/demand", title: "Draft customer POs to go on with", sub: "The admin has answered about the BOM they waited for",
-    count: async (db) => (await draftPos(db)).filter((d) => d.rejected.length > 0 || (d.asked && d.ready)).length,
+    count: (db) => draftsToFinish(db),
   },
   {
     key: "to-order", view: "mrp", perm: "po.manage", kind: "act", href: "/mrp?tab=asked", title: "Requested by planner",
@@ -128,6 +128,10 @@ const TASKS: TaskDef[] = [
     },
   },
   {
+    key: "release", view: "stock", perm: "stock.transfer", kind: "act", href: "/stock?store=wip&view=send", title: "Lots to move on from WIP", sub: "To assembly, to FG for orders, or back from assembly",
+    count: async (db) => (await releaseWork(db)).total,
+  },
+  {
     key: "consumables-count", view: "stock", perm: "stock.count", kind: "act", href: "/stock?store=consumables&view=count", title: "Consumables to count today", sub: "The day-end count; what is missing was used",
     count: async (db, { now }) => (await consumableRows(db, now)).filter((c) => !c.countedToday).length,
   },
@@ -160,8 +164,8 @@ const TASKS: TaskDef[] = [
     count: async (db) => (await podPos(db)).filter(needsPod).length,
   },
   {
-    key: "assembling", view: "production", perm: "production.book", kind: "act", href: "/production?view=assembly", title: "Lots at assembly to finish", sub: "Say when they are assembled, so QA can check them",
-    count: async (db) => assemblyLots((await atAssembly(db)).filter((r) => !r.passed && !r.hold)).filter((l) => l.qty > l.assembled).length,
+    key: "assembling", view: "production", perm: "production.book", kind: "act", href: "/production?view=assembly", title: "Lots at assembly to finish", sub: "Say when they are assembled, or ask the store for the parts they need",
+    count: async (db) => assemblyToDo(await assemblyRuns(db)),
   },
   {
     key: "assembly", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("finalqc"), title: "Assembled parts waiting for Final QC", sub: "Good ones go back to the store, failed ones to regrind or scrap",
@@ -181,7 +185,7 @@ const TASKS: TaskDef[] = [
   },
   {
     key: "grades", view: "bom", perm: "qc.inspect", kind: "act", href: "/bom/groups?show=waiting", title: "Alternate grades to approve", sub: "Waiting for QA",
-    count: (db) => db.equivalentGrade.count({ where: { status: "PENDING_QA" } }),
+    count: (db) => gradesToApprove(db),
   },
   {
     key: "pm", view: "maintenance", kind: "act", href: "/maintenance", title: "Moulds due for PM", sub: "Due soon or overdue by shot count",

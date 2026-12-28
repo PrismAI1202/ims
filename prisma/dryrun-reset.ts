@@ -13,10 +13,10 @@ import { setFirstSellingPrice } from "../src/server/services/prices";
 import { saveBom, bookProduction } from "../src/server/services/production";
 import { createCustomerOrder } from "../src/server/services/demand";
 import { placeJobs } from "../src/server/services/planning";
-import { askForJobs } from "../src/server/services/job-materials";
+import { askForAssembly, askForJobs } from "../src/server/services/job-materials";
 import { decideFirstQc, decidePdiCheck } from "../src/server/services/quality";
 import { countAndStore, receiveReturn, sendToFg } from "../src/server/services/stores";
-import { sendForAssembly, checkAssembly, leaveAssembly } from "../src/server/services/assembly";
+import { sendForAssembly, checkAssembly, finishAssembly, leaveAssembly } from "../src/server/services/assembly";
 import { packBoxes } from "../src/server/services/fg";
 import { createDispatch, scanBox, completeDispatch } from "../src/server/services/dispatch";
 import { requestPdir, decidePdir } from "../src/server/services/pdir";
@@ -98,7 +98,7 @@ async function load() {
     await prisma.mould.update({ where: { id: mould.id }, data: { idealCycleSec: 30, minTonnage: 80 } }); // every mould fits both machines
     const lines = Object.entries(bom).map(([item, v]) => {
       const kind = KIND[item.split("-")[0] as keyof typeof KIND];
-      return { itemId: I[item], kind, ...(kind === "BOP" || kind === "PACKAGING" ? { qtyPerPart: v } : { pct: v }) };
+      return { itemId: I[item], kind, ...(item === "BOP-2" && { stage: "ASSEMBLY" as const }), ...(kind === "BOP" || kind === "PACKAGING" ? { qtyPerPart: v } : { pct: v }) };
     });
     bomOf[code] = (await saveBom({ fgItemId: I[code], mouldId: mould.id, partWeightG, lines })).id;
   }
@@ -152,6 +152,13 @@ async function load() {
     await countAndStore({ lotNumber, countedQty: QTY, toCode: wip, userId: store });
     if (fg === "FG-2") {
       await sendForAssembly({ lotNumber, fromCode: wip, qty: QTY, userId: store });
+      const parts = await askForAssembly({ lotNumbers: [lotNumber], userId: prod }), pick = [];
+      for (const l of await prisma.materialRequestLine.findMany({ where: { requestId: parts.id } })) {
+        const from = (await pickableLots(l.itemId))[0];
+        pick.push({ requestLineId: l.id, lotNumber: from.lotNumber, locationCode: from.locations[0].code, qty: Number(l.qty), userId: store });
+      }
+      await issueOnSlip(pick);
+      await finishAssembly({ lotNumbers: [lotNumber], userId: prod });
       await checkAssembly({ lotNumber, good: QTY, bad: 0, finalQc: true, userId: qa });
       await leaveAssembly({ lotNumbers: [lotNumber], toCode: fgBin, userId: store });
     } else await sendToFg({ lotNumber, fromCode: wip, toCode: fgBin, qty: QTY, userId: store });

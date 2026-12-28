@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { BopRecovery, regrindLabel, type RegrindRules } from "@/components/bop-recovery";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { cn } from "@/components/ui/cn";
@@ -17,9 +18,9 @@ export interface SampleBox { code: string; qty: number; bin: string }
 const CHOICES = [["PASS", "OK"], ["REGRIND", "Fails: regrind"], ["SCRAP", "Fails: scrap"], ["OPEN", "Some parts bad"]] as const;
 type Choice = (typeof CHOICES)[number][0];
 
-export function PdiSample({ action, hold, lotNumber, qty, boxes, noRegrind }: {
+export function PdiSample({ action, hold, lotNumber, qty, boxes, rules }: {
   action: FormAction; hold: FormAction; lotNumber: string; qty: number; boxes: SampleBox[];
-  noRegrind?: string; // why these parts can't be reground
+  /** Whether they can be reground, and what comes out of them first. */ rules: RegrindRules;
 }) {
   const suggested = pdiSampleSize(boxes.length);
   const [sample, setSample] = useState<string[]>(() => spreadSample(boxes.map((b) => b.code), suggested));
@@ -36,7 +37,7 @@ export function PdiSample({ action, hold, lotNumber, qty, boxes, noRegrind }: {
   const released = boxes.length - failBoxes.length - of("OPEN").length;
   const toggle = (code: string) => setSample(inSample.has(code) ? sample.filter((c) => c !== code) : [...sample, code]);
   const shown = all || boxes.length <= 12 ? boxes : boxes.filter((b) => inSample.has(b.code));
-  const options = CHOICES.filter(([c]) => c !== "REGRIND" || !noRegrind);
+  const options = CHOICES.filter(([c]) => c !== "REGRIND" || !rules.why);
 
   return (
     <Form action={action} intents={{ hold }} className="space-y-4">
@@ -83,17 +84,19 @@ export function PdiSample({ action, hold, lotNumber, qty, boxes, noRegrind }: {
       {(loose > 0 || opened > 0 || boxes.length === 0) && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-semibold">Bad loose parts <span className="font-normal text-ink-3">({n(loose + opened)} loose{opened ? `, ${n(opened)} of them from opened boxes` : ""})</span></legend>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap items-end gap-4">
             {(["regrind", "scrap"] as const).map((k) => (
-              <label key={k} className="text-[13px]">{k === "regrind" ? "Regrind" : "Scrap"}
-                <input name={`${k}Loose`} type="number" min="0" step="1" inputMode="numeric" placeholder="0" disabled={k === "regrind" && !!noRegrind} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} className={cn(inputCls, "w-32 disabled:opacity-50")} />
+              <label key={k} className="block text-[13px]">{k === "regrind" ? regrindLabel(rules) : "Scrap"}
+                <input name={`${k}Loose`} type="number" min="0" step="1" inputMode="numeric" placeholder="0" disabled={k === "regrind" && !!rules.why} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} className={cn(inputCls, "block w-44 disabled:opacity-50")} />
               </label>
             ))}
           </div>
-          {noRegrind && <p className="text-xs text-ink-3">{noRegrind}</p>}
+          {rules.why && <p className="text-xs text-ink-3">{rules.why}</p>}
           {tooMany && <p className="text-sm text-danger-ink">That is more than the {n(loose + opened)} loose parts.</p>}
         </fieldset>
       )}
+
+      <BopRecovery rules={rules} parts={of("REGRIND").reduce((a, b) => a + b.qty, 0) + num(v.regrind)} />
 
       <label className="block text-[13px]">What QA found <span className="text-ink-3">({fail > 0 ? "needed for failed parts" : "needed to hold the lot"})</span>
         <input name="reason" maxLength={200} required={fail > 0} placeholder="e.g. scratches on the face, wrong label" className={inputCls} />

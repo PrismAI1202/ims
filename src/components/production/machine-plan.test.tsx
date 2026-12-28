@@ -31,15 +31,18 @@ describe("Start asks first", () => {
     show(20);
     fireEvent.click(screen.getByRole("button", { name: "Start, M-1 FG-a" }));
     expect(screen.getByRole("dialog", { name: "Start RUN-a on M-1?" })).toHaveTextContent("RM-1 20 of 50 KG, the rest is still to come");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Estimated stopSun 27 Dec, 13:30 (3 h)");
     expect(screen.getByRole("button", { name: "Yes, start" })).toBeInTheDocument();
   });
-  it("says what is missing instead, while the store has given nothing", () => {
+  it("isn't there while the store has given nothing", () => {
     show(0);
-    const start = screen.getByRole("button", { name: "Start, M-1 FG-a" });
-    expect(start).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(start);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByText(/hasn't given RM-1 for this job yet/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Start, / })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open, M-1 FG-a" })).toBeInTheDocument();
+  });
+  it("takes the place of Generate MR, which stays as a link when the planner added parts", () => {
+    render(<MachinePlan jobs={[job("a", { material: rm(50) }), job("b", { machineId: "m2", machine: "M-2", material: rm(0) })]} range="today" now={NOW} base="/production" idle={[]} asks={{ a: "more", b: "ask" }} start={async () => ({ error: "", fields: [] }) as never} />);
+    expect(screen.getAllByRole("button", { name: /^Start, / })).toHaveLength(1);
+    expect(screen.getAllByRole("link", { name: /^Generate MR, / })).toHaveLength(2);
   });
 });
 

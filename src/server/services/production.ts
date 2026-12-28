@@ -157,15 +157,22 @@ export async function saveBom(input: SaveBomInput, db: Db = defaultDb) {
   return saved;
 }
 
-// Which stock item receives runners and crushed rejects: the regrind the BOM allows, else a REGRIND item of the resin's grade.
+/** What a part's plastic is made of: the ids of its resins and masterbatches. Regrind of two blends must never share an item. */
+export const blendKey = (lines: { kind: string; itemId: string }[]) =>
+  [...new Set(lines.filter((l) => l.kind === "RESIN" || l.kind === "MASTERBATCH").map((l) => l.itemId))].sort().join("+");
+
+// Which stock item receives runners and crushed rejects: the regrind the BOM allows, else the one the app added for this blend, else a
+// REGRIND item of the resin's grade (never one kept for another blend).
 export async function findRegrindItemId(
   db: Db, lines: { kind: string; itemId: string; item: { polymerGrade: string | null } }[], alternates: { kind: string; itemId: string | null }[] = [],
 ): Promise<string | undefined> {
   const own = alternates.find((a) => a.kind === "REGRIND" && a.itemId)?.itemId ?? lines.find((l) => l.kind === "REGRIND")?.itemId;
   if (own) return own;
+  const ofBlend = await db.item.findFirst({ where: { category: "REGRIND", regrindOf: blendKey(lines), active: true } });
+  if (ofBlend) return ofBlend.id;
   const grade = lines.find((l) => l.kind === "RESIN")?.item.polymerGrade;
   if (!grade) return undefined;
-  return (await db.item.findFirst({ where: { category: "REGRIND", polymerGrade: grade, active: true } }))?.id;
+  return (await db.item.findFirst({ where: { category: "REGRIND", polymerGrade: grade, regrindOf: null, active: true } }))?.id;
 }
 
 // ───────── Production booking ─────────

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/server/db";
-import { qcReports, STAGE_LABEL, type QcStageKey } from "@/server/services/quality";
+import { qcReports, STAGE_LABEL, type QcStageKey, type ReportBop } from "@/server/services/quality";
 import { whyNotReopen } from "@/server/services/qc-edit";
 import { CoaRef } from "@/components/coa-ref";
 import { DetailView } from "@/components/detail-view";
@@ -13,12 +13,17 @@ const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 })
 const WENT: Record<string, string> = { RETURN: "Return to supplier", SCRAP: "Scrap", REGRIND: "Regrind" };
 const went = (r: { regrind: number; scrap: number; action: string | null }) => (r.regrind > 0 && r.scrap > 0 ? `${n(r.regrind)} to regrind, ${n(r.scrap)} to scrap` : r.action ? WENT[r.action] : null);
 
+/** What was taken out of the parts before regrind, for a report's facts. */
+export const takenOut = (r: { bops: ReportBop[] }) => r.bops.map((b): [string, React.ReactNode] =>
+  [`${b.code} taken out`, <>{n(b.good)} good, {n(b.scrap)} scrapped{b.lot && <span className="block text-xs font-normal text-ink-3">Lot {b.lot}</span>}</>]);
+
 const when = (d: Date) => d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 
 /** What taking a decision back does to the stock, for the confirmation. */
-const effectOf = (stage: QcStageKey, r: { press: boolean; fail: number | null; pass: number | null; action: string | null }) => [
+const effectOf = (stage: QcStageKey, r: { press: boolean; fail: number | null; pass: number | null; action: string | null; bops: ReportBop[] }) => [
   r.press ? "The rejected parts wait for a decision again." : stage === "PDI" ? "The lot can't be dispatched until it passes again." : stage === "FINAL_QC" ? "The parts go back to assembly, waiting for Final QC." : "The lot waits for QC again and can't be used until it passes.",
   !r.press && (r.fail ?? 0) > 0 && r.action !== "RETURN" && "Parts that were scrapped or sent to regrind come back into stock.",
+  r.bops.some((b) => b.lot) && "The BOPs taken out of them leave stock again.",
 ].filter(Boolean).join(" ");
 
 /** One QC report, from the log or a stage in Traceability: what was checked, the values recorded, and where the failed part went. */
@@ -36,6 +41,7 @@ export async function ReportDetail({ stage, id, back, backLabel = "Back to the Q
         ["Lot or booking", <Mono key="l">{r.lotNumber}</Mono>], ["Checked on", when(r.at)], ["Inspector", r.inspector],
         ["Passed", r.pass === null ? "Not recorded" : `${n(r.pass)} ${r.uom}`], ["Failed", r.fail === null ? "Not recorded" : `${n(r.fail)} ${r.uom}`],
         ["Failed went to", went(r) && `${went(r)}${r.regrindLot ? ` (regrind lot ${r.regrindLot})` : ""}`], ["Remarks", r.remarks],
+        ...takenOut(r),
         ...(stage === "IQC" ? [...tests, ["COA", <CoaRef key="coa" value={r.coaUrl} />] as [string, React.ReactNode]] : []),
       ]} />
       {r.edited && <p className="rounded-lg bg-warn-bg px-3 py-2 text-sm text-warn-ink">This decision was taken back{r.edited.by ? ` by ${r.edited.by}` : ""} on {when(r.edited.at)}, to be made again. It no longer counts.</p>}

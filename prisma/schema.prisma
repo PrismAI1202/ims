@@ -221,6 +221,7 @@ model Item {
   shelfLifeDays    Int?
   requiresCoa      Boolean               @default(false)
   maxRegrindPct    Decimal?              @db.Decimal(5, 2)
+  regrindOf        String?               @unique // regrind added by the app: the item ids of the blend it is made from (blendKey in services/production.ts)
   hsnCode          String?
   unitPrice        Decimal?              @db.Decimal(14, 4) // selling price, FG only
   active           Boolean               @default(true)
@@ -244,6 +245,7 @@ model Item {
   consumption      BookingConsumption[]
   priceChanges     PriceChange[]
   dayCounts        ConsumableCount[]
+  bopRecoveries    BopRecovery[]
 }
 
 model PriceMaster {
@@ -787,6 +789,7 @@ model Lot {
   countLines    StockCountLine[]
   returns       ReturnToVendor[]
   pdirLots      PdirLot[]
+  bopRecoveries BopRecovery[]
 
   @@index([itemId, qcStatus, receivedAt])
   @@index([grnLineId])
@@ -819,6 +822,7 @@ model QcInspection {
   reopenedAt    DateTime? // the decision was taken back to be made again; the report stays as a record and counts nowhere
   reopenedById  String?
   undo          Json? // what the decision changed beyond its ledger rows (QcUndo in qc-edit.ts)
+  bopsOut       BopRecovery[]
 
   @@index([stage, inspectedAt])
 }
@@ -1241,8 +1245,29 @@ model ScrapDisposition {
   createdAt    DateTime          @default(now())
   reopenedAt   DateTime? // taken back: these parts wait for a decision again
   reopenedById String?
+  bopsOut      BopRecovery[]
 
   @@index([bookingId])
+}
+
+/// Bought-out parts (inserts, screws) taken out of rejected parts so the plastic could be reground. The good ones become a lot in staging.
+/// Belongs to a QC report or to a decision about press rejects; counts nowhere once that was taken back (`reopenedAt`).
+model BopRecovery {
+  id            String            @id @default(cuid())
+  itemId        String
+  item          Item              @relation(fields: [itemId], references: [id])
+  goodQty       Decimal           @db.Decimal(14, 3)
+  scrapQty      Decimal           @db.Decimal(14, 3)
+  lotId         String?
+  lot           Lot?              @relation(fields: [lotId], references: [id], onDelete: SetNull)
+  inspectionId  String?
+  inspection    QcInspection?     @relation(fields: [inspectionId], references: [id], onDelete: Cascade)
+  dispositionId String?
+  disposition   ScrapDisposition? @relation(fields: [dispositionId], references: [id], onDelete: Cascade)
+  createdAt     DateTime          @default(now())
+
+  @@index([inspectionId])
+  @@index([dispositionId])
 }
 
 // ───────── Phase 6: equivalents, maintenance, planning, downtime ─────────

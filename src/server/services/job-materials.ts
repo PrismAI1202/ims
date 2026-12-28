@@ -7,6 +7,7 @@ import { partsLeft } from "@/lib/machine-plan";
 import { coverPart, ordersOf, type Cover, type OrderShare } from "@/lib/plan-orders";
 import { DAY, HOUR, plantDay } from "@/lib/plant-time";
 import { basePo } from "@/lib/po-key";
+import { assemblyRuns } from "./assembly-parts";
 import { bomRows, PLAN_DAYS, type BomRow } from "./bom-view";
 import { DomainError, nextNumber } from "./inventory";
 import { idleJobs, partsMade } from "./parts-made";
@@ -230,6 +231,33 @@ export async function askForJob(input: AskForJob, db: Db = defaultDb, now = new 
     const job = await openJob(tx, input, now), reason = reasonOf(input.reason);
     const pos = posOf(job.slot), before = job.requests.length && !pos.length ? await tx.materialRequest.findFirst({ where: { planSlotId: job.slot.id, ...live }, orderBy: { createdAt: "asc" }, select: { poNumbers: true } }) : null;
     return createRequest(tx, job, await slipLines(tx, job, input.lines, reason), pos.length ? pos : before?.poNumbers ?? [], reason, input.userId);
+  });
+}
+
+/**
+ * Asks for the parts that lots at assembly still miss: what their BOM adds there, less what the store gave for the run and what is asked for
+ * already. Worked out again here, so pressing it twice can't ask twice. It goes on the run's slips; for parts made outside the plan, or a run
+ * too old to ask for, on a slip for the part.
+ */
+export async function askForAssembly(input: { lotNumbers: string[]; userId?: string }, db: Db = defaultDb, now = new Date()) {
+  const posOf = await jobPos(db, now);
+  return db.$transaction(async (tx) => {
+    await lockPlan(tx);
+    const run = (await assemblyRuns(tx)).find((r) => r.lots.some((l) => l.packs.some((p) => input.lotNumbers.includes(p))));
+    if (!run) throw new DomainError("These parts are no longer at assembly. Refresh the page.");
+    const missing = run.parts.filter((p) => p.ask > 0);
+    if (missing.length === 0) throw new DomainError("Everything these parts need is given or asked for already. Refresh the page.");
+    const slot = run.planSlotId ? await tx.planSlot.findUnique({ where: { id: run.planSlotId }, select: { endAt: true } }) : null;
+    if (run.planSlotId && slot && slot.endAt.getTime() > now.getTime() - PAST_DAYS * DAY) {
+      const job = await openJob(tx, { planSlotId: run.planSlotId }, now), reason = "To finish parts at assembly";
+      const lines = await slipLines(tx, job, missing.map((p) => ({ itemId: p.part.itemId, stage: "ASSEMBLY" as const, qty: p.ask })), reason);
+      const first = job.requests.length ? await tx.materialRequest.findFirst({ where: { planSlotId: job.slot.id, ...live }, orderBy: { createdAt: "asc" }, select: { poNumbers: true } }) : null, pos = posOf(job.slot);
+      return createRequest(tx, job, lines, pos.length ? pos : first?.poNumbers ?? [], lines.some((l) => l.extraQty > 0) ? reason : null, input.userId);
+    }
+    return tx.materialRequest.create({ data: {
+      requestNumber: await nextNumber(tx, "MR", "materialRequest"), machineId: run.machineId, requestedById: input.userId, planSlotId: run.planSlotId, fgItemId: run.fgItemId,
+      lines: { create: missing.map((p) => ({ itemId: p.part.itemId, stage: "ASSEMBLY" as const, qty: p.ask })) },
+    } });
   });
 }
 
