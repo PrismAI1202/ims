@@ -1,8 +1,9 @@
+import type { Stuck } from "@/lib/bop-recovery";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { round } from "./bom-math";
 import { DomainError, nextNumber } from "./inventory";
-import { bopsIn, regrindItemFor, takeOutBops, type BopsOut } from "./rejects";
+import { bopsIn, regrindItemFor, stuckParts, takeOutBops, type BopsOut } from "./rejects";
 import { defaultBin } from "./store-bins";
 
 type Db = PrismaClient;
@@ -40,6 +41,7 @@ export interface ApproveScrapInput {
   bookingId: string; parts: number; kind: "REGRIND" | "WASTE";
   regrindLocationCode?: string; note?: string; userId?: string;
   /** For regrind: how many of each bought-out part came out good. */ bopsOut?: BopsOut;
+  /** What couldn't be taken out, and all the parts QA tried it on: these, and the ones it is stuck in. */ stuck?: Stuck; triedOn?: number;
 }
 
 // QA's decision on rejected parts. Waste is just recorded (rejects never entered stock). Regrind turns the parts'
@@ -49,14 +51,17 @@ export async function approveScrap(input: ApproveScrapInput, db: Db = defaultDb)
 }
 
 /** The rejects of a booking split between regrind and scrap, in one go. What is left over stays waiting. */
-export async function splitPressRejects(input: { bookingId: string; regrind: number; scrap: number; note?: string; bopsOut?: BopsOut; userId?: string }, db: Db = defaultDb) {
-  const { regrind, scrap, bopsOut, ...rest } = input;
-  if ([regrind, scrap].some((x) => !Number.isInteger(x) || x < 0) || regrind + scrap === 0) throw new DomainError("Enter how many parts go to regrind and how many to scrap, as whole numbers.", ["regrindLoose", "scrapLoose"]);
+export async function splitPressRejects(input: { bookingId: string; regrind: number; scrap: number; note?: string; bopsOut?: BopsOut; stuck?: Stuck; userId?: string }, db: Db = defaultDb) {
+  const { bopsOut, stuck, regrind: tried, scrap: scrapped, ...rest } = input;
+  if ([tried, scrapped].some((x) => !Number.isInteger(x) || x < 0) || tried + scrapped === 0) throw new DomainError("Enter how many parts go to regrind and how many to scrap, as whole numbers.", ["regrindLoose", "scrapLoose"]);
   return db.$transaction(async (tx) => {
-    if (regrind > 0) await approveScrapIn(tx, { ...rest, parts: regrind, kind: "REGRIND", bopsOut });
-    if (scrap > 0) await approveScrapIn(tx, { ...rest, parts: scrap, kind: "WASTE" });
+    // A part something couldn't be taken out of is scrapped; what did come out of it still counts.
+    const lines = tried > 0 ? await tx.bomLine.findMany({ where: { bom: { bookings: { some: { id: input.bookingId } } } }, include: { item: true } }) : [];
+    const held = stuckParts(bopsIn(lines, "FIRST_QC"), tried, stuck), regrind = tried - held.parts, scrap = scrapped + held.parts, bops = { bopsOut, stuck, triedOn: tried };
+    if (regrind > 0) await approveScrapIn(tx, { ...rest, parts: regrind, kind: "REGRIND", ...bops });
+    if (scrap > 0) await approveScrapIn(tx, { ...rest, parts: scrap, kind: "WASTE", note: [rest.note?.trim(), held.note].filter(Boolean).join(". ") || undefined, ...(regrind === 0 && held.parts > 0 && bops) });
     const b = await tx.productionBooking.findUniqueOrThrow({ where: { id: input.bookingId }, include: { scrap: { where: { reopenedAt: null } } } });
-    return { left: b.rejectParts - b.scrap.reduce((a, x) => a + x.parts, 0) };
+    return { regrind, scrap, left: b.rejectParts - b.scrap.reduce((a, x) => a + x.parts, 0) };
   });
 }
 
@@ -73,17 +78,16 @@ async function approveScrapIn(tx: Tx, input: ApproveScrapInput) {
 
   const weightKg = round((input.parts * Number(booking.bom.partWeightG)) / 1000, 3);
 
-  if (input.kind === "WASTE") {
-    return tx.scrapDisposition.create({
-      data: { bookingId: booking.id, parts: input.parts, weightKg, kind: "WASTE", note: input.note, approvedById: input.userId },
-    });
-  }
-
   const reason = input.note?.trim() || "Moulding rejects reground";
-  const taken = await takeOutBops(tx, {
-    bops: bopsIn(booking.bom.lines, "FIRST_QC"), parts: input.parts, out: input.bopsOut, source: "FIRST_QC", run: booking.bookingNumber, report: booking.bookingNumber, reason,
+  const taken = input.kind === "WASTE" && !input.triedOn ? [] : await takeOutBops(tx, {
+    bops: bopsIn(booking.bom.lines, "FIRST_QC"), parts: input.triedOn ?? input.parts, out: input.bopsOut, stuck: input.stuck, source: "FIRST_QC", run: booking.bookingNumber, report: booking.bookingNumber, reason,
     madeForId: booking.planSlot?.demandLineId, userId: input.userId,
   });
+  if (input.kind === "WASTE") {
+    return tx.scrapDisposition.create({
+      data: { bookingId: booking.id, parts: input.parts, weightKg, kind: "WASTE", note: input.note, approvedById: input.userId, bopsOut: { create: taken } },
+    });
+  }
   const regrindItemId = await regrindItemFor(tx, booking.bom);
   const bin = input.regrindLocationCode
     ? await tx.location.findFirst({ where: { code: input.regrindLocationCode, active: true } })

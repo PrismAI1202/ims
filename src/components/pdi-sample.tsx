@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BopRecovery, regrindLabel, type RegrindRules } from "@/components/bop-recovery";
+import { BopRecovery, regrindLabel, useBopRecovery, type RegrindRules } from "@/components/bop-recovery";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { cn } from "@/components/ui/cn";
@@ -33,6 +33,7 @@ export function PdiSample({ action, hold, lotNumber, qty, boxes, rules }: {
   const loose = qty - boxed;
   const failBoxes = [...of("REGRIND"), ...of("SCRAP")];
   const fail = failBoxes.reduce((a, b) => a + b.qty, 0) + num(v.regrind) + num(v.scrap);
+  const bop = useBopRecovery(rules, of("REGRIND").reduce((a, b) => a + b.qty, 0) + num(v.regrind));
   const tooMany = num(v.regrind) + num(v.scrap) > loose + opened;
   const released = boxes.length - failBoxes.length - of("OPEN").length;
   const toggle = (code: string) => setSample(inSample.has(code) ? sample.filter((c) => c !== code) : [...sample, code]);
@@ -83,7 +84,7 @@ export function PdiSample({ action, hold, lotNumber, qty, boxes, rules }: {
 
       {(loose > 0 || opened > 0 || boxes.length === 0) && (
         <fieldset className="space-y-2">
-          <legend className="text-sm font-semibold">Bad loose parts <span className="font-normal text-ink-3">({n(loose + opened)} loose{opened ? `, ${n(opened)} of them from opened boxes` : ""})</span></legend>
+          <legend className="text-[17px] font-semibold">Bad loose parts <span className="text-sm font-normal text-ink-3">({n(loose + opened)} loose{opened ? `, ${n(opened)} of them from opened boxes` : ""})</span></legend>
           <div className="flex flex-wrap items-end gap-4">
             {(["regrind", "scrap"] as const).map((k) => (
               <label key={k} className="block text-[13px]">{k === "regrind" ? regrindLabel(rules) : "Scrap"}
@@ -96,7 +97,7 @@ export function PdiSample({ action, hold, lotNumber, qty, boxes, rules }: {
         </fieldset>
       )}
 
-      <BopRecovery rules={rules} parts={of("REGRIND").reduce((a, b) => a + b.qty, 0) + num(v.regrind)} />
+      <BopRecovery rules={rules} state={bop} />
 
       <label className="block text-[13px]">What QA found <span className="text-ink-3">({fail > 0 ? "needed for failed parts" : "needed to hold the lot"})</span>
         <input name="reason" maxLength={200} required={fail > 0} placeholder="e.g. scratches on the face, wrong label" className={inputCls} />

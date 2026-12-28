@@ -10,13 +10,13 @@ const insert = { itemId: "i1", code: "INS-M6", name: "Brass insert M6", uom: "NO
 const form = (rules: Parameters<typeof PressSplit>[0]["rules"]) => render(<PressSplit action={async () => undefined} bookingId="b1" qty={10} rules={rules} />);
 
 describe("regrind of parts with bought-out parts in them", () => {
-  it("asks how many came out good once parts go to regrind, and shows the rest as scrapped", async () => {
+  it("asks how many came out good once parts go to regrind, and shows the rest as damaged", async () => {
     form({ bops: [insert] });
     expect(screen.queryByText(/Take these out/)).toBeNull();
     await userEvent.type(screen.getByLabelText("Loose parts to regrind"), "5");
     expect(screen.getByText("Extract BOPs, then regrind")).toBeInTheDocument();
     expect(screen.getByText(/20 in these parts, 4 in each/)).toBeInTheDocument();
-    const good = screen.getByLabelText("Came out good");
+    const good = screen.getByLabelText("Extracted");
     expect(good).toBeRequired();
     expect(good).toHaveValue(null); // counted, never suggested
     await userEvent.type(good, "18");
@@ -24,7 +24,31 @@ describe("regrind of parts with bought-out parts in them", () => {
     await userEvent.clear(good);
     await userEvent.type(good, "21");
     expect(screen.getByText(/Only 20 INS-M6/)).toBeInTheDocument();
-    expect(screen.getByRole("checkbox", { name: /All of them are out/ })).toBeRequired();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("scraps the parts something couldn't be taken out of, and says how many are left to regrind", async () => {
+    form({ bops: [insert] });
+    await userEvent.type(screen.getByLabelText("Loose parts to regrind"), "5");
+    await userEvent.type(screen.getByLabelText("Extracted"), "12");
+    expect(screen.queryByLabelText(/^Still have BOPs/)).toBeNull();
+    await userEvent.type(screen.getByLabelText("Not extracted"), "5");
+    const held = screen.getByLabelText(/^Still have BOPs/);
+    expect(held).toHaveValue(2); // 5 at 4 in each part: 2 parts at least
+    expect(screen.getByText(/^3 go to regrind/)).toHaveTextContent("3 go to regrind. 2 are scrapped.");
+    await userEvent.type(held, "{backspace}1");
+    expect(screen.getByText(/in at least 2 parts/)).toBeInTheDocument();
+  });
+
+  it("spells out what happens: 2 parts with 4 each, 6 extracted, 1 not extracted, so 2 damaged", async () => {
+    form({ bops: [insert] });
+    await userEvent.type(screen.getByLabelText("Loose parts to regrind"), "2");
+    await userEvent.type(screen.getByLabelText("Extracted"), "6");
+    await userEvent.type(screen.getByLabelText("Not extracted"), "1");
+    expect(screen.getByLabelText(/^Still have BOPs/)).toHaveValue(1);
+    expect(screen.getByRole("status")).toHaveTextContent("2");
+    const said = screen.getByText("Regrind / Scrap").parentElement!;
+    expect(said).toHaveTextContent("Store:6 BOPsRegrind:1 partScrap:1 part and 2 BOPs");
   });
 
   it("asks nothing more of plain parts, and says why when they can't be reground", async () => {

@@ -14,7 +14,7 @@ export async function ProductionFrame({ user, open, jobs, plan, children }: { us
   const items = [
     ...(asksForMaterial(user) ? [{ key: "requests", label: "Requests", title: "Material requests", href: "/requests", note: ask ? `${ask} job${s(ask)} to ask for` : "Nothing to ask for", urgent: ask > 0, badge: ask }] : []),
     ...(canView(user, "production") ? [
-      { key: "plan", label: "Scheduled", title: "Scheduled Production", href: "/production", note: work.jobs ? `${work.jobs} job${s(work.jobs)} late or not answered` : "Jobs to run and mark done", urgent: work.jobs > 0, badge: work.jobs },
+      { key: "plan", label: "Scheduled", title: "Scheduled Production", href: "/production", note: work.jobs ? `${work.jobs} job${s(work.jobs)} to start, late or not answered` : "Jobs to run and mark done", urgent: work.jobs > 0, badge: work.jobs },
       { key: "assembly", label: "Assembly", title: "Assembly", href: "/production?view=assembly", note: work.assembly ? `${work.assembly} lot${s(work.assembly)} to finish or ask for` : "Say when parts are assembled", urgent: work.assembly > 0, badge: work.assembly },
       { key: "history", label: "History", title: "History", href: "/production?view=history", note: "What was made, and stops" },
     ] : []),

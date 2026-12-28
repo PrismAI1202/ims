@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { JobLine } from "@/server/services/job-run";
 import { HOUR } from "@/lib/plant-time";
 import { MachinePlan } from "./machine-plan";
@@ -25,14 +25,23 @@ describe("Start on the plan", () => {
 });
 
 describe("Start asks first", () => {
+  afterEach(() => vi.restoreAllMocks());
   const rm = (given: number) => [{ code: "RM-1", name: "Resin", uom: "KG", need: 50, given }];
   const show = (given: number) => render(<MachinePlan jobs={[job("a", { start: NOW - HOUR, status: "notStarted", material: rm(given) })]} range="today" now={NOW} base="/production" idle={[]} asks={{}} start={async () => ({ error: "", fields: [] }) as never} />);
   it("opens a pop-up with what was given, and starts only from there", () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW);
     show(20);
     fireEvent.click(screen.getByRole("button", { name: "Start, M-1 FG-a" }));
     expect(screen.getByRole("dialog", { name: "Start RUN-a on M-1?" })).toHaveTextContent("RM-1 20 of 50 KG, the rest is still to come");
     expect(screen.getByRole("dialog")).toHaveTextContent("Estimated stopSun 27 Dec, 13:30 (3 h)");
     expect(screen.getByRole("button", { name: "Yes, start" })).toBeInTheDocument();
+  });
+  it("runs its full length from now once its planned time has passed", () => {
+    vi.spyOn(Date, "now").mockReturnValue(NOW + 5 * HOUR);
+    show(20);
+    fireEvent.click(screen.getByRole("button", { name: "Start, M-1 FG-a" }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("That time has passed.");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Estimated stopSun 27 Dec, 19:30 (3 h)");
   });
   it("isn't there while the store has given nothing", () => {
     show(0);

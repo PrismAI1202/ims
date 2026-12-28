@@ -124,7 +124,7 @@ describe("First QC", () => {
     await expect(splitPressRejects({ bookingId: booking.id, regrind: 0, scrap: 0 }, db)).rejects.toThrow(/whole numbers/);
     await expect(splitPressRejects({ bookingId: booking.id, regrind: 60, scrap: 50 }, db)).rejects.toThrow(/Only 40/);
     expect(await db.scrapDisposition.count()).toBe(0); // the regrind half wasn't kept either
-    expect(await splitPressRejects({ bookingId: booking.id, regrind: 60, scrap: 30 }, db)).toEqual({ left: 10 });
+    expect(await splitPressRejects({ bookingId: booking.id, regrind: 60, scrap: 30 }, db)).toMatchObject({ left: 10 });
     expect((await productDefects(90, db))[0]).toMatchObject({ regrindParts: 90, scrapParts: 40 });
   });
 
@@ -151,7 +151,7 @@ describe("Taking bought-out parts out before regrind", () => {
     await screws(); // fitted later, so not in the part yet
     const { lot, booking } = await book(ids.insert);
     const go = (bopsOut: Record<string, number>) => decideFirstQc({ lotNumber: lot.lotNumber, regrind: 10, scrap: 5, reason: "Flash", bopsOut }, db);
-    await expect(go({})).rejects.toThrow(/how many of the 10 INS came out good/);
+    await expect(go({})).rejects.toThrow(/how many of the 10 INS were extracted/);
     await expect(go({ [ids.bop]: 11 })).rejects.toThrow(/Only 10 INS are in 10 parts/);
     await expect(go({ [ids.bop]: 2.5 })).rejects.toThrow(/whole number/);
     expect([await at(lot.id, ids.stg), await db.qcInspection.count(), await db.bopRecovery.count()]).toEqual([1000, 0, 0]);
@@ -179,7 +179,7 @@ describe("Taking bought-out parts out before regrind", () => {
     await sendForAssembly({ lotNumbers, fromCode: "W1-01-01", qty: 100 }, db);
     await finishAssembly({ lotNumbers }, db);
     const check = (bopsOut: Record<string, number>) => checkAssembly({ lotNumber: lot.lotNumber, good: 90, bad: 10, badRegrind: 10, reason: "Cracked", finalQc: true, bopsOut }, db);
-    await expect(check({ [ids.bop]: 10 })).rejects.toThrow(/20 SCR came out good/);
+    await expect(check({ [ids.bop]: 10 })).rejects.toThrow(/20 SCR were extracted/);
     const r = await check({ [ids.bop]: 4, [screw]: 18 });
     expect((await bopLots()).sort()).toEqual([["INS", 4, "FINAL_QC", r.report], ["SCR", 18, "FINAL_QC", r.report]]);
 
@@ -190,6 +190,26 @@ describe("Taking bought-out parts out before regrind", () => {
     expect(await db.fgBox.count({ where: { status: "IN_STOCK" } })).toBe(3);
     const p = await pdi({ [ids.bop]: 30, [screw]: 60 });
     expect((await bopLots()).filter((x) => x[3] === p.report).sort()).toEqual([["INS", 30, "PDI", p.report], ["SCR", 60, "PDI", p.report]]);
+  });
+
+  it("scraps a part an insert is stuck in, keeps what came out good, and says so on the report", async () => {
+    const { lot, booking } = await book(ids.insert, 1000, 5), key = ids.bop;
+    const go = (parts: number, good = 7) => decideFirstQc({ lotNumber: lot.lotNumber, regrind: 10, scrap: 5, reason: "Flash", bopsOut: { [key]: good }, stuck: { parts, items: { [key]: 2 } } }, db);
+    await expect(go(1)).rejects.toThrow(/at least 2 parts/);
+    await expect(go(2, 9)).rejects.toThrow(/Only 10 INS/);
+    const r = await go(2);
+    expect(r).toMatchObject({ pass: 985, fail: 15, regrind: 8, scrap: 7 });
+    expect(await stagingFor("REGRIND", db)).toMatchObject([{ qty: 0.096 }]); // 8 x 12 g
+    expect((await qcReports("FIRST_QC", {}, db))[0]).toMatchObject({ regrind: 8, scrap: 7, remarks: "Flash. 2 parts scrapped whole: 2 INS couldn't be taken out", bops: [{ good: 7, scrap: 3 }] });
+
+    // Every press reject has one stuck: nothing is reground, and what came out of them is still kept.
+    const p = await splitPressRejects({ bookingId: booking.id, regrind: 2, scrap: 1, note: "Short", bopsOut: { [key]: 0 }, stuck: { parts: 2, items: { [key]: 2 } } }, db);
+    expect(p).toEqual({ regrind: 0, scrap: 3, left: 2 });
+    expect((await stagingFor("REGRIND", db)).length).toBe(1);
+    expect((await qcReports("FIRST_QC", {}, db)).find((x) => x.press)).toMatchObject({ regrind: 0, scrap: 3, bops: [{ good: 0, scrap: 2 }] });
+
+    await reopenQc({ stage: "FIRST_QC", id: (await qcReports("FIRST_QC", { id: r.report }, db))[0].id, press: false }, db);
+    expect([await at(lot.id, ids.stg), await bopLots()]).toEqual([1000, []]);
   });
 
   it("editing the QC takes them back, unless the store has them already", async () => {
@@ -477,7 +497,7 @@ describe("Editing a QC", () => {
     expect(await edit("FIRST_QC")).toBe(`B:${booking.id}`);
     expect((await firstQcQueue(db)).find((r) => r.kind === "press")).toMatchObject({ qty: 100 });
     expect(await db.stockBalance.count({ where: { lot: { itemId: ids.rg }, qty: { gt: 0 } } })).toBe(0);
-    expect(await splitPressRejects({ bookingId: booking.id, regrind: 0, scrap: 100 }, db)).toEqual({ left: 0 });
+    expect(await splitPressRejects({ bookingId: booking.id, regrind: 0, scrap: 100 }, db)).toMatchObject({ left: 0 });
   });
 
   it("Final QC: the parts go back to assembly, whether or not the good ones took a lot of their own", async () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BopRecovery, regrindLabel, type RegrindRules } from "@/components/bop-recovery";
+import { BopRecovery, regrindLabel, useBopRecovery, type RegrindRules } from "@/components/bop-recovery";
 import { btnCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
 import { cn } from "@/components/ui/cn";
@@ -135,6 +135,7 @@ export function PartsCheck({ action, lotNumber, qty, partial = false, rules, pas
   const c = partial ? num(checked) : qty;
   const partsOnly = packed || !byBox;
   const regrind = (partsOnly ? num(split.v.regrindLoose) : split.regrind) + inBoxes("REGRIND"), scrap = (partsOnly ? num(split.v.scrapLoose) : split.scrap) + inBoxes("SCRAP");
+  const bop = useBopRecovery(rules, regrind);
   const f = regrind + scrap, pass = Math.max(0, c - f);
   return (
     <Form action={action} className="space-y-4">
@@ -147,10 +148,10 @@ export function PartsCheck({ action, lotNumber, qty, partial = false, rules, pas
       )}
       {packed && <PackedBoxes boxes={boxes} choice={choice} setChoice={setChoice} rules={rules} />}
       <fieldset className="space-y-2">
-        <legend className="text-sm font-semibold">{packed ? `Failed loose parts (${n(Math.max(0, loose))} loose)` : "Failed parts"}</legend>
+        <legend className="text-[17px] font-semibold">{packed ? `Failed loose parts (${n(Math.max(0, loose))} loose)` : "Failed parts"}</legend>
         <SplitFields split={split} size={size} max={packed ? Math.max(0, loose) : c} rules={rules} loose={partsOnly} partsLabel={packed ? "Loose parts" : "Parts"} />
       </fieldset>
-      <BopRecovery rules={rules} parts={regrind} />
+      <BopRecovery rules={rules} state={bop} />
       <div className="flex flex-wrap gap-3"><Total label="Parts that failed" value={f} bad={f > c} /><Total label="Parts that passed" value={pass} /></div>
       {f > c && <p className="text-sm text-danger-ink">That is more than the {n(c)} parts {partial ? "you checked" : "waiting"}.</p>}
       {f > 0 && (
@@ -161,7 +162,7 @@ export function PartsCheck({ action, lotNumber, qty, partial = false, rules, pas
       <div className="flex flex-wrap items-center gap-3">
         <button className={btnCls}>Save report</button>
         <p className="text-sm text-ink-2">
-          {pass > 0 && <>{n(pass)} {passTo}. </>}{regrind > 0 && <>{n(regrind)} go to regrind. </>}{scrap > 0 && <>{n(scrap)} are scrapped. </>}{partial && qty - c > 0 && <>{n(qty - c)} stay at assembly.</>}
+          {pass > 0 && <>{n(pass)} {passTo}. </>}{regrind > bop.held && <>{n(regrind - bop.held)} go to regrind. </>}{scrap + bop.held > 0 && <>{n(scrap + bop.held)} are scrapped. </>}{partial && qty - c > 0 && <>{n(qty - c)} stay at assembly.</>}
         </p>
       </div>
     </Form>
@@ -170,7 +171,7 @@ export function PartsCheck({ action, lotNumber, qty, partial = false, rules, pas
 
 /** Parts rejected at the press: split between regrind and scrap. What isn't entered keeps waiting. */
 export function PressSplit({ action, bookingId, qty, rules }: { action: FormAction; bookingId: string; qty: number; rules: RegrindRules }) {
-  const split = useSplit(null);
+  const split = useSplit(null), bop = useBopRecovery(rules, split.regrind);
   const all = (k: Kind) => split.setV({ ...none, [`${k}Loose`]: String(qty) });
   const total = split.regrind + split.scrap, small = "rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-surface-sunken disabled:opacity-50";
   return (
@@ -181,13 +182,13 @@ export function PressSplit({ action, bookingId, qty, rules }: { action: FormActi
         <button type="button" className={small} onClick={() => all("scrap")}>All {n(qty)} to scrap</button>
       </div>
       <SplitFields split={split} size={null} max={qty} rules={rules} loose partsLabel="Parts" />
-      <BopRecovery rules={rules} parts={split.regrind} />
+      <BopRecovery rules={rules} state={bop} />
       {total > qty && <p className="text-sm text-danger-ink">That is more than the {n(qty)} parts waiting.</p>}
       <label className="block text-[13px]">What is wrong<input name="note" maxLength={200} placeholder="e.g. short shots, flash" className={inputCls} /></label>
       <div className="flex flex-wrap items-center gap-3">
         <button className={btnCls}>Save decision</button>
         <p className="text-sm text-ink-2">
-          {split.regrind > 0 && <>{n(split.regrind)} go to regrind. </>}{split.scrap > 0 && <>{n(split.scrap)} are scrapped. </>}{total > 0 && total < qty && <>{n(qty - total)} keep waiting.</>}
+          {split.regrind > bop.held && <>{n(split.regrind - bop.held)} go to regrind. </>}{split.scrap + bop.held > 0 && <>{n(split.scrap + bop.held)} are scrapped. </>}{total > 0 && total < qty && <>{n(qty - total)} keep waiting.</>}
         </p>
       </div>
     </Form>

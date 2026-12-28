@@ -11,7 +11,7 @@ import type { JobRow } from "@/server/services/job-materials";
 
 const group = (j: JobRow) => (j.ended ? "Finished runs" : j.pos.length ? "For a customer PO" : "For stock");
 const ORDER = ["For a customer PO", "For stock", "Finished runs"];
-const when = (j: JobRow) => (j.ended ? `Ended ${fmtMoment(j.end)}` : j.running ? "Running now" : `Starts ${fmtMoment(j.start)}`);
+const when = (j: JobRow) => (j.ended ? `Ended ${fmtMoment(j.end)}` : j.missed ? `Not started, planned for ${fmtMoment(j.start)}` : j.running ? "Running now" : `Starts ${fmtMoment(j.start)}`);
 
 /** Which run the material is for. The run carries its PO, or stock, so one search covers both; the run then opens with its slips and materials. */
 export function RunPicker({ runs, show, closeHref }: { runs: JobRow[]; show?: string; closeHref: string }) {

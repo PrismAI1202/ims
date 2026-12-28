@@ -16,8 +16,8 @@ export interface StartableJob { id: string; run: string; machine: string; part: 
 /** Start on a job. Not there until the store has given its material, and it asks before it starts: what runs, where, and what was given. */
 export function StartJob({ job, range, action, early = false, small = false }: { job: StartableJob; range: string; action: FormAction; /** It is planned for later. */ early?: boolean; small?: boolean }) {
   const [open, setOpen] = useState(false), [now, setNow] = useState(job.start);
-  // Started early, the whole job moves up to now; started late, its planned stop stays.
-  const length = job.end - job.start, stop = early ? now + length : job.end;
+  // Started early, the whole job moves up to now; started late, its planned stop stays, unless that has passed too: then it runs its full length from now.
+  const length = job.end - job.start, missed = job.end <= now, stop = early || missed ? now + length : job.end;
   if (notGivenText(job.material)) return null;
   return (
     <>
@@ -32,7 +32,7 @@ export function StartJob({ job, range, action, early = false, small = false }: {
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           <dt className="text-ink-3">Part</dt><dd><b className="font-semibold">{job.part}</b> {job.name}</dd>
           <dt className="text-ink-3">Quantity</dt><dd>{n(job.qty)} parts</dd>
-          <dt className="text-ink-3">Planned start</dt><dd>{fmtMoment(job.start)}{early && <span className="block text-warn-ink">Starting now moves the plan up.</span>}</dd>
+          <dt className="text-ink-3">Planned start</dt><dd>{fmtMoment(job.start)}{early && <span className="block text-warn-ink">Starting now moves the plan up.</span>}{missed && <span className="block text-warn-ink">That time has passed. It runs from now, and later jobs on this machine wait.</span>}</dd>
           <dt className="text-ink-3">Estimated stop</dt><dd>{fmtMoment(stop)} ({fmtDuration(length / MIN)})</dd>
           {job.material.length > 0 && <><dt className="text-ink-3">Material given</dt><dd><ul>{job.material.map((m) => (
             <li key={m.code}><b className="font-semibold">{m.code}</b> {n(m.given)} of {n(m.need)} {m.uom}{m.given < m.need && <span className="text-warn-ink">, the rest is still to come</span>}</li>

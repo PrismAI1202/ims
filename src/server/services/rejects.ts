@@ -1,5 +1,5 @@
 import type { BomLineKind, BomStage, Lot, Prisma, PrismaClient, ReturnSource } from "@prisma/client";
-import { ALL_OUT, bopsInside, goodField, wrongGood, type BopInPart } from "@/lib/bop-recovery";
+import { bopsInside, goodField, STUCK_PARTS, wrongGood, wrongStuckParts, type BopInPart, type Stuck } from "@/lib/bop-recovery";
 import { round } from "./bom-math";
 import { DomainError, nextNumber } from "./inventory";
 import { createItemIn } from "./masters";
@@ -10,11 +10,12 @@ type Tx = Prisma.TransactionClient;
 // What happens to moulded parts that fail a check after moulding, after assembly or before dispatch: they leave stock as SCRAP, and
 // when they are reground their weight comes back as a regrind lot in staging, where the store weighs, labels and bins it like any
 // other return. Parts with bought-out parts in them (inserts, screws) are reground only once those are taken out: QA says how many came
-// out good, and those go to staging as a lot of their own; the rest are scrapped with the parts.
+// out good, and those go to staging as a lot of their own; the rest are scrapped. A part something couldn't be taken out of isn't reground:
+// it is scrapped whole.
 
 export type PartsReject = "SCRAP" | "REGRIND";
 export type RejectStage = "FIRST_QC" | "FINAL_QC" | "PDI";
-/** How many of each bought-out part came out good, by item id. Giving it says that all of them are out of the parts. */
+/** How many of each bought-out part came out good, by item id. What isn't in it or in `Stuck` came out damaged. */
 export type BopsOut = Record<string, number>;
 
 interface Line { kind: BomLineKind; stage: BomStage; itemId: string; qtyPerPart: unknown; item: { code: string; name: string; uom: string; polymerGrade: string | null } }
@@ -83,12 +84,12 @@ export interface TakenOut { itemId: string; goodQty: number; scrapQty: number; l
  * put away. Refuses when `out` doesn't say what became of every one: nothing goes to the grinder with metal in it.
  */
 export async function takeOutBops(tx: Tx, input: {
-  bops: BopInPart[]; parts: number; out?: BopsOut; source: ReturnSource; run: string; report: string; reason: string; madeForId?: string | null; userId?: string;
+  bops: BopInPart[]; parts: number; out?: BopsOut; stuck?: Stuck; source: ReturnSource; run: string; report: string; reason: string; madeForId?: string | null; userId?: string;
 }): Promise<TakenOut[]> {
   const { bops, out } = input;
   if (bops.length === 0) return [];
-  if (!out) throw new DomainError(`Take ${bops.map((b) => `${bopsInside(b, input.parts).toLocaleString("en-IN")} ${b.code}`).join(" and ")} out of these parts before they are reground, and tick that it is done. Or scrap them.`, [ALL_OUT]);
-  for (const b of bops) { const wrong = wrongGood(b, input.parts, out[b.itemId]); if (wrong) throw new DomainError(wrong, [goodField(b.itemId)]); }
+  if (!out) throw new DomainError(`Take ${bops.map((b) => `${bopsInside(b, input.parts).toLocaleString("en-IN")} ${b.code}`).join(" and ")} out of these parts before they are reground, and enter how many were extracted. Or scrap them.`, bops.map((b) => goodField(b.itemId)));
+  for (const b of bops) { const wrong = wrongGood(b, input.parts, out[b.itemId], input.stuck?.items[b.itemId]); if (wrong) throw new DomainError(wrong, [goodField(b.itemId)]); }
   const staging = await tx.location.findFirst({ where: { type: "STAGING", active: true }, orderBy: { code: "asc" } });
   if (!staging) throw new DomainError("There is no staging area set up.");
   const taken: TakenOut[] = [];
@@ -109,37 +110,52 @@ export async function takeOutBops(tx: Tx, input: {
   return taken;
 }
 
+/** The parts something couldn't be taken out of: how many are scrapped instead of reground, and the words for the report. */
+export function stuckParts(bops: BopInPart[], parts: number, stuck: Stuck | undefined): { parts: number; note: string | null } {
+  if (!stuck || bops.length === 0) return { parts: 0, note: null };
+  const wrong = wrongStuckParts(bops, parts, stuck);
+  if (wrong) throw new DomainError(wrong, [STUCK_PARTS]);
+  if (stuck.parts === 0) return { parts: 0, note: null };
+  const what = bops.filter((b) => stuck.items[b.itemId] > 0).map((b) => `${stuck.items[b.itemId].toLocaleString("en-IN")} ${b.code}`).join(" and ");
+  return { parts: stuck.parts, note: `${stuck.parts.toLocaleString("en-IN")} part${stuck.parts === 1 ? "" : "s"} scrapped whole: ${what} couldn't be taken out` };
+}
+
 /** The single action of a report whose failed parts all went one way; null when they were split. */
 export const actionOf = (regrind: number, scrap: number): PartsReject | null => (regrind > 0 && scrap > 0 ? null : regrind > 0 ? "REGRIND" : scrap > 0 ? "SCRAP" : null);
 
 /**
  * Takes failed parts of a lot out of stock, as SCRAP ledger rows, from one or more bins. The reground ones come back by weight as one
- * regrind lot in staging, and the bought-out parts taken out of them (`bopsOut`) as theirs. Returns both, for the report.
+ * regrind lot in staging, and the bought-out parts taken out of them (`bopsOut`) as theirs. Parts something is `stuck` in move from regrind to
+ * scrap. Returns what came back, and the split and reason as they turned out, for the report.
  */
 export async function rejectParts(tx: Tx, input: {
   lot: Pick<Lot, "id" | "lotNumber" | "supplierLotNo" | "demandLineId">; from: { locationId: string; regrind: number; scrap: number }[];
-  stage: RejectStage; reason: string; report: string; refType?: string; bopsOut?: BopsOut; userId?: string;
-}): Promise<{ regrindLotId: string | null; taken: TakenOut[] }> {
-  const { lot } = input, refType = input.refType ?? "QC";
-  for (const f of input.from) {
+  stage: RejectStage; reason: string; report: string; refType?: string; bopsOut?: BopsOut; stuck?: Stuck; userId?: string;
+}): Promise<{ regrindLotId: string | null; taken: TakenOut[]; regrind: number; scrap: number; reason: string }> {
+  const { lot } = input, refType = input.refType ?? "QC", at = ["regrindLoose"], tried = input.from.reduce((a, f) => a + f.regrind, 0);
+  const booking = tried > 0 ? await bookingOfLot(tx, lot) : null;
+  if (tried > 0 && !booking) throw new DomainError(`No production booking was found for ${lot.lotNumber}, so its weight isn't known. Scrap the parts instead.`, at);
+  const bops = booking ? bopsIn(booking.bom.lines, input.stage) : [], held = stuckParts(bops, tried, input.stuck);
+  const reason = [input.reason, held.note].filter(Boolean).join(". ");
+  let move = held.parts;
+  const from = input.from.map((f) => { const m = Math.min(move, f.regrind); move -= m; return { ...f, regrind: f.regrind - m, scrap: f.scrap + m }; });
+  const regrindParts = tried - held.parts, scrap = from.reduce((a, f) => a + f.scrap, 0);
+  for (const f of from) {
     const qty = f.regrind + f.scrap;
     if (qty <= 0) continue;
     const took = await tx.stockBalance.updateMany({ where: { lotId: lot.id, locationId: f.locationId, qty: { gte: qty } }, data: { qty: { decrement: qty } } });
     if (took.count !== 1) throw new DomainError(`Not enough of ${lot.lotNumber} left there. Someone may have just moved it; refresh the page.`);
     for (const [part, to] of [[f.regrind, "To regrind"], [f.scrap, "Scrapped"]] as const) {
-      if (part > 0) await tx.stockTransaction.create({ data: { type: "SCRAP", lotId: lot.id, locationId: f.locationId, qty: -part, refType, refId: input.report, note: `${to}: ${input.reason}`, userId: input.userId } });
+      if (part > 0) await tx.stockTransaction.create({ data: { type: "SCRAP", lotId: lot.id, locationId: f.locationId, qty: -part, refType, refId: input.report, note: `${to}: ${reason}`, userId: input.userId } });
     }
   }
-  const regrindParts = input.from.reduce((a, f) => a + f.regrind, 0);
-  if (regrindParts <= 0) return { regrindLotId: null, taken: [] };
+  if (!booking) return { regrindLotId: null, taken: [], regrind: 0, scrap, reason };
 
-  const at = ["regrindLoose"];
-  const booking = await bookingOfLot(tx, lot);
-  if (!booking) throw new DomainError(`No production booking was found for ${lot.lotNumber}, so its weight isn't known. Scrap the parts instead.`, at);
   const taken = await takeOutBops(tx, {
-    bops: bopsIn(booking.bom.lines, input.stage), parts: regrindParts, out: input.bopsOut, source: input.stage, run: booking.bookingNumber, report: input.report, reason: input.reason,
+    bops, parts: tried, out: input.bopsOut, stuck: input.stuck, source: input.stage, run: booking.bookingNumber, report: input.report, reason: input.reason,
     madeForId: lot.demandLineId, userId: input.userId,
   });
+  if (regrindParts === 0) return { regrindLotId: null, taken, regrind: 0, scrap, reason };
   const staging = await tx.location.findFirst({ where: { type: "STAGING", active: true }, orderBy: { code: "asc" } });
   if (!staging) throw new DomainError("There is no staging area set up.");
   // The part weight on the BOM is plastic only: what was taken out isn't in it.
@@ -154,5 +170,5 @@ export async function rejectParts(tx: Tx, input: {
   });
   await tx.stockBalance.create({ data: { lotId: regrind.id, locationId: staging.id, qty: kg } });
   await tx.stockTransaction.create({ data: { type: "REGRIND_IN", lotId: regrind.id, locationId: staging.id, qty: kg, refType, refId: input.report, note: `${regrindParts} parts of ${lot.lotNumber}`, userId: input.userId } });
-  return { regrindLotId: regrind.id, taken };
+  return { regrindLotId: regrind.id, taken, regrind: regrindParts, scrap, reason };
 }

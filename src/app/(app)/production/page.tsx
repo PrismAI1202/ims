@@ -72,7 +72,7 @@ async function Plan({ range, open, mr, now, plan, material, demandLink, canStart
   canStart: boolean;
   range: Range; open?: string; mr?: string; now: Date; plan: Awaited<ReturnType<typeof loadPlan>>; /** Null for someone who doesn't ask for material. */ material: Awaited<ReturnType<typeof jobMaterials>> | null; demandLink: boolean;
 }) {
-  const { jobs, today, unanswered, idle } = await productionPlan(range, db, now, plan);
+  const { jobs, today, unanswered, missed, idle } = await productionPlan(range, db, now, plan);
   const base = href("/production", { range: range === "today" ? undefined : range }), job = jobs.find((j) => j.id === open);
   const asks = Object.fromEntries((material?.jobs ?? []).map((j) => [j.id, j.state])), slip = material ? await findRun(plan, material.jobs, mr) : undefined;
   // The slip opened from a job's panel goes back to that panel. Once its moulding is over, assembly and packing still take material.
@@ -91,6 +91,7 @@ async function Plan({ range, open, mr, now, plan, material, demandLink, canStart
       {unanswered > 0 && (range === "past"
         ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "needs" : "need"} an answer. Book the production, then say if each one is done.</p>
         : <p className="text-sm text-ink-2">{n(unanswered)} past job{unanswered === 1 ? " is" : "s are"} not marked done or not done. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See them</Link></p>)}
+      {missed > 0 && range !== "past" && <p className="text-sm text-ink-2">{n(missed)} job{missed === 1 ? "" : "s"} from before today {missed === 1 ? "wasn't" : "weren't"} started. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See {missed === 1 ? "it" : "them"}</Link></p>}
       <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} start={canStart ? startAction : undefined} />
       {slip && <JobRequestPanel job={slip} today={material!.today} back={job ? jobHref : base} demandLink={demandLink} />}
       {job && !slip && <JobPanel key={job.id} job={job} range={range} closeHref={base} now={now.getTime()} asks={canAskFor ? { state: job.closedAt ? undefined : asks[job.id], href: `${jobHref}&mr=${job.id}` } : undefined} />}

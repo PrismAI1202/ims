@@ -92,7 +92,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
         />
         <Flash error={error} ok={ok} />
 
-        {raise && panel === "extra" && <RunPicker runs={[...jobs, ...past]} show={view} closeHref={closePanel} />}
+        {raise && panel === "extra" && <RunPicker runs={[...jobs, ...past.filter((p) => !jobs.some((j) => j.id === p.id))]} show={view} closeHref={closePanel} />}
         {returner && panel === "return" && <ReturnPanel lots={out} bins={bins.map((b) => ({ code: b.code, store: storeOfLocation(b) }))} closeHref={closePanel} action={giveBack} />}
 
         {raise && (

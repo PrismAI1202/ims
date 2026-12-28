@@ -1,3 +1,4 @@
+import type { Stuck } from "@/lib/bop-recovery";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { atAssembly } from "./assembly";
@@ -167,7 +168,8 @@ export async function pendingCounts(db: Db = defaultDb): Promise<Record<QcStageK
 
 /** Failed parts of a check, split between regrind and scrap. The rest of the lot passes. */
 export interface PartsCheck { lotNumber: string; regrind?: number; scrap?: number; reason?: string; userId?: string;
-  /** Of the parts to regrind: how many of each bought-out part came out good (services/rejects.ts). */ bopsOut?: BopsOut }
+  /** Of the parts to regrind: how many of each bought-out part came out good (services/rejects.ts). */ bopsOut?: BopsOut;
+  /** What couldn't be taken out, and of how many parts: those are scrapped instead. */ stuck?: Stuck }
 
 /** A packed box at PDI: all of it fails, or it is opened and its parts are loose again. */
 export interface BoxDecision { boxCode: string; to: "REGRIND" | "SCRAP" | "OPEN" }
@@ -194,15 +196,16 @@ export async function decideFirstQc(input: PartsCheck, db: Db = defaultDb) {
     const held = Number(at.qty);
     const { regrind, scrap, fail, reason } = checkParts(input, held);
     const report = await nextNumber(tx, "QR", "qcInspection");
-    const out = fail > 0 ? await rejectParts(tx, { lot, from: [{ locationId: at.locationId, regrind, scrap }], stage: "FIRST_QC", reason, report, bopsOut: input.bopsOut, userId: input.userId }) : null;
+    const out = fail > 0 ? await rejectParts(tx, { lot, from: [{ locationId: at.locationId, regrind, scrap }], stage: "FIRST_QC", reason, report, bopsOut: input.bopsOut, stuck: input.stuck, userId: input.userId }) : null;
+    const went = { regrind: out?.regrind ?? regrind, scrap: out?.scrap ?? scrap };
     const pass = held - fail;
     const done = await tx.lot.updateMany({ where: { id: lot.id, qcStatus: "PENDING_QC" }, data: { qcStatus: pass > 0 ? "APPROVED" : "REJECTED" } });
     if (done.count !== 1) throw new DomainError("This lot was just checked by someone else. Refresh the page.");
     await tx.qcInspection.create({ data: {
       lotId: lot.id, decision: pass > 0 ? "APPROVED" : "REJECTED", stage: "FIRST_QC", reportNumber: report, passQty: pass, failQty: fail,
-      regrindQty: regrind, scrapQty: scrap, rejectAction: actionOf(regrind, scrap), rejectLotId: out?.regrindLotId, bopsOut: { create: out?.taken ?? [] }, remarks: reason || null, inspectedById: input.userId,
+      regrindQty: went.regrind, scrapQty: went.scrap, rejectAction: actionOf(went.regrind, went.scrap), rejectLotId: out?.regrindLotId, bopsOut: { create: out?.taken ?? [] }, remarks: (out?.reason ?? reason) || null, inspectedById: input.userId,
     } });
-    return { report, pass, fail, regrind, scrap, regrindLotId: out?.regrindLotId ?? null };
+    return { report, pass, fail, ...went, regrindLotId: out?.regrindLotId ?? null };
   });
 }
 
@@ -275,7 +278,8 @@ export async function decidePdiCheck(input: PartsCheck & { boxes?: BoxDecision[]
       if (done.count !== 1) throw new DomainError(`Box ${p.box.boxCode} was just changed by someone else. Refresh the page.`);
     }
     const report = await nextNumber(tx, "QR", "qcInspection");
-    const out = fail > 0 ? await rejectParts(tx, { lot, from: free, stage: "PDI", reason, report, bopsOut: input.bopsOut, userId: input.userId }) : null;
+    const out = fail > 0 ? await rejectParts(tx, { lot, from: free, stage: "PDI", reason, report, bopsOut: input.bopsOut, stuck: input.stuck, userId: input.userId }) : null;
+    const went = { regrind: out?.regrind ?? regrind, scrap: out?.scrap ?? scrap };
     const undo: QcUndo = { pdiStatus: lot.pdiStatus, rejected: picked.filter((p) => p.to !== "OPEN").map((p) => p.box.id), opened: picked.filter((p) => p.to === "OPEN").map((p) => p.box.id), sample };
     const pass = held - fail;
     const sampled = sample.length ? `Sampled ${sample.length} of ${boxesHere.length} box${boxesHere.length === 1 ? "" : "es"}` : "";
@@ -283,9 +287,9 @@ export async function decidePdiCheck(input: PartsCheck & { boxes?: BoxDecision[]
     if (done.count !== 1) throw new DomainError("This lot was just checked by someone else. Refresh the page.");
     await tx.qcInspection.create({ data: {
       lotId: lot.id, decision: pass > 0 ? "APPROVED" : "REJECTED", stage: "PDI", reportNumber: report, undo: { ...undo }, passQty: pass, failQty: fail,
-      regrindQty: regrind, scrapQty: scrap, rejectAction: actionOf(regrind, scrap), rejectLotId: out?.regrindLotId, bopsOut: { create: out?.taken ?? [] }, remarks: reason || null, inspectedById: input.userId,
+      regrindQty: went.regrind, scrapQty: went.scrap, rejectAction: actionOf(went.regrind, went.scrap), rejectLotId: out?.regrindLotId, bopsOut: { create: out?.taken ?? [] }, remarks: (out?.reason ?? reason) || null, inspectedById: input.userId,
     } });
-    return { report, pass, fail, regrind, scrap, held: false, boxes: boxesHere.length - picked.filter((p) => p.to !== "OPEN").length, sampled: sample.length };
+    return { report, pass, fail, ...went, held: false, boxes: boxesHere.length - picked.filter((p) => p.to !== "OPEN").length, sampled: sample.length };
   });
 }
 
