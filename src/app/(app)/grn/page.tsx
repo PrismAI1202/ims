@@ -9,10 +9,12 @@ import { createGrn, DomainError } from "@/server/services/inventory";
 import { saveUpload } from "@/server/services/storage";
 import { pushAfter } from "@/server/push";
 import { CoaRef } from "@/components/coa-ref";
+import Link from "next/link";
+import { Plus } from "lucide-react";
 import { btnCls, Flash, inputCls } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
-import { matches } from "@/lib/url";
-import { CreateButton, CreatePanel, CreateProvider } from "@/components/new-panel";
+import { href, matches } from "@/lib/url";
+import { SidePanel } from "@/components/side-panel";
 import { Badge, Card, DataTable, Eyebrow, Mono } from "@/components/ui";
 import { StoresFrame } from "@/components/stores/stores-frame";
 import { storeDef, STORES } from "@/lib/stores";
@@ -72,9 +74,9 @@ async function receive(formData: FormData) {
   });
 }
 
-export default async function GrnPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; po?: string; q?: string; store?: string }> }) {
+export default async function GrnPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string; po?: string; q?: string; store?: string; new?: string }> }) {
   const user = await requireView("grn");
-  const { error, ok, po: poId, q: rawQ, store: storeKey } = await searchParams;
+  const { error, ok, po: poId, q: rawQ, store: storeKey, new: isNew } = await searchParams;
   const q = rawQ?.trim() || undefined;
   // Opened from a store's tab: the POs bringing that store's items. Opened on its own: every open PO.
   const store = STORES.some((s) => s.key === storeKey && s.sections.includes("receive")) ? storeDef(storeKey) : null;
@@ -86,20 +88,25 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
   const selected = poId
     ? await db.purchaseOrder.findUnique({ where: { id: poId }, include: { supplier: true, lines: { include: { item: true } } } })
     : null;
+  // New GRN is a window over the list, opened by a link: "New GRN" here, or "Receive goods" on a PO.
+  const open = isNew === "1" || !!selected;
   const recent = await db.grn.findMany({
     orderBy: { createdAt: "desc" }, take: 100,
     include: { po: true, gateEntry: true, lines: { include: { lots: { where: { parentLotId: null }, take: 1 } } } },
   });
 
   return (
-    <CreateProvider defaultOpen={!!selected}>
-    <StoresFrame user={user} store={store} section="receive" title="Gate entry & GRN" action={<CreateButton label="New GRN" />}>
-      <Flash error={error} ok={ok} />
+    <StoresFrame user={user} store={store} section="receive" title="Gate entry & GRN"
+      action={<Link href={href("/grn", { store: store?.key, q, new: "1" })} scroll={false} className={btnCls}><Plus size={18} aria-hidden /> New GRN</Link>}>
+      {!open && <Flash error={error} ok={ok} />}
 
-      <CreatePanel>
+      {open && (
+      <SidePanel popup title="New GRN" subtitle="What came in at the gate, against its PO." closeHref={href("/grn", { store: store?.key, q })}>
+        <Flash error={error} />
       <div className="space-y-4">
         <Card>
           <form className="flex max-w-xl items-end gap-3" method="get">
+            <input type="hidden" name="new" value="1" />
             {store && <input type="hidden" name="store" value={store.key} />}
             <label className="flex-1 text-[13px]">Receive against PO
               <select name="po" defaultValue={poId ?? ""} className={inputCls}>
@@ -154,7 +161,8 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
           </Form>
         )}
       </div>
-      </CreatePanel>
+      </SidePanel>
+      )}
 
       <Eyebrow>RECENT GRNs</Eyebrow>
       <SearchBar q={q} scan={{ title: "Scan a lot tag" }} placeholder="Search GRN, PO, vehicle, invoice or lot" keep={{ store: store?.key }} clearHref={store ? `/grn?store=${store.key}` : "/grn"} />
@@ -184,6 +192,5 @@ export default async function GrnPage({ searchParams }: { searchParams: Promise<
         </tbody>
       </DataTable>
     </StoresFrame>
-    </CreateProvider>
   );
 }
