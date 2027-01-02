@@ -246,6 +246,7 @@ model Item {
   priceChanges     PriceChange[]
   dayCounts        ConsumableCount[]
   bopRecoveries    BopRecovery[]
+  qcPresets        QcPresetItem[]
 }
 
 model PriceMaster {
@@ -467,15 +468,16 @@ model BomLine {
 
 // An assembly: a finished part made from other finished parts (each with its own moulding BOM) plus inserts and packing for the assembly.
 model MasterBom {
-  id         String              @id @default(cuid())
-  fgItemId   String              @unique
-  fgItem     Item                @relation("MasterBomFor", fields: [fgItemId], references: [id])
+  id         String               @id @default(cuid())
+  fgItemId   String               @unique
+  fgItem     Item                 @relation("MasterBomFor", fields: [fgItemId], references: [id])
   model      String?
   defaultQty Int?
-  createdAt  DateTime            @default(now())
-  updatedAt  DateTime            @updatedAt
+  createdAt  DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
   lines      MasterBomLine[]
   customers  MasterBomCustomer[]
+  alternates MasterBomAlternate[]
 }
 
 // One component of an assembly: a finished part (qty per assembly) or an insert / packing item (with its first-choice supplier).
@@ -490,6 +492,19 @@ model MasterBomLine {
   supplier    Supplier? @relation(fields: [supplierId], references: [id])
 
   @@index([masterBomId])
+}
+
+/// An approved grade allowed for one of the assembly's own inserts or packing, up to a % of it (empty = all of it).
+model MasterBomAlternate {
+  id          String          @id @default(cuid())
+  masterBomId String
+  masterBom   MasterBom       @relation(fields: [masterBomId], references: [id], onDelete: Cascade)
+  forItemId   String
+  gradeId     String
+  grade       EquivalentGrade @relation(fields: [gradeId], references: [id], onDelete: Cascade)
+  maxPct      Decimal?        @db.Decimal(7, 3)
+
+  @@unique([masterBomId, gradeId])
 }
 
 model MasterBomCustomer {
@@ -553,7 +568,7 @@ model BomAlternate {
   grade     EquivalentGrade? @relation(fields: [gradeId], references: [id], onDelete: Cascade)
   itemId    String? // REGRIND: the regrind item
   item      Item?            @relation("BomAltItem", fields: [itemId], references: [id])
-  maxPct    Decimal?         @db.Decimal(7, 3) // REGRIND: at most this % of the shot weight, out of the material's own %
+  maxPct    Decimal?         @db.Decimal(7, 3) // REGRIND: at most this % of the shot weight, out of the material's own %. GRADE: at most this % of the material it replaces, all its grades together (empty = all of it)
   note      String?
   createdAt DateTime         @default(now())
 
@@ -813,10 +828,15 @@ model QcInspection {
   reportNumber  String?       @unique // QR-YYMMDD-NNNN
   passQty       Decimal?      @db.Decimal(14, 3)
   failQty       Decimal?      @db.Decimal(14, 3)
+  deviatedQty   Decimal?      @db.Decimal(14, 3) // checks of parts: of the passed ones, accepted on deviation
+  deviationNote String? // what was off about those
+  checks        Json? // the checklist as answered (CheckAnswer[] in lib/qc-checks.ts), with the words and limits it had that day
+  presetId      String? // the QC preset it followed; kept as an id and a name, so the report stays as it was when the preset changes or goes
+  presetName    String?
   regrindQty    Decimal?      @db.Decimal(14, 3) // of the failed ones: reground
   scrapQty      Decimal?      @db.Decimal(14, 3) // of the failed ones: scrapped
   rejectAction  RejectAction? // null when the failed parts were split between regrind and scrap
-  rejectLotId   String? // the regrind lot the failed parts became
+  rejectLotId   String? // the lot the failed parts became: regrind, or at IQC the part that goes back to the supplier
   inspectedAt   DateTime      @default(now())
   inspectedById String?
   reopenedAt    DateTime? // the decision was taken back to be made again; the report stays as a record and counts nowhere
@@ -828,6 +848,45 @@ model QcInspection {
 }
 
 /// The four checks a lot can go through: inward (bought material), after moulding, after assembly, and before dispatch.
+/// A ready checklist for one check (IQC, First QC, Final QC or PDI), tagged to the items it is for. Shapes: lib/qc-presets.ts.
+model QcPreset {
+  id         String         @id @default(cuid())
+  name       String         @unique
+  stages     QcStage[] // the checks it is used at: IQC alone, or any of the three checks of finished goods
+  categories ItemCategory[] // the kinds of item it can be tagged to
+  sampling   Json // how much of a lot to check (Sampling)
+  needsCoa   Boolean        @default(false) // IQC: the lot can't pass without the supplier's certificate
+  checks     Json // PresetCheck[]
+  draft      Boolean        @default(false) // not used at the check until it is saved
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+  updatedBy  String?
+  items      QcPresetItem[]
+}
+
+/// A check kept ready to be picked by name when a preset is made. Picking copies it, so changing it here leaves presets as they are.
+model QcDefaultCheck {
+  id        String    @id @default(cuid())
+  label     String    @unique
+  stages    QcStage[] // where it is offered first
+  check     Json // PresetCheck; limits are usually left to the preset
+  seq       Int       @default(0)
+  updatedAt DateTime  @updatedAt
+  updatedBy String?
+}
+
+/// Which preset an item follows at a check: one per item and check.
+model QcPresetItem {
+  itemId   String
+  item     Item     @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  stage    QcStage
+  presetId String
+  preset   QcPreset @relation(fields: [presetId], references: [id], onDelete: Cascade)
+
+  @@id([itemId, stage])
+  @@index([presetId])
+}
+
 enum QcStage {
   IQC
   FIRST_QC
@@ -1148,18 +1207,18 @@ enum CustomerPoStatus {
 
 // A customer's PO as received (usually a monthly week-wise schedule by email): header here, one DemandLine per part per week.
 model CustomerPo {
-  id           String           @id @default(cuid())
+  id           String                @id @default(cuid())
   customerId   String
-  customer     Customer         @relation(fields: [customerId], references: [id])
+  customer     Customer              @relation(fields: [customerId], references: [id])
   poNumber     String
-  poDate       DateTime         @db.Date
-  closeDate    DateTime         @db.Date // PO close target date: the last day anything on it is due; delivery weeks count back from it
+  poDate       DateTime              @db.Date
+  closeDate    DateTime              @db.Date // PO close target date: the last day anything on it is due; delivery weeks count back from it
   notes        String?
-  status       CustomerPoStatus @default(DRAFT)
+  status       CustomerPoStatus      @default(DRAFT)
   draft        Json? // the grid while DRAFT (see lib/customer-po.ts PoGrid)
   createdById  String?
-  createdAt    DateTime         @default(now())
-  updatedAt    DateTime         @updatedAt
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
   confirmedAt  DateTime?
   lines        DemandLine[]
   partRequests PartRequest[]
@@ -1292,28 +1351,29 @@ enum GradeStatus {
 }
 
 model EquivalentGrade {
-  id            String          @id @default(cuid())
-  groupId       String
-  group         EquivalentGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  gradeName     String
+  id               String               @id @default(cuid())
+  groupId          String
+  group            EquivalentGroup      @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  gradeName        String
   /// The Masters item this grade is, when it is a product of its own (picked from Masters); null = the group's own item from another supplier.
-  itemId        String?
-  item          Item?           @relation("GradeItem", fields: [itemId], references: [id])
-  supplierId    String
-  supplier      Supplier        @relation(fields: [supplierId], references: [id])
-  status        GradeStatus     @default(PENDING_QA)
-  autoApproved  Boolean         @default(false) // true: may be used for automotive parts too
-  priority      Int             @default(100) // lower = preferred
-  leadTimeDays  Int?
-  datasheetRef  String?
-  trialRef      String?
-  note          String?
-  requestedById String?
-  approvedById  String?
-  approvedAt    DateTime?
-  decisionNote  String? // why QA rejected it, or why the decision was reopened
-  createdAt     DateTime        @default(now())
-  bomAlternates BomAlternate[]
+  itemId           String?
+  item             Item?                @relation("GradeItem", fields: [itemId], references: [id])
+  supplierId       String
+  supplier         Supplier             @relation(fields: [supplierId], references: [id])
+  status           GradeStatus          @default(PENDING_QA)
+  autoApproved     Boolean              @default(false) // true: may be used for automotive parts too
+  priority         Int                  @default(100) // lower = preferred
+  leadTimeDays     Int?
+  datasheetRef     String?
+  trialRef         String?
+  note             String?
+  requestedById    String?
+  approvedById     String?
+  approvedAt       DateTime?
+  decisionNote     String? // why QA rejected it, or why the decision was reopened
+  createdAt        DateTime             @default(now())
+  bomAlternates    BomAlternate[]
+  masterAlternates MasterBomAlternate[]
 
   @@unique([groupId, gradeName, supplierId])
   @@index([itemId])

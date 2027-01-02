@@ -1,3 +1,4 @@
+import type { CheckAnswer } from "@/lib/qc-checks";
 import type { Stuck } from "@/lib/bop-recovery";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
@@ -5,9 +6,10 @@ import { storeOfLocation } from "@/lib/stores";
 import { DomainError, moveWithin, nextNumber } from "./inventory";
 import { defaultBin } from "./store-bins";
 import type { QcUndo } from "./qc-edit";
-import { actionOf, rejectParts, type BopsOut } from "./rejects";
+import { actionOf, checkDeviation, decisionOf, rejectParts, type BopsOut, type Deviation } from "./rejects";
 import { spreadOverLots } from "./stores";
 import { joinPacksIn } from "./packs";
+import { checkHolds, presetStamp, type PresetUsed } from "./qc-presets";
 import { assemblyPartsOf, assemblyRuns, passedAfterAssembly } from "./assembly-parts";
 
 type Db = PrismaClient;
@@ -187,12 +189,13 @@ export async function leaveAssembly(
   return moves.map((m) => `${m.qty} in ${m.to.code}`).join(" and ");
 }
 
-export interface AssemblyCheck {
-  lotNumber: string; good: number; bad: number; reason?: string; toCode?: string; userId?: string;
+export interface AssemblyCheck extends Deviation {
+  lotNumber: string; /** All that passed, those on deviation too (only with `finalQc`). */ good: number; bad: number; reason?: string; toCode?: string; userId?: string;
   /** Final QC on the Quality screen: good parts stay at assembly, passed, for the store to put away in WIP or move to FG (the WIP
    *  Release section, `leaveAssembly`); bad parts are scrapped, but for the `badRegrind` of them that are reground, and the check is
    *  logged as a FINAL_QC report. */
   finalQc?: boolean; badRegrind?: number;
+  /** Final QC: the checklist as answered, and the QC preset it came from. */ checks?: CheckAnswer[]; preset?: PresetUsed | null;
   /** Of the parts to regrind: how many of each bought-out part came out good (services/rejects.ts). */ bopsOut?: BopsOut;
   /** What couldn't be taken out, and of how many parts: those are scrapped instead. */ stuck?: Stuck;
 }
@@ -207,8 +210,9 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
   if (!Number.isInteger(bad) || bad < 0) throw new DomainError("Enter the bad parts as a whole number.", ["bad"]);
   if (good + bad === 0) throw new DomainError("Enter how many are good and how many are bad.", ["good"]);
   if (bad > 0 && reason.length < 3) throw new DomainError("Say what is wrong with the bad parts.", ["reason"]);
-  const regrind = input.badRegrind ?? 0;
+  const regrind = input.badRegrind ?? 0, dev = checkDeviation(input.finalQc ? input : {}, good + bad, bad);
   if (!Number.isInteger(regrind) || regrind < 0 || regrind > bad) throw new DomainError("Only the bad parts can be reground.", ["regrindLoose"]);
+  if (input.finalQc) checkHolds(input.checks, good - dev.deviatedQty, bad + dev.deviatedQty);
   const fgBin = good === 0 || input.finalQc ? null
     : input.toCode?.trim() ? await db.location.findFirst({ where: { code: input.toCode.trim(), active: true } }) : await defaultBin(db, ["FG"]);
   if (good > 0 && !input.finalQc && (!fgBin || storeOfLocation(fgBin) !== "FG")) throw new DomainError("Choose a bin in the FG store.", ["toCode"]);
@@ -245,6 +249,7 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
     const staysHere = !!input.finalQc && !restWaits;
     if (input.finalQc) await tx.stockBalance.update({ where: { id: held.id }, data: { assembledQty: staysHere ? good : r3(done - good - bad) } });
 
+    const qcStatus = dev.deviatedQty > 0 ? "DEVIATED" as const : lot.qcStatus;
     let passed = lot;
     if (bin) {
       // Final QC isn't PDI: those parts are packed and then sampled at PDI like any lot. The older check straight into an FG bin releases them.
@@ -257,7 +262,7 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
         passed = await tx.lot.create({
           data: {
             lotNumber: await nextNumber(tx, "LOT", "lot"), itemId: lot.itemId, supplierLotNo: lot.supplierLotNo, receivedQty: good, receivedAt: lot.receivedAt,
-            expiryDate: lot.expiryDate, qcStatus: lot.qcStatus, pdiStatus: lot.pdiStatus, demandLineId: lot.demandLineId, ...checked,
+            expiryDate: lot.expiryDate, qcStatus, pdiStatus: lot.pdiStatus, demandLineId: lot.demandLineId, ...checked,
           },
         });
         await tx.stockBalance.create({ data: { lotId: passed.id, locationId: bin.id, qty: good, ...(input.finalQc && { assembledQty: good, assembledAt: held.assembledAt, assembledById: held.assembledById }) } });
@@ -268,13 +273,14 @@ export async function checkAssembly(input: AssemblyCheck, db: Db = defaultDb): P
       } else {
         if (bin.id !== held.locationId) await moveWithin(tx, lot.id, held.locationId, bin.id, good, { type: "TRANSFER", userId: input.userId, refType: ASSEMBLY_QC });
         if (lot.pdiStatus === "PENDING" && !input.finalQc) await tx.lot.update({ where: { id: lot.id }, data: checked });
+        if (qcStatus !== lot.qcStatus) await tx.lot.update({ where: { id: lot.id }, data: { qcStatus } });
       }
     }
     const went = { regrind: rejected?.regrind ?? regrind, scrap: rejected?.scrap ?? bad - regrind };
     if (report) {
-      const undo: QcUndo = { sourceLotId: lot.id, fromLocationId: held.locationId, toLocationId: bin?.id ?? null, pdiStatus: lot.pdiStatus };
+      const undo: QcUndo = { sourceLotId: lot.id, fromLocationId: held.locationId, toLocationId: bin?.id ?? null, pdiStatus: lot.pdiStatus, qcStatus: lot.qcStatus };
       await tx.qcInspection.create({ data: {
-        lotId: passed.id, decision: good > 0 ? "APPROVED" : "REJECTED", stage: "FINAL_QC", reportNumber: report, undo: { ...undo }, passQty: good, failQty: bad,
+        lotId: passed.id, decision: decisionOf(good, dev.deviatedQty), stage: "FINAL_QC", reportNumber: report, checks: input.checks?.map((c) => ({ ...c })), ...presetStamp(input.preset), undo: { ...undo }, passQty: good, failQty: bad, ...dev,
         regrindQty: went.regrind, scrapQty: went.scrap, rejectAction: actionOf(went.regrind, went.scrap), rejectLotId: rejected?.regrindLotId, bopsOut: { create: rejected?.taken ?? [] }, remarks: (rejected?.reason ?? reason) || null, inspectedById: input.userId,
       } });
     }

@@ -18,7 +18,7 @@ export const PLAN_DAYS = 7;
 export interface BomRun { machine: string; start: number; end: number; running: boolean }
 /** A part on the machines soon. `qty` is still to be made; `short` the materials the stores can't cover after the jobs before it. */
 export interface BomPlan { qty: number; runs: BomRun[]; short: { code: string; name: string; qty: number; uom: string }[] }
-/** What the BOM allows in place of a default material: an approved grade of it, or regrind up to a % of the shot weight. */
+/** What the BOM allows in place of a default material: an approved grade of it, up to a % of that material (null = all of it), or regrind up to a % of the shot weight. */
 export interface BomAltView { id: string; kind: "GRADE" | "REGRIND"; forItemId: string; forCode: string; label: string; detail: string; maxPct: number | null }
 export interface BomRow extends BomSpec {
   id: string; fgItemId: string; code: string; name: string; mould: string; maxRegrindPct: number | null; plan: BomPlan | null;
@@ -115,7 +115,7 @@ export async function bomRows(db: Db = defaultDb, now = new Date()): Promise<{ a
   return { all, planned };
 }
 
-type EditorAlt = { kind: "GRADE"; forItemId: string; gradeId: string } | { kind: "REGRIND"; forItemId: string; itemId: string; maxPct: number };
+type EditorAlt = { kind: "GRADE"; forItemId: string; gradeId: string; maxPct: number | null } | { kind: "REGRIND"; forItemId: string; itemId: string; maxPct: number };
 
 /** What the BOM editor opens with for a part that has a BOM: its fields, materials in running order, alternates and customers. */
 export async function bomForEditor(fgItemId: string, db: Db = defaultDb) {
@@ -126,7 +126,7 @@ export async function bomForEditor(fgItemId: string, db: Db = defaultDb) {
     id: bom.id, fgItemId, mouldId: bom.mouldId, partWeightG: Number(bom.partWeightG), model: bom.model ?? "", defaultQty: bom.defaultQty, customerIds: bom.customers.map((c) => c.customerId),
     lines: [...bom.lines].sort((a, b) => order(a.kind) - order(b.kind) || Number(b.pct ?? 0) - Number(a.pct ?? 0))
       .map((l) => ({ itemId: l.itemId, value: Number(l.pct ?? l.qtyPerPart), supplierId: l.supplierId, stage: stageFor(l.kind, l.stage) })),
-    alternates: bom.alternates.flatMap((a): EditorAlt[] => a.kind === "GRADE" && a.gradeId ? [{ kind: "GRADE" as const, forItemId: a.forItemId, gradeId: a.gradeId }]
+    alternates: bom.alternates.flatMap((a): EditorAlt[] => a.kind === "GRADE" && a.gradeId ? [{ kind: "GRADE" as const, forItemId: a.forItemId, gradeId: a.gradeId, maxPct: a.maxPct === null ? null : Number(a.maxPct) }]
       : a.kind === "REGRIND" && a.itemId ? [{ kind: "REGRIND" as const, forItemId: a.forItemId, itemId: a.itemId, maxPct: Number(a.maxPct ?? 0) }] : []),
   };
 }

@@ -6,7 +6,7 @@ import { db } from "@/server/db";
 import { ratesOf } from "@/lib/run-time";
 import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
-import { approvedGrades, listGroups } from "@/server/services/equivalents";
+import { listGroups } from "@/server/services/equivalents";
 import { bomRows } from "@/server/services/bom-view";
 import { BomMaterials } from "@/components/bom/bom-materials";
 import { bomForEditor, bomTitle } from "@/server/services/bom-view";
@@ -18,8 +18,13 @@ import { DuplicateBomForm } from "@/components/bom/duplicate-bom-form";
 import { bomRun } from "@/server/services/bom-variance";
 import { TOLERANCE_PCT, type BomKind } from "@/lib/bom-variance";
 import { DownloadLink } from "@/components/download-link";
-import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
-import { Badge, Chip, DataTable, Mono, PageHeader } from "@/components/ui";
+import { btnCls, Flash, inputCls } from "@/components/flash";
+import { actionButton } from "@/components/action-button";
+import { BomsFrame } from "@/components/bom/boms-frame";
+import { QcStrip } from "@/components/bom/qc-strip";
+import { SetupHead } from "@/components/setup/setup";
+import { bomEditorOptions, partQc } from "@/server/services/bom-editor";
+import { Badge, Chip, DataTable, Mono } from "@/components/ui";
 
 export const instant = false;
 
@@ -73,19 +78,12 @@ export default async function BomDetail({
   const from = parse(sp.from, new Date(today.getTime() - 30 * 86_400_000));
   const toDay = parse(sp.to, today);
   const bad = from >= new Date(toDay.getTime() + 86_400_000);
-  const [run, groups, rows, options] = await Promise.all([
+  const [run, groups, rows, options, qcs] = await Promise.all([
     tab === "variance" && !bad ? bomRun(id, from, new Date(toDay.getTime() + 86_400_000)) : null,
     tab === "bom" && !editing ? listGroups() : [],
     tab === "bom" && !editing ? bomRows() : null,
-    editing ? Promise.all([
-      db.item.findMany({ where: { category: { in: ["RM_RESIN", "RM_MASTERBATCH", "REGRIND", "BOP", "PACKAGING"] }, active: true }, orderBy: { code: "asc" } }),
-      db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" }, include: { runTimes: { include: { machine: { select: { code: true } } } } } }),
-      db.supplier.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
-      approvedGrades(),
-      db.customer.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
-      db.priceMaster.findMany({ select: { itemId: true, supplierId: true } }),
-      bomForEditor(bom.fgItemId),
-    ]) : null,
+    editing ? Promise.all([bomEditorOptions(), bomForEditor(bom.fgItemId)]) : null,
+    editing ? null : partQc(),
   ]);
   const row = rows?.all.find((r) => r.id === bom.id);
 
@@ -103,18 +101,31 @@ export default async function BomDetail({
   const fmtG = (g: number) => (Math.round(g * 100) / 100).toLocaleString("en-IN");
   const customers = bom.customers.map((c) => c.customer).sort((a, b) => a.name.localeCompare(b.name));
 
+  const now = row?.plan?.runs.filter((r) => r.running).map((r) => r.machine) ?? [];
+  const qc = qcs?.[bom.fgItemId], title = bomTitle(bom.model, bom.fgItem), canPresets = can(user, "masters.manage");
+
+  if (editing && options) return (
+    <BomsFrame user={user} open="boms">
+      <CrumbTail items={[{ label: title, href: base }, { label: "Edit" }]} />
+      <SetupHead back={base} backLabel="Back to the BOM" title={title} sub={`${bom.model ? bom.fgItem.name : bom.fgItem.code} · Edit BOM`} />
+      <Flash error={sp.error} />
+      <BomForm action={saveBomAction} back={`${base}?edit=1`} canAddItems={canPresets || can(user, "bom.manage")} canSetup={canPresets} canGroups canPresets={canPresets}
+        {...options[0]} fgItems={[{ id: bom.fgItemId, code: bom.fgItem.code, name: bom.fgItem.name }]} initial={options[1] ?? undefined}
+        cancel={<Link href={base} className={actionButton("text")}>Cancel</Link>} />
+    </BomsFrame>
+  );
+
   return (
-    <div className="space-y-5">
-      <div className="space-y-1">
-      <CrumbTail items={[{ label: bomTitle(bom.model, bom.fgItem) }]} />
-      <PageHeader title={bomTitle(bom.model, bom.fgItem)}
-        subtitle={[bom.model ? bom.fgItem.name : bom.fgItem.code, `${/^mould\b/i.test(bom.mould.name) ? "" : "Mould "}${bom.mould.name === bom.mould.code ? bom.mould.code : `${bom.mould.name} (${bom.mould.code})`}`, `${bom.mould.cavities} cav`].join(" · ")}
-        right={canEdit && tab === "bom" && !editing ? (
-          <span className="flex flex-wrap gap-2">
-            <Link href={`${base}?copy=1`} scroll={false} className={btnSecondaryCls}>Duplicate</Link>
-            <Link href={`${base}?edit=1`} scroll={false} className={btnCls}>Edit BOM</Link>
-          </span>
-        ) : undefined}>
+    <BomsFrame user={user} open="boms">
+      <CrumbTail items={[{ label: title }]} />
+      <SetupHead back="/bom" backLabel="Back to BOMs" title={title} tag={now.length > 0 && <Badge tone="ok">On {now.join(", ")} now</Badge>}
+        sub={[bom.model ? bom.fgItem.name : bom.fgItem.code, `${/^mould\b/i.test(bom.mould.name) ? "" : "Mould "}${bom.mould.name === bom.mould.code ? bom.mould.code : `${bom.mould.name} (${bom.mould.code})`}`, `${bom.mould.cavities} cav`].join(" · ")}
+        right={canEdit && tab === "bom" && <>
+          <Link href={`${base}?copy=1`} scroll={false} className={actionButton("soft")}>Duplicate</Link>
+          <Link href={`${base}?edit=1`} className={actionButton("main")}>Edit BOM</Link>
+        </>} />
+      {qc && <QcStrip title="QC for this part" qc={qc} itemId={bom.fgItemId} edit={canPresets} />}
+      <div className="rounded-[10px] border border-line bg-surface p-4 md:px-6">
         <dl className="flex flex-wrap items-end gap-x-8 gap-y-2">
           <div>
             <dt className="text-xs font-semibold text-ink-3">Net part weight <Explain word="Net part weight" /></dt>
@@ -147,7 +158,6 @@ export default async function BomDetail({
             </div>
           </>}
         </dl>
-      </PageHeader>
       </div>
       {canVariance && <Tabs variant="underline" label="BOM" items={[
         { href: base, label: "BOM", active: tab === "bom" },
@@ -161,35 +171,18 @@ export default async function BomDetail({
         </SidePanel>
       )}
 
-      {editing && options && (
-        <section className="space-y-3 rounded-2xl border border-line bg-white p-4" aria-label="Edit BOM">
-          <h2 className="text-sm font-semibold">Edit BOM</h2>
-          <Flash error={sp.error} />
-          <div>
-            <BomForm action={saveBomAction} back={`${base}?edit=1`} canAddItems={can(user, "masters.manage") || can(user, "bom.manage")} canSetup={can(user, "masters.manage")} canGroups grades={options[3]}
-              suppliers={options[2].map((x) => ({ id: x.id, name: x.name }))}
-              fgItems={[{ id: bom.fgItemId, code: bom.fgItem.code, name: bom.fgItem.name }]}
-              moulds={options[1].map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities, rates: ratesOf(m) }))}
-              customers={options[4]} prices={options[5]}
-              items={options[0].map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom, category: it.category, polymerGrade: it.polymerGrade, maxRegrindPct: it.maxRegrindPct === null ? null : Number(it.maxRegrindPct) }))}
-              initial={options[6] ?? undefined}
-              cancel={<Link href={base} scroll={false} className={btnSecondaryCls}>Cancel</Link>} />
-          </div>
-        </section>
-      )}
-
       {tab === "bom" && !editing && (
         <div className="space-y-6">
             {row ? <BomMaterials bom={row} /> : null}
 
-            <section className="space-y-3" aria-label="Alternate grades">
+            <section className="space-y-3" aria-label="Stand-ins">
               <div className="flex items-baseline justify-between gap-2">
-                <h2 className="text-sm font-semibold">Alternate grades</h2>
+                <h2 className="text-lg font-semibold">Stand-ins</h2>
                 <Link href="/bom/groups" className="text-[13px] font-semibold text-accent">Equivalent groups →</Link>
               </div>
               {bom.alternates.length === 0 ? <p className="rounded-xl border border-line bg-white p-3 text-sm text-ink-3">None.</p> : (
                 <DataTable>
-                  <thead><tr><th>In place of</th><th>Alternate</th><th>Kind</th><th className="text-right">How much</th></tr></thead>
+                  <thead><tr><th>In place of</th><th>Stand-in</th><th>Kind</th><th className="text-right">How much</th></tr></thead>
                   <tbody>
                     {bom.alternates.map((a) => (
                       <tr key={a.id}>
@@ -197,7 +190,7 @@ export default async function BomDetail({
                         <td>{a.kind === "GRADE" ? <span className="flex flex-col"><strong>{a.grade?.gradeName}</strong><span className="text-xs text-ink-3">{a.grade?.supplier.name}</span></span>
                           : <span className="flex flex-col"><strong>{a.item?.code}</strong><span className="text-xs text-ink-3">{a.item?.name}</span></span>}</td>
                         <td>{a.kind === "GRADE" ? <Badge tone="ok">Approved grade</Badge> : <Badge tone="warn">Regrind</Badge>}</td>
-                        <td className="text-right font-mono" data-sort={Number(a.maxPct ?? 100)}>{a.kind === "GRADE" ? "In full" : `Up to ${Number(a.maxPct)}% of the shot`}</td>
+                        <td className="text-right font-mono" data-sort={Number(a.maxPct ?? 100)}>{a.kind === "GRADE" ? (a.maxPct === null ? "All of it" : `Up to ${Number(a.maxPct)}% of it`) : `Up to ${Number(a.maxPct)}% of the shot`}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -278,6 +271,6 @@ export default async function BomDetail({
               )}
             </Block>
       )}
-    </div>
+    </BomsFrame>
   );
 }

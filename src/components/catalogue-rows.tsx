@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { inputCls } from "@/components/flash";
 import { itemType } from "@/lib/item-types";
@@ -12,10 +12,11 @@ import { itemType } from "@/lib/item-types";
 export interface CatalogueOption { id: string; label: string; hint?: string; category?: string; unit?: string }
 interface Row { key: number; id: string; price: string }
 
-export function CatalogueRows({ kind, options, initial, unit, emptyNote, compact = false }: {
+export function CatalogueRows({ kind, options, initial, unit, emptyNote, compact = false, onRows }: {
   kind: "supplier" | "item"; options: CatalogueOption[]; initial: { id: string; price: string }[];
   unit?: string; // "KG": the price is per this unit (an item's suppliers all share the item's unit)
-  emptyNote?: string; compact?: boolean; // compact: tighter rows in a scrolling list, no hint line
+  emptyNote?: string; /** Told how many rows are filled in, for a form that says what is still missing. */ onRows?: (filled: number) => void;
+  compact?: boolean; // compact: tighter rows in a scrolling list, no hint line
 }) {
   const [{ rows }, setState] = useState(() => ({ next: initial.length, rows: initial.map((r, i) => ({ key: i, id: r.id, price: r.price })) as Row[] }));
   const byId = new Map(options.map((o) => [o.id, o]));
@@ -25,6 +26,10 @@ export function CatalogueRows({ kind, options, initial, unit, emptyNote, compact
   const noun = kind === "supplier" ? "supplier" : "product";
   const set = (key: number, patch: Partial<Row>) => setState((s) => ({ ...s, rows: s.rows.map((r) => (r.key === key ? { ...r, ...patch } : r)) }));
   const name = kind === "supplier" ? "supplierId" : "itemId";
+  const filled = rows.filter((r) => r.id && r.price !== "").length;
+  useEffect(() => onRows?.(filled), [filled, onRows]);
+  // The cheapest is the one Materials to buy suggests; the others stand by.
+  const priced = kind === "supplier" ? rows.filter((r) => r.id && r.price !== "") : [], first = priced.length > 1 ? priced.reduce((a, b) => (Number(b.price) < Number(a.price) ? b : a)).key : null;
 
   return (
     <div className="space-y-2.5">
@@ -60,7 +65,7 @@ export function CatalogueRows({ kind, options, initial, unit, emptyNote, compact
                   <Minus size={16} strokeWidth={3} aria-hidden />
                 </button>
               </div>
-              {o?.hint && !compact && <p className="mt-1.5 text-xs text-ink-3 md:pl-[2.75rem]">{o.category && <span className="mr-1.5 font-mono font-bold" style={{ color: itemType(o.category).color }}>{itemType(o.category).tag}</span>}{o.hint}</p>}
+              {o?.hint && !compact && <p className="mt-1.5 text-xs text-ink-3 md:pl-[2.75rem]">{o.category && <span className="mr-1.5 font-mono font-bold" style={{ color: itemType(o.category).color }}>{itemType(o.category).tag}</span>}{o.hint}{first !== null && r.price !== "" && <b className={`ml-2 font-semibold ${first === r.key ? "text-ok-ink" : "text-ink-2"}`}>{first === r.key ? "Cheapest, suggested first" : "Backup"}</b>}</p>}
             </li>
           );
         })}

@@ -108,7 +108,7 @@ export async function plantOverview(db: Db = defaultDb, now = new Date()): Promi
   const monthly = m.periods[m.periods.length - 1];
   const [overrides, deviations, moulds] = await Promise.all([
     db.issueLine.count({ where: { fifoOverrideReason: { not: null }, issuedAt: { gte: week } } }),
-    db.qcInspection.count({ where: { decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: week } } }),
+    db.qcInspection.count({ where: { stage: "IQC", decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: week } } }),
     mouldRows(db),
   ]);
   const top = monthly.pareto[0];

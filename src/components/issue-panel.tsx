@@ -43,6 +43,9 @@ function defaultPicks(line: IssueLineView, target: number): string[] {
   return out;
 }
 
+/** The most stand-ins that may go out on a line with `total` issued now; what went out before counts. */
+const standInMax = (line: IssueLineView, total: number) => (line.standIn ? Math.max(0, Math.floor((line.standIn.share * (line.standIn.had + total) - line.standIn.hadGrade) * 1000 + 1e-6) / 1000) : Infinity);
+
 /** Spreads the target over the ticked lots: typed quantities first, regrind up to its BOM share, then the rest oldest first. */
 function allocate(line: IssueLineView, chosen: string[], typed: Record<string, string>, target: number) {
   const alloc: Record<string, number> = {};
@@ -56,9 +59,11 @@ function allocate(line: IssueLineView, chosen: string[], typed: Record<string, s
     const k = keyOf(line, c); if (alloc[k] !== undefined) continue;
     const a = Math.max(0, Math.min(c.available, regCap - reg, left)); alloc[k] = a; left -= a; reg += a;
   }
+  let alt = on.filter((c) => c.kind === "alt").reduce((a, c) => a + (alloc[keyOf(line, c)] ?? 0), 0);
+  const altCap = standInMax(line, target);
   for (const c of on.filter((x) => x.kind !== "regrind")) {
     const k = keyOf(line, c); if (alloc[k] !== undefined) continue;
-    const a = Math.max(0, Math.min(c.available, left)); alloc[k] = a; left -= a;
+    const a = Math.max(0, Math.min(c.available, left, c.kind === "alt" ? altCap - alt : Infinity)); alloc[k] = a; left -= a; if (c.kind === "alt") alt += a;
   }
   return alloc;
 }
@@ -90,18 +95,19 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
     const deviating = mine.some((k, i) => fifoOrder[i] !== k) || chosen.some((k) => line.lots.find((c) => keyOf(line, c) === k)?.kind === "alt");
     const over = got > target + 1e-9;
     const regOver = line.regrind ? reg > line.regrind.share * got + 1e-9 : false;
+    const alt = line.lots.filter((c) => c.kind === "alt").reduce((a, c) => a + (alloc[keyOf(line, c)] ?? 0), 0), altOver = alt > standInMax(line, got) + 1e-6;
     // What the store can give at most: every lot that may go out, regrind only up to its share of the blend.
-    const own = line.lots.filter((c) => c.kind === "fifo" || c.kind === "alt").reduce((a, c) => a + c.available, 0);
+    const of = (kind: LotChoice["kind"]) => line.lots.filter((c) => c.kind === kind).reduce((a, c) => a + c.available, 0), own = of("fifo") + Math.min(of("alt"), standInMax(line, line.remaining));
     const regrind = line.regrind ? Math.min(line.lots.filter((c) => c.kind === "regrind").reduce((a, c) => a + c.available, 0), line.regrind.share * line.remaining) : 0;
     const lack = Math.max(Math.round((line.remaining - own - regrind) * 1000) / 1000, 0), have = Math.round((line.remaining - lack) * 1000) / 1000;
     const status = lack > 0 ? { t: have > 0 ? `Not enough: short ${n(lack)} ${line.uom}` : "None in store", tone: "danger" as const } : got <= 0 ? { t: "Pick a lot", tone: "warn" as const } : got < line.remaining - 1e-9 ? { t: `Short ${n(line.remaining - got)} ${line.uom}`, tone: "danger" as const }
       : over ? { t: "Off BOM", tone: "warn" as const } : { t: "Ready", tone: "ok" as const };
-    return { line, sack, target, chosen, alloc, got, reg, deviating, over, regOver, status, lack, have };
+    return { line, sack, target, chosen, alloc, got, reg, deviating, over, regOver, alt, altOver, status, lack, have };
   });
   const ready = views.filter((v) => v.got >= v.line.remaining - 1e-9).length;
   const anything = views.some((v) => v.got > 0);
   const offBom = views.filter((v) => v.over).length;
-  const blocked = views.some((v) => v.regOver);
+  const blocked = views.some((v) => v.regOver || v.altOver);
   const lacking = views.filter((v) => v.lack > 0), nothing = views.every((v) => v.have <= 0);
 
   const toggle = (v: (typeof views)[number], k: string) => setPicks((p) => ({ ...p, [v.line.id]: v.chosen.includes(k) ? v.chosen.filter((x) => x !== k) : [...v.chosen, k] }));
@@ -210,6 +216,12 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
           {v.line.regrindInBom && !v.line.regrindInBom.ok && (
             <p className="rounded-[10px] bg-danger-bg px-3 py-2 text-sm font-semibold text-danger-ink">The {v.line.regrindInBom.bomFor} BOM doesn&apos;t take {v.line.code}, so none can be issued for this job.</p>
           )}
+          {v.line.standIn && v.line.lots.some((c) => c.kind === "alt") && (
+            <div className={cn("rounded-[10px] px-3 py-2 text-sm", v.altOver ? "bg-danger-bg text-danger-ink" : "bg-warn-bg text-warn-ink")}>
+              <p><b>Alternates: at most {n(standInMax(v.line, Math.max(v.got, v.target)))} {v.line.uom}</b> here. The {v.line.standIn.bomFor} BOM allows {n(v.line.standIn.share * 100)}% of {v.line.code}.</p>
+              {v.altOver && <p className="text-xs">{n(v.alt)} {v.line.uom} ticked. Lower it, or issue more of {v.line.code} itself.</p>}
+            </div>
+          )}
           {v.line.regrind && (() => {
             const max = Math.floor(v.line.regrind.share * Math.max(v.got, v.target) * 1000) / 1000;
             return (
@@ -242,7 +254,7 @@ export function IssuePanel({ slip, action }: { slip: IssueSlipView; action: Form
           </table>
         </div>
         <p className={cn("text-xs", offBom ? "font-semibold text-warn-ink" : "text-ink-3")}>
-          {blocked ? "Regrind is over the BOM's share on a line; untick some or lower its quantity."
+          {blocked ? "Regrind or alternates are over the BOM's share on a line; untick some or lower the quantity."
             : offBom ? `${offBom} item${offBom === 1 ? "" : "s"} off the BOM; the reason is logged on the slip.`
             : ready === slip.lines.length ? "Supplier, make and lot are printed on the slip for traceability."
             : `${slip.lines.length - ready} item${slip.lines.length - ready === 1 ? "" : "s"} not fully covered; the balance stays open on ${slip.number}.`}

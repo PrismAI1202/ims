@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { BopRecovery, regrindLabel, useBopRecovery, type RegrindRules } from "@/components/bop-recovery";
+import { BopRecovery, useBopRecovery, type RegrindRules } from "@/components/bop-recovery";
 import { btnCls, btnSecondaryCls, inputCls } from "@/components/flash";
 import { Form } from "@/components/form";
+import { holdPartText, holdText, PresetFields, PresetNote, presetProblem, PresetRows, usePresetAnswers, type FormPreset } from "@/components/qc/preset-checks";
+import { CheckRows, FailedSplit, FigureRow, num } from "@/components/parts-check";
 import { cn } from "@/components/ui/cn";
 import type { FormAction } from "@/lib/action-result";
 import { pdiSampleSize, spreadSample } from "@/lib/pdi-sample";
@@ -12,27 +14,30 @@ import { pdiSampleSize, spreadSample } from "@/lib/pdi-sample";
 // releases every box; a bad sample holds the lot. A sampled box can still fail whole, or be opened so some of its parts fail.
 
 const n = (x: number) => x.toLocaleString("en-IN");
-const num = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
 
 export interface SampleBox { code: string; qty: number; bin: string }
 const CHOICES = [["PASS", "OK"], ["REGRIND", "Fails: regrind"], ["SCRAP", "Fails: scrap"], ["OPEN", "Some parts bad"]] as const;
 type Choice = (typeof CHOICES)[number][0];
 
-export function PdiSample({ action, hold, lotNumber, qty, boxes, rules }: {
+export function PdiSample({ action, hold, lotNumber, qty, boxes, rules, preset = null }: {
   action: FormAction; hold: FormAction; lotNumber: string; qty: number; boxes: SampleBox[];
   /** Whether they can be reground, and what comes out of them first. */ rules: RegrindRules;
+  /** The part's QC preset for PDI, if it has one. */ preset?: FormPreset | null;
 }) {
+  const own = usePresetAnswers(preset?.checks ?? []), missing = preset ? presetProblem(preset.checks, own) : null, held = own.holds.length > 0;
   const suggested = pdiSampleSize(boxes.length);
   const [sample, setSample] = useState<string[]>(() => spreadSample(boxes.map((b) => b.code), suggested));
   const [choice, setChoice] = useState<Record<string, Choice>>({});
   const [v, setV] = useState({ regrind: "", scrap: "" });
+  const [deviated, setDeviated] = useState("");
   const [all, setAll] = useState(false);
   const inSample = new Set(sample);
   const of = (to: Choice) => boxes.filter((b) => inSample.has(b.code) && choice[b.code] === to);
   const boxed = boxes.reduce((a, b) => a + b.qty, 0), opened = of("OPEN").reduce((a, b) => a + b.qty, 0);
   const loose = qty - boxed;
   const failBoxes = [...of("REGRIND"), ...of("SCRAP")];
-  const fail = failBoxes.reduce((a, b) => a + b.qty, 0) + num(v.regrind) + num(v.scrap);
+  const inFailedBoxes = failBoxes.reduce((a, b) => a + b.qty, 0), fail = inFailedBoxes + num(v.regrind) + num(v.scrap);
+  const partHeld = own.holdsPart.length > 0 && fail + num(deviated) === 0;
   const bop = useBopRecovery(rules, of("REGRIND").reduce((a, b) => a + b.qty, 0) + num(v.regrind));
   const tooMany = num(v.regrind) + num(v.scrap) > loose + opened;
   const released = boxes.length - failBoxes.length - of("OPEN").length;
@@ -43,6 +48,7 @@ export function PdiSample({ action, hold, lotNumber, qty, boxes, rules }: {
   return (
     <Form action={action} intents={{ hold }} className="space-y-4">
       <input type="hidden" name="lot" value={lotNumber} />
+      <PresetFields preset={preset} />
       {sample.map((c) => <input key={c} type="hidden" name="sample" value={c} />)}
 
       {boxes.length > 0 ? (
@@ -76,26 +82,32 @@ export function PdiSample({ action, hold, lotNumber, qty, boxes, rules }: {
               {all ? "Show only the sample" : `Show all ${n(boxes.length)} boxes to change the sample`}
             </button>
           )}
-          <p className="text-xs text-ink-3">&ldquo;Some parts bad&rdquo; opens the box: its parts become loose, you enter the bad ones below, and the rest must be packed again.</p>
+          <p className="text-xs text-ink-3">&ldquo;Some parts bad&rdquo; opens the box: its parts become loose, you enter the failed ones below, and the rest must be packed again.</p>
         </section>
       ) : (
         <p className="rounded-[10px] bg-warn-bg px-3 py-2 text-sm text-warn-ink">Nothing of this lot is packed yet. PDI samples packed boxes, so pack it first, or check the loose parts below.</p>
       )}
 
-      {(loose > 0 || opened > 0 || boxes.length === 0) && (
-        <fieldset className="space-y-2">
-          <legend className="text-[17px] font-semibold">Bad loose parts <span className="text-sm font-normal text-ink-3">({n(loose + opened)} loose{opened ? `, ${n(opened)} of them from opened boxes` : ""})</span></legend>
-          <div className="flex flex-wrap items-end gap-4">
-            {(["regrind", "scrap"] as const).map((k) => (
-              <label key={k} className="block text-[13px]">{k === "regrind" ? regrindLabel(rules) : "Scrap"}
-                <input name={`${k}Loose`} type="number" min="0" step="1" inputMode="numeric" placeholder="0" disabled={k === "regrind" && !!rules.why} value={v[k]} onChange={(e) => setV({ ...v, [k]: e.target.value })} className={cn(inputCls, "block w-44 disabled:opacity-50")} />
-              </label>
-            ))}
-          </div>
-          {rules.why && <p className="text-xs text-ink-3">{rules.why}</p>}
-          {tooMany && <p className="text-sm text-danger-ink">That is more than the {n(loose + opened)} loose parts.</p>}
-        </fieldset>
+      {preset && (
+        <section aria-label="Checks" className="space-y-2.5">
+          <h3 className="text-sm font-semibold">Checks <span className="font-normal text-ink-2">{own.answered}/{preset.checks.length}</span></h3>
+          <PresetNote preset={preset} />
+          <PresetRows checks={preset.checks} state={own} />
+          {(missing || own.bad.length > 0) && <p aria-live="polite" className={cn("text-[15px] font-semibold", !missing && "text-danger-ink")}>{missing ?? (held ? `${holdText(own.holds)} Hold the lot.` : partHeld ? `${holdPartText(own.holdsPart)} Say which boxes or parts fail, or hold the lot.` : `Not OK: ${own.reason}.`)}</p>}
+        </section>
       )}
+
+      <CheckRows total={qty} failed={fail} deviated={deviated} setDeviated={setDeviated}>
+        {(loose > 0 || opened > 0) ? (
+          <>
+            <FailedSplit split={v} setSplit={setV} max={loose + opened} rules={rules}>
+              {inFailedBoxes > 0 && <FigureRow under label="In failed boxes" value={inFailedBoxes} />}
+              <p className="text-xs text-ink-3">Of the {n(loose + opened)} loose parts{opened ? `, ${n(opened)} of them from opened boxes` : ""}:</p>
+            </FailedSplit>
+            {tooMany && <p className="text-sm text-danger-ink">That is more than the {n(loose + opened)} loose parts.</p>}
+          </>
+        ) : <p className="text-xs text-ink-3">Every part is in a box. Say above which boxes fail, or open one to enter its bad parts.</p>}
+      </CheckRows>
 
       <BopRecovery rules={rules} state={bop} />
 
@@ -104,7 +116,7 @@ export function PdiSample({ action, hold, lotNumber, qty, boxes, rules }: {
       </label>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button className={btnCls} disabled={tooMany || (boxes.length > 0 && sample.length === 0)}>
+        <button className={btnCls} disabled={!!missing || held || partHeld || tooMany || num(deviated) + fail > qty || (boxes.length > 0 && sample.length === 0)}>
           {boxes.length > 0 ? `Pass the lot: release ${n(released)} box${released === 1 ? "" : "es"}` : "Pass the lot"}
         </button>
         <button name="intent" value="hold" className={btnSecondaryCls}>Hold the lot</button>

@@ -12,7 +12,7 @@ let ids: Record<string, string>;
 
 beforeEach(async () => {
   expect(url).toContain("ims_test");
-  for (const t of ["BomDraft", "MasterBomLine", "MasterBom", "BomLine", "BomAlternate", "Bom", "PartRequest", "Mould", "Item"]) {
+  for (const t of ["BomDraft", "MasterBomLine", "MasterBom", "BomLine", "BomAlternate", "Bom", "PartRequest", "EquivalentGrade", "EquivalentGroup", "Supplier", "Mould", "Item"]) {
     await db.$executeRawUnsafe(`TRUNCATE TABLE "${t}" RESTART IDENTITY CASCADE`);
   }
   const mk = async (code: string, category: string, extra: Record<string, unknown> = {}) => (await db.item.create({ data: { code, name: `${code} name`, category: category as never, ...extra } })).id;
@@ -37,6 +37,20 @@ describe("master BOMs", () => {
     const clip = await db.item.findUniqueOrThrow({ where: { code: "CLIP-9" } });
     await saveBom({ fgItemId: clip.id, mouldId: ids.mould, partWeightG: 5, lines: [{ itemId: ids.pp, kind: "RESIN", pct: 100 }] }, db);
     expect(await bomDrafts(db)).toEqual([]);
+  });
+
+  it("keeps which stand-ins may replace its inserts, and how much", async () => {
+    const sup = await db.supplier.create({ data: { code: "S2", name: "Screws Ltd" } }), group = await db.equivalentGroup.create({ data: { code: "EQ-1", name: "Screw", itemId: ids.screw, spec: "" } });
+    const grade = await db.equivalentGrade.create({ data: { groupId: group.id, gradeName: "Screw B", supplierId: sup.id, priority: 10 } });
+    const base = { fgItemId: ids.assy, lines: [{ itemId: ids.housing, qty: 1 }, { itemId: ids.screw, qty: 4 }] }, alternates = [{ forItemId: ids.screw, gradeId: grade.id, maxPct: 50 }];
+    await expect(saveMasterBom({ ...base, alternates }, db)).rejects.toThrow(/isn't approved by QA/);
+    await db.equivalentGrade.update({ where: { id: grade.id }, data: { status: "APPROVED" } });
+    await expect(saveMasterBom({ ...base, alternates: [{ ...alternates[0], maxPct: 120 }] }, db)).rejects.toThrow(/up to 100%/);
+    await saveMasterBom({ ...base, alternates }, db);
+    await saveMasterBom(base, db); // left out: kept
+    expect((await masterBomRows(db))[0].alternates).toMatchObject([{ forCode: "SCREW", name: "Screw B", approved: true, maxPct: 50 }]);
+    await saveMasterBom({ ...base, lines: [base.lines[0]] }, db); // the screw is gone, so is its stand-in
+    expect((await masterBomRows(db))[0].alternates).toEqual([]);
   });
 
   it("keeps assemblies and moulded parts apart", async () => {

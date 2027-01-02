@@ -303,7 +303,7 @@ async function chain(s: Scope, db: Db): Promise<ChainView> {
   const raw: RawState[] = [];
   const st: Omit<StageView, "name" | "state" | "chip" | "here">[] = [];
   const put = (state: RawState, x: Partial<(typeof st)[number]> & { doc: string }) => { raw.push(state); st.push({ who: "", when: "", facts: [], notes: [], materials: [], ...x }); };
-  const qcFacts = (rs: typeof reports): Fact[] => rs.flatMap((r) => [{ label: REPORT[r.stage], value: `${r.reportNumber ?? "No number"} · ${n(r.passQty) ? `${fmt(n(r.passQty))} passed` : r.decision.toLowerCase()}${n(r.failQty) ? `, ${fmt(n(r.failQty))} failed` : ""}`, qa: { stage: r.stage, id: r.id } }]);
+  const qcFacts = (rs: typeof reports): Fact[] => rs.flatMap((r) => [{ label: REPORT[r.stage], value: `${r.reportNumber ?? "No number"} · ${n(r.passQty) ? `${fmt(n(r.passQty))} passed${n(r.deviatedQty) ? ` (${fmt(n(r.deviatedQty))} on deviation)` : ""}` : r.decision.toLowerCase()}${n(r.failQty) ? `, ${fmt(n(r.failQty))} failed` : ""}`, qa: { stage: r.stage, id: r.id } }]);
 
   // 1 · Customer PO
   const firm = po?.lines.filter((l) => l.type !== "FORECAST") ?? [], lines = firm.length ? firm : po?.lines ?? [];

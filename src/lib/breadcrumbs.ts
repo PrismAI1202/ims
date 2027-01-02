@@ -55,7 +55,7 @@ function place(path: string, p: URLSearchParams): { screen: string; tail: Crumb[
       if (store && section) return { screen: "/stock", tail: storeCrumbs(store.key, section) };
       return { screen: "/stock", tail: store ? [{ label: store.name, tab: true }] : section ? [{ label: SECTION_LABEL[section], tab: true }] : [] };
     }
-    case "masters": return { screen: "/masters", tail: b === "bin-labels" ? [{ label: "Bin labels" }] : [] };
+    case "masters": return { screen: "/masters", tail: b === "bin-labels" ? [{ label: "Bin labels" }] : b === "checks" ? [{ label: "QC presets", href: "/masters/presets" }, { label: "Default checks" }] : b === "presets" ? [{ label: "QC presets", href: "/masters/presets" }, ...(c ? [{ label: c === "new" ? "New preset" : "Preset" }] : [])] : b === "items" ? [{ label: c === "new" ? "New item" : "Item" }] : [] };
     case "fg": return { screen: "/fg", tail: b === "labels" ? [{ label: "Box labels" }] : [] };
     case "quality": {
       const tab = readTab(get("tab") || undefined);

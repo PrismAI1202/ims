@@ -1,18 +1,21 @@
 import { Form } from "@/components/form";
-import { db } from "@/server/db";
-import { ratesOf } from "@/lib/run-time";
 import { requireView, requirePermission, runAction } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { DomainError } from "@/server/services/inventory";
 import { importBoms, parseBomRows, type BomImportResult } from "@/server/services/bom-import";
 import { MAX_UPLOAD_BYTES, readSpreadsheet } from "@/server/services/demand-import";
-import { btnCls, btnSecondaryCls, Flash, inputCls } from "@/components/flash";
+import { btnCls, Flash, inputCls } from "@/components/flash";
+import { actionButton } from "@/components/action-button";
+import { BomsFrame } from "@/components/bom/boms-frame";
+import { qcMissing } from "@/components/bom/qc-strip";
+import { RailTabs } from "@/components/rail-frame";
+import { SetupHead } from "@/components/setup/setup";
+import { bomEditorOptions, partQc } from "@/server/services/bom-editor";
 import { BomForm } from "@/components/bom-form";
 import { openPartRequest, rejectPartRequest } from "@/server/services/part-requests";
 import { tellPoPlanner } from "@/server/part-request-push";
 import { BomRequests } from "@/components/bom/bom-requests";
 import { DetailView } from "@/components/detail-view";
-import { approvedGrades } from "@/server/services/equivalents";
 import { removeDraftAction, saveBomAction, saveBomDraftAction, saveMasterAction, saveMasterDraftAction } from "./actions";
 import { bomDraft, bomsToFinish } from "@/server/services/bom-drafts";
 import { masterBomRows, masterFormOptions } from "@/server/services/master-bom";
@@ -27,16 +30,11 @@ import { bomForEditor, bomRows, PLAN_DAYS } from "@/server/services/bom-view";
 import { paginate } from "@/server/services/orders";
 import { href, matches } from "@/lib/url";
 import Link from "next/link";
-import { Plus } from "lucide-react";
-import { Card, Chips, PageHeader } from "@/components/ui";
-import { CountPill } from "@/components/ui/count-pill";
-import { gradesToApprove } from "@/server/services/work-counts";
+import { Plus, Upload } from "lucide-react";
+import { Badge, Card, PageHeader } from "@/components/ui";
 import { Pager } from "@/components/ui/data-table";
 
 export const instant = false;
-
-const BOM_CATEGORIES = ["RM_RESIN", "RM_MASTERBATCH", "REGRIND", "BOP", "PACKAGING"] as const;
-
 
 async function refuse(formData: FormData) {
   "use server";
@@ -88,17 +86,6 @@ async function importFile(formData: FormData) {
 
 type Search = { error?: string; ok?: string; edit?: string; new?: string; import?: string; q?: string; show?: string; page?: string; id?: string; request?: string; part?: string; draft?: string; master?: string };
 
-/** What the New and Edit form chooses from. */
-const formOptions = () => Promise.all([
-  db.item.findMany({ where: { category: "FG", active: true }, orderBy: { code: "asc" } }),
-  db.item.findMany({ where: { category: { in: [...BOM_CATEGORIES] }, active: true }, orderBy: { code: "asc" } }),
-  db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" }, include: { runTimes: { include: { machine: { select: { code: true } } } } } }),
-  db.supplier.findMany({ where: { active: true }, orderBy: { name: "asc" } }),
-  approvedGrades(),
-  db.customer.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
-  db.priceMaster.findMany({ select: { itemId: true, supplierId: true } }),
-]);
-
 /**
  * BOMs, for the people who run the parts: what is on the machines this week and whether the stores can cover it, or every part. A row
  * opens the part's BOM (/bom/[id]: the BOM and its alternates, what to bring, and its variance). New BOM, Import and a BOM the planner
@@ -114,15 +101,17 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
   const canAddItems = can(user, "masters.manage");
   const canNewItems = canAddItems || can(user, "bom.manage"); // in the editor: a code and name, the admin completes the rest
   const canEdit = can(user, "bom.manage");
-  const [{ all, planned }, toApprove] = await Promise.all([bomRows(), can(user, "qc.inspect") ? gradesToApprove() : 0]);
+  const [{ all, planned }, qc] = await Promise.all([bomRows(), partQc()]);
 
   // A search always looks through every part.
   const masterView = show === "master";
-  const plan = !q && !masterView && (show === "plan" || (show !== "all" && planned.length > 0));
+  const noQc = show === "qc";
+  const plan = !q && !masterView && !noQc && (show === "plan" || (show !== "all" && planned.length > 0));
   const found = all.filter((b) => matches(q, b.code, b.name, b.title, b.mould, b.mouldName, ...b.customers.map((c) => c.name), ...b.lines.flatMap((l) => [l.code, l.name, l.supplier ?? ""])));
-  const pages = paginate(found, Number(page) || 1);
-  const params = { q, show: plan ? "plan" : "all", page: !plan && pages.page > 1 ? String(pages.page) : undefined };
-  const closeHref = href("/bom", params), at = (n: number) => href("/bom", { q, show: "all", page: String(n) });
+  const missing = found.filter((b) => qcMissing(qc[b.fgItemId]));
+  const pages = paginate(noQc ? missing : found, Number(page) || 1);
+  const params = { q, show: plan ? "plan" : masterView ? "master" : noQc ? "qc" : "all", page: !plan && pages.page > 1 ? String(pages.page) : undefined };
+  const closeHref = href("/bom", params), at = (n: number) => href("/bom", { q, show: noQc ? "qc" : "all", page: String(n) });
   const short = planned.filter((b) => b.plan!.short.length > 0).length;
 
   // A draft opens the editor it was saved from, where it stopped (a BOM a planner asked for keeps its request).
@@ -135,24 +124,21 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
   const foundDrafts = drafts.filter((d) => matches(q, d.code, d.name));
   const foundMasters = masters.filter((m) => matches(q, m.code, m.name, m.title, ...m.customers.map((c) => c.name), ...m.parts.flatMap((p) => [p.code, p.name]), ...m.materials.flatMap((x) => [x.code, x.name])));
   const masterOptions = panel === "master" ? await masterFormOptions() : null;
-  const [fgItems, items, moulds, suppliers, grades, customers, prices] = panel === "new" ? await formOptions() : [[], [], [], [], [], [], []];
+  const options = panel === "new" ? await bomEditorOptions() : null;
+  const machines = Object.fromEntries(planned.map((b) => [b.fgItemId, [...new Set(b.plan!.runs.map((r) => r.machine))].join(", ")]));
   // New BOM for a part that has one already (`?part=`): the editor opens with that BOM filled in, and saving replaces it.
   const existing = panel === "new" && !requested && !draft && part ? await bomForEditor(part) : null;
   const withBom = panel === "new" && !requested ? all.map((b) => b.fgItemId) : [];
 
-  // Beside the search, on one line with it; under it when the window is narrow.
-  const buttons = (
-    <>
-      <Link href="/bom/groups" className={`${btnSecondaryCls} inline-flex items-center gap-1.5`}>Equivalent groups<CountPill n={toApprove} /></Link>
-      {canEdit && <Link href="/bom?import=1" scroll={false} className={btnSecondaryCls}>Import from file</Link>}
-      {canEdit && <Link href="/bom?master=new" scroll={false} className={btnSecondaryCls}><Plus size={18} aria-hidden /> New master BOM</Link>}
-      {canEdit && <Link href="/bom?new=1" scroll={false} className={btnCls}><Plus size={18} aria-hidden /> New BOM</Link>}
-    </>
-  );
-
   return (
-    <div className="space-y-4">
-      <PageHeader title="BOMs" subtitle="What goes into each part. Open one to see what to bring for a run." right={panel ? buttons : undefined} />
+    <BomsFrame user={user} open="boms">
+      {!panel && (
+        <PageHeader title="BOMs" subtitle="What goes into each part. Open one to see what to bring for a run." right={canEdit && <>
+            <Link href="/bom?import=1" scroll={false} className={actionButton("text")}><Upload size={18} aria-hidden /> Import file</Link>
+            <Link href="/bom?master=new" className={actionButton("soft")}><Plus size={18} aria-hidden /> Master BOM</Link>
+            <Link href="/bom?new=1" className={actionButton("main")}><Plus size={18} aria-hidden /> BOM</Link>
+          </>} />
+      )}
       {!panel && <Flash error={error ?? (request && canEdit ? "That request was already dealt with." : undefined)} ok={ok} />}
 
       {panel === "import" && (
@@ -187,64 +173,51 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
         </DetailView>
       )}
 
-      {panel === "new" && (
-        <DetailView back={closeHref} backLabel="Back to BOMs" title={requested ? `BOM for ${requested.code}` : "New BOM"} subtitle={requested ? `Asked for by ${requested.requestedBy ?? "the planner"}${requested.customerPo ? `, for ${requested.customerPo.customer.name} PO ${requested.customerPo.poNumber}` : ""}` : "One BOM per finished part; saving a part that already has one replaces it"}>
-          <Flash error={error} />
-          <Card className="space-y-3">
-            {existing && <p role="status" className="rounded-lg bg-info-bg px-3 py-2 text-[13px] text-info-ink">This part has a BOM already, filled in below. Saving replaces it. <Link href={`/bom/${existing.id}`} className="font-semibold text-accent">Open it</Link></p>}
-            {draft && <p role="status" className="rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn-ink">A draft{draft.note ? ` (${draft.note})` : ""}, saved {draft.updatedAt.toISOString().slice(0, 10)}{draft.createdBy ? ` by ${draft.createdBy}` : ""}. Saving the BOM finishes it.</p>}
-            <BomForm key={draft?.id ?? requested?.id ?? existing?.id ?? (part ? `p-${part}` : "new")} action={saveBomAction} draftAction={saveBomDraftAction} draftId={draft?.id}
-              back={draft ? `/bom?draft=${draft.id}` : requested ? `/bom?request=${requested.id}` : existing ? `/bom?new=1&part=${existing.fgItemId}` : "/bom?new=1"}
-              initial={draft ? (draftData as never) : existing ?? (part ? { fgItemId: part, lines: [] } : undefined)} withBom={draft ? [] : withBom} pickExisting={draft ? undefined : "/bom?new=1&part="} suppliers={suppliers.map((x) => ({ id: x.id, name: x.name }))} canAddItems={canNewItems} canSetup={canAddItems}
-              grades={grades} canGroups
-              requested={requested ? { id: requested.id, code: requested.code, name: requested.item?.name ?? requested.name, have: !!requested.item } : undefined}
-              fgItems={fgItems.map((x) => ({ id: x.id, code: x.code, name: x.name }))}
-              moulds={moulds.map((m) => ({ id: m.id, code: m.code, name: m.name, cavities: m.cavities, rates: ratesOf(m) }))} customers={customers} prices={prices}
-              items={items.map((it) => ({ id: it.id, code: it.code, name: it.name, uom: it.uom, category: it.category, polymerGrade: it.polymerGrade, maxRegrindPct: it.maxRegrindPct === null ? null : Number(it.maxRegrindPct) }))}
-              />
-          </Card>
-          <p className="max-w-3xl text-xs text-ink-3">Resin + masterbatch must add up to 100% by weight. Regrind is never in the recipe: allow it under Allowed alternates, within the resin&apos;s max-regrind limit. {can(user, "equipment.manage") && <>The mould isn&apos;t in the list? <Link href="/maintenance" className="font-semibold text-accent">Add it under Moulds &amp; Machines</Link> first.</>}</p>
-        </DetailView>
-      )}
+      {panel === "new" && options && <>
+        <SetupHead back={closeHref} backLabel="Back to BOMs" title={requested ? `BOM for ${requested.code}` : draft ? `BOM of ${draft.code}` : "New BOM"} tag={draft && <Badge tone="warn">Draft</Badge>}
+          sub={requested ? `Asked for by ${requested.requestedBy ?? "the planner"}${requested.customerPo ? `, for ${requested.customerPo.customer.name} PO ${requested.customerPo.poNumber}` : ""}` : "One BOM per finished part. Saving a part that already has one replaces it."} />
+        <Flash error={error} />
+        {existing && <p role="status" className="rounded-[10px] bg-info-bg px-4 py-3 text-[15px] text-info-ink">This part has a BOM already, filled in below. Saving replaces it. <Link href={`/bom/${existing.id}`} className="font-semibold underline underline-offset-2">Open it</Link></p>}
+        {draft && <p role="status" className="rounded-[10px] bg-warn-bg px-4 py-3 text-[15px] text-warn-ink">{draft.note ? `${draft.note}. ` : ""}Saved {draft.updatedAt.toISOString().slice(0, 10)}{draft.createdBy ? ` by ${draft.createdBy}` : ""}. Saving the BOM finishes the draft.</p>}
+        <BomForm key={draft?.id ?? requested?.id ?? existing?.id ?? (part ? `p-${part}` : "new")} action={saveBomAction} draftAction={saveBomDraftAction} draftId={draft?.id}
+          back={draft ? `/bom?draft=${draft.id}` : requested ? `/bom?request=${requested.id}` : existing ? `/bom?new=1&part=${existing.fgItemId}` : "/bom?new=1"}
+          initial={draft ? (draftData as never) : existing ?? (part ? { fgItemId: part, lines: [] } : undefined)} withBom={draft ? [] : withBom} pickExisting={draft ? undefined : "/bom?new=1&part="}
+          canAddItems={canNewItems} canSetup={canAddItems} canGroups canPresets={canAddItems}
+          requested={requested ? { id: requested.id, code: requested.code, name: requested.item?.name ?? requested.name, have: !!requested.item } : undefined}
+          {...options} />
+        {can(user, "equipment.manage") && <p className="text-sm text-ink-2">The mould isn&apos;t in the list? <Link href="/maintenance" className="font-semibold text-primary-ink">Add it under Moulds &amp; Machines</Link> first.</p>}
+      </>}
 
-      {panel === "master" && masterOptions && (
-        <DetailView back={closeHref} backLabel="Back to BOMs" title={draft ? `Master BOM draft: ${draft.code}` : "New master BOM"} subtitle="An assembly made from parts that each have their own BOM">
-          <Flash error={error} />
-          <Card>
-            <MasterBomForm key={draft?.id ?? "new"} action={saveMasterAction} draft={saveMasterDraftAction} draftId={draft?.id} back={draft ? `/bom?draft=${draft.id}` : "/bom?master=new"}
-              initial={draft ? (draft.data as unknown as MasterPayload) : undefined}
-              {...masterOptions}
-              cancel={<Link href={closeHref} scroll={false} className="text-sm font-semibold text-ink-2">Cancel</Link>} />
-          </Card>
-        </DetailView>
-      )}
+      {panel === "master" && masterOptions && <>
+        <SetupHead back={closeHref} backLabel="Back to BOMs" title={draft ? `Master BOM of ${draft.code}` : "New master BOM"} tag={draft && <Badge tone="warn">Draft</Badge>} sub="An assembly made from parts that each have their own BOM" />
+        <Flash error={error} />
+        <MasterBomForm key={draft?.id ?? "new"} action={saveMasterAction} draft={saveMasterDraftAction} draftId={draft?.id} back={draft ? `/bom?draft=${draft.id}` : "/bom?master=new"}
+          initial={draft ? (draft.data as unknown as MasterPayload) : undefined} {...masterOptions} canPresets={canAddItems}
+          cancel={<Link href={closeHref} className={actionButton("text")}>Cancel</Link>} />
+      </>}
 
       {!panel && <>
-      {/* Above everything it filters: the drafts and the list. */}
-      <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-2">
-        <div className="min-w-[min(100%,26rem)] max-w-xl flex-1"><SearchBar q={q} scan={{ title: "Scan a part or material", inside: true }} placeholder="Search by name, code, mould or material" clearHref="/bom" /></div>
-        <div className="flex flex-wrap items-center gap-2 *:min-h-12!">{buttons}</div>
-      </div>
       <BomDrafts remove={removeDraftAction} total={drafts.length} rows={foundDrafts.map((d) => ({
         id: d.id, kind: d.kind, code: d.code, name: d.name, note: d.note, by: d.by, on: d.updatedAt.toISOString(),
         href: `/bom?draft=${d.id}`,
       }))} />
       <BomRequests rows={requests.map((r) => ({ id: r.id, code: r.code, name: r.name, note: r.note, by: r.requestedBy, on: r.createdAt.toISOString(), po: r.customerPo?.poNumber ?? null, customer: r.customerPo?.customer.name ?? null, draftId: r.draftId }))} refuse={refuse} />
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <Chips chips={[
-          { href: href("/bom", { show: "plan" }), label: "On the machines", active: plan, n: planned.length },
-          { href: href("/bom", { q, show: "all" }), label: q ? "Found in all parts" : "All parts", active: !plan && !masterView, n: found.length },
-          { href: href("/bom", { q, show: "master" }), label: "Master BOMs", active: masterView, n: foundMasters.length },
-        ]} />
-        {plan && planned.length > 0 && <p className="text-sm text-ink-3">Next {PLAN_DAYS} days, in the order they run. {short > 0 ? <b className="font-semibold text-danger-ink">{short} short of material</b> : "Stores has enough for all of them."}</p>}
-      </div>
-      {masterView ? <MasterTable rows={foundMasters} empty={q ? `No master BOM matches “${q}”.` : canEdit ? "No master BOMs yet. Combine parts into an assembly with New master BOM." : "No master BOMs yet."} />
-        : plan ? <BomTable key="plan" rows={planned} plan empty={`No jobs with a BOM are planned for the next ${PLAN_DAYS} days. Look in All parts.`} />
-        : <BomTable key="all" rows={pages.rows} plan={false}
-            empty={q ? `No part, mould or material matches “${q}”. Try its code, or fewer words.` : canEdit ? "No BOMs yet. Add one with New BOM, or import a file." : "No BOMs yet."}
-            footer={pages.pages > 1 && <Pager from={pages.from} to={pages.to} total={pages.total} labels={{ of: "of", prev: "Previous", next: "Next" }} prevHref={pages.page > 1 ? at(pages.page - 1) : undefined} nextHref={pages.page < pages.pages ? at(pages.page + 1) : undefined} />} />}
+      <div className="max-w-2xl"><SearchBar q={q} keep={{ show: q ? params.show : undefined }} scan={{ title: "Scan a part or material", inside: true }} placeholder="Part, mould or material" clearHref="/bom" /></div>
+      <RailTabs label="BOMs to show" tabs={[
+        { key: "plan", href: href("/bom", { show: "plan" }), label: `On the machines (${planned.length})`, active: plan },
+        { key: "all", href: href("/bom", { q, show: "all" }), label: `${q ? "Found in all BOMs" : "All BOMs"} (${found.length})`, active: !plan && !masterView && !noQc },
+        { key: "master", href: href("/bom", { q, show: "master" }), label: `Master BOMs (${foundMasters.length})`, active: masterView },
+        { key: "qc", href: href("/bom", { q, show: "qc" }), label: `QC missing (${missing.length})`, active: noQc },
+      ]} />
+      {plan && planned.length > 0 && <p className="text-[15px] text-ink-2">Next {PLAN_DAYS} days, in the order they run. {short > 0 ? <b className="font-semibold text-danger-ink">{short} short of material</b> : "Stores has enough for all of them."}</p>}
+      {noQc && missing.length > 0 && <p className="text-[15px] text-ink-2">These parts have a check with no QC preset, so QA uses the standard one. {canAddItems ? "Set them on the part, in Materials." : "An admin sets them in Materials."}</p>}
+      {masterView ? <MasterTable rows={foundMasters} qc={qc} machines={machines} empty={q ? `No master BOM matches “${q}”.` : canEdit ? "No master BOMs yet. Combine parts into an assembly with + Master BOM." : "No master BOMs yet."} />
+        : plan ? <BomTable key="plan" rows={planned} plan qc={qc} empty={`No jobs with a BOM are planned for the next ${PLAN_DAYS} days. Look in All BOMs.`} />
+        : <BomTable key={noQc ? "qc" : "all"} rows={pages.rows} plan={false} qc={qc}
+            empty={noQc && !q ? "Every part has its QC presets." : q ? `No part, mould or material matches “${q}”. Try its code, or fewer words.` : canEdit ? "No BOMs yet. Add one with + BOM, or import a file." : "No BOMs yet."}
+            footer={pages.pages > 1 && <Pager key="pager" from={pages.from} to={pages.to} total={pages.total} labels={{ of: "of", prev: "Previous", next: "Next" }} prevHref={pages.page > 1 ? at(pages.page - 1) : undefined} nextHref={pages.page < pages.pages ? at(pages.page + 1) : undefined} />} />}
       </>}
-    </div>
+    </BomsFrame>
   );
 }

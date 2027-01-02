@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { storeOfCategory, storeOfLocation, type StoreKind } from "@/lib/stores";
 import { sortForPicking } from "./fifo";
-import { DomainError, issueOnSlip, pickableLots, regrindRule } from "./inventory";
+import { DomainError, gradeRule, issueOnSlip, pickableLots, regrindRule } from "./inventory";
 import { spreadOverBags, type Bag } from "@/lib/bag-picks";
 import { jobLabels, loadPlan } from "./job-materials";
 import { openIssueSlips } from "./stores";
@@ -148,6 +148,8 @@ export interface IssueLineView {
   id: string; code: string; name: string; category: string; store: StoreKind; uom: string; qty: number; issued: number; remaining: number;
   packSize: number | null; lots: LotChoice[];
   regrind: { share: number; bomFor: string } | null; // regrind this resin may take, from the BOM the machine runs
+  /** The most approved stand-ins may be of this material, when the job's BOM sets a limit; null: any amount. */
+  standIn: { share: number; bomFor: string; /** Issued on this line before, in all and as stand-ins. */ had: number; hadGrade: number } | null;
   /** A regrind asked for on its own line: whether the job's BOM takes it (null when the slip names no job, so nothing can be checked). */
   regrindInBom: { ok: boolean; bomFor: string } | null;
 }
@@ -170,6 +172,12 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
   const lines = await Promise.all(open.map(async (l): Promise<IssueLineView> => {
     const rule = await regrindRule(db, l.id);
     const isRegrind = l.item.category === "REGRIND";
+    const limit = isRegrind ? null : await gradeRule(db, l.itemId, fgItemId);
+    const went = limit && Number(l.issuedQty) > 0 ? await db.issueLine.findMany({ where: { requestLineId: l.id }, select: { qty: true, lot: { select: { itemId: true, grnLine: { select: { grn: { select: { po: { select: { supplierId: true } } } } } } } } } }) : [];
+    const standIn = limit && {
+      share: limit.share, bomFor: limit.bomFor, had: went.reduce((a, i) => a + Number(i.qty), 0),
+      hadGrade: went.filter((i) => (i.lot.itemId === l.itemId ? limit.supplierIds.includes(i.lot.grnLine?.grn.po.supplierId ?? "") : limit.itemIds.includes(i.lot.itemId))).reduce((a, i) => a + Number(i.qty), 0),
+    };
     const regrindInBom = isRegrind && fgItemId ? { ok: !!jobBom?.alternates.some((b) => b.kind === "REGRIND" && b.itemId === l.itemId), bomFor: jobBom?.fgItem.code ?? "this part" } : null;
     const own = regrindInBom && !regrindInBom.ok ? [] : sortForPicking(await pickableLots(l.itemId, db));
     const reg = rule ? (await Promise.all(rule.regrindItemIds.filter((id) => !ownLines.has(id)).map((id) => pickableLots(id, db)))).flat() : [];
@@ -210,7 +218,7 @@ export async function slipToIssue(requestId: string, db: Db = defaultDb): Promis
     return {
       id: l.id, code: l.item.code, name: l.item.name, category: l.item.category, store, uom: l.item.uom,
       qty: Number(l.qty), issued: Number(l.issuedQty), remaining: Number(l.qty) - Number(l.issuedQty), packSize: l.item.packSize === null ? null : Number(l.item.packSize),
-      lots: [...choices(own, false), ...altLots.flatMap((a) => choices(a.lots, false, a.g)), ...choices(sortForPicking(reg), true)], regrind: rule && rule.regrindItemIds.some((id) => !ownLines.has(id)) ? { share: rule.share, bomFor: rule.bomFor } : null, regrindInBom,
+      lots: [...choices(own, false), ...altLots.flatMap((a) => choices(a.lots, false, a.g)), ...choices(sortForPicking(reg), true)], regrind: rule && rule.regrindItemIds.some((id) => !ownLines.has(id)) ? { share: rule.share, bomFor: rule.bomFor } : null, standIn, regrindInBom,
     };
   }));
   return { id: r.id, number: r.requestNumber, machine, job, raisedAt: r.createdAt.toISOString(), lines };

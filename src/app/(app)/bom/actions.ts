@@ -24,10 +24,13 @@ const backTo = (v: FormDataEntryValue | null, fallback: string) => {
   return s.startsWith("/bom") ? s : fallback;
 };
 
+/** The most stand-ins may replace of a material (`altPct_<material>`), in % of it; empty: any amount. */
+const gradePct = (f: FormData, forItemId: string) => { const v = String(f.get(`altPct_${forItemId}`) ?? "").trim(); return v === "" || Number(v) === 100 ? null : Number(v); };
+
 /** The alternates as the editor posts them: ticked grades as "materialId|gradeId", regrind rows as three repeated fields in order. */
 function readAlternates(f: FormData): BomAltInput[] {
   const grades = f.getAll("altGrade").map(String).map((k) => k.split("|")).filter(([a, b]) => a && b)
-    .map(([forItemId, gradeId]): BomAltInput => ({ kind: "GRADE", forItemId, gradeId }));
+    .map(([forItemId, gradeId]): BomAltInput => ({ kind: "GRADE", forItemId, gradeId, maxPct: gradePct(f, forItemId) }));
   const fors = f.getAll("altRegrindFor").map(String), items = f.getAll("altRegrindItem").map(String), pcts = f.getAll("altRegrindPct").map(String);
   const regrind = fors.map((forItemId, i): BomAltInput => ({ kind: "REGRIND", forItemId, itemId: items[i] ?? "", maxPct: Number(pcts[i] || 0) }));
   if (regrind.some((r) => r.kind === "REGRIND" && !r.itemId)) throw new DomainError("Choose the regrind for each regrind row, or remove the row.");
@@ -70,7 +73,7 @@ export async function saveBomAction(formData: FormData) {
 /** The editor's fields as typed, for a draft: nothing is checked except that there is a part to keep it under. */
 function readDraft(f: FormData) {
   const ids = f.getAll("itemId").map(String), values = f.getAll("value").map(String), sups = f.getAll("supplierId").map(String), stages = f.getAll("stage").map(String);
-  const grades = f.getAll("altGrade").map(String).map((k) => k.split("|")).filter(([a, b]) => a && b).map(([forItemId, gradeId]) => ({ kind: "GRADE" as const, forItemId, gradeId }));
+  const grades = f.getAll("altGrade").map(String).map((k) => k.split("|")).filter(([a, b]) => a && b).map(([forItemId, gradeId]) => ({ kind: "GRADE" as const, forItemId, gradeId, maxPct: gradePct(f, forItemId) }));
   const fors = f.getAll("altRegrindFor").map(String), rgs = f.getAll("altRegrindItem").map(String), pcts = f.getAll("altRegrindPct").map(String);
   return {
     fgItemId: String(f.get("fgItemId") ?? "") || undefined, mouldId: String(f.get("mouldId") ?? "") || undefined,
@@ -110,6 +113,8 @@ function readMaster(f: FormData): { payload: MasterPayload; input: SaveMasterInp
         ...payload.parts.filter((p) => p.mode === "pick" && p.itemId).map((p) => ({ itemId: p.itemId, qty: num(p.qty) })),
         ...payload.materials.filter((m) => m.itemId).map((m) => ({ itemId: m.itemId, qty: num(m.qty), supplierId: m.supplierId || null })),
       ],
+      alternates: payload.alternates && payload.materials.filter((m) => m.itemId).flatMap((m) => payload.alternates!.grades.map((k) => k.split("|")).filter(([forItemId]) => forItemId === m.itemId)
+        .map(([forItemId, gradeId]) => { const v = payload.alternates!.limits[forItemId]; return { forItemId, gradeId, maxPct: v === undefined || Number(v) === 100 ? null : Number(v) }; })),
       newParts: payload.parts.filter((p) => p.mode === "new").map((p) => ({ code: p.code, name: p.name, qty: num(p.qty) })),
     },
   };

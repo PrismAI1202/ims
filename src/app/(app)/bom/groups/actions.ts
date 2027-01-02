@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/server/db";
 import { requirePermission, runAction } from "@/server/auth/guard";
-import { addGrade, addItemGrades, createGroup, decideGrade, moveGrade, reopenGrade } from "@/server/services/equivalents";
+import { addGrade, addItemGrades, createGroup, decideGrade, moveGrade, reopenGrade, updateGroup } from "@/server/services/equivalents";
 import { DomainError } from "@/server/services/inventory";
 import { uploadFrom } from "@/server/upload-form";
 
@@ -19,6 +19,11 @@ export async function createGroupAction(formData: FormData) {
   return runAction(() => `/bom/groups?id=${id}`, picks.length ? `Group created. ${picks.length} grade${picks.length === 1 ? "" : "s"} sent to QA.` : "Group created. Add its first grade.", async () => {
     id = (await createGroup({ name: text(formData, "name"), itemId: text(formData, "itemId"), spec: text(formData, "spec"), gradeItemIds: picks, userId: user.id })).id;
   }, "/bom/groups");
+}
+
+export async function updateGroupAction(formData: FormData) {
+  await requirePermission("equivalents.manage");
+  return runAction(groupPath(formData), `Group ${text(formData, "name").trim()} saved.`, () => updateGroup({ groupId: text(formData, "groupId"), name: text(formData, "name"), spec: text(formData, "spec") }));
 }
 
 export async function addFromMastersAction(formData: FormData) {

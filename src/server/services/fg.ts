@@ -81,7 +81,7 @@ export async function packForOrders(input: PackForOrdersInput, db: Db = defaultD
       ]);
       if (!lot) throw new DomainError(`Unknown lot ${pick.lotNumber}.`);
       if (lot.item.category !== "FG") throw new DomainError(`${lot.lotNumber} is not a finished-goods lot.`);
-      if (lot.qcStatus !== "APPROVED") throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus}.`);
+      if (lot.qcStatus !== "APPROVED" && lot.qcStatus !== "DEVIATED") throw new DomainError(`Lot ${lot.lotNumber} is ${lot.qcStatus}.`);
       if (!loc) throw new DomainError(`Unknown bin ${pick.binCode}.`);
       if (loc.type === "ASSEMBLY" || storeOfLocation(loc) === "WIP") throw new DomainError(`The parts in ${loc.code} are still in the WIP store or at assembly. They can be packed once they are in the FG store.`);
       if (loc.type === "STAGING") throw new DomainError(`${lot.lotNumber} is still in staging. The store puts it in an FG bin first.`);

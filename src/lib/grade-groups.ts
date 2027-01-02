@@ -3,7 +3,7 @@ import { matches } from "@/lib/url";
 // What the Equivalent groups screen says about a group. Pure: the figures come from server/services/equivalents.ts.
 
 type Grade = { status: "PENDING_QA" | "APPROVED" | "REJECTED"; gradeName: string; itemCode: string | null; supplierName: string };
-export interface GroupFacts { name: string; code: string; itemCode: string; onHand: number; min: number; grades: Grade[] }
+export interface GroupFacts { name: string; code: string; itemCode: string; onHand: number; min: number; grades: Grade[]; category?: string }
 
 const count = (g: GroupFacts, s: Grade["status"]) => g.grades.filter((x) => x.status === s).length;
 const isLow = (g: GroupFacts) => g.onHand < g.min;
@@ -20,6 +20,10 @@ export function groupState(g: GroupFacts): { tone: "ok" | "warn" | "danger"; tex
 
 export const GROUP_FILTERS = [
   { key: "all", label: "All", is: () => true },
+  { key: "resin", label: "Resin", is: (g: GroupFacts) => g.category === "RM_RESIN" },
+  { key: "mb", label: "Masterbatch", is: (g: GroupFacts) => g.category === "RM_MASTERBATCH" },
+  { key: "bop", label: "BOP", is: (g: GroupFacts) => g.category === "BOP" },
+  { key: "pkg", label: "Packing", is: (g: GroupFacts) => g.category === "PACKAGING" },
   { key: "waiting", label: "Waiting for QA", is: (g: GroupFacts) => count(g, "PENDING_QA") > 0 },
   { key: "needs", label: "Needs a grade", is: (g: GroupFacts) => count(g, "APPROVED") < 2 },
   { key: "low", label: "Below minimum", is: isLow },
@@ -37,4 +41,12 @@ export function stockScale(onHand: number, min: number): { fill: number; mark: n
   const full = Math.max(onHand, min) * 1.15;
   if (full <= 0) return { fill: 0, mark: null, low: false };
   return { fill: (Math.max(onHand, 0) / full) * 100, mark: min > 0 ? (min / full) * 100 : null, low: onHand < min };
+}
+
+/** How much the BOMs that allow a stand-in let it replace: "25%", "10 to 50%", or "all of it"; null when none does. */
+export function allowedRange(uses: { allowed: boolean; maxPct: number | null }[]): string | null {
+  const at = uses.filter((u) => u.allowed).map((u) => u.maxPct ?? 100);
+  if (at.length === 0) return null;
+  const low = Math.min(...at), high = Math.max(...at);
+  return low === high ? (low === 100 ? "all of it" : `${low}%`) : `${low} to ${high}%`;
 }

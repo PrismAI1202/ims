@@ -85,7 +85,7 @@ export async function planJobs(db: Tx = defaultDb, now = new Date()): Promise<{ 
       where: { type: { in: ["FIRM", "SPOT"] } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }],
       select: { id: true, fgItemId: true, qty: true, shippedQty: true, dueDate: true, customerRef: true, customerId: true, customerPoId: true, customer: { select: { name: true } }, customerPo: { select: { poNumber: true } } },
     }),
-    db.stockBalance.findMany({ where: { qty: { gt: 0 }, lot: { item: { category: "FG" }, qcStatus: "APPROVED" } }, select: { qty: true, lot: { select: { itemId: true } } } }),
+    db.stockBalance.findMany({ where: { qty: { gt: 0 }, lot: { item: { category: "FG" }, qcStatus: { in: ["APPROVED", "DEVIATED"] } } }, select: { qty: true, lot: { select: { itemId: true } } } }),
     db.planSlot.findMany({ where: { kind: "JOB", fgItemId: { not: null }, endAt: { gt: now } } }),
     db.bom.findMany({ select: { fgItemId: true } }),
   ]);

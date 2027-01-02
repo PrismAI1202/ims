@@ -14,6 +14,8 @@ export const QC_EDIT = "QC_EDIT";
 /** What a Final QC or PDI decision changed beyond its ledger rows (QcInspection.undo). */
 export interface QcUndo {
   pdiStatus?: "NOT_REQUIRED" | "PENDING" | "RELEASED" | "HOLD";
+  /** What the lot was before, as parts accepted on deviation make it DEVIATED. Missing on older reports, which never changed it. */
+  qcStatus?: "PENDING_QC" | "APPROVED" | "REJECTED" | "DEVIATED";
   /** Final QC: the lot at assembly, and where the good parts went from and to. */
   sourceLotId?: string; fromLocationId?: string; toLocationId?: string | null;
   /** PDI: boxes that failed, and boxes that were opened. */
@@ -49,6 +51,19 @@ async function undoReturned(tx: Tx, lotId: string, type: "REGRIND_IN" | "RETURN"
   await add(tx, lotId, lot.balances[0].locationId, -Number(lot.receivedQty), type, report, userId);
 }
 
+/** IQC: the part that failed joins its lot again, as long as the store hasn't sent any of it back and QA hasn't looked at it again. */
+async function rejoinFailed(tx: Tx, toId: string, lotId: string, report: string, userId?: string) {
+  const lot = await tx.lot.findUniqueOrThrow({ where: { id: lotId }, include: { balances: { where: { qty: { gt: 0 } } }, inspections: true } });
+  if (lot.qcStatus !== "REJECTED" || lot.inspections.length !== 1 || lot.inspections[0].reopenedAt || sum(lot.balances) !== Number(lot.receivedQty)) {
+    throw new DomainError(`The part that failed (lot ${lot.lotNumber}) has already been sent back, scrapped or checked again, so this QC can't be edited.`);
+  }
+  for (const b of lot.balances) {
+    await add(tx, lotId, b.locationId, -Number(b.qty), "TRANSFER", report, userId);
+    await add(tx, toId, b.locationId, Number(b.qty), "TRANSFER", report, userId);
+  }
+  await tx.qcInspection.update({ where: { id: lot.inspections[0].id }, data: { reopenedAt: new Date(), reopenedById: userId } });
+}
+
 async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: string): Promise<string> {
   const r = await tx.qcInspection.findFirst({ where: { id, stage }, include: { lot: true, bopsOut: { select: { lotId: true } } } });
   if (!r) throw new DomainError("Unknown QC report.");
@@ -72,7 +87,8 @@ async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: stri
   if (claimed.count !== 1) throw new DomainError("This QC was just edited by someone else. Refresh the page.");
 
   const from = undo.sourceLotId ?? lot.id;
-  if (r.rejectLotId) await undoReturned(tx, r.rejectLotId, "REGRIND_IN", report, userId);
+  if (r.rejectLotId && stage === "IQC") await rejoinFailed(tx, lot.id, r.rejectLotId, report, userId);
+  else if (r.rejectLotId) await undoReturned(tx, r.rejectLotId, "REGRIND_IN", report, userId);
   await undoBops(tx, r.bopsOut, report, userId);
   for (const t of await tx.stockTransaction.findMany({ where: { lotId: from, refId: report, type: "SCRAP", refType: { not: QC_EDIT } } })) {
     await add(tx, from, t.locationId!, -Number(t.qty), "SCRAP", report, userId);
@@ -92,7 +108,7 @@ async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: stri
     const back = await tx.stockBalance.findUnique({ where: { lotId_locationId: { lotId: from, locationId: undo.fromLocationId! } } });
     if (back) await tx.stockBalance.update({ where: { id: back.id }, data: { assembledQty: Math.min(Number(back.qty), Number(back.assembledQty) + Number(r.failQty ?? 0) + (from === lot.id ? 0 : good)) } });
     if (from === lot.id) {
-      await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus ?? "PENDING", pdiNote: null, pdiById: null, pdiAt: null } });
+      await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus ?? "PENDING", pdiNote: null, pdiById: null, pdiAt: null, qcStatus: undo.qcStatus } });
       return lot.lotNumber;
     }
     return (await tx.lot.findUniqueOrThrow({ where: { id: from } })).lotNumber;
@@ -110,7 +126,7 @@ async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: stri
   if (back.length && boxed.some((b) => (b._sum.qty ?? 0) > Number(held.find((h) => h.locationId === b.locationId)?.qty ?? 0))) {
     throw new DomainError("The parts of the boxes you opened have been packed again or moved, so this QC can't be edited.");
   }
-  await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus === "HOLD" ? "HOLD" : "PENDING", pdiNote: null, pdiById: null, pdiAt: null } });
+  await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus === "HOLD" ? "HOLD" : "PENDING", pdiNote: null, pdiById: null, pdiAt: null, qcStatus: undo.qcStatus } });
   return lot.lotNumber;
 }
 

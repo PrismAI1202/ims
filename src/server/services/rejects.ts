@@ -120,6 +120,19 @@ export function stuckParts(bops: BopInPart[], parts: number, stuck: Stuck | unde
   return { parts: stuck.parts, note: `${stuck.parts.toLocaleString("en-IN")} part${stuck.parts === 1 ? "" : "s"} scrapped whole: ${what} couldn't be taken out` };
 }
 
+/** Passed parts that aren't perfect but usable: how many, and what is off about them. */
+export interface Deviation { deviated?: number; deviationNote?: string }
+/** Checks the parts accepted on deviation: with the failed ones they can't be more than were `checked`, and they need a word of why. */
+export function checkDeviation(input: Deviation, checked: number, fail: number): { deviatedQty: number; deviationNote: string | null } {
+  const qty = input.deviated ?? 0, note = input.deviationNote?.trim() ?? "", fmt = (x: number) => x.toLocaleString("en-IN");
+  if (!Number.isInteger(qty) || qty < 0) throw new DomainError("Enter the parts accepted with deviation as a whole number.", ["deviated"]);
+  if (qty > 0 && qty + fail > checked) throw new DomainError(`Only ${fmt(checked)} parts are being checked; ${fmt(qty)} accepted with deviation and ${fmt(fail)} failed is more than that.`, ["deviated"]);
+  if (qty > 0 && note.length < 3) throw new DomainError("Say what is off about the parts accepted with deviation.", ["deviationNote"]);
+  return { deviatedQty: qty, deviationNote: qty > 0 ? note : null };
+}
+/** What a report of parts says: rejected when nothing passed, else whether some did on deviation. */
+export const decisionOf = (pass: number, deviated: number) => (pass <= 0 ? "REJECTED" : deviated > 0 ? "DEVIATED" : "APPROVED") as "REJECTED" | "DEVIATED" | "APPROVED";
+
 /** The single action of a report whose failed parts all went one way; null when they were split. */
 export const actionOf = (regrind: number, scrap: number): PartsReject | null => (regrind > 0 && scrap > 0 ? null : regrind > 0 ? "REGRIND" : scrap > 0 ? "SCRAP" : null);
 

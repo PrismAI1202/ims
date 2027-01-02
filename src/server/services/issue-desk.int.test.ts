@@ -125,6 +125,24 @@ describe("regrind in the blend", () => {
     expect(out.map((i) => [i.lot.lotNumber, Number(i.qty)]).sort()).toEqual([["LOT-G", 20], ["LOT-R", 80]]);
   });
 
+  it("takes a stand-in only as far as the BOM allows, what went out before counted in", async () => {
+    await lotIn("LOT-R", ids.resin, ids.rm, 200);
+    const alt = await db.item.create({ data: { code: "RM-PP2", name: "PP other make", category: "RM_RESIN", uom: "KG" } }), sup = await db.supplier.create({ data: { code: "S2", name: "Maker 2" } });
+    await lotIn("LOT-ALT", alt.id, ids.rm, 200);
+    const group = await db.equivalentGroup.create({ data: { code: "EQ-1", name: "PP", itemId: ids.resin, spec: "" } });
+    const grade = await db.equivalentGrade.create({ data: { groupId: group.id, gradeName: "PP2", supplierId: sup.id, itemId: alt.id, status: "APPROVED", autoApproved: true, priority: 10 } });
+    const bom = await db.bom.findFirstOrThrow();
+    const allow = await db.bomAlternate.create({ data: { bomId: bom.id, kind: "GRADE", forItemId: ids.resin, gradeId: grade.id, maxPct: 25 } });
+    const req = await db.materialRequest.create({ data: { requestNumber: "MR-ALT", fgItemId: ids.part, lines: { create: [{ itemId: ids.resin, qty: 200 }] } }, include: { lines: true } });
+    const pick = (lotNumber: string, qty: number) => ({ requestLineId: req.lines[0].id, lotNumber, locationCode: "R1-01-01", qty });
+    expect((await slipToIssue(req.id, db))!.lines[0].standIn).toMatchObject({ share: 0.25, had: 0 });
+    await expect(issueOnSlip([pick("LOT-R", 50), pick("LOT-ALT", 50)], db)).rejects.toThrow(/50% of it.*allows 25%/);
+    await issueOnSlip([pick("LOT-R", 75), pick("LOT-ALT", 25)], db);
+    await expect(issueStock(pick("LOT-ALT", 25), db)).rejects.toThrow(/allows 25%/); // 50 of 125
+    await db.bomAlternate.update({ where: { id: allow.id }, data: { maxPct: null } }); // any amount
+    await issueStock(pick("LOT-ALT", 25), db);
+  });
+
   it("never takes regrind alone, outside one slip with its resin", async () => {
     await lotIn("LOT-G", ids.regrind, ids.rg, 50);
     await planToday();

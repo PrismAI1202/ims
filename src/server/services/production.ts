@@ -2,7 +2,7 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import {
   expectedConsumption, isBlend, KIND_CATEGORY, regrindLimit, regrindShare, round, runnerKg, splitRegrind, stageFor, forMoulding, validateAlternates, validateBomLines, validateBooking,
-  type BomAltInput, type BomLineInput,
+  gradeLimit, type BomAltInput, type BomLineInput,
 } from "./bom-math";
 import { finishDrafts } from "./bom-drafts";
 import { gradeItemsOf } from "./equivalents";
@@ -62,7 +62,7 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
   const lines = split.lines;
   const existing = await db.bom.findUnique({ where: { fgItemId: input.fgItemId }, include: { alternates: true, lines: { select: { itemId: true, supplierId: true, stage: true } } } });
   const kept: BomAltInput[] = input.alternates ?? (existing?.alternates ?? []).flatMap((a): BomAltInput[] =>
-    a.kind === "GRADE" && a.gradeId ? [{ kind: "GRADE", forItemId: a.forItemId, gradeId: a.gradeId }]
+    a.kind === "GRADE" && a.gradeId ? [{ kind: "GRADE", forItemId: a.forItemId, gradeId: a.gradeId, maxPct: a.maxPct === null ? null : Number(a.maxPct) }]
       : a.kind === "REGRIND" && a.itemId ? [{ kind: "REGRIND", forItemId: a.forItemId, itemId: a.itemId, maxPct: Number(a.maxPct ?? 0) }] : [])
     .filter((a) => lines.some((l) => l.itemId === a.forItemId));
   const alternates = [...kept, ...split.alternates.filter((a) => a.kind === "REGRIND" && !kept.some((k) => k.kind === "REGRIND" && k.itemId === a.itemId))];
@@ -128,7 +128,7 @@ export async function saveBomIn(db: Db | Tx, input: SaveBomInput) {
     };
   });
   const altData = alternates.map((a) => a.kind === "GRADE"
-    ? { kind: "GRADE" as const, forItemId: a.forItemId, gradeId: a.gradeId }
+    ? { kind: "GRADE" as const, forItemId: a.forItemId, gradeId: a.gradeId, maxPct: gradeLimit(alternates, a.forItemId) }
     : { kind: "REGRIND" as const, forItemId: a.forItemId, itemId: a.itemId, maxPct: a.maxPct });
   // Whoever asked for this part's BOM has it now, whichever way it was made (the form or an import).
   await db.partRequest.updateMany({ where: { code: fg.code, status: "PENDING" }, data: { status: "DONE", decidedAt: new Date() } });

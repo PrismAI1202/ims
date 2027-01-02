@@ -205,7 +205,7 @@ const TASKS: TaskDef[] = [
   },
   {
     key: "deviations", view: "quality", kind: "watch", href: "/quality?tab=inward&show=log", title: "QC deviations this week", sub: "Lots passed on deviation",
-    count: (db, { now }) => db.qcInspection.count({ where: { decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: new Date(now.getTime() - WEEK) } } }),
+    count: (db, { now }) => db.qcInspection.count({ where: { stage: "IQC", decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   },
 ];
 

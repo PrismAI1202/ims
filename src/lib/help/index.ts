@@ -21,10 +21,12 @@ export function helpKey(path: string, p: URLSearchParams): string {
     case "purchase": return b === "approvals" ? "purchase:approvals" : "purchase";
     case "dispatch": return c ? "dispatch:paper" : "dispatch";
     case "demand": return b === "po" ? "demand:new" : "demand";
-    case "masters": return b === "bin-labels" ? "masters:labels" : "masters";
+    case "masters": return b === "bin-labels" ? "masters:labels" : b === "checks" ? "masters:checks" : b === "presets" ? (c ? "masters:preset" : "masters:presets") : b === "items" || get("new") || get("item") ? "masters:item" : "masters";
     case "bom":
-      if (b === "groups") return "bom:groups";
+      if (b === "groups") return get("id") ? "bom:group" : "bom:groups";
+      if (get("master") || (b === "master" && get("edit"))) return "bom:master";
       if (get("edit") || (!b && (get("new") || get("master") || get("draft") || get("request")))) return "bom:edit";
+      if (b === "master") return "bom:master-one";
       return b ? "bom:one" : "bom";
     case "partners": return b === "prices" ? "partners:prices" : get("tab") === "customers" ? "partners:customers" : "partners";
     case "planning": return b === "import" ? "planning:import" : "planning";

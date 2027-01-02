@@ -11,7 +11,7 @@ import { stagingFor } from "@/server/services/stores";
 import { btnCls, Flash } from "@/components/flash";
 import { Badge, Mono } from "@/components/ui";
 import { Facts } from "../quality/check";
-import { takenOut } from "../quality/report";
+import { onDeviation, takenOut } from "../quality/report";
 import { headerBtnCls, ScrollArea } from "@/components/ui";
 import { DetailView } from "@/components/detail-view";
 import { CountLabelForm, StagingTable, type LabelLot, type StagingItem } from "@/components/stores-staging";
@@ -138,6 +138,7 @@ export async function StagingSection({ user, store, sp }: {
               <Facts items={[
                 ["Checked on", qaReport.at.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })], ["Inspector", qaReport.inspector],
                 ["Passed", qaReport.pass === null ? "Not recorded" : `${n(qaReport.pass)} ${qaReport.uom}`], ["Failed", qaReport.fail === null ? "Not recorded" : `${n(qaReport.fail)} ${qaReport.uom}`],
+                ...onDeviation(qaReport),
                 ["Failed went to", qaReport.regrind > 0 && qaReport.scrap > 0 ? `${n(qaReport.regrind)} to regrind, ${n(qaReport.scrap)} to scrap` : qaReport.action ? WENT[qaReport.action] : null],
                 ["Remarks", qaReport.remarks], ...takenOut(qaReport),
               ]} />

@@ -3,7 +3,9 @@ import { db as defaultDb } from "@/server/db";
 import { DomainError } from "./inventory";
 import { createItemIn } from "./masters";
 import { finishDrafts, saveBomDraftIn } from "./bom-drafts";
-import { bomTitle } from "./bom-view";
+import { bomTitle, shortName } from "./bom-view";
+import { standInGroups } from "./bom-editor";
+import { checkedItems } from "./qc-presets";
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
@@ -17,11 +19,14 @@ const MATERIAL = ["BOP", "PACKAGING"] as const;
 export interface MasterLineInput { itemId: string; qty: number; supplierId?: string | null }
 /** A component that isn't a part yet: it is created as a finished part with a BOM draft to finish. */
 export interface NewPartInput { code: string; name: string; qty: number }
+export interface MasterAltInput { forItemId: string; gradeId: string; maxPct: number | null }
 export interface SaveMasterInput {
   fgItemId?: string; // the assembly; or `newAssembly` to create it
   newAssembly?: { code: string; name: string };
   model?: string | null; defaultQty?: number | null; customerIds?: string[];
   lines: MasterLineInput[]; newParts?: NewPartInput[];
+  /** Approved grades that may stand in for the assembly's own inserts and packing, up to a % of each (null: all of it). Left out: kept as they are. */
+  alternates?: MasterAltInput[];
   userName?: string;
 }
 
@@ -65,19 +70,38 @@ export async function saveMasterBomIn(tx: Tx, input: SaveMasterInput) {
   const customerIds = input.customerIds && [...new Set(input.customerIds.filter(Boolean))];
   if (customerIds?.length && (await tx.customer.count({ where: { id: { in: customerIds } } })) !== customerIds.length) fail("One of the customers doesn't exist.");
 
+  const existing = await tx.masterBom.findUnique({ where: { fgItemId: fg.id }, include: { alternates: true } });
+  const own = new Set(lines.filter((l) => byId.get(l.itemId)!.category !== "FG").map((l) => l.itemId));
+  // Given ones are checked; kept ones of a material taken off the assembly are dropped.
+  const alternates: MasterAltInput[] = input.alternates ? await checkedAlternates(tx, input.alternates, own)
+    : (existing?.alternates ?? []).filter((a) => own.has(a.forItemId)).map((a) => ({ forItemId: a.forItemId, gradeId: a.gradeId, maxPct: a.maxPct === null ? null : Number(a.maxPct) }));
+
   const data = {
+    alternates: { create: alternates },
     model: input.model?.trim() || null, defaultQty: input.defaultQty ?? null,
     lines: { create: lines.map((l) => ({ itemId: l.itemId, qty: l.qty, supplierId: byId.get(l.itemId)!.category === "FG" ? null : l.supplierId || null })) },
     ...(customerIds && { customers: { create: customerIds.map((customerId) => ({ customerId })) } }),
   };
-  const existing = await tx.masterBom.findUnique({ where: { fgItemId: fg.id } });
   await finishDrafts(tx, "MASTER", fg.id);
   if (existing) {
     await tx.masterBomLine.deleteMany({ where: { masterBomId: existing.id } });
+    await tx.masterBomAlternate.deleteMany({ where: { masterBomId: existing.id } });
     if (customerIds) await tx.masterBomCustomer.deleteMany({ where: { masterBomId: existing.id } });
     return tx.masterBom.update({ where: { id: existing.id }, data, include: { lines: true } });
   }
   return tx.masterBom.create({ data: { fgItemId: fg.id, ...data }, include: { lines: true } });
+}
+
+/** Each stand-in is a grade QA approved for one of the assembly's own materials; one limit per material. */
+async function checkedAlternates(tx: Tx, alts: MasterAltInput[], own: Set<string>): Promise<MasterAltInput[]> {
+  const grades = new Map((await tx.equivalentGrade.findMany({ where: { id: { in: alts.map((a) => a.gradeId) } }, include: { group: { select: { itemId: true } } } })).map((g) => [g.id, g]));
+  for (const a of alts) {
+    const g = grades.get(a.gradeId);
+    if (!own.has(a.forItemId) || g?.group.itemId !== a.forItemId) fail("A stand-in is for a material that isn't in this assembly.");
+    if (g!.status !== "APPROVED") fail(`${g!.gradeName} isn't approved by QA yet, so it can't be allowed here.`);
+    if (a.maxPct !== null && !(a.maxPct > 0 && a.maxPct <= 100)) fail("A stand-in may replace above 0% and up to 100% of its material.", [`altPct_${a.forItemId}`]);
+  }
+  return [...new Map(alts.map((a) => [a.gradeId, a])).values()];
 }
 
 export const saveMasterBom = (input: SaveMasterInput, db: Db = defaultDb) => db.$transaction((tx) => saveMasterBomIn(tx, input));
@@ -102,12 +126,15 @@ export interface MasterRow {
   customers: { id: string; name: string }[];
   parts: { itemId: string; code: string; name: string; qty: number; state: PartState }[];
   materials: { itemId: string; code: string; name: string; category: string; uom: string; qty: number; supplier: string | null; supplierId: string | null; packSize: number | null }[];
+  /** Approved grades allowed for its own materials, up to a % of each (null: all of it). */
+  alternates: { forItemId: string; forCode: string; gradeId: string; name: string; supplier: string; approved: boolean; maxPct: number | null }[];
 }
 
 /** Every master BOM with its parts (and whether each has a BOM, a draft or nothing yet) and its own materials. */
 export async function masterBomRows(db: Db = defaultDb, where: Prisma.MasterBomWhereInput = {}): Promise<MasterRow[]> {
   const rows = await db.masterBom.findMany({
     where, include: {
+      alternates: { include: { grade: { include: { supplier: { select: { name: true } } } } } },
       fgItem: { select: { code: true, name: true } }, customers: { include: { customer: { select: { id: true, name: true } } } },
       lines: { include: { item: { include: { boms: { select: { id: true } }, bomDrafts: { where: { kind: "PART" }, select: { id: true } } } }, supplier: { select: { name: true } } } },
     },
@@ -122,6 +149,10 @@ export async function masterBomRows(db: Db = defaultDb, where: Prisma.MasterBomW
     materials: m.lines.filter((l) => l.item.category !== "FG").map((l) => ({
       itemId: l.itemId, code: l.item.code, name: l.item.name, category: l.item.category, uom: l.item.uom, qty: Number(l.qty), supplier: l.supplier?.name ?? null, supplierId: l.supplierId,
       packSize: l.item.packSize === null ? null : Number(l.item.packSize),
+    })),
+    alternates: m.alternates.map((a) => ({
+      forItemId: a.forItemId, forCode: m.lines.find((l) => l.itemId === a.forItemId)?.item.code ?? "", gradeId: a.gradeId, name: a.grade.gradeName, supplier: a.grade.supplier.name, approved: a.grade.status === "APPROVED",
+      maxPct: a.maxPct === null ? null : Number(a.maxPct),
     })),
   })).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true }));
 }
@@ -139,16 +170,25 @@ export async function usableStock(itemIds: string[], db: Db = defaultDb) {
 
 /** What the master editor chooses from: assemblies are finished parts with no moulding BOM; parts are any finished part that is not an assembly. */
 export async function masterFormOptions(db: Db = defaultDb) {
-  const [fg, materials, suppliers, customers, prices] = await Promise.all([
-    db.item.findMany({ where: { category: "FG", active: true }, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, boms: { select: { id: true } }, masterBom: { select: { id: true } }, bomDrafts: { where: { kind: "PART" }, select: { id: true } } } }),
+  const [fg, materials, suppliers, customers, prices, groups, checked] = await Promise.all([
+    db.item.findMany({ where: { category: "FG", active: true }, orderBy: { code: "asc" }, select: {
+      id: true, code: true, name: true, masterBom: { select: { id: true } }, bomDrafts: { where: { kind: "PART" }, select: { id: true } },
+      boms: { select: { id: true, lines: { where: { pct: { not: null } }, orderBy: { pct: "desc" }, select: { pct: true, item: { select: { code: true, name: true } } } } } },
+    } }),
     db.item.findMany({ where: { category: { in: ["BOP", "PACKAGING"] }, active: true }, orderBy: { code: "asc" }, select: { id: true, code: true, name: true, category: true, uom: true } }),
     db.supplier.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
     db.customer.findMany({ where: { active: true }, orderBy: { name: "asc" }, select: { id: true, code: true, name: true } }),
     db.priceMaster.findMany({ select: { itemId: true, supplierId: true } }),
+    standInGroups(db), checkedItems(db),
   ]);
+  const presets = new Map(checked.map((i) => [i.id, i.presets])), named = (p?: { name: string; draft: boolean }) => (p && !p.draft ? p.name : null);
   return {
     assemblies: fg.filter((i) => i.boms.length === 0).map(({ id, code, name }) => ({ id, code, name })),
-    parts: fg.filter((i) => !i.masterBom).map((i) => ({ id: i.id, code: i.code, name: i.name, state: i.boms.length ? "bom" as const : i.bomDrafts.length ? "draft" as const : "none" as const })),
-    materials, suppliers, customers, prices,
+    parts: fg.filter((i) => !i.masterBom).map((i) => ({
+      id: i.id, code: i.code, name: i.name, state: i.boms.length ? "bom" as const : i.bomDrafts.length ? "draft" as const : "none" as const,
+      bomId: i.boms[0]?.id ?? null, blend: i.boms[0]?.lines.map((l) => `${shortName(l.item)} ${Number(l.pct)}%`).join(" · ") ?? "", firstQc: named(presets.get(i.id)?.FIRST_QC),
+    })),
+    materials: materials.map((m) => ({ ...m, category: m.category as string, iqc: named(presets.get(m.id)?.IQC) })), suppliers, customers, prices, groups,
+    qcOf: Object.fromEntries(checked.filter((i) => i.category === "FG").map((i) => [i.id, i.presets])),
   };
 }
