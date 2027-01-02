@@ -115,7 +115,7 @@ export async function itemPlan(itemId: string, opts: { horizonDays: number; scra
 async function makePlan(itemId: string, horizonEnd: Date, qty: number, scrapPct: number, now: Date, db: Db): Promise<MakePlan> {
   const [demand, stock, slots, bom, changeMin] = await Promise.all([
     db.demandLine.findMany({ where: { fgItemId: itemId, dueDate: { lte: horizonEnd } }, include: { customer: true, customerPo: { select: { poNumber: true } } }, orderBy: [{ dueDate: "asc" }, { createdAt: "asc" }] }),
-    db.stockBalance.findMany({ where: { qty: { gt: 0 }, lot: { itemId, qcStatus: "APPROVED" } }, select: { qty: true } }),
+    db.stockBalance.findMany({ where: { qty: { gt: 0 }, lot: { itemId, qcStatus: { in: ["APPROVED", "DEVIATED"] } } }, select: { qty: true } }),
     db.planSlot.findMany({ where: { kind: "JOB", fgItemId: itemId, endAt: { gt: now } } }),
     db.bom.findUnique({ where: { fgItemId: itemId }, include: { mould: { include: { runTimes: true } }, lines: { include: { item: true } } } }),
     getMouldChangeMin(db),

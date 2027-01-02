@@ -96,6 +96,7 @@ export interface LabelLot {
   supplier: string; make: string | null; receivedAt: string; bins: { code: string; label: string }[]; suggested: string | null;
   /** WIP store: the FG store's bins, for "Release to FG" beside "Put away in WIP" (`bins`). */
   release?: { code: string; label: string }[];
+  /** What its BOM adds at assembly: it is put away in WIP first, and can't skip to FG. */ adds?: string;
   /** Moulded parts not boxed yet (WIP store): one label for the whole lot, never split into packs. */
   whole?: boolean;
 }
@@ -147,6 +148,7 @@ export function CountLabelForm({ lots, back, action }: { lots: LabelLot[]; back:
               ))}
             </div>
           )}
+          {l.adds && <p className="text-[13px] text-ink-2">Goes to assembly next, for {l.adds}. Put it away in WIP, then send it from Release.</p>}
           <div className="grid gap-3 md:grid-cols-4">
             <div className="text-[13px] font-semibold">Expected<div className="mt-1 flex min-h-11 items-center font-mono font-normal">{n(l.qty)} {l.uom}</div></div>
             <label className="text-[13px] font-semibold">Counted ({l.uom})

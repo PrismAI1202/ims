@@ -59,7 +59,7 @@ export function QcReportTable({ rows, base }: { rows: QcReport[]; base: string }
     { key: "when", header: "Date", card: "meta", cell: (r) => day(r.at) },
     { key: "lot", header: "Lot or booking", mono: true, card: "meta", cell: (r) => r.lotNumber },
     { key: "item", header: "Item", card: "title", cell: (r) => <Item code={r.code} name={r.name} /> },
-    { key: "pass", header: "Passed", align: "right", card: "meta", cell: (r) => (r.pass === null ? "—" : n(r.pass)) },
+    { key: "pass", header: "Passed", align: "right", card: "meta", cell: (r) => (r.pass === null ? "—" : <>{n(r.pass)}{r.deviated > 0 && <span className="block text-xs text-warn-ink">{n(r.deviated)} on deviation</span>}</>) },
     { key: "fail", header: "Failed", align: "right", card: "meta", cell: (r) => (r.fail === null ? "—" : <span className={r.fail ? "font-semibold text-danger-ink" : ""}>{n(r.fail)}</span>) },
     { key: "went", header: "Failed went to", card: "meta", cell: (r) => wentTo(r) ?? "—" },
     { key: "by", header: "Inspector", card: "meta", cell: (r) => r.inspector ?? "—" },

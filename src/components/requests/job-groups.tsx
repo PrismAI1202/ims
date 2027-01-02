@@ -57,12 +57,12 @@ function Row({ job: j, now, ticked, onTick, href }: { job: JobRow; now: number; 
       {ask && <label className="flex w-13 flex-none cursor-pointer items-start justify-center pt-3.5"><input type="checkbox" className={box} checked={ticked} onChange={(e) => onTick([j.id], e.target.checked)} aria-label={`Pick ${j.machine}, ${j.part.name}, ${fmtMoment(j.start)}`} /></label>}
       <Link href={href} scroll={false} prefetch={false} className={cn("grid min-w-0 flex-1 gap-x-6 gap-y-2 py-3 pr-4 text-sm hover:bg-surface-sunken focus-visible:-outline-offset-2 md:grid-cols-[11rem_minmax(0,1fr)_minmax(0,1.3fr)_9rem_1rem]", !ask && "pl-4")}>
         <span className="flex flex-col">
-          <span><b className="font-semibold">{j.machine}</b> <span className="text-ink-2">{j.running ? `ends ${inTime(j.end, now)}` : `starts ${inTime(j.start, now)}`}</span></span>
-          <span className="text-[13px] text-ink-3">{j.running ? `Until ${fmtMoment(j.end)}` : fmtMoment(j.start)}</span>
+          <span><b className="font-semibold">{j.machine}</b> <span className="text-ink-2">{j.missed ? "not started" : j.running ? `ends ${inTime(j.end, now)}` : `starts ${inTime(j.start, now)}`}</span></span>
+          <span className="text-[13px] text-ink-3">{j.missed ? `Planned for ${fmtMoment(j.start)}` : j.running ? `Until ${fmtMoment(j.end)}` : fmtMoment(j.start)}</span>
         </span>
         <span className="flex min-w-0 flex-col">
           <span className="font-semibold">{j.part.name} <span className="font-normal text-ink-3">{j.run}</span></span>
-          <span className="text-[13px] text-ink-2">{num(j.qty)} parts, {j.orders.length ? j.po : "for stock"}{due && <>, <span className={cn("whitespace-nowrap", j.end > dueEnd(due) && "font-semibold text-danger-ink")}>due {fmtDate(due)}</span></>}</span>
+          <span className="text-[13px] text-ink-2">{num(j.qty)} parts, {j.pos.length ? j.po : "for stock"}{due && <>, <span className={cn("whitespace-nowrap", j.end > dueEnd(due) && "font-semibold text-danger-ink")}>due {fmtDate(due)}</span></>}</span>
         </span>
         <span className="text-[13px] text-ink-2">
           {j.state === "more" && <b className="font-semibold text-warn-ink">{num(j.change)} parts added. </b>}

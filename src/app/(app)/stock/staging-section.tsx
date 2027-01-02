@@ -6,10 +6,12 @@ import { db } from "@/server/db";
 import { can, canView } from "@/server/auth/permissions";
 import { returnSourceLabel, storeOfLocation, type StoreDef } from "@/lib/stores";
 import { defaultPackSize, stageOf, waitingOf } from "@/lib/staging";
+import { assemblyPartsOf, passedAfterAssembly } from "@/server/services/assembly-parts";
 import { stagingFor } from "@/server/services/stores";
 import { btnCls, Flash } from "@/components/flash";
 import { Badge, Mono } from "@/components/ui";
 import { Facts } from "../quality/check";
+import { onDeviation, takenOut } from "../quality/report";
 import { headerBtnCls, ScrollArea } from "@/components/ui";
 import { DetailView } from "@/components/detail-view";
 import { CountLabelForm, StagingTable, type LabelLot, type StagingItem } from "@/components/stores-staging";
@@ -32,6 +34,8 @@ export async function StagingSection({ user, store, sp }: {
     db.location.findMany({ where: { type: "STORAGE", active: true }, orderBy: { code: "asc" } }),
     db.stockBalance.findMany({ where: { qty: { gt: 0 }, location: { type: "STORAGE" } }, select: { location: { select: { code: true } }, lot: { select: { item: { select: { code: true } } } } } }),
   ]);
+  // Moulded parts whose BOM adds something at assembly can't skip to FG.
+  const [adds, assembled] = store.kind === "WIP" ? await Promise.all([assemblyPartsOf(rows.map((r) => r.itemId)), passedAfterAssembly(rows.map((r) => r.lotId))]) : [new Map<string, never>(), new Set<string>()];
   const canStore = can(user, "stock.transfer");
   // Moulded parts are checked under First QC, everything else under IQC; a done check opens its report.
   const tabs = canView(user, "quality") ? qualityTabs(user.permissions) : [];
@@ -87,7 +91,7 @@ export async function StagingSection({ user, store, sp }: {
       supplier: r.returnSource ? `Return · ${returnSourceLabel(r.returnSource)}` : r.supplier ?? "In-house", make: r.make, receivedAt: r.receivedAt.toISOString(),
       bins: ordered,
       suggested: ordered[0]?.code ?? null,
-      ...(store.kind === "WIP" && { release: binChoices(fgBins, r.itemCode, inBins) }),
+      ...(store.kind === "WIP" && (adds.has(r.itemId) && !assembled.has(r.lotId) ? { adds: adds.get(r.itemId)!.map((a) => a.name).join(", ") } : { release: binChoices(fgBins, r.itemCode, inBins) })),
     };
   });
 
@@ -134,11 +138,13 @@ export async function StagingSection({ user, store, sp }: {
               <Facts items={[
                 ["Checked on", qaReport.at.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })], ["Inspector", qaReport.inspector],
                 ["Passed", qaReport.pass === null ? "Not recorded" : `${n(qaReport.pass)} ${qaReport.uom}`], ["Failed", qaReport.fail === null ? "Not recorded" : `${n(qaReport.fail)} ${qaReport.uom}`],
+                ...onDeviation(qaReport),
                 ["Failed went to", qaReport.regrind > 0 && qaReport.scrap > 0 ? `${n(qaReport.regrind)} to regrind, ${n(qaReport.scrap)} to scrap` : qaReport.action ? WENT[qaReport.action] : null],
-                ["Remarks", qaReport.remarks],
+                ["Remarks", qaReport.remarks], ...takenOut(qaReport),
               ]} />
               <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
               <p className="mr-auto text-sm text-ink-2">{qaRow.qc === "REJECTED" ? "Rejected: it goes back to the supplier or to scrap, not into a bin."
+                : qaRow.returnSource && qaRow.category === "BOP" ? "These were taken out of parts that failed this check, before the plastic was reground. Count, label and put them away here."
                 : qaRow.returnSource ? `This ${store.kind === "REGRIND" ? "regrind" : "lot"} came back from this check (what failed it). ${store.kind === "REGRIND" ? "Weigh" : "Count"}, label and put it away here.`
                 : "Passed by QA: count, label and put it away here."}</p>
                 {qaItem.next.kind === "count" && canStore && <Link href={`${base}&label=${encodeURIComponent(qaRow.lotNumber)}`} className={btnCls}>{store.kind === "REGRIND" ? "Weigh & label" : "Count & label"}</Link>}
@@ -146,7 +152,7 @@ export async function StagingSection({ user, store, sp }: {
               </div>
             </div>
           ) : (
-            <p className="rounded-[14px] bg-white p-4 text-sm text-ink-2">{qaRow.qc === "APPROVED" || qaRow.qc === "DEVIATED" ? "Released without a QC report on file (made before reports were kept, or not checked at this stage)." : "No QC report on file for this lot."}</p>
+            <p className="rounded-[14px] bg-white p-4 text-sm text-ink-2">{qaRow.returnSource && qaRow.reportRef?.startsWith("PB-") ? `This came back from press rejects of ${qaRow.reportRef}, which QA decided on.` : qaRow.qc === "APPROVED" || qaRow.qc === "DEVIATED" ? "Released without a QC report on file (made before reports were kept, or not checked at this stage)." : "No QC report on file for this lot."}</p>
           )}
         </DetailView>
       ) : receiving ? (

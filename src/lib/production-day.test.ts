@@ -33,6 +33,8 @@ describe("jobStatus", () => {
   });
   it("asks for an answer once the time is over, and then shows it", () => {
     expect(jobStatus(run("1", 0, 11), null, 900, NOW, 480)).toBe("over");
+    expect(jobStatus(run("1", 0, 11), null, 0, NOW, 480, DAY0)).toBe("over");
+    expect(jobStatus(run("1", 0, 11), null, 0, NOW, 480)).toBe("notStarted"); // nobody started it: nothing to answer
     expect(jobStatus(run("1", 0, 11), null, 1000, NOW, 480)).toBe("done");
     expect(jobStatus(run("1", 0, 11), "DONE", 1000, NOW, 480)).toBe("done");
     expect(jobStatus(run("1", 13, 14), "NOT_DONE", 0, NOW, 480)).toBe("notDone");
@@ -112,7 +114,7 @@ describe("planBadge", () => {
     expect([at("JOB", 2000, 3000), at("JOB", 0, 2000, {}), at("JOB", 0, 2000), at("JOB", 0, 2000, { started: true })]).toEqual(["Waiting", "Not started", "Not started", "Running now"]);
   });
   it("asks for an answer only on a job, once its time has passed with parts missing", () => {
-    expect([at("JOB", 0, 900, { made: 40 }), at("JOB", 0, 900, { made: 100 }), at("PM", 0, 900), at("TRIAL", 0, 900)]).toEqual(["Needs an answer", "Done", "Ended", "Ended"]);
+    expect([at("JOB", 0, 900, { made: 40, started: true }), at("JOB", 0, 900), at("JOB", 0, 900, { made: 100 }), at("PM", 0, 900), at("TRIAL", 0, 900)]).toEqual(["Needs an answer", "Not started", "Done", "Ended", "Ended"]);
   });
   it("shows the answer once there is one, and maintenance as running by the clock", () => {
     expect([at("JOB", 0, 2000, { result: "NOT_DONE" }), at("JOB", 0, 900, { result: "DONE" }), at("PM", 0, 2000)]).toEqual(["Not done", "Done", "Running now"]);

@@ -49,7 +49,7 @@ export async function boxSizes(db: Db = defaultDb, fgItemId?: string): Promise<M
 async function looseLots(db: Db, fgItemId?: string) {
   const [balances, boxed] = await Promise.all([
     db.stockBalance.findMany({
-      where: { qty: { gt: 0 }, lot: { itemId: fgItemId, item: { category: "FG" }, qcStatus: "APPROVED" } }, orderBy: { lot: { receivedAt: "asc" } },
+      where: { qty: { gt: 0 }, lot: { itemId: fgItemId, item: { category: "FG" }, qcStatus: { in: ["APPROVED", "DEVIATED"] } } }, orderBy: { lot: { receivedAt: "asc" } },
       select: { qty: true, lotId: true, locationId: true, location: { select: { code: true, type: true, rack: true, store: true, active: true } }, lot: { select: { lotNumber: true, itemId: true, pdiStatus: true, pdiNote: true, pdiAt: true, receivedAt: true, item: { select: { code: true, name: true } }, parentLot: { select: { lotNumber: true } } } } },
     }),
     db.fgBox.groupBy({ by: ["lotId", "locationId"], where: { status: "IN_STOCK", lot: { itemId: fgItemId } }, _sum: { qty: true } }),

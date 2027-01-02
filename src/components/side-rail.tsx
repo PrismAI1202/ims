@@ -113,3 +113,30 @@ export function RailLayout({ folded, children, ...rail }: RailProps & { folded: 
     </div>
   );
 }
+
+/** A second strip beside the left panel, for a part made of a few lists of its own. Under the wide layout it is a row above the list. */
+export function SubRail({ name, items, open, children }: { name: string; items: (RailItem & { href: string })[]; open: string; children: React.ReactNode }) {
+  return (
+    <div className="xl:-m-6 xl:flex xl:min-h-[calc(100dvh-6.25rem)] print:m-0">
+      <nav aria-label={name} className="hidden w-52 flex-none border-r border-line bg-surface xl:block print:hidden">
+        <ul className="sticky top-[6.25rem] space-y-0.5 px-2 py-3">
+          {items.map((s) => (
+            <li key={s.key}>
+              <Link href={s.href} aria-current={s.key === open ? "page" : undefined} className={cn("relative block rounded-lg px-3 py-2 transition-colors duration-150 motion-reduce:transition-none", s.key === open ? "bg-primary-soft" : "hover:bg-surface-sunken")}>
+                {s.key === open && <span aria-hidden className="absolute inset-y-0 left-0 w-1 rounded-l-lg bg-primary" />}
+                <span className="flex items-baseline justify-between gap-2"><span className={s.key === open ? "font-semibold text-ink" : "font-medium text-ink-2"}>{s.title}</span>{s.count !== undefined && <span className="text-[13px] tabular-nums text-ink-3">{s.count}</span>}</span>
+                {s.note && <span className="block text-xs text-ink-3">{s.note}</span>}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      <div className="min-w-0 flex-1 space-y-4 xl:p-6 print:p-0">
+        <nav aria-label={name} className="flex gap-x-6 border-b border-line xl:hidden print:hidden">
+          {items.map((s) => <Link key={s.key} href={s.href} aria-current={s.key === open ? "page" : undefined} className={cn("flex min-h-11 items-center gap-1.5 border-b-[3px] text-[15px]", s.key === open ? "border-primary font-semibold text-ink" : "border-transparent font-medium text-ink-2")}>{s.title}{s.count !== undefined && ` (${s.count})`}</Link>)}
+        </nav>
+        {children}
+      </div>
+    </div>
+  );
+}

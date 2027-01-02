@@ -3,6 +3,7 @@ import { can, canView } from "@/server/auth/permissions";
 import { requireView } from "@/server/auth/guard";
 import { GROUP_CATEGORIES, listGroups } from "@/server/services/equivalents";
 import { CrumbTail } from "@/components/breadcrumbs";
+import { BomsFrame } from "@/components/bom/boms-frame";
 import { Flash } from "@/components/flash";
 import type { PickItem } from "@/components/equivalents/grade-items-field";
 import { GroupList } from "@/components/equivalents/group-list";
@@ -31,13 +32,13 @@ export default async function EquivalentsPage({ searchParams }: { searchParams: 
   ]);
   const g = id ? groups.find((x) => x.id === id) : undefined;
   return (
-    <div className="flex flex-col gap-6">
+    <BomsFrame user={user} open="groups">
       <SavedMessage />
       <Flash error={error ?? (id && !g ? "That group doesn't exist any more." : undefined)} />
       {g ? <>
         <CrumbTail items={[{ label: "Equivalent groups", href: "/bom/groups" }, { label: g.name }]} />
         <GroupView key={g.id} g={g} manage={manage} review={review} category={g.category} items={picks.items} suppliers={suppliers} />
       </> : <GroupList groups={groups} manage={manage} masters={canView(user, "masters")} free={picks.free} items={picks.items} />}
-    </div>
+    </BomsFrame>
   );
 }

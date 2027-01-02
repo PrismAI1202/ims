@@ -1,24 +1,29 @@
+import { PdirSheet } from "@/components/dispatch/pdir-sheet";
 import { PrintButton } from "@/components/print-button";
 import { CrumbTail } from "@/components/breadcrumbs";
 import { notFound } from "next/navigation";
 import { db } from "@/server/db";
 import { requireViewWith } from "@/server/auth/guard";
 import { challanData } from "@/server/services/dispatch";
+import { pdirReport } from "@/server/services/pdir";
 
 export const instant = false;
 
 const money = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+/** The delivery challan and packing list, with the load's inspection report beside it when QA has checked it: print both, or one. */
 export default async function ChallanPage({ params }: { params: Promise<{ id: string }> }) {
   await requireViewWith("orders", "dispatch.manage");
   const { id } = await params;
   if (!(await db.dispatch.findUnique({ where: { id }, select: { id: true } }))) notFound();
   const { dispatch: d, date, items, eway, company, pos, poOf } = await challanData(id);
+  const report = await pdirReport(id), pdir = report?.lots.some((l) => l.status !== "PENDING") ? report : null;
 
   return (
-    <div className="max-w-4xl space-y-5 rounded-lg border bg-white p-6 text-sm text-black print:border-0 print:p-0">
+    <div className={pdir ? "grid items-start gap-4 xl:grid-cols-2 print:block" : ""}>
+    <div className={`max-w-4xl space-y-5 rounded-lg border bg-white p-6 text-sm text-black print:border-0 print:p-0 ${pdir ? "in-data-[print-only=report]:print:hidden" : ""}`}>
       <CrumbTail items={[{ label: "Dispatches", href: "/orders?kind=dispatch" }, { label: d.dcNumber, href: `/dispatch/${d.id}` }, { label: "Delivery challan" }]} />
-      <div className="flex justify-end print:hidden"><PrintButton>Print challan</PrintButton></div>
+      <div className="flex flex-wrap justify-end gap-2 print:hidden">{pdir && <PrintButton>Print both</PrintButton>}<PrintButton only={pdir ? "challan" : undefined}>Print challan</PrintButton></div>
       <div className="flex justify-between border-b pb-3">
         <div>
           <div className="text-lg font-bold">{company.name}</div>
@@ -81,6 +86,13 @@ export default async function ChallanPage({ params }: { params: Promise<{ id: st
       )}
 
       <div className="grid grid-cols-2 gap-8 pt-10 text-xs text-slate-600"><div className="border-t pt-1">Prepared by</div><div className="border-t pt-1">Received by (signature &amp; stamp)</div></div>
+    </div>
+    {pdir && (
+      <div className="max-w-4xl space-y-5 rounded-lg border bg-white p-6 text-sm text-black in-data-[print-only=challan]:print:hidden print:break-before-page print:border-0 print:p-0 in-data-[print-only=report]:print:break-before-auto">
+        <div className="flex justify-end print:hidden"><PrintButton only="report">Print report</PrintButton></div>
+        <PdirSheet report={pdir} />
+      </div>
+    )}
     </div>
   );
 }

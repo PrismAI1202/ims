@@ -4,11 +4,17 @@ import { checkAssembly } from "@/server/services/assembly";
 import { requirePermission, runAction } from "@/server/auth/guard";
 import { DomainError, recordQc } from "@/server/services/inventory";
 import { saveUpload } from "@/server/services/storage";
+import { STUCK_PARTS } from "@/lib/bop-recovery";
 import { splitPressRejects } from "@/server/services/scrap";
 import { type BoxDecision, decideFirstQc, decidePdiCheck, returnRejectedLot, scrapRejectedLot } from "@/server/services/quality";
 import { reopenQc } from "@/server/services/qc-edit";
 import { readyFromLot } from "@/server/services/fg-view";
 import { decidePdir } from "@/server/services/pdir";
+import { db } from "@/server/db";
+import { uploadFrom } from "@/server/upload-form";
+import { presetFor, type ActivePreset } from "@/server/services/qc-presets";
+import { readAnswers, type CheckAnswer } from "@/lib/qc-checks";
+import { readPresetAnswers, type PresetStage } from "@/lib/qc-presets";
 import { PDIR_CHECKS } from "@/lib/pdir";
 import { returnToVendor } from "@/server/services/rtv";
 import { pushAfter } from "@/server/push";
@@ -23,24 +29,55 @@ const n = (x: number) => x.toLocaleString("en-IN");
 const went = (regrind: number, scrap: number) =>
   regrind + scrap > 0 && `${n(regrind + scrap)} failed: ${[regrind > 0 && `${n(regrind)} to regrind`, scrap > 0 && `${n(scrap)} to scrap`].filter(Boolean).join(", ")}.`;
 
+const dev = (deviated: number) => (deviated > 0 ? `, ${n(deviated)} of them on deviation,` : "");
+
 const tellStore = (userId: string, lotNumber: string, store: "rm" | "wip") =>
   pushAfter({ view: "stock", perm: "stock.transfer", exceptUserId: userId }, { title: "Lot to count and store", body: `${lotNumber} passed QC and is in staging.`, url: `/stock?store=${store}&view=staging`, tag: "putaway" });
 
 const tellReturn = (userId: string, lotNumber: string) =>
   pushAfter({ view: "quality", perm: "rtv.manage", exceptUserId: userId }, { title: "Lot to send back", body: `${lotNumber} failed IQC. Return it to the supplier.`, url: checkHref("inward", lotNumber), tag: "rtv" });
 
-/** Failed parts as posted by <PartsCheck> and <PressSplit>: for regrind and for scrap, full boxes of `boxSize` plus loose parts. */
-function failedParts(f: FormData) {
-  const size = Number(f.get("boxSize") || 0);
-  const of = (kind: "regrind" | "scrap") => {
-    const boxes = Number(f.get(`${kind}Boxes`) || 0), loose = Number(f.get(`${kind}Loose`) || 0);
-    for (const [v, name] of [[boxes, `${kind}Boxes`], [loose, `${kind}Loose`]] as const) {
-      if (!Number.isInteger(v) || v < 0) throw new DomainError("Enter boxes and parts as whole numbers.", [name]);
-    }
-    if (boxes > 0 && (!Number.isInteger(size) || size <= 0)) throw new DomainError("Enter how many parts are in a box.", ["boxSize"]);
-    return boxes * size + loose;
+/** The check as posted by the rows of parts-check.tsx: failed parts for regrind and for scrap, and those accepted with deviation. */
+function partsOf(f: FormData) {
+  const of = (name: string) => {
+    const v = Number(f.get(name) || 0);
+    if (!Number.isInteger(v) || v < 0) throw new DomainError("Enter parts as whole numbers.", [name]);
+    return v;
   };
-  return { regrind: of("regrind"), scrap: of("scrap"), reason: text(f, "reason") };
+  // Bought-out parts taken out before regrind: how many came out good, how many couldn't come out, and the parts those are in.
+  const each = (start: string) => Object.fromEntries([...f.entries()].flatMap(([k, v]) => (k.startsWith(start) && String(v).trim() !== "" ? [[k.slice(start.length), Number(v)] as const] : [])));
+  const good = each("bopGood_");
+  return { regrind: of("regrindLoose"), scrap: of("scrapLoose"), deviated: of("deviated"), deviationNote: text(f, "deviationNote"), reason: text(f, "reason"), bopsOut: Object.keys(good).length ? good : undefined, stuck: { items: each("bopStuck_"), parts: Number(f.get(STUCK_PARTS) || 0) } };
+}
+
+/** The checklist as answered: the item's QC preset for this check, else the standard list. Nothing is saved until every check is answered. */
+async function answersOf(f: FormData, stage: PresetStage, lot: { id: string } | { lotNumber: string }): Promise<{ checks: CheckAnswer[] | undefined; preset: ActivePreset | null }> {
+  const row = await db.lot.findUnique({ where: lot, select: { itemId: true } });
+  if (!row) throw new DomainError("This lot no longer exists. Refresh the page.");
+  const preset = await presetFor(row.itemId, stage);
+  if (text(f, "preset") !== (preset ? `${preset.id}:${preset.version}` : "")) throw new DomainError("The QC preset of this item was changed while you were checking. Refresh the page to get the new checks.");
+  if (!preset) {
+    if (stage === "IQC" || stage === "PDI") return { checks: undefined, preset };
+    const answers = readAnswers(stage, (k) => f.get(k));
+    if (!answers) throw new DomainError("Tick or cross every check.");
+    return { checks: answers, preset };
+  }
+  const answers = readPresetAnswers(preset.checks, (k) => f.get(k));
+  if (!answers) throw new DomainError("Answer every check.");
+  for (const a of answers) {
+    if (a.ok || !preset.checks.find((c) => c.key === a.key)?.photo) continue;
+    try { a.photo = await uploadFrom(f, `photo_${a.key}`); } catch (e) { throw e instanceof DomainError ? new DomainError(e.message, [`photo_${a.key}`]) : new DomainError("The photo could not be saved.", [`photo_${a.key}`]); }
+    if (!a.photo) throw new DomainError(`Add a photo of what is wrong: ${a.label}.`, [`photo_${a.key}`]);
+  }
+  return { checks: answers, preset };
+}
+
+/** What the store has to do about what came out good, and the word of it for the message. */
+function tellTakenOut(userId: string, bopsOut: Record<string, number> | undefined) {
+  const good = Object.values(bopsOut ?? {}).reduce((a, x) => a + x, 0);
+  if (!(good > 0)) return false;
+  pushAfter({ view: "stock", perm: "stock.transfer", exceptUserId: userId }, { title: "BOPs to count and store", body: `${n(good)} taken out of rejected parts are in staging.`, url: "/stock?store=rm&view=staging", tag: "putaway" });
+  return `${n(good)} good BOPs taken out are in staging for the store.`;
 }
 
 /** What was decided about each packed box (`box_<code>`); one that passes needs nothing. */
@@ -58,8 +95,9 @@ export async function decideInward(formData: FormData) {
   return runAction(backOr(formData, qualityHref("inward")), () => message, async () => {
     if (!["APPROVED", "REJECTED", "DEVIATED"].includes(decision)) throw new DomainError("Choose a decision.");
     if (decision === "REJECTED" && reject !== "RETURN" && reject !== "SCRAP") throw new DomainError("Choose whether the rejected lot goes back to the supplier or to scrap.");
+    const done = await answersOf(formData, "IQC", { id: text(formData, "lotId") });
     // A test left blank needs a note saying why (not applicable to this material, no instrument today, from the COA), so a lot is never passed on nothing.
-    const blank = (["mfi", "moisture", "density", "tensile"] as const).filter((k) => text(formData, k) === "");
+    const blank = done.preset ? [] : (["mfi", "moisture", "density", "tensile"] as const).filter((k) => text(formData, k) === "");
     if (blank.length > 0 && text(formData, "remarks").length < 3) {
       throw new DomainError(blank.length === 4 ? "No test results were entered. Enter them, or write a note saying why." : "Some tests are empty. Fill them in, or write a note saying why.", ["remarks", ...blank]);
     }
@@ -76,11 +114,12 @@ export async function decideInward(formData: FormData) {
     const lot = await recordQc({
       coaUrl, lotId: text(formData, "lotId"), decision, rejectAction: decision === "REJECTED" ? reject : undefined,
       mfi: num(formData.get("mfi")), moisturePct: num(formData.get("moisture")), density: num(formData.get("density")), tensile: num(formData.get("tensile")),
-      remarks: text(formData, "remarks") || undefined, userId: user.id,
+      remarks: text(formData, "remarks") || undefined, failedQty: decision === "REJECTED" ? undefined : num(formData.get("failedQty")), ...done, userId: user.id,
     });
     const saved = `Report ${lot.reportNumber} saved.`;
     if (decision !== "REJECTED") {
-      message = `${lot.lotNumber} ${decision === "DEVIATED" ? "passed on deviation" : "approved"}. It is in staging for the store to count, label and bin. ${saved}`;
+      message = `${lot.lotNumber} ${decision === "DEVIATED" ? "passed on deviation" : "approved"}. It is in staging for the store to count, label and bin. ${lot.failed > 0 ? `${n(lot.failed)} that failed ${lot.sentBack ? `is lot ${lot.sentBack}, to send back to the supplier` : "was scrapped"}. ` : ""}${saved}`;
+      if (lot.sentBack) tellReturn(user.id, lot.sentBack);
       tellStore(user.id, lot.lotNumber, "rm");
     } else if (reject === "SCRAP") {
       message = `${lot.lotNumber} rejected and scrapped. ${saved}`;
@@ -123,10 +162,10 @@ export async function checkMoulded(formData: FormData) {
   const user = await requirePermission("scrap.approve");
   let message = "";
   return runAction(backOr(formData, qualityHref("firstqc")), () => message, async () => {
-    const lotNumber = text(formData, "lot"), f = failedParts(formData);
-    const r = await decideFirstQc({ lotNumber, ...f, userId: user.id });
-    message = [r.pass > 0 && `${n(r.pass)} passed and are in WIP staging for the store.`, went(r.regrind, r.scrap), `Report ${r.report} saved.`].filter(Boolean).join(" ");
-    if (r.pass > 0) tellStore(user.id, lotNumber, "wip");
+    const lotNumber = text(formData, "lot"), f = partsOf(formData), done = await answersOf(formData, "FIRST_QC", { lotNumber });
+    const r = await decideFirstQc({ lotNumber, ...f, checked: Number(formData.get("checked") || 0), ...done, userId: user.id });
+    message = [r.pass > 0 && `${n(r.pass)} passed${dev(r.deviated)}${r.lotNumber === lotNumber ? "" : ` as lot ${r.lotNumber}`} and are in WIP staging for the store.`, went(r.regrind, r.scrap), tellTakenOut(user.id, f.bopsOut), r.left > 0 && `${n(r.left)} of ${lotNumber} still wait for QC.`, `Report ${r.report} saved.`].filter(Boolean).join(" ");
+    if (r.pass > 0) tellStore(user.id, r.lotNumber, "wip");
   });
 }
 
@@ -135,9 +174,9 @@ export async function decidePressRejects(formData: FormData) {
   const user = await requirePermission("scrap.approve");
   let message = "";
   return runAction(qualityHref("firstqc"), () => message, async () => {
-    const { regrind, scrap } = failedParts(formData);
-    const r = await splitPressRejects({ bookingId: text(formData, "bookingId"), regrind, scrap, note: text(formData, "note") || undefined, userId: user.id });
-    message = [regrind > 0 && `${n(regrind)} sent to regrind; their weight was added to regrind stock.`, scrap > 0 && `${n(scrap)} scrapped.`, r.left > 0 && `${n(r.left)} still to decide.`].filter(Boolean).join(" ");
+    const f = partsOf(formData);
+    const r = await splitPressRejects({ bookingId: text(formData, "bookingId"), regrind: f.regrind, scrap: f.scrap, bopsOut: f.bopsOut, stuck: f.stuck, note: text(formData, "note") || undefined, userId: user.id });
+    message = [r.regrind > 0 && `${n(r.regrind)} sent to regrind; their weight was added to regrind stock.`, tellTakenOut(user.id, f.bopsOut), r.scrap > 0 && `${n(r.scrap)} scrapped.`, r.left > 0 && `${n(r.left)} still to decide.`].filter(Boolean).join(" ");
   });
 }
 
@@ -145,14 +184,14 @@ export async function checkAssembled(formData: FormData) {
   const user = await requirePermission("pdi.release");
   let message = "";
   return runAction(qualityHref("finalqc"), () => message, async () => {
-    const from = text(formData, "lot"), f = failedParts(formData), checked = Number(formData.get("checked") || 0), fail = f.regrind + f.scrap;
+    const from = text(formData, "lot"), f = partsOf(formData), done = await answersOf(formData, "FINAL_QC", { lotNumber: from }), checked = Number(formData.get("checked") || 0), fail = f.regrind + f.scrap;
     if (!Number.isInteger(checked) || checked <= 0) throw new DomainError("Enter how many parts you checked.", ["checked"]);
     if (fail > checked) throw new DomainError("More parts failed than were checked.", ["regrindLoose", "scrapLoose"]);
     const good = checked - fail;
-    const r = await checkAssembly({ lotNumber: from, good, bad: fail, badRegrind: f.regrind, reason: f.reason, finalQc: true, userId: user.id });
+    const r = await checkAssembly({ lotNumber: from, good, bad: fail, badRegrind: f.regrind, bopsOut: f.bopsOut, stuck: f.stuck, reason: f.reason, deviated: f.deviated, deviationNote: f.deviationNote, ...done, finalQc: true, userId: user.id });
     message = [
-      good > 0 && `${n(good)} passed${r.lotNumber === from ? "" : ` as lot ${r.lotNumber}`}; the store puts them away in WIP or moves them to FG.`,
-      went(f.regrind, f.scrap), r.left > 0 && `${n(r.left)} still at assembly.`, `Report ${r.report} saved.`,
+      good > 0 && `${n(good)} passed${dev(f.deviated)}${r.lotNumber === from ? "" : ` as lot ${r.lotNumber}`}; the store puts them away in WIP or moves them to FG.`,
+      went(r.regrind ?? 0, r.scrap ?? 0), tellTakenOut(user.id, f.bopsOut), r.left > 0 && `${n(r.left)} still at assembly.`, `Report ${r.report} saved.`,
     ].filter(Boolean).join(" ");
     if (good > 0) pushAfter({ view: "stock", perm: "stock.transfer", exceptUserId: user.id }, { title: "Assembled parts passed", body: `${r.lotNumber} passed QA after assembly. Put it away in WIP or move it to FG.`, url: "/stock?store=wip&view=send#assembly", tag: "putaway" });
   });
@@ -162,11 +201,11 @@ export async function checkBeforeDispatch(formData: FormData) {
   const user = await requirePermission("pdi.release");
   let message = "";
   return runAction(qualityHref("pdi"), () => message, async () => {
-    const lotNumber = text(formData, "lot"), f = failedParts(formData);
-    const r = await decidePdiCheck({ lotNumber, ...f, boxes: boxDecisions(formData), sample: formData.getAll("sample").map(String), userId: user.id });
+    const lotNumber = text(formData, "lot"), f = partsOf(formData), done = await answersOf(formData, "PDI", { lotNumber });
+    const r = await decidePdiCheck({ lotNumber, ...f, ...done, boxes: boxDecisions(formData), sample: formData.getAll("sample").map(String), userId: user.id });
     message = [
       r.pass > 0 && (r.boxes > 0 ? `Lot ${lotNumber} passed on a sample of ${r.sampled}: ${r.boxes} box${r.boxes === 1 ? "" : "es"} released, ready to send.` : `${n(r.pass)} released.`),
-      went(r.regrind, r.scrap), `Report ${r.report} saved.`,
+      r.pass > 0 && f.deviated > 0 && `${n(f.deviated)} accepted on deviation.`, went(r.regrind, r.scrap), tellTakenOut(user.id, f.bopsOut), `Report ${r.report} saved.`,
     ].filter(Boolean).join(" ");
     const ready = r.pass > 0 ? await readyFromLot(lotNumber) : null;
     if (ready && ready.loose > 0) {

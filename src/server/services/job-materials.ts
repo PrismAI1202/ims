@@ -7,9 +7,10 @@ import { partsLeft } from "@/lib/machine-plan";
 import { coverPart, ordersOf, type Cover, type OrderShare } from "@/lib/plan-orders";
 import { DAY, HOUR, plantDay } from "@/lib/plant-time";
 import { basePo } from "@/lib/po-key";
+import { assemblyRuns } from "./assembly-parts";
 import { bomRows, PLAN_DAYS, type BomRow } from "./bom-view";
 import { DomainError, nextNumber } from "./inventory";
-import { idleJobs, partsMade } from "./parts-made";
+import { idleJobs, missedJobs, partsMade } from "./parts-made";
 import { lockPlan, planContext, planJobs, runOf, type PlanPoWeek } from "./planning";
 
 type Db = PrismaClient;
@@ -31,7 +32,7 @@ const live = { status: { not: "CANCELLED" as const } };
 const PAST_DAYS = 30;
 
 export interface JobRow extends JobNeed {
-  id: string; run: string; machine: string; start: number; end: number; running: boolean; /** Its time is over, or it was closed: only assembly and packing are still to come. */ ended: boolean; qty: number;
+  id: string; run: string; machine: string; start: number; end: number; running: boolean; /** Its time is over, or it was closed: only assembly and packing are still to come. */ ended: boolean; /** Its planned time passed and nobody started it: it still needs everything. */ missed?: boolean; qty: number;
   part: { code: string; name: string; mould: string };
   orders: OrderShare<PlanPoWeek>[]; spare: number; pos: string[]; po: string;
   stock: Record<string, number>; before: Record<string, number>;  // usable in the stores, and what the jobs before this one still take
@@ -59,10 +60,11 @@ export async function loadPlan(db: Db = defaultDb, now = new Date()) {
 }
 type Plan = Awaited<ReturnType<typeof loadPlan>>;
 
-/** The jobs running now or starting in the next 7 days, in the order they start, with what each still needs from the stores. */
+/** The jobs running now or starting in the next 7 days, and the ones whose time passed without a Start, in the order they start, with what each still needs from the stores. */
 export async function jobMaterials(plan: Plan, db: Db = defaultDb): Promise<{ jobs: JobRow[]; today: string; now: number }> {
   const { ctx, ordersFor } = plan, now = ctx.now;
-  const runs = ctx.runs.filter((r) => r.kind === "JOB" && r.fgItemId && r.qty && r.end > now && r.start < now + PLAN_DAYS * DAY).sort((a, b) => a.start - b.start);
+  const late = await missedJobs(db, new Date(now)), missed = new Set(late.map((s) => s.id)), labels = await jobLabels(plan, late.map((s) => ({ planSlotId: s.id, machineId: null })), db);
+  const runs = [...late.map((s) => runOf(s)), ...ctx.runs.filter((r) => r.kind === "JOB" && r.fgItemId && r.qty && r.end > now && r.start < now + PLAN_DAYS * DAY)].sort((a, b) => a.start - b.start);
   const [{ all }, rows, numbers] = await Promise.all([
     bomRows(db, new Date(now)),
     db.materialRequest.findMany({ where: { planSlotId: { in: runs.map((r) => r.id) }, ...live }, orderBy: { createdAt: "asc" }, select: requestSelect }),
@@ -73,10 +75,11 @@ export async function jobMaterials(plan: Plan, db: Db = defaultDb): Promise<{ jo
   const jobs = runs.flatMap((run): JobRow[] => {
     const bom = boms.get(run.fgItemId!);
     if (!bom) return [];
-    const mine = rows.filter((r) => r.planSlotId === run.id), requests = mine.map(toRequest), sentTo = mine.at(-1)?.machineId;
+    const mine = rows.filter((r) => r.planSlotId === run.id), requests = mine.map(toRequest), sentTo = mine.at(-1)?.machineId, over = missed.has(run.id), po = labels.get(run.id)?.po ?? "stock";
     return [{
-      ...runNeed(bom, { qty: run.qty!, left: partsLeft(run, now), parts: run.qty! }, requests), ...ordersFor(run.id, run.fgItemId!),
-      id: run.id, run: runLabel(no.get(run.id) ?? 0), machine: code.get(run.machineId) ?? "?", start: run.start, end: run.end, running: run.start <= now, ended: false, qty: run.qty!,
+      ...runNeed(bom, { qty: run.qty!, left: over ? run.qty! : partsLeft(run, now), parts: run.qty! }, requests),
+      ...(over ? { orders: [], spare: 0, pos: po === "stock" ? [] : [po], po } : ordersFor(run.id, run.fgItemId!)),
+      id: run.id, run: runLabel(no.get(run.id) ?? 0), machine: code.get(run.machineId) ?? "?", start: run.start, end: run.end, running: run.start <= now && !over, ended: false, missed: over, qty: run.qty!,
       part: { code: bom.code, name: bom.name, mould: bom.mould }, stock: bom.stock, before: {}, short: [], requests,
       sentTo: sentTo && sentTo !== run.machineId ? code.get(sentTo) ?? null : null,
     }];
@@ -149,10 +152,13 @@ export interface AskForJob {
   lines: AskLine[]; reason?: string; userId?: string;
 }
 
-/** The customer POs a job is for right now, to keep on its requests. */
+/** The customer POs a job is for right now, to keep on its requests. One whose time has passed is off the plan: then the PO it was planned for. */
 async function jobPos(db: Db, now: Date) {
   const plan = await loadPlan(db, now);
-  return (slot: { id: string; fgItemId: string }) => plan.ordersFor(slot.id, slot.fgItemId).pos;
+  return (slot: { id: string; fgItemId: string; picked: string | null }) => {
+    const { pos } = plan.ordersFor(slot.id, slot.fgItemId);
+    return pos.length || !slot.picked ? pos : [slot.picked];
+  };
 }
 
 /** A running job needs less by the minute. What the screen suggested up to an hour ago still counts as what the job needs. */
@@ -178,8 +184,9 @@ async function openJob(tx: Prisma.TransactionClient, input: { planSlotId: string
     })),
   };
   const run = runOf(slot, (await idleJobs([slot], tx, now)).has(slot.id));
-  const needAt = (ms: number) => runNeed(spec, { qty: slot.qty!, left: partsLeft(run, ms), parts }, requests);
-  return { slot: { id: slot.id, machineId: slot.machineId, fgItemId: slot.fgItemId, qty: slot.qty }, requests, need: needAt(now.getTime()), limit: needAt(now.getTime() - SEEN_FOR) };
+  const [missed] = slot.endAt <= now && !slot.result ? await missedJobs(tx, now, slot.id) : [], picked = missed?.demandLine?.customerPo?.poNumber ?? basePo(missed?.demandLine?.customerRef ?? null);
+  const needAt = (ms: number) => runNeed(spec, { qty: slot.qty!, left: missed ? slot.qty! : partsLeft(run, ms), parts }, requests);
+  return { slot: { picked, id: slot.id, machineId: slot.machineId, fgItemId: slot.fgItemId, qty: slot.qty }, requests, need: needAt(now.getTime()), limit: needAt(now.getTime() - SEEN_FOR) };
 }
 type OpenJob = Awaited<ReturnType<typeof openJob>>;
 
@@ -230,6 +237,33 @@ export async function askForJob(input: AskForJob, db: Db = defaultDb, now = new 
     const job = await openJob(tx, input, now), reason = reasonOf(input.reason);
     const pos = posOf(job.slot), before = job.requests.length && !pos.length ? await tx.materialRequest.findFirst({ where: { planSlotId: job.slot.id, ...live }, orderBy: { createdAt: "asc" }, select: { poNumbers: true } }) : null;
     return createRequest(tx, job, await slipLines(tx, job, input.lines, reason), pos.length ? pos : before?.poNumbers ?? [], reason, input.userId);
+  });
+}
+
+/**
+ * Asks for the parts that lots at assembly still miss: what their BOM adds there, less what the store gave for the run and what is asked for
+ * already. Worked out again here, so pressing it twice can't ask twice. It goes on the run's slips; for parts made outside the plan, or a run
+ * too old to ask for, on a slip for the part.
+ */
+export async function askForAssembly(input: { lotNumbers: string[]; userId?: string }, db: Db = defaultDb, now = new Date()) {
+  const posOf = await jobPos(db, now);
+  return db.$transaction(async (tx) => {
+    await lockPlan(tx);
+    const run = (await assemblyRuns(tx)).find((r) => r.lots.some((l) => l.packs.some((p) => input.lotNumbers.includes(p))));
+    if (!run) throw new DomainError("These parts are no longer at assembly. Refresh the page.");
+    const missing = run.parts.filter((p) => p.ask > 0);
+    if (missing.length === 0) throw new DomainError("Everything these parts need is given or asked for already. Refresh the page.");
+    const slot = run.planSlotId ? await tx.planSlot.findUnique({ where: { id: run.planSlotId }, select: { endAt: true } }) : null;
+    if (run.planSlotId && slot && slot.endAt.getTime() > now.getTime() - PAST_DAYS * DAY) {
+      const job = await openJob(tx, { planSlotId: run.planSlotId }, now), reason = "To finish parts at assembly";
+      const lines = await slipLines(tx, job, missing.map((p) => ({ itemId: p.part.itemId, stage: "ASSEMBLY" as const, qty: p.ask })), reason);
+      const first = job.requests.length ? await tx.materialRequest.findFirst({ where: { planSlotId: job.slot.id, ...live }, orderBy: { createdAt: "asc" }, select: { poNumbers: true } }) : null, pos = posOf(job.slot);
+      return createRequest(tx, job, lines, pos.length ? pos : first?.poNumbers ?? [], lines.some((l) => l.extraQty > 0) ? reason : null, input.userId);
+    }
+    return tx.materialRequest.create({ data: {
+      requestNumber: await nextNumber(tx, "MR", "materialRequest"), machineId: run.machineId, requestedById: input.userId, planSlotId: run.planSlotId, fgItemId: run.fgItemId,
+      lines: { create: missing.map((p) => ({ itemId: p.part.itemId, stage: "ASSEMBLY" as const, qty: p.ask })) },
+    } });
   });
 }
 

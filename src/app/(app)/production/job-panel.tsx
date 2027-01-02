@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { db } from "@/server/db";
 import { jobChanges, jobFeed, type JobLine } from "@/server/services/job-run";
 import { boughtParts, type BoughtPart } from "@/server/services/lot-use";
@@ -14,31 +15,47 @@ import { suggestBooking } from "@/lib/booking-suggestion";
 import { notGivenText, shiftAt, STATUS } from "@/lib/production-day";
 import { fmtMoment, HOUR, toInput } from "@/lib/plant-time";
 import { addPartsAction, doneAction, editJobAction, moreTimeAction, notDoneAction, reopenAction, startAction, undoBookingAction, undoStartAction } from "./actions";
+import { actionButton } from "@/components/action-button";
+import { JOB_STATE, type JobState } from "@/lib/job-materials";
 import { StartJob } from "@/components/production/start-job";
+import { FollowParts } from "@/components/production/follow-parts";
 import { TakeBack } from "@/components/production/take-back";
 
 const n = (x: number) => x.toLocaleString("en-IN");
 const label = "block text-[13px] font-semibold [&_input]:font-normal [&_select]:font-normal";
 const REASONS = ["Machine down", "No material", "Mould problem", "No operator", "Quality problem", "Power cut", "Slow cycle"];
 
+/** The job's material, first thing in its panel: how far it is, and the way to its MR slips. */
+function JobMaterial({ state, href }: { state?: JobState; href: string }) {
+  const [text, button] = !state ? ["For assembly, packing, or extra", "Request material"] : state === "ask" ? ["Not asked for yet", "Generate MR"] : state === "more" ? ["The planner added parts: ask for the difference", "Generate MR"] : [null, "See MR slips"];
+  return (
+    <Card className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-1"><h3 className="font-semibold">Material</h3>{text ? <p className="text-[13px] text-ink-3">{text}</p> : state && <Badge tone={JOB_STATE[state].tone}>{JOB_STATE[state].label}</Badge>}</div>
+      <Link href={href} scroll={false} className={actionButton("soft")}>{button}</Link>
+    </Card>
+  );
+}
+
 /** One planned job: add what was made, say if it is done, or change it. */
-export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; range: string; closeHref: string; now: number }) {
-  const started = job.start <= now, over = job.status === "over", left = Math.max(0, job.qty - job.made), noMaterial = notGivenText(job.material, "book");
+export async function JobPanel({ job, range, closeHref, now, asks }: { job: JobLine; range: string; closeHref: string; now: number; /** For someone who asks for material: how far this job's is (none once its moulding is over), and where its slips open. */ asks?: { state?: JobState; href: string } }) {
+  const started = job.start <= now, over = !job.closedAt && job.end <= now, left = Math.max(0, job.qty - job.made), noMaterial = notGivenText(job.material, "book");
   const [feed, machines, mould, bought] = job.closedAt ? [null, [], null, []] : await Promise.all([
     started ? jobFeed(job.id) : null, db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findFirst({ where: { code: job.mould }, select: { minTonnage: true } }),
     started ? boughtParts(job.id) : [],
   ]);
-  // Once the planned time is over, or some parts are booked already, offer the parts still to book, ready filled, to check and correct.
+  // Once the job runs (or its planned time is over), offer the parts still to book, ready filled, to check and correct. Shots and material follow the parts (FollowParts).
   // The lots are the ones the last booking used, while they are still at the machine. What was booked before is never offered again.
   const last = feed ? await lastBooking(job.id) : null, ended = job.end <= now;
-  const sug = feed && (ended || last) && left > 0 && !job.never
-    ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: feed.feed.map((m) => ({ ...m, lots: lastFirst(m.lots, last?.lots.get(m.itemId)) })) }) : null;
+  const lotsFirst = feed?.feed.map((m) => ({ ...m, lots: lastFirst(m.lots, last?.lots.get(m.itemId)) })) ?? [];
+  const sug = feed && (job.status !== "notStarted" || last) && left > 0 && !job.never
+    ? suggestBooking({ left, cavities: feed.cavities, partWeightG: feed.partWeightG, runnerWeightG: feed.runnerWeightG, feed: lotsFirst }) : null;
   const fill = sug && { ...sug, shift: shiftAt(ended ? job.end - 1 : now) };
   const entries = await db.productionBooking.findMany({ where: { planSlotId: job.id }, orderBy: { producedAt: "desc" }, select: { id: true, bookingNumber: true, producedAt: true, shift: true, goodParts: true, rejectParts: true } });
   const changes = await jobChanges(job.id);
   const hidden = <><input type="hidden" name="job" value={job.id} /><input type="hidden" name="range" value={range} /></>;
   return (
     <SidePanel narrow title={`${job.machine}: ${job.part}`} subtitle={`${job.run}, ${job.name}`} closeHref={closeHref}>
+      {asks && <JobMaterial {...asks} />}
       <SeeAmendments title={`Amendments to ${job.run}`} count={changes.length}>
         {changes.map((c) => <Amendment key={c.id} title={c.what} by={c.who} at={fmtMoment(c.at)} reason={c.reason} />)}
       </SeeAmendments>
@@ -59,7 +76,7 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
         {(job.status === "notStarted" || job.status === "waiting") && (
           <div className="space-y-1.5">
             <StartJob job={job} range={range} action={startAction} early={job.status === "waiting"} />
-            <p className="text-[13px] text-ink-3">{notGivenText(job.material) ?? (job.status === "notStarted" ? "Press it when work on the machine begins, mould change included." : "It is planned for later. If it is starting early, the plan moves up and the planner is told.")}</p>
+            <p className="text-[13px] text-ink-3">{notGivenText(job.material) ?? (job.status === "notStarted" ? over ? "Its planned time has passed. Press it when work on the machine begins: it runs from then, and later jobs on this machine wait." : "Press it when work on the machine begins, mould change included." : "It is planned for later. If it is starting early, the plan moves up and the planner is told.")}</p>
           </div>
         )}
         {job.startedAt && job.made === 0 && !job.closedAt && <Form action={undoStartAction}>{hidden}<button className="min-h-10 cursor-pointer text-[13px] font-semibold text-accent">Started by mistake? Take it back</button></Form>}
@@ -101,7 +118,7 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
             {sug && (
               <p role="note" className="rounded-[10px] bg-info-bg p-2.5 text-[13px] text-info-ink">
                 <b>Filled in from the plan.</b> The job was planned for {n(job.qty)} parts{job.made > 0 ? ` and ${n(job.made)} are booked, so this is the other ${n(left)}` : ""}. The material is what the store gave this machine.
-                {" "}{ended ? "If rejects, a stop or a different lot made it go otherwise, change the numbers before you save." : "If fewer were made since the last booking, change the numbers before you save."}
+                {" "}{ended ? "If rejects, a stop or a different lot made it go otherwise, change the numbers before you save." : "The job is still running: if fewer are made so far, change Good parts, and the shots and material follow."}
               </p>
             )}
             {last && left <= 0 && (
@@ -109,6 +126,7 @@ export async function JobPanel({ job, range, closeHref, now }: { job: JobLine; r
                 <b>All {n(job.qty)} planned parts are booked</b>, the last {n(last.good)} in shift {last.shift}, {last.at}. Book here only if more were made since.
               </p>
             )}
+            {sug && <FollowParts cavities={feed.cavities} partWeightG={feed.partWeightG} runnerWeightG={feed.runnerWeightG} feed={lotsFirst.map(({ itemId, regrind, pct, lots }) => ({ itemId, regrind, pct, lots }))} />}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <label className={label}>Good parts<input name="goodParts" type="number" inputMode="numeric" min="0" step="1" required defaultValue={fill?.good} className={inputCls} /></label>
               <label className={label}>Rejected<input name="rejectParts" type="number" inputMode="numeric" min="0" step="1" defaultValue={0} className={inputCls} /></label>

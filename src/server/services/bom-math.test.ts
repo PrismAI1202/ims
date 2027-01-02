@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { expectedConsumption, forMoulding, stageFor, regrindLimit, regrindShare, runnerKg, splitRegrind, validateAlternates, validateBomLines, validateBooking, type BomLineInput } from "./bom-math";
+import { expectedConsumption, forMoulding, gradeLimit, resinShares, stageFor, regrindLimit, regrindShare, runnerKg, splitRegrind, validateAlternates, validateBomLines, validateBooking, type BomLineInput } from "./bom-math";
 
 describe("regrind on the shop floor", () => {
   it("takes the strictest limit among the resins, ignoring other lines and resins without one", () => {
@@ -57,6 +57,17 @@ describe("alternates", () => {
     expect(validateAlternates(good, rg(30), () => 25).join()).toMatch(/more than this grade allows \(25%\)/);
     expect(validateAlternates(good, [{ kind: "REGRIND", forItemId: "mb", itemId: "rg", maxPct: 2 }]).join()).toMatch(/only stand in for a resin/);
     expect(validateAlternates(good, [{ kind: "GRADE", forItemId: "nope", gradeId: "g" }]).join()).toMatch(/isn't in the BOM/);
+  });
+
+  it("limits stand-ins in % of the material, and refuses more than the resin with the regrind", () => {
+    const g = (maxPct: number | null) => ({ kind: "GRADE" as const, forItemId: "pp", gradeId: "g", maxPct }), rg = (maxPct: number) => ({ kind: "REGRIND" as const, forItemId: "pp", itemId: "rg", maxPct });
+    expect(validateAlternates(good, [g(25), rg(20)])).toEqual([]);
+    expect(validateAlternates(good, [g(null), rg(20)])).toEqual([]); // any amount: regrind comes out of it
+    expect(validateAlternates(good, [g(90), rg(20)]).join()).toMatch(/together are more than the resin/);
+    expect(validateAlternates(good, [g(0)]).join()).toMatch(/above 0%/);
+    expect([gradeLimit([g(50), g(25)], "pp"), gradeLimit([g(null)], "pp"), gradeLimit([g(25)], "mb")]).toEqual([25, null, null]);
+    expect(resinShares(80, 25, 10)).toEqual({ stays: 50, grades: 20, regrind: 10 });
+    expect(resinShares(80, null, 10)).toEqual({ stays: 0, grades: 70, regrind: 10 });
   });
 
   it("turns an old regrind line into an alternate of the main resin", () => {

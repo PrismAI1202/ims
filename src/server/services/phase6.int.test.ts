@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { coverPart, ordersOf } from "@/lib/plan-orders";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createGrn, createMaterialRequest, createPurchaseOrder, issueStock, recordQc } from "./inventory";
-import { addGrade, addItemGrades, createGroup, decideGrade, gradeItemsOf, listGroups, moveGrade, moveGradeUp, reopenGrade } from "./equivalents";
+import { addGrade, addItemGrades, createGroup, decideGrade, gradeItemsOf, listGroups, moveGrade, moveGradeUp, reopenGrade, updateGroup } from "./equivalents";
 import { completePm, logRepair, machinePmRows, machineReliability, mouldRows, PM_CHECKS, recordMachinePm } from "./maintenance";
 import { updateMachine } from "./masters";
 import { blockMachine, closePlanGaps, importPlan, machineHours, moveJob, parseDay, placeJobs, planBoard, planContext, planJobs, removeJob, setMouldChange, setPlanOee, updateJob } from "./planning";
@@ -123,6 +123,18 @@ describe("equivalent groups", () => {
     expect(await one()).toMatchObject({ status: "PENDING_QA", decisionNote: "New trial report" });
     await decideGrade({ gradeId: x.id, decision: "APPROVE_NON_AUTO" }, db);
     expect(await one()).toMatchObject({ status: "APPROVED", autoApproved: false, decisionNote: null });
+  });
+
+  it("renames a group and its values, and says which BOMs use the material and how much they let a stand-in take", async () => {
+    const g = await createGroup({ name: "PP", itemId: ids.pp, spec: "MFI 10" }, db), x = await addGrade({ groupId: g.id, gradeName: "H110", supplierId: ids.sA, datasheetRef: "f" }, db);
+    await decideGrade({ gradeId: x.id, decision: "APPROVE_ALL" }, db);
+    const bom = await db.bom.findUniqueOrThrow({ where: { fgItemId: ids.fgA } });
+    await db.bomAlternate.create({ data: { bomId: bom.id, kind: "GRADE", forItemId: ids.pp, gradeId: x.id, maxPct: 25 } });
+    await expect(updateGroup({ groupId: g.id, name: " ", spec: "" }, db)).rejects.toThrow(/name/);
+    await updateGroup({ groupId: g.id, name: "PP homo", spec: "MFI 10, , UL94 V0,MFI 10" }, db);
+    const [view] = await listGroups(db);
+    expect(view).toMatchObject({ name: "PP homo", spec: ["MFI 10", "UL94 V0"] });
+    expect(view.uses.map((u) => [u.code, u.allowed, u.maxPct])).toEqual([["FG-A", true, 25], ["FG-B", false, null]]);
   });
 
   it("derives each grade's stock from lots received from that vendor", async () => {

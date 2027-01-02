@@ -2,6 +2,7 @@ import type { PrismaClient, ReturnSource } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { storeByKind, storeOfCategory, storeOfLocation, type StoreKind } from "@/lib/stores";
 import { DomainError, moveWithin, nextNumber, transferIn } from "./inventory";
+import { whyNotFg } from "./assembly-parts";
 import { issueStates, slipOf } from "./issue-returns";
 import { adjust } from "./stockcount";
 
@@ -106,6 +107,7 @@ export async function countAndStoreIn(tx: Tx, input: CountAndStoreInput): Promis
     if (got !== want && !(want === "WIP" && got === "FG")) {
       throw new DomainError(`${dest.code} is in the ${storeByKind(got!).label} store; ${lot.item.code} belongs in the ${storeByKind(want).label} store.`, ["toCode"]);
     }
+    if (want === "WIP" && got === "FG") { const why = await whyNotFg(lot, tx); if (why) throw new DomainError(why, ["toCode"]); }
     const staged = await tx.stockBalance.findMany({ where: { lotId: lot.id, locationId: { in: lot.balances.map((b) => b.locationId) }, qty: { gt: 0 } } });
     for (const b of staged) {
       await moveWithin(tx, lot.id, b.locationId, dest.id, Number(b.qty), { type: "TRANSFER", userId: input.userId, refType: "PUTAWAY" });
@@ -308,7 +310,7 @@ export function returnForOf(f: {
 
 export interface StagingRow {
   packSize: number | null; make: string | null; supplierLotNo: string | null; poId: string | null; poNumber: string | null; grnNumber: string | null;
-  balanceId: string; lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; qty: number;
+  balanceId: string; lotId: string; itemId: string; lotNumber: string; itemCode: string; itemName: string; category: string; uom: string; qty: number;
   qc: string; receivedAt: Date; locationCode: string; supplier: string | null; returnSource: string | null; reportRef: string | null; count: "OPEN" | "SUBMITTED" | null;
 }
 
@@ -325,7 +327,7 @@ export async function stagingFor(kind: StoreKind, db: Db = defaultDb): Promise<S
   const countOf = new Map<string, "OPEN" | "SUBMITTED">();
   for (const c of counts) for (const l of c.lines) if (countOf.get(l.lotId) !== "SUBMITTED") countOf.set(l.lotId, c.status as "OPEN" | "SUBMITTED");
   return rows.filter((b) => storeOfCategory(b.lot.item.category) === kind).map((b) => ({
-    balanceId: b.id, lotNumber: b.lot.lotNumber, itemCode: b.lot.item.code, itemName: b.lot.item.name, category: b.lot.item.category,
+    balanceId: b.id, lotId: b.lotId, itemId: b.lot.itemId, lotNumber: b.lot.lotNumber, itemCode: b.lot.item.code, itemName: b.lot.item.name, category: b.lot.item.category,
     uom: b.lot.item.uom, qty: Number(b.qty), qc: b.lot.qcStatus, receivedAt: b.lot.receivedAt, locationCode: b.location.code,
     supplier: b.lot.grnLine?.grn.po.supplier.name ?? null, returnSource: b.lot.returnSource, reportRef: b.lot.reportRef, count: countOf.get(b.lotId) ?? null,
     packSize: b.lot.item.packSize === null ? null : Number(b.lot.item.packSize), make: b.lot.make, supplierLotNo: b.lot.supplierLotNo,

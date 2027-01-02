@@ -1,5 +1,6 @@
 "use client";
 
+import { saved } from "@/lib/toast";
 import { useEffect } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { say } from "@/components/short-message";
@@ -10,6 +11,7 @@ export function SavedMessage() {
   useEffect(() => {
     if (!ok) return;
     say(ok, 4000);
+    saved();
     const p = new URLSearchParams(window.location.search);
     p.delete("ok");
     window.history.replaceState(null, "", p.size ? `${path}?${p}` : path);

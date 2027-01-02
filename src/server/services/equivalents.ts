@@ -2,6 +2,8 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DomainError } from "./inventory";
 import { fileUrl, isFileRef } from "./storage";
+import { gradeLimit } from "./bom-math";
+import { presetsOf } from "./qc-presets";
 
 type Db = PrismaClient;
 
@@ -16,9 +18,12 @@ export interface GradeView {
   /** Why QA rejected it, or why its decision was reopened. */ decisionNote: string | null;
   /** Finished parts whose BOM allows this grade. */ inBoms: string[];
 }
+/** A BOM that uses the group's material, and how much of it that BOM lets stand-ins replace. */
+export interface GroupUse { bomId: string; code: string; name: string; /** It allows at least one of the group's grades. */ allowed: boolean; /** % of the material; null: all of it. */ maxPct: number | null; firstQc: string | null }
 export interface GroupView {
   id: string; code: string; name: string; itemId: string; itemCode: string; category: string; uom: string;
   onHand: number; min: number; spec: string[]; usedIn: string[]; grades: GradeView[]; warning: string;
+  /** The material's cheapest supplier on file, and its IQC preset. */ supplier: string | null; iqc: string | null; uses: GroupUse[];
 }
 
 export const GROUP_CATEGORIES = ["RM_RESIN", "RM_MASTERBATCH", "BOP", "PACKAGING"] as const;
@@ -56,9 +61,11 @@ export async function listGroups(db: Db = defaultDb): Promise<GroupView[]> {
       where: { qty: { gt: 0 }, lot: { itemId: { in: [...itemIds, ...gradeItemIds] }, qcStatus: { in: ["APPROVED", "DEVIATED"] } } },
       include: { lot: { include: { grnLine: { include: { grn: { include: { po: true } } } } } } },
     }),
-    db.bomLine.findMany({ where: { itemId: { in: itemIds } }, include: { bom: { include: { fgItem: true } } } }),
-    db.priceMaster.findMany({ where: { itemId: { in: [...itemIds, ...gradeItemIds] } } }),
+    db.bomLine.findMany({ where: { itemId: { in: itemIds } }, include: { bom: { include: { fgItem: true, alternates: { select: { kind: true, forItemId: true, maxPct: true } } } } } }),
+    db.priceMaster.findMany({ where: { itemId: { in: [...itemIds, ...gradeItemIds] } }, include: { supplier: { select: { name: true, active: true } } }, orderBy: { price: "asc" } }),
   ]);
+  const presets = await presetsOf([...itemIds, ...uses.map((u) => u.bom.fgItemId)], db);
+  const inUse = (p?: { name: string; draft: boolean }) => (p && !p.draft ? p.name : null);
 
   return groups.map((g) => {
     const mine = balances.filter((b) => b.lot.itemId === g.itemId);
@@ -87,6 +94,12 @@ export async function listGroups(db: Db = defaultDb): Promise<GroupView[]> {
       onHand, min: Number(g.item.minStock), spec: g.spec.split(",").map((s) => s.trim()).filter(Boolean),
       usedIn: [...new Set(uses.filter((u) => u.itemId === g.itemId).map((u) => u.bom.fgItem.code))].sort(),
       grades, warning: groupWarning(approved, pending),
+      supplier: prices.find((p) => p.itemId === g.itemId && p.supplier.active)?.supplier.name ?? null, iqc: inUse(presets.get(g.itemId)?.IQC),
+      // One line per BOM: a material used at two stages is on it twice.
+      uses: [...new Map(uses.filter((u) => u.itemId === g.itemId).map((u) => [u.bomId, u.bom])).values()].map((b): GroupUse => ({
+        bomId: b.id, code: b.fgItem.code, name: b.fgItem.name, allowed: b.alternates.some((a) => a.kind === "GRADE" && a.forItemId === g.itemId),
+        maxPct: gradeLimit(b.alternates.map((a) => ({ ...a, maxPct: a.maxPct === null ? null : Number(a.maxPct) })), g.itemId), firstQc: inUse(presets.get(b.fgItemId)?.FIRST_QC),
+      })).sort((a, b) => a.code.localeCompare(b.code, "en", { numeric: true })),
     };
   });
 }
@@ -106,6 +119,15 @@ export async function createGroup(input: { name: string; itemId: string; spec?: 
     if (input.gradeItemIds?.length) await addItemGradesIn(tx, { groupId: group.id, itemIds: input.gradeItemIds, userId: input.userId });
     return group;
   });
+}
+
+/** The group's name and the values a stand-in must meet. Its material stays: BOMs allow its grades for that material. */
+export async function updateGroup(input: { groupId: string; name: string; spec: string }, db: Db = defaultDb) {
+  const name = input.name.trim();
+  if (!name) throw new DomainError("Give the group a name.", ["name"]);
+  const spec = [...new Set(input.spec.split(",").map((s) => s.trim()).filter(Boolean))].join(", ");
+  const done = await db.equivalentGroup.updateMany({ where: { id: input.groupId }, data: { name, spec } });
+  if (done.count === 0) throw new DomainError("That group doesn't exist any more.");
 }
 
 /**
@@ -219,10 +241,3 @@ export async function moveGrade(input: { gradeId: string; dir: "up" | "down" }, 
   });
 }
 export const moveGradeUp = (gradeId: string, db: Db = defaultDb) => moveGrade({ gradeId, dir: "up" }, db);
-
-/** Grades QA approved, of every material: the BOM editor offers those of the BOM's own materials as alternates. */
-export async function approvedGrades(db: Db = defaultDb) {
-  return (await db.equivalentGrade.findMany({
-    where: { status: "APPROVED" }, orderBy: { priority: "asc" }, include: { supplier: { select: { name: true } }, group: { select: { itemId: true } }, item: { select: { code: true } } },
-  })).map((g) => ({ id: g.id, itemId: g.group.itemId, gradeName: g.item ? `${g.item.code} · ${g.gradeName}` : g.gradeName, supplier: g.supplier.name }));
-}

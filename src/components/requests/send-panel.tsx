@@ -39,7 +39,7 @@ export function SendPanel({ jobs, now, open, action, onClose }: { jobs: JobRow[]
               <li key={j.id} className="flex items-center gap-3 text-sm">
                 <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 py-2.5">
                   <input type="checkbox" className="size-[22px] flex-none accent-primary" checked={!out.includes(j.id)} onChange={(e) => setOut(e.target.checked ? out.filter((x) => x !== j.id) : [...out, j.id])} />
-                  <span className="min-w-0"><span className="block"><b className="font-semibold">{j.machine}</b> {j.part.name} <span className="text-ink-3">{j.run}</span></span><span className="block text-[13px] text-ink-3">{j.running ? `Running, ends ${inTime(j.end, now)}` : `${fmtMoment(j.start)}, ${inTime(j.start, now)}`}</span></span>
+                  <span className="min-w-0"><span className="block"><b className="font-semibold">{j.machine}</b> {j.part.name} <span className="text-ink-3">{j.run}</span></span><span className="block text-[13px] text-ink-3">{j.missed ? `Not started, planned for ${fmtMoment(j.start)}` : j.running ? `Running, ends ${inTime(j.end, now)}` : `${fmtMoment(j.start)}, ${inTime(j.start, now)}`}</span></span>
                 </label>
                 <Link href={open(j.id)} scroll={false} onClick={onClose} aria-label={`Open ${j.machine}, ${j.part.name}`} className="flex min-h-11 flex-none items-center px-2 text-[13px] font-semibold text-accent">Open</Link>
               </li>

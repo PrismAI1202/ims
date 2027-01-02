@@ -1,8 +1,8 @@
 // Shared by the scripts that clear the plant and load sample data (demo-reset.ts, dryrun-reset.ts).
-// Users, roles, API tokens, push subscriptions and settings are kept, so people stay signed in and keep their access.
+// Users, roles, API tokens, push subscriptions, settings and the default QC checks are kept, so people stay signed in and keep their access.
 import type { PrismaClient } from "@prisma/client";
 
-const KEEP = new Set(["User", "AccessRole", "ApiToken", "PushSubscription", "AppSetting", "_prisma_migrations"]);
+const KEEP = new Set(["User", "AccessRole", "ApiToken", "PushSubscription", "AppSetting", "QcDefaultCheck", "_prisma_migrations"]);
 
 /** Says which database it is about to wipe, and stops without --yes, or when it isn't on this machine unless DEMO_RESET_HOSTED=1. */
 export async function wipePlant(prisma: PrismaClient) {

@@ -14,6 +14,8 @@ export const QC_EDIT = "QC_EDIT";
 /** What a Final QC or PDI decision changed beyond its ledger rows (QcInspection.undo). */
 export interface QcUndo {
   pdiStatus?: "NOT_REQUIRED" | "PENDING" | "RELEASED" | "HOLD";
+  /** What the lot was before, as parts accepted on deviation make it DEVIATED. Missing on older reports, which never changed it. */
+  qcStatus?: "PENDING_QC" | "APPROVED" | "REJECTED" | "DEVIATED";
   /** Final QC: the lot at assembly, and where the good parts went from and to. */
   sourceLotId?: string; fromLocationId?: string; toLocationId?: string | null;
   /** PDI: boxes that failed, and boxes that were opened. */
@@ -24,7 +26,7 @@ export interface QcUndo {
 
 const sum = (xs: { qty: unknown }[]) => Math.round(xs.reduce((a, x) => a + Number(x.qty), 0) * 1000) / 1000;
 
-async function add(tx: Tx, lotId: string, locationId: string, qty: number, type: "SCRAP" | "REGRIND_IN" | "TRANSFER", report: string, userId?: string) {
+async function add(tx: Tx, lotId: string, locationId: string, qty: number, type: "SCRAP" | "REGRIND_IN" | "RETURN" | "TRANSFER", report: string, userId?: string) {
   if (qty < 0) {
     const took = await tx.stockBalance.updateMany({ where: { lotId, locationId, qty: { gte: -qty } }, data: { qty: { increment: qty } } });
     if (took.count !== 1) throw new DomainError("The stock of this report has just moved. Refresh the page.");
@@ -34,18 +36,36 @@ async function add(tx: Tx, lotId: string, locationId: string, qty: number, type:
   await tx.stockTransaction.create({ data: { type, lotId, locationId, qty, refType: QC_EDIT, refId: report, note: `QC decision ${report} taken back`, userId } });
 }
 
-/** The regrind made from failed parts goes away again, as long as nobody has touched it. */
-async function undoRegrind(tx: Tx, lotId: string, report: string, userId?: string) {
+/** The bought-out parts taken out of the failed parts are in them again: their lots go away like the regrind. */
+async function undoBops(tx: Tx, taken: { lotId: string | null }[], report: string, userId?: string) {
+  for (const t of taken) if (t.lotId) await undoReturned(tx, t.lotId, "RETURN", report, userId);
+}
+
+/** The lot made from failed parts (regrind, or what was taken out of them) goes away again, as long as nobody has touched it. */
+async function undoReturned(tx: Tx, lotId: string, type: "REGRIND_IN" | "RETURN", report: string, userId?: string) {
   const lot = await tx.lot.findUniqueOrThrow({ where: { id: lotId }, include: { balances: { where: { qty: { gt: 0 } } } } });
   const [moves, counts] = await Promise.all([tx.stockTransaction.count({ where: { lotId } }), tx.stockCountLine.count({ where: { lotId, count: { status: { in: ["OPEN", "SUBMITTED"] } } } })]);
   if (moves !== 1 || counts > 0 || lot.balances.length !== 1 || sum(lot.balances) !== Number(lot.receivedQty)) {
-    throw new DomainError(`The store has already handled the regrind from this check (lot ${lot.lotNumber}), so this QC can't be edited.`);
+    throw new DomainError(`The store has already handled ${type === "RETURN" ? "the parts taken out" : "the regrind"} from this check (lot ${lot.lotNumber}), so this QC can't be edited.`);
   }
-  await add(tx, lotId, lot.balances[0].locationId, -Number(lot.receivedQty), "REGRIND_IN", report, userId);
+  await add(tx, lotId, lot.balances[0].locationId, -Number(lot.receivedQty), type, report, userId);
+}
+
+/** IQC: the part that failed joins its lot again, as long as the store hasn't sent any of it back and QA hasn't looked at it again. */
+async function rejoinFailed(tx: Tx, toId: string, lotId: string, report: string, userId?: string) {
+  const lot = await tx.lot.findUniqueOrThrow({ where: { id: lotId }, include: { balances: { where: { qty: { gt: 0 } } }, inspections: true } });
+  if (lot.qcStatus !== "REJECTED" || lot.inspections.length !== 1 || lot.inspections[0].reopenedAt || sum(lot.balances) !== Number(lot.receivedQty)) {
+    throw new DomainError(`The part that failed (lot ${lot.lotNumber}) has already been sent back, scrapped or checked again, so this QC can't be edited.`);
+  }
+  for (const b of lot.balances) {
+    await add(tx, lotId, b.locationId, -Number(b.qty), "TRANSFER", report, userId);
+    await add(tx, toId, b.locationId, Number(b.qty), "TRANSFER", report, userId);
+  }
+  await tx.qcInspection.update({ where: { id: lot.inspections[0].id }, data: { reopenedAt: new Date(), reopenedById: userId } });
 }
 
 async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: string): Promise<string> {
-  const r = await tx.qcInspection.findFirst({ where: { id, stage }, include: { lot: true } });
+  const r = await tx.qcInspection.findFirst({ where: { id, stage }, include: { lot: true, bopsOut: { select: { lotId: true } } } });
   if (!r) throw new DomainError("Unknown QC report.");
   if (r.reopenedAt) throw new DomainError("This QC was already edited. Its newer report is in the log.");
   const { lot } = r, report = r.reportNumber ?? r.id, undo = (r.undo ?? {}) as QcUndo;
@@ -67,7 +87,9 @@ async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: stri
   if (claimed.count !== 1) throw new DomainError("This QC was just edited by someone else. Refresh the page.");
 
   const from = undo.sourceLotId ?? lot.id;
-  if (r.rejectLotId) await undoRegrind(tx, r.rejectLotId, report, userId);
+  if (r.rejectLotId && stage === "IQC") await rejoinFailed(tx, lot.id, r.rejectLotId, report, userId);
+  else if (r.rejectLotId) await undoReturned(tx, r.rejectLotId, "REGRIND_IN", report, userId);
+  await undoBops(tx, r.bopsOut, report, userId);
   for (const t of await tx.stockTransaction.findMany({ where: { lotId: from, refId: report, type: "SCRAP", refType: { not: QC_EDIT } } })) {
     await add(tx, from, t.locationId!, -Number(t.qty), "SCRAP", report, userId);
   }
@@ -86,7 +108,7 @@ async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: stri
     const back = await tx.stockBalance.findUnique({ where: { lotId_locationId: { lotId: from, locationId: undo.fromLocationId! } } });
     if (back) await tx.stockBalance.update({ where: { id: back.id }, data: { assembledQty: Math.min(Number(back.qty), Number(back.assembledQty) + Number(r.failQty ?? 0) + (from === lot.id ? 0 : good)) } });
     if (from === lot.id) {
-      await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus ?? "PENDING", pdiNote: null, pdiById: null, pdiAt: null } });
+      await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus ?? "PENDING", pdiNote: null, pdiById: null, pdiAt: null, qcStatus: undo.qcStatus } });
       return lot.lotNumber;
     }
     return (await tx.lot.findUniqueOrThrow({ where: { id: from } })).lotNumber;
@@ -104,17 +126,18 @@ async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: stri
   if (back.length && boxed.some((b) => (b._sum.qty ?? 0) > Number(held.find((h) => h.locationId === b.locationId)?.qty ?? 0))) {
     throw new DomainError("The parts of the boxes you opened have been packed again or moved, so this QC can't be edited.");
   }
-  await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus === "HOLD" ? "HOLD" : "PENDING", pdiNote: null, pdiById: null, pdiAt: null } });
+  await tx.lot.update({ where: { id: lot.id }, data: { pdiStatus: undo.pdiStatus === "HOLD" ? "HOLD" : "PENDING", pdiNote: null, pdiById: null, pdiAt: null, qcStatus: undo.qcStatus } });
   return lot.lotNumber;
 }
 
 /** A decision about press rejects: the parts wait for one again. */
 async function reopenPress(tx: Tx, id: string, userId?: string): Promise<string> {
-  const d = await tx.scrapDisposition.findUnique({ where: { id }, include: { booking: true } });
+  const d = await tx.scrapDisposition.findUnique({ where: { id }, include: { booking: true, bopsOut: { select: { lotId: true } } } });
   if (!d) throw new DomainError("Unknown QC report.");
   const claimed = await tx.scrapDisposition.updateMany({ where: { id, reopenedAt: null }, data: { reopenedAt: new Date(), reopenedById: userId } });
   if (claimed.count !== 1) throw new DomainError("This QC was already edited. Its newer decision is in the log.");
-  if (d.regrindLotId) await undoRegrind(tx, d.regrindLotId, d.booking.bookingNumber, userId);
+  if (d.regrindLotId) await undoReturned(tx, d.regrindLotId, "REGRIND_IN", d.booking.bookingNumber, userId);
+  await undoBops(tx, d.bopsOut, d.booking.bookingNumber, userId);
   return `B:${d.bookingId}`;
 }
 

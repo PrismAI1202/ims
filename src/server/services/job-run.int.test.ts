@@ -2,6 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { DAY, HOUR } from "@/lib/plant-time";
 import { closeJob, editJob, giveMoreTime, jobChanges, jobFeed, jobOutcomes, markSeen, productionPlan, reopenJob, startJob, undoBooking, undoStart, unseenChanges } from "./job-run";
+import { askForJob, jobMaterials, loadPlan } from "./job-materials";
 import { planJobs } from "./planning";
 import { bookProduction } from "./production";
 import { setRule } from "./settings";
@@ -102,6 +103,29 @@ describe("starting a job", () => {
     expect((await line(id)).status).toBe("running");
   });
 
+  it("keeps a job nobody started as not started after its time: its material can be asked for, and Start runs it from now", async () => {
+    const id = await job(-5, -1), next = await behind(-1, 2), past = async () => (await productionPlan("past", db)).jobs.find((j) => j.id === id)!;
+    expect(await past()).toMatchObject({ status: "notStarted" });
+    const row = (await jobMaterials(await loadPlan(db), db)).jobs.find((j) => j.id === id)!;
+    expect(row).toMatchObject({ missed: true, running: false, state: "ask", parts: 5000, po: "PO-7" });
+    const mr = await askForJob({ planSlotId: id, seen: { requests: 0, jobQty: 5000 }, lines: row.lines.map((l) => ({ itemId: l.line.itemId, qty: l.ask })) }, db);
+    expect(mr).toMatchObject({ planSlotId: id, parts: 5000, poNumbers: ["PO-7"], reason: null });
+    await expect(startJob(id, undefined, db)).rejects.toThrow(/hasn't given RM-PP/);
+    await db.materialRequestLine.updateMany({ where: { requestId: mr.id }, data: { issuedQty: 25 } });
+    expect((await startJob(id, undefined, db))!.what).toMatch(/^Started late, was planned for .*1 later job moved$/);
+    const s = await slot(id);
+    expect(hours(s.startAt)).toBeCloseTo(0, 1);
+    expect(hours(s.endAt)).toBeCloseTo(4, 1);
+    expect(hours((await slot(next)).startAt)).toBeCloseTo(4, 1);
+    expect((await line(id)).status).toBe("running");
+  });
+
+  it("asks for an answer only when a job that ran is over", async () => {
+    const id = await job(-5, -1);
+    await book(id, 100);
+    expect((await productionPlan("past", db)).jobs.find((j) => j.id === id)).toMatchObject({ status: "over" });
+  });
+
   it("has yet to start again after it moves to another machine", async () => {
     const id = await job(-1, 5);
     await give(id);
@@ -194,7 +218,7 @@ describe("done and not done", () => {
     const [c] = await unseenChanges(db);
     expect(c).toMatchObject({ machine: "M-1", part: "FG-1", what: "Not done: 0 of 5,000 made", reason: "Machine down" });
     await reopenJob(id, undefined, db);
-    expect(await line(id)).toMatchObject({ status: "over" });
+    expect(await line(id)).toMatchObject({ status: "notStarted" }); // it never ran
     await markSeen([c.id], db);
     expect((await unseenChanges(db)).map((x) => x.what)).toEqual(["Opened again"]);
     expect((await jobChanges(id, db)).map((x) => x.what)).toEqual(["Opened again", "Not done: 0 of 5,000 made"]); // the job keeps both
@@ -241,7 +265,7 @@ describe("changing the job from the floor", () => {
 
   it("gives a job more time, and the next one waits", async () => {
     const id = await job(-5, -1), next = await behind(-1, 2);
-    expect((await productionPlan("past", db)).jobs.find((j) => j.id === id)!.status).toBe("over"); // just after midnight it ended yesterday, so it is not in this week
+    expect((await productionPlan("past", db)).jobs.find((j) => j.id === id)!.status).toBe("notStarted"); // just after midnight it ended yesterday, so it is not in this week
     const news = await giveMoreTime({ id, end: NOW() + 3 * HOUR, reason: "Slow cycle" }, db);
     expect(news.what).toMatch(/1 later job moved$/);
     expect(hours((await slot(id)).endAt)).toBeCloseTo(3, 1);

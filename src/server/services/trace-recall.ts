@@ -24,7 +24,7 @@ async function inParts<T>(ids: string[], load: (part: string[]) => Promise<T[]>)
 }
 
 const lotSelect = {
-  id: true, lotNumber: true, supplierLotNo: true, parentLotId: true, qcStatus: true, pdiStatus: true, receivedQty: true, receivedAt: true,
+  id: true, itemId: true, lotNumber: true, supplierLotNo: true, parentLotId: true, qcStatus: true, pdiStatus: true, receivedQty: true, receivedAt: true,
   item: { select: { code: true, name: true, category: true, uom: true } }, balances: { where: { qty: { gt: 0 } }, select: { qty: true, location: { select: { code: true, type: true, rack: true, store: true } } } },
   grnLine: { select: { grn: { select: { grnNumber: true, createdAt: true, po: { select: { poNumber: true, supplier: { select: { name: true } } } } } }, poLine: { select: { qty: true, receivedQty: true } } } },
 } satisfies Prisma.LotSelect;
@@ -43,6 +43,8 @@ async function reachOf(db: Db, rootIds: string[]): Promise<Reach> {
   const roots = await inParts(rootIds, (ids) => db.lot.findMany({ where: { OR: [{ id: { in: ids } }, { parentLotId: { in: ids } }] }, select: lotSelect, orderBy: { receivedAt: "asc" } }));
   const rootId = new Set(roots.map((l) => l.id));
   const runs = new Map<string, Run>(), regrind = new Map<string, RecallLotRow>(), usedBy = new Map<string, Set<string>>(); // run number -> lots it used
+  // Bought-out parts taken out of rejects and used again carry only themselves, so they are followed when the recall is about that part.
+  const itemOf = new Map(roots.map((l) => [l.id, l.itemId])), takenOut = { item: { category: "BOP" as const }, returnSource: { not: null }, itemId: { in: [...new Set(itemOf.values())] } };
   let frontier = [...rootId];
   for (let turn = 0; turn <= REGRIND_TURNS && frontier.length; turn++) {
     const uses = await inParts(frontier, (ids) => db.productionLotUse.findMany({ where: { lotId: { in: ids } }, select: { lotId: true, booking: { select: { bookingNumber: true, producedAt: true } } } }));
@@ -53,7 +55,7 @@ async function reachOf(db: Db, rootIds: string[]): Promise<Reach> {
       runs.set(b.bookingNumber, { number: b.bookingNumber, at: b.producedAt, regrindTurn: turn });
       fresh.push(b.bookingNumber);
     }
-    const made = await inParts(fresh, (nos) => db.lot.findMany({ where: { item: { category: "REGRIND" }, supplierLotNo: { in: nos } }, select: lotSelect }));
+    const made = await inParts(fresh, (nos) => db.lot.findMany({ where: { supplierLotNo: { in: nos }, OR: [{ item: { category: "REGRIND" } }, takenOut] }, select: lotSelect }));
     frontier = [];
     for (const l of made) if (!regrind.has(l.id) && !rootId.has(l.id)) { regrind.set(l.id, l); frontier.push(l.id); }
   }
@@ -63,7 +65,7 @@ async function reachOf(db: Db, rootIds: string[]): Promise<Reach> {
     more = false;
     for (const [run, lots] of usedBy) for (const id of lots) {
       const back = regrind.get(id), mine = from.get(run)!.all;
-      for (const root of (back && from.get(back.supplierLotNo)?.all) ?? []) if (!mine.has(root)) { mine.add(root); more = true; }
+      for (const root of (back && from.get(back.supplierLotNo)?.all) ?? []) if (!mine.has(root) && (back!.item.category === "REGRIND" || itemOf.get(root) === back!.itemId)) { mine.add(root); more = true; }
     }
   }
   // Parts split off after assembly, and packs, carry their run's number.
@@ -87,7 +89,7 @@ export interface RecallView {
   kind: "RECALL"; type: string; code: string; line: string;
   sources: RecallSource[]; products: RecallProduct[]; lots: RecallLot[];
   /** Regrind made from it, and how much is left. */
-  regrind: { lots: number; left: string } | null;
+  regrind: { lots: number; left: string; /** "regrind", or the part itself taken out of rejects. */ what: string } | null;
   /** What a hold would stop: product lots, and material or regrind lots. */
   hold: { products: number; materials: number; viaRegrind: number };
   heldAlready: number; warnings: string[];
@@ -154,13 +156,16 @@ export async function recallView(f: Found, opts: { type: string }, db: Db = defa
   const names = new Map(r.fg.map((l) => [l.item.code, l.item.name]));
   const products = [...left].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "en", { numeric: true })).map(([code]) => ({ code, name: names.get(code)! }));
 
-  const made = new Set(r.fg.map((l) => l.supplierLotNo)), none = r.runs.filter((x) => !made.has(x.number)), first = parents[0], rgLeft = r.regrind.reduce((a, l) => a + held(l), 0);
+  const made = new Set(r.fg.map((l) => l.supplierLotNo)), none = r.runs.filter((x) => !made.has(x.number)), first = parents[0];
+  // Regrind is weighed and parts taken out of rejects are counted: never one sum.
+  const uoms = [...new Set(r.regrind.map((l) => l.item.uom))], rgLeft = uoms.map((u) => `${fmt(r.regrind.filter((l) => l.item.uom === u).reduce((a, l) => a + held(l), 0))} ${u}`).join(" and ");
+  const kinds = new Set(r.regrind.map((l) => l.item.category)), rgWhat = [kinds.has("REGRIND") && "regrind", kinds.has("BOP") && "bought-out parts taken out of rejects"].filter(Boolean).join(" and ");
   return {
     kind: "RECALL", type: opts.type, code: f.code,
     line: po ? `${po.lines.map((l) => `${itemLabel(l.item)}, ${fmt(n(l.qty))} ${l.item.uom} ordered and ${fmt(n(l.receivedQty))} received`).join("; ")} · ${po.supplier.name} · ${day(po.createdAt)}`
       : first ? [uniq(parents.map((l) => itemLabel(l.item))).slice(0, 3).join(", "), f.kind === "lot" ? `heat ${first.supplierLotNo}` : null, first.grnLine?.grn.po.supplier.name, first.grnLine?.grn.grnNumber].filter(Boolean).join(" · ") : "",
     sources, products, lots,
-    regrind: r.regrind.length ? { lots: r.regrind.length, left: `${fmt(rgLeft)} ${r.regrind[0].item.uom}` } : null,
+    regrind: r.regrind.length ? { lots: r.regrind.length, left: rgLeft, what: rgWhat } : null,
     hold: { products: can.products.length, materials: can.materials.length, viaRegrind: can.products.length + can.materials.length - direct.products.length - direct.materials.length },
     heldAlready: r.fg.filter((l) => held(l) > 0 && l.pdiStatus === "HOLD").length,
     warnings: [

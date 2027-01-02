@@ -121,14 +121,13 @@ export async function undoBooking(input: { bookingId: string; reason: string; us
 
 /**
  * Someone at the machine started the job. Before its planned time, the job moves up to now, when its machine is free, and the planner is
- * told. It needs its material: the store must have given some of each. Pressing Start is not needed to book: parts booked on a job show it ran (`hasStarted`), only the exact time isn't known.
+ * told. After its planned time has passed it runs from now for as long as it was planned, and the jobs behind it wait. It needs its material: the store must have given some of each. Pressing Start is not needed to book: parts booked on a job show it ran (`hasStarted`), only the exact time isn't known.
  */
 export async function startJob(id: string, userId?: string, db: Db = defaultDb, now = new Date()): Promise<PlanNews | null> {
   return db.$transaction(async (tx) => {
     await lockPlan(tx);
     const slot = await openSlot(tx, id), planned = slot.startAt.getTime(), made = await madeFor(tx, slot);
     if (hasStarted(planned, slot.startedAt?.getTime() ?? null, made)) throw new DomainError(slot.startedAt ? `This job was already started, ${fmtMoment(slot.startedAt.getTime())}.` : "Parts are already booked for this job, so it has started.");
-    if (slot.endAt <= now) throw new DomainError("This job's time is over. Give it more time first, or mark it not done.");
     const noMaterial = notGivenText((await startMaterials([slot], tx)).get(id) ?? []);
     if (noMaterial) throw new DomainError(noMaterial);
     // Two jobs can't run on one machine: the one on it has to be answered first.
@@ -148,9 +147,26 @@ export async function startJob(id: string, userId?: string, db: Db = defaultDb, 
       }, userId);
       news = await tell(tx, slot, `Started early, was planned for ${fmtMoment(planned)}${andLater(moved)}`, "Production started it", userId, now);
     }
+    if (slot.endAt <= now) {
+      const length = slot.endAt.getTime() - planned, end = now.getTime() + length;
+      let moved = 0;
+      await changeIn(tx, now, (ctx) => {
+        checkFit(ctx, slot.machineId, slot.fgItemId);
+        checkBlocks(ctx, slot, end, "Do it first, or change the plan.");
+        const next = extendRun(ctx, id, end);
+        moved = shifted(ctx, next, id);
+        return { ...next, runs: next.runs.map((r) => (r.id === id ? { ...r, start: now.getTime() } : r)) };
+      }, userId, new Date(slot.endAt.getTime() - 1));
+      news = await tell(tx, slot, `Started late, was planned for ${fmtMoment(planned)}${andLater(moved)}`, "Production started it", userId, now);
+    }
     await tx.planSlot.update({ where: { id }, data: { startedAt: now, startedById: userId } });
     return news;
   }, { timeout: 30_000 });
+}
+
+/** A job can't run on into maintenance or a trial that is still to come (or on now) on its machine. */
+function checkBlocks(ctx: PlanContext, slot: Slot, end: number, hint: string, fields?: string[]) {
+  if (ctx.runs.some((r) => r.machineId === slot.machineId && r.kind !== "JOB" && r.start > slot.startAt.getTime() && r.start < end && r.end > ctx.now)) throw new DomainError(`${slot.machine.code} is blocked for maintenance or a trial before then. ${hint}`, fields);
 }
 
 /** Takes back a Start pressed by mistake, while no parts are booked. The job keeps its place on the plan. */
@@ -277,7 +293,7 @@ export async function giveMoreTime(input: { id: string; end: number; reason: str
     if (begun.some((b) => hasStarted(b.startAt.getTime(), b.startedAt?.getTime() ?? null, made.get(b.id) ?? 0) || (b.kind !== "JOB" && b.endAt > now))) throw new DomainError(`Something else has already started on ${slot.machine.code} after this job. Mark this one done or not done.`);
     let others = 0;
     await changeIn(tx, now, (ctx) => {
-      if (ctx.runs.some((r) => r.machineId === slot.machineId && r.kind !== "JOB" && r.start > slot.startAt.getTime() && r.start < input.end && r.end > now.getTime())) throw new DomainError(`${slot.machine.code} is blocked for maintenance or a trial before then. Choose an earlier finish.`, ["end"]);
+      checkBlocks(ctx, slot, input.end, "Choose an earlier finish.", ["end"]);
       const next = extendRun(ctx, slot.id, input.end);
       others = shifted(ctx, next, slot.id);
       return next;
@@ -297,7 +313,7 @@ export interface JobLine extends PlannedJob {
 }
 
 /** The jobs production works from in these days, the counts for today, and the machines with nothing in them. */
-export async function productionPlan(range: Range, db: Db = defaultDb, now = new Date(), loaded?: Awaited<ReturnType<typeof loadPlan>>): Promise<{ jobs: JobLine[]; today: Record<JobStatus, number>; unanswered: number; idle: string[] }> {
+export async function productionPlan(range: Range, db: Db = defaultDb, now = new Date(), loaded?: Awaited<ReturnType<typeof loadPlan>>): Promise<{ jobs: JobLine[]; today: Record<JobStatus, number>; unanswered: number; /** Jobs that are behind, or whose time came without a Start. */ late: number; /** Of those, the ones from before today. */ missed: number; idle: string[] }> {
   const t = now.getTime(), { to } = rangeOf(range, t), today = rangeOf("today", t), past = rangeOf("past", t);
   const slots = await db.planSlot.findMany({
     where: {
@@ -325,8 +341,9 @@ export async function productionPlan(range: Range, db: Db = defaultDb, now = new
   });
   const counts = Object.fromEntries(Object.keys(STATUS).map((k) => [k, 0])) as Record<JobStatus, number>;
   for (const j of all) if (j.in("today")) counts[j.line.status]++;
+  const missed = all.filter((j) => j.line.status === "notStarted" && j.in("past") && !j.in("today")).length;
   const jobs = all.filter((j) => j.in(range)).map((j) => j.line), busy = new Set(jobs.map((j) => j.machineId));
-  return { jobs, today: counts, unanswered: all.filter((j) => j.in("past") && j.line.status === "over").length, idle: plan.ctx.machines.filter((m) => !busy.has(m.id)).map((m) => m.code) };
+  return { jobs, today: counts, unanswered: all.filter((j) => j.in("past") && j.line.status === "over").length, late: counts.behind + counts.notStarted + missed, missed, idle: plan.ctx.machines.filter((m) => !busy.has(m.id)).map((m) => m.code) };
 }
 
 export interface FeedLine { itemId: string; code: string; name: string; uom: string; regrind: boolean; pct: number | null; lots: string[] }

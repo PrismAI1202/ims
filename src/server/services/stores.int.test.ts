@@ -154,6 +154,13 @@ describe("returns in", () => {
   });
 });
 
+/** The part's BOM adds a clip at assembly, so its lots go there from WIP. */
+const addsClip = async () => {
+  const clip = await db.item.create({ data: { code: "CLIP", name: "Clip", category: "BOP", uom: "NOS" } });
+  const mould = await db.mould.upsert({ where: { code: "MLD-ST" }, update: {}, create: { code: "MLD-ST", name: "Cap", cavities: 1 } });
+  await db.bom.create({ data: { fgItemId: ids.part, mouldId: mould.id, partWeightG: 10, lines: { create: [{ itemId: clip.id, kind: "BOP", qtyPerPart: 1, stage: "ASSEMBLY" }] } } });
+};
+
 describe("WIP", () => {
   it("lands moulded parts in a WIP bin, then FG, then any bin", async () => {
     expect((await defaultBin(db, ["WIP", "FG"]))?.code).toBe("W1-01-01");
@@ -161,11 +168,14 @@ describe("WIP", () => {
     expect((await defaultBin(db, ["WIP", "FG"]))?.code).toBe("F1-01-01");
   });
 
-  it("sends parts to an FG bin, or out to assembly, never more than is unboxed", async () => {
+  it("sends parts to an FG bin, or out to assembly when its BOM adds something there, never more than is unboxed", async () => {
     await lotIn("LOT-W", ids.part, ids.wip, 100);
     await expect(sendToFg({ lotNumber: "LOT-W", fromCode: "W1-01-01", toCode: "R1-01-01", qty: 10 }, db)).rejects.toThrow(/isn't an FG bin/);
     await expect(sendToFg({ lotNumber: "LOT-W", fromCode: "F1-01-01", toCode: "F1-01-01", qty: 10 }, db)).rejects.toThrow(/isn't a WIP bin/);
     await sendToFg({ lotNumber: "LOT-W", fromCode: "W1-01-01", toCode: "F1-01-01", qty: 60 }, db);
+    await expect(sendForAssembly({ lotNumber: "LOT-W", fromCode: "W1-01-01", qty: 30 }, db)).rejects.toThrow(/Nothing is added/);
+    await addsClip();
+    await expect(sendToFg({ lotNumber: "LOT-W", fromCode: "W1-01-01", toCode: "F1-01-01", qty: 10 }, db)).rejects.toThrow(/assembled first.*Clip/);
     await expect(sendForAssembly({ lotNumber: "LOT-W", fromCode: "W1-01-01", qty: 41 }, db)).rejects.toThrow(/Only 40/);
     await sendForAssembly({ lotNumber: "LOT-W", fromCode: "W1-01-01", qty: 30, note: "Line 2" }, db);
     expect((await storeHoldings("FG", db))[0].qty).toBe(60);
@@ -182,6 +192,7 @@ describe("WIP", () => {
     expect(lots.map((l) => l.atBin["W1-01-01"].qty)).toEqual([50, 50, 30]);
     await expect(sendToFg({ lotNumbers: ["LOT-P-P01", "LOT-P-P02", "LOT-P-P03"], fromCode: "W1-01-01", toCode: "F1-01-01", qty: 131 }, db)).rejects.toThrow(/Only 130/);
     await sendToFg({ lotNumbers: ["LOT-P-P01", "LOT-P-P02", "LOT-P-P03"], fromCode: "W1-01-01", toCode: "F1-01-01", qty: 70 }, db);
+    await addsClip();
     await sendForAssembly({ lotNumbers: ["LOT-P-P01", "LOT-P-P02", "LOT-P-P03"], fromCode: "W1-01-01", qty: 40 }, db);
     const left = (await storeHoldings("WIP", db))[0].lots.filter((l) => l.parent === "LOT-P").map((l) => [l.lotNumber, l.qty]);
     expect(left).toEqual([["LOT-P-P03", 20]]);
@@ -192,6 +203,7 @@ describe("WIP", () => {
 describe("after assembly", () => {
   const out = async (qty: number, extra: object = { pdiStatus: "PENDING" }) => {
     await lotIn("LOT-W", ids.part, ids.wip, 100, { supplierLotNo: "PB-1", demandLineId: ids.week, ...extra });
+    await addsClip();
     await sendForAssembly({ lotNumber: "LOT-W", fromCode: "W1-01-01", qty }, db);
   };
 

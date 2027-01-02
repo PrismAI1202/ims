@@ -6,21 +6,22 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from "lucide-react";
 import type { JobLine } from "@/server/services/job-run";
 import { byMachine, notGivenText, RANGES, STATUS, type DayJob, type MachineJobs, type Range } from "@/lib/production-day";
 import { canAsk } from "@/lib/ask-plan";
-import { JOB_STATE, type JobState } from "@/lib/job-materials";
+import type { JobState } from "@/lib/job-materials";
 import { stopped, waitText } from "@/lib/plan-materials";
 import { DAY, dayStart, fmtDay, fmtTime, plantDay } from "@/lib/plant-time";
 import { nextSort, sortRows, type SortBy, type SortState } from "@/lib/sort";
 import type { FormAction } from "@/lib/action-result";
+import { rowAction } from "@/components/action-button";
 import { StartJob } from "@/components/production/start-job";
 import { Badge, Card } from "@/components/ui";
-import { Button, buttonClass } from "@/components/ui/button";
 import { cn } from "@/components/ui/cn";
 
 type Row = DayJob<JobLine>;
-/** What the row says once the slip is with the store. */
-const MR_TEXT: Record<JobState, string> = { ask: "", more: "", waiting: "MR with store", part: "MR partly issued", given: "MR issued" };
+/** What the row says while the job waits on the store. Its slips, and asking for more, are at the top of the job's panel. */
+const MR_TEXT: Record<JobState, string> = { ask: "", more: "", waiting: "MR with store", part: "MR partly issued", given: "" };
 const n = (x: number) => x.toLocaleString("en-IN");
-const GRID = "md:grid md:grid-cols-[8.5rem_minmax(9rem,1.4fr)_minmax(7rem,1fr)_8.5rem_9.5rem_6.5rem_7.5rem] md:items-center md:gap-x-4 2xl:grid-cols-[8.5rem_minmax(9rem,1.4fr)_minmax(7rem,1fr)_8.5rem_9.5rem_6.5rem_15rem]";
+// Below xl a job is a card: the columns and the two buttons need that width beside the left panel.
+const GRID = "xl:grid xl:grid-cols-[6.5rem_minmax(8rem,1.4fr)_minmax(5.5rem,1fr)_8rem_6.75rem_6.75rem_13.5rem] xl:items-center xl:gap-x-3 2xl:grid-cols-[8.5rem_minmax(9rem,1.4fr)_minmax(7rem,1fr)_8.5rem_8.5rem_8rem_15rem] 2xl:gap-x-4";
 const COLUMNS = [["time", "Time"], ["job", "Job"], ["po", "For PO"], ["parts", "Parts that day"], ["made", "Made so far"], ["status", "Status"]] as const;
 const sortBy: SortBy<Row> = {
   time: { of: (r) => r.from, first: "asc" }, job: { of: (r) => r.job.part, first: "asc" }, po: { of: (r) => (r.job.po === "stock" ? null : r.job.po), first: "asc" },
@@ -28,7 +29,7 @@ const sortBy: SortBy<Row> = {
 };
 
 /** The plan under each machine, then under each day when more than one is shown. A job opens to book production, close it or change it. */
-export function MachinePlan({ jobs, range, now, base, idle, asks, canRequest = false, start }: { /** Starts a job from its row, when the person may. */ start?: FormAction; jobs: JobLine[]; range: Range; now: number; base: string; idle: string[]; /** How far each job's material is, for someone who asks for it; empty for anyone else. */ asks: Record<string, JobState>; /** Whether this person asks the stores for material. */ canRequest?: boolean }) {
+export function MachinePlan({ jobs, range, now, base, idle, asks, start }: { /** Starts a job from its row, when the person may. */ start?: FormAction; jobs: JobLine[]; range: Range; now: number; base: string; idle: string[]; /** How far each job's material is, for someone who asks for it; empty for anyone else. */ asks: Record<string, JobState>; }) {
   const machines = useMemo(() => byMachine(jobs, range, now), [jobs, range, now]);
   const many = range === "week" || range === "past";
   const [flipped, setFlipped] = useState<ReadonlySet<string>>(new Set()), [all, setAll] = useState(!many);
@@ -43,8 +44,8 @@ export function MachinePlan({ jobs, range, now, base, idle, asks, canRequest = f
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-ink-2">{machines.length} machine{machines.length === 1 ? "" : "s"}, {n(jobs.length)} job{jobs.length === 1 ? "" : "s"}</p>
         <div className="flex items-center gap-2">
-          <label className="text-sm text-ink-3 md:hidden">Sort by <select value={sort.key} onChange={(e) => setSort({ key: e.target.value, dir: sortBy[e.target.value].first })} className="ml-1 min-h-11 rounded-lg border border-border-strong bg-surface px-2 text-base text-ink">{columns.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
-          <Button variant="ghost" size="sm" onClick={() => { setAll(!all); setFlipped(new Set()); }}>{all ? "Close all" : "Open all"}</Button>
+          <label className="text-sm text-ink-3 xl:hidden">Sort by <select value={sort.key} onChange={(e) => setSort({ key: e.target.value, dir: sortBy[e.target.value].first })} className="ml-1 min-h-11 rounded-lg border border-border-strong bg-surface px-2 text-base text-ink">{columns.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+          <button type="button" onClick={() => { setAll(!all); setFlipped(new Set()); }} className={rowAction("text")}>{all ? "Close all" : "Open all"}</button>
         </div>
       </div>
       <div className="overflow-clip rounded-[10px] border border-line bg-surface">
@@ -66,7 +67,7 @@ export function MachinePlan({ jobs, range, now, base, idle, asks, canRequest = f
             {isOpen(m.id) && m.days.map((d) => (
               <div key={d.day}>
                 {many && <h3 className="border-t border-line bg-surface-sunken/60 px-4 py-1.5 text-[13px] font-semibold text-ink-2">{dayName(d.day, now)} <span className="font-normal text-ink-3">{d.rows.length} job{d.rows.length === 1 ? "" : "s"}</span></h3>}
-                <ul>{sortRows(d.rows, sortBy[sort.key].of, sort.dir).map((r) => <JobRow key={r.job.id} r={r} day={d.day} base={base} now={now} ask={asks[r.job.id]} canRequest={canRequest} start={start} range={range} free={!m.now && !m.due && m.next?.id === r.job.id} />)}</ul>
+                <ul>{sortRows(d.rows, sortBy[sort.key].of, sort.dir).map((r) => <JobRow key={r.job.id} r={r} day={d.day} base={base} now={now} ask={asks[r.job.id]} start={start} range={range} free={!m.now && !m.due && m.next?.id === r.job.id} />)}</ul>
               </div>
             ))}
           </section>
@@ -108,27 +109,33 @@ function Material({ j }: { j: JobLine }) {
   return j.needs.waits.length ? <span className="block text-xs font-medium text-warn-ink">Waits for {[...new Set(j.needs.waits.map(waitText))].join("; ")}</span> : null;
 }
 
-function JobRow({ r, day, base, now, ask, canRequest, start, range, free }: { /** The next job of a machine with nothing on it: it can start early. */ free: boolean; start?: FormAction; range: Range; r: Row; day: string; base: string; now: number; ask?: JobState; canRequest: boolean }) {
+function JobRow({ r, day, base, now, ask, start, range, free }: { /** The next job of a machine with nothing on it: it can start early. */ free: boolean; start?: FormAction; range: Range; r: Row; day: string; base: string; now: number; ask?: JobState }) {
   const j = r.job, started = j.start <= now, open = (key: string) => `${base}${base.includes("?") ? "&" : "?"}${key}=${j.id}`;
   const on = (t: number) => (plantDay(t) === day ? fmtTime(t) : t === dayStart(day) + DAY ? "24:00" : `${fmtDay(t)}, ${fmtTime(t)}`);
-  const due = j.status === "notStarted" && !!start; // Start is the next thing to do; booking is still one click away in the panel
-  const action = j.closedAt ? "View" : due || (started && notGivenText(j.material)) ? "Open" : started ? "Book production" : "Change";
+  const due = j.status === "notStarted", given = !notGivenText(j.material);
+  // One next step a row: start, book, or ask for the material. Start and booking wait for the material, so until then they aren't there.
+  const canStart = !r.later && !!start && given && (due || (free && j.status === "waiting"));
+  const book = !r.later && !canStart && !j.closedAt && started && given;
+  const askNow = !r.later && !!ask && !j.closedAt && canAsk({ state: ask });
+  const look = j.closedAt ? "View" : started ? "Open" : "Change";
   return (
     <li className={cn("grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 border-t border-line px-4 py-2.5 text-sm", GRID)}>
-      <span className="tabular-nums max-md:order-2 max-md:col-span-2 max-md:text-ink-2">{j.never ? "Never started" : `${on(r.from)} to ${on(r.to)}`}</span>
-      <span className="min-w-0 max-md:order-1"><span className="block font-semibold">{j.part}</span><span className="block truncate text-xs text-ink-3">{j.run} · {j.name}</span>{!r.later && <Material j={j} />}</span>
-      <span className="max-md:order-4"><span className="text-ink-3 md:hidden">For </span>{j.po === "stock" ? <span className="text-ink-3">Stock</span> : j.po}</span>
-      <span className="tabular-nums max-md:order-5 md:text-right">{n(r.parts)}<span className="text-ink-3 md:hidden"> parts</span></span>
-      <span className="tabular-nums max-md:order-6 md:text-right">{r.later || !started ? <span className="text-ink-3 max-md:hidden">—</span> : <><b className="font-semibold">{n(j.made)}</b> <span className="text-ink-3">of {n(j.qty)}<span className="md:hidden"> made</span></span></>}</span>
-      <span className="max-md:order-1 max-md:text-right">{r.later ? <Badge>Continues</Badge> : <Badge tone={STATUS[j.status].tone}>{STATUS[j.status].label}</Badge>}</span>
-      <span className="flex flex-wrap items-center justify-end gap-2 max-md:order-7 max-md:col-span-2">
-        {!r.later && ask && !j.closedAt && (canAsk({ state: ask })
-          ? <Link href={open("mr")} scroll={false} aria-label={`Generate MR, ${j.machine} ${j.part}`} title={ask === "more" ? "The planner added parts: ask for the difference" : undefined} className={buttonClass({ variant: "secondary", size: "sm" })}>Generate MR</Link>
-          : <Link href={open("mr")} scroll={false} aria-label={`MR slip, ${j.machine} ${j.part}: ${JOB_STATE[ask].label}`} className={cn("inline-flex min-h-9 items-center text-[13px] font-semibold hover:underline", ask === "given" ? "text-ok-ink" : "text-info-ink")}>{MR_TEXT[ask]}</Link>)}
-        {/* Its moulding is over; assembly and packing still take material. */}
-        {!r.later && !ask && canRequest && j.end <= now && (j.made > 0 || !j.closedAt) && <Link href={open("mr")} scroll={false} aria-label={`Request material, ${j.machine} ${j.part}`} className="inline-flex min-h-9 items-center text-[13px] font-semibold text-info-ink hover:underline">Request material</Link>}
-        {!r.later && start && (due || (free && j.status === "waiting")) && <StartJob job={j} range={range} action={start} early={!due} small />}
-        {!r.later && <Link href={open("job")} scroll={false} aria-label={`${action}, ${j.machine} ${j.part}`} className={due ? "inline-flex min-h-9 items-center text-[13px] font-semibold text-info-ink hover:underline" : buttonClass({ variant: action === "Book production" ? "primary" : "secondary", size: "sm" })}>{action}</Link>}</span>
+      <span className="tabular-nums max-xl:order-2 max-xl:col-span-2 max-xl:text-ink-2">{j.never ? "Never started" : `${on(r.from)} to ${on(r.to)}`}</span>
+      <span className="min-w-0 max-xl:order-1"><span className="block font-semibold">{j.part}</span><span className="block truncate text-xs text-ink-3">{j.run} · {j.name}</span>{!r.later && <Material j={j} />}</span>
+      <span className="max-xl:order-4"><span className="text-ink-3 xl:hidden">For </span>{j.po === "stock" ? <span className="text-ink-3">Stock</span> : j.po}</span>
+      <span className="text-right tabular-nums max-xl:order-5">{n(r.parts)}<span className="text-ink-3 xl:hidden"> parts</span></span>
+      <span className="tabular-nums max-xl:order-6 xl:text-right">{r.later || !started ? <span className="text-ink-3 max-xl:hidden">—</span> : <><b className="font-semibold">{n(j.made)}</b> <span className="text-ink-3">of {n(j.qty)}<span className="xl:hidden"> made</span></span></>}</span>
+      <span className="max-xl:order-1 max-xl:text-right">{r.later ? <Badge>Continues</Badge> : <Badge tone={STATUS[j.status].tone}>{STATUS[j.status].label}</Badge>}
+        {!r.later && ask && MR_TEXT[ask] && !j.closedAt && <span className="block pt-0.5 text-xs text-ink-3">{MR_TEXT[ask]}</span>}
+      </span>
+      {!r.later && (
+        <span className="grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-2 max-xl:order-7 max-xl:col-span-2 max-xl:pt-1 sm:grid-cols-[8.5rem_4.5rem] sm:justify-end">
+          {canStart ? <StartJob job={j} range={range} action={start!} early={!due} small />
+            : book ? <Link href={open("job")} scroll={false} aria-label={`Book production, ${j.machine} ${j.part}`} className={rowAction("soft", "w-full")}>Book production</Link>
+            : askNow ? <Link href={open("mr")} scroll={false} aria-label={`Generate MR, ${j.machine} ${j.part}`} title={ask === "more" ? "The planner added parts: ask for the difference" : undefined} className={rowAction("soft", "w-full")}>Generate MR</Link> : null}
+          <Link href={open("job")} scroll={false} aria-label={`${look}, ${j.machine} ${j.part}`} className={rowAction("text", "col-start-2 w-full")}>{look}</Link>
+        </span>
+      )}
     </li>
   );
 }

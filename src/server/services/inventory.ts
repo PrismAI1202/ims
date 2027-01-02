@@ -2,7 +2,13 @@ import { storeOfLocation } from "@/lib/stores";
 import { Prisma, type PrismaClient, type QcStatus } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { checkFifo, suggestPicks, type PickableLot } from "./fifo";
+import { whyNotFg } from "./assembly-parts";
 import { applyDuePrices } from "./prices";
+import { holding, holdingParts } from "@/lib/qc-presets";
+import { gradeLimit } from "./bom-math";
+import type { CheckAnswer } from "@/lib/qc-checks";
+
+const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 type Db = PrismaClient;
 type Tx = Prisma.TransactionClient;
@@ -240,6 +246,13 @@ export interface QcInput {
   countedQty?: number;
   /** A rejected lot is scrapped here, in the same step; a return to the supplier is made after, with its debit note (`returnToVendor`). */
   rejectAction?: "RETURN" | "SCRAP";
+  /**
+   * Of a lot that is approved or accepted on deviation: what failed. It becomes a rejected lot of its own, for the store to send back to the
+   * supplier; of material no supplier sent, it is scrapped. Needed when a check that holds the part failed.
+   */
+  failedQty?: number;
+  /** The checks of the item's QC preset, as answered; in place of the four test fields. */
+  checks?: CheckAnswer[]; preset?: { id: string; name: string; needsCoa?: boolean } | null;
   userId?: string;
 }
 
@@ -260,22 +273,57 @@ export async function recordQc(input: QcInput, db: Db = defaultDb) {
     const coaUrl = input.coaUrl?.trim()
       || (await tx.qcInspection.findFirst({ where: { lotId: lot.id, reopenedAt: { not: null }, coaUrl: { not: null } }, orderBy: { inspectedAt: "desc" } }))?.coaUrl || undefined;
     const grn = lot.grnLine?.grn;
-    if (input.decision !== "REJECTED" && (grn?.po.segment === "AUTOMOTIVE" || lot.item.requiresCoa) && !grn?.coaUrl && !coaUrl) {
+    if (input.decision !== "REJECTED" && (grn?.po.segment === "AUTOMOTIVE" || lot.item.requiresCoa || input.preset?.needsCoa) && !grn?.coaUrl && !coaUrl) {
       throw new DomainError(`Lot ${lot.lotNumber} needs the supplier's COA before it can be released. Attach it, or reject the lot.`, ["coaFile", "coaUrl"]);
     }
+
+    const stops = holding(input.checks ?? []);
+    if (input.decision === "APPROVED" && stops.length) throw new DomainError(`${stops.map((c) => c.label).join(", ")} failed, and that holds the whole lot. Accept it on deviation with the reason, or reject it.`);
+    const rejected = input.decision === "REJECTED", partHeld = holdingParts(input.checks ?? []), failed = rejected ? 0 : r3(input.failedQty ?? 0);
+    const here = lot.balances.filter((b) => Number(b.qty) > 0).sort((a, b) => Number(b.qty) - Number(a.qty)), held = r3(here.reduce((a, b) => a + Number(b.qty), 0)), ofLot = `${held.toLocaleString("en-IN")} ${lot.item.uom}`;
+    if (!Number.isFinite(failed) || failed < 0) throw new DomainError("Enter the quantity that failed.", ["failedQty"]);
+    if (!rejected && partHeld.length && failed === 0) throw new DomainError(`${partHeld.map((c) => c.label).join(", ")} failed. Enter how much of the ${ofLot} failed.`, ["failedQty"]);
+    if (failed > 0 && failed >= held) throw new DomainError(failed > held ? `Only ${ofLot} came in this lot.` : "All of it failed, so reject the lot instead.", ["failedQty"]);
+    if (failed > 0 && !Number.isInteger(failed) && lot.item.uom === "NOS") throw new DomainError("Enter whole numbers of parts.", ["failedQty"]);
+    if (failed > 0 && (input.countedQty !== undefined || input.putawayLocationCode)) throw new DomainError("Send back what failed first, then count and store the rest.");
 
     if (input.countedQty !== undefined && (!Number.isFinite(input.countedQty) || input.countedQty < 0)) throw new DomainError("The counted quantity can't be negative.");
     if (input.rejectAction && input.decision !== "REJECTED") throw new DomainError("Only a rejected lot is returned or scrapped.");
     if (input.rejectAction === "RETURN" && !lot.grnLine) throw new DomainError(`Lot ${lot.lotNumber} wasn't received against a PO, so there is no supplier to return it to. Scrap it instead.`, ["rejectAction"]);
-    const held = lot.balances.reduce((a, b) => a + Number(b.qty), 0);
-    const rejected = input.decision === "REJECTED";
     const reportNumber = await nextNumber(tx, "QR", "qcInspection");
+    // What failed: the words on the debit note when QA wrote none are the checks themselves.
+    const why = input.remarks?.trim() || (input.checks ?? []).filter((c) => !c.ok).map((c) => `${c.label}${c.value ? ` ${c.value}` : ""}`).join(", ") || undefined;
+    const apart = failed > 0 && lot.grnLineId ? await tx.lot.create({ data: {
+      lotNumber: await nextNumber(tx, "LOT", "lot"), itemId: lot.itemId, grnLineId: lot.grnLineId, parentLotId: lot.id, supplierLotNo: lot.supplierLotNo, make: lot.make,
+      receivedQty: failed, receivedAt: lot.receivedAt, expiryDate: lot.expiryDate, qcStatus: "REJECTED",
+    } }) : null;
+    let left = failed;
+    for (const b of here) {
+      const take = r3(Math.min(left, Number(b.qty)));
+      if (take <= 0) break;
+      const took = await tx.stockBalance.updateMany({ where: { id: b.id, qty: { gte: take } }, data: { qty: { decrement: take } } });
+      if (took.count !== 1) throw new DomainError("This lot has just moved. Refresh the page.");
+      const row = { locationId: b.locationId, refType: "QC", refId: reportNumber, userId: input.userId };
+      if (apart) {
+        await tx.stockBalance.create({ data: { lotId: apart.id, locationId: b.locationId, qty: take } });
+        await tx.stockTransaction.createMany({ data: [
+          { ...row, type: "TRANSFER", lotId: lot.id, qty: -take, note: `Failed IQC, kept apart as ${apart.lotNumber}` }, { ...row, type: "TRANSFER", lotId: apart.id, qty: take, note: `Failed IQC, from ${lot.lotNumber}` },
+        ] });
+      } else await tx.stockTransaction.create({ data: { ...row, type: "SCRAP", lotId: lot.id, qty: -take, note: why ?? "Failed inward QC" } });
+      left = r3(left - take);
+    }
+    // Its own record carries the reason to the debit note. It has no number: the decision is the one report below.
+    if (apart) await tx.qcInspection.create({ data: {
+      lotId: apart.id, decision: "REJECTED", stage: "IQC", passQty: 0, failQty: failed, rejectAction: "RETURN", remarks: why, coaUrl, inspectedById: input.userId,
+      checks: input.checks?.map((c) => ({ ...c })), presetId: input.preset?.id, presetName: input.preset?.name,
+    } });
     await tx.qcInspection.create({
       data: {
         lotId: lot.id, decision: input.decision, mfi: input.mfi, moisturePct: input.moisturePct,
-        density: input.density, tensile: input.tensile, remarks: input.remarks, coaUrl,
+        density: input.density, tensile: input.tensile, remarks: failed > 0 ? why : input.remarks, coaUrl, rejectLotId: apart?.id,
         countedQty: input.countedQty, inspectedById: input.userId,
-        stage: "IQC", reportNumber, passQty: rejected ? 0 : held, failQty: rejected ? held : 0, rejectAction: input.rejectAction,
+        stage: "IQC", reportNumber, passQty: rejected ? 0 : r3(held - failed), failQty: rejected ? held : failed, rejectAction: failed > 0 ? (apart ? "RETURN" : "SCRAP") : input.rejectAction,
+        checks: input.checks?.map((c) => ({ ...c })), presetId: input.preset?.id, presetName: input.preset?.name,
       },
     });
     await tx.lot.update({ where: { id: lot.id }, data: { qcStatus: input.decision } });
@@ -312,7 +360,7 @@ export async function recordQc(input: QcInput, db: Db = defaultDb) {
       }
     }
     const done = await tx.lot.findUniqueOrThrow({ where: { id: lot.id } });
-    return Object.assign(done, { reportNumber, countDifference: differs ? Math.round((input.countedQty! - system) * 1000) / 1000 : null });
+    return Object.assign(done, { reportNumber, failed, sentBack: apart?.lotNumber ?? null, countDifference: differs ? Math.round((input.countedQty! - system) * 1000) / 1000 : null });
   });
 }
 
@@ -371,6 +419,7 @@ export async function transferIn(tx: Tx, input: TransferInput) {
 
     // Parts go to assembly and come back checked through services/assembly.ts; a plain move may only undo a wrong send.
     if (to.type === "ASSEMBLY" || (from.type === "ASSEMBLY" && storeOfLocation(to) !== "WIP")) throw new DomainError("Parts at assembly are moved by the check after assembly, in Quality.");
+    if (storeOfLocation(to) === "FG" && storeOfLocation(from) !== "FG") { const why = await whyNotFg(lot, tx); if (why) throw new DomainError(why); }
 
     // Parts already inside labelled boxes are reserved for dispatch and must stay put.
     const boxed = (await tx.fgBox.aggregate({
@@ -500,6 +549,37 @@ export async function regrindRule(tx: Tx | Db, requestLineId: string): Promise<R
   return null;
 }
 
+export interface GradeRule { bomFor: string; share: number; itemIds: string[]; supplierIds: string[] }
+/**
+ * The most approved grades may take of a request line's material, when the BOM of the job it is for sets one (`BomAlternate.maxPct`, % of
+ * that material): grades that are items of their own (`itemIds`), and the material itself from a grade's supplier (`supplierIds`).
+ */
+export async function gradeRule(tx: Tx | Db, forItemId: string, fgItemId: string | null): Promise<GradeRule | null> {
+  const bom = fgItemId ? await tx.bom.findUnique({ where: { fgItemId }, select: { fgItem: { select: { code: true } }, alternates: { where: { kind: "GRADE", forItemId }, select: { kind: true, forItemId: true, maxPct: true, grade: { select: { itemId: true, supplierId: true } } } } } }) : null;
+  const pct = bom ? gradeLimit(bom.alternates.map((a) => ({ ...a, maxPct: a.maxPct === null ? null : Number(a.maxPct) })), forItemId) : null;
+  if (!bom || pct === null || pct >= 100) return null;
+  const grades = bom.alternates.flatMap((a) => a.grade ?? []);
+  return { bomFor: bom.fgItem.code, share: pct / 100, itemIds: grades.flatMap((g) => g.itemId ?? []), supplierIds: grades.filter((g) => !g.itemId).map((g) => g.supplierId) };
+}
+
+/** Refuses what would take the approved grades on a line over the share its BOM allows, what went out on it before counted in. */
+async function checkGradeShare(tx: Tx, line: { id: string; itemId: string; code: string; uom: string; request: { fgItemId: string | null; planSlotId: string | null } }, picks: { lotNumber: string; qty: number }[]) {
+  const rule = await gradeRule(tx, line.itemId, await jobPart(tx, line.request));
+  if (!rule) return;
+  const lotSelect = { lotNumber: true, itemId: true, grnLine: { select: { grn: { select: { po: { select: { supplierId: true } } } } } } } as const;
+  const [now, before] = await Promise.all([
+    tx.lot.findMany({ where: { lotNumber: { in: picks.map((p) => p.lotNumber) } }, select: lotSelect }), tx.issueLine.findMany({ where: { requestLineId: line.id }, select: { qty: true, lot: { select: lotSelect } } }),
+  ]);
+  const isGrade = (l: (typeof now)[number] | undefined) => !!l && (l.itemId === line.itemId ? rule.supplierIds.includes(l.grnLine?.grn.po.supplierId ?? "") : rule.itemIds.includes(l.itemId));
+  const lots = new Map(now.map((l) => [l.lotNumber, l])), sum = (xs: number[]) => xs.reduce((a, x) => a + x, 0);
+  const mine = sum(picks.filter((p) => isGrade(lots.get(p.lotNumber))).map((p) => p.qty));
+  if (mine <= 0) return;
+  const had = sum(before.filter((i) => isGrade(i.lot)).map((i) => Number(i.qty))), total = sum(before.map((i) => Number(i.qty))) + sum(picks.map((p) => p.qty)), allowed = rule.share * total;
+  if (had + mine > allowed + 1e-9) {
+    throw new DomainError(`${line.code}: stand-ins would be ${Math.round(((had + mine) / total) * 100)}% of it; the ${rule.bomFor} BOM allows ${fmt(rule.share * 100)}% (${fmt(Math.max(0, allowed - had))} ${line.uom} on this slip).`, [`line_${line.id}`]);
+  }
+}
+
 /** The part a material request's job makes: named on the request, else its planned job's part (null for a request with no job). */
 export async function jobPart(tx: Tx | Db, request: { fgItemId: string | null; planSlotId: string | null }): Promise<string | null> {
   if (request.fgItemId) return request.fgItemId;
@@ -571,6 +651,7 @@ export async function issueOnSlip(lines: Omit<IssueInput, "slipNumber" | "client
           throw new DomainError(`${line.item.code}: regrind would be ${Math.round(((priorReg + slipReg) / (priorTotal + total)) * 100)}% of the blend; the ${rule.bomFor} BOM allows ${Math.round(rule.share * 100)}% (${fmt(allowed - priorReg)} ${line.item.uom} on this slip).`, [`line_${lineId}`]);
         }
       }
+      await checkGradeShare(tx, { id: lineId, itemId: line.itemId, code: line.item.code, uom: line.item.uom, request: line.request }, picks);
       // Oldest first, regrind last, so each lot meets FIFO against what is left when its turn comes.
       const ordered = [...picks].sort((a, b) => Number(isRegrind(a)) - Number(isRegrind(b))
         || (lotOf.get(a.lotNumber)?.receivedAt.getTime() ?? 0) - (lotOf.get(b.lotNumber)?.receivedAt.getTime() ?? 0) || a.lotNumber.localeCompare(b.lotNumber));
@@ -588,7 +669,7 @@ async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boo
     const seen = await tx.issueLine.findUnique({ where: { clientUuid: input.clientUuid } });
     if (seen) return { replayed: true as const };
   }
-  const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { packSize: true, uom: true } }, request: { select: { status: true, requestNumber: true, fgItemId: true, planSlotId: true } } } });
+  const line = await tx.materialRequestLine.findUniqueOrThrow({ where: { id: input.requestLineId }, include: { item: { select: { code: true, packSize: true, uom: true } }, request: { select: { status: true, requestNumber: true, fgItemId: true, planSlotId: true } } } });
   if (line.request.status === "CANCELLED") throw new DomainError(`${line.request.requestNumber} was cancelled. Refresh the page.`);
   const lot = await tx.lot.findUnique({ where: { lotNumber: input.lotNumber }, include: { item: { select: { code: true, category: true } } } });
   if (!lot) throw new DomainError(`Unknown lot ${input.lotNumber}.`);
@@ -646,6 +727,8 @@ async function issueStockIn(tx: Tx, input: IssueInput, opts: { lineChecked?: boo
       if (bom && bom.alternates.length === 0) throw new DomainError(`Lot ${lot.lotNumber} is grade ${approved[0].gradeName}, which the ${bom.fgItem.code} BOM doesn't allow. Issue the BOM's own material or a grade it lists.`);
     }
   }
+
+  if (!opts.lineChecked) await checkGradeShare(tx, { id: line.id, itemId: line.itemId, code: line.item.code, uom: line.item.uom, request: line.request }, [input]);
 
   const lots = await pickableLots(lot.itemId, tx);
   const fifo = checkFifo(lots, lot.id);

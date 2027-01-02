@@ -43,12 +43,13 @@ export const notGivenText = (material: StartMaterial[], doing: "start" | "book" 
 };
 
 /**
- * A job runs once it has started, not just because its planned time has come. Parts are booked once a shift, and a little under the plan
+ * A job runs once it has started, not just because its planned time has come. One nobody started stays "Not started" when its time has
+ * passed too: there is nothing to answer yet. Only one that ran is asked about. Parts are booked once a shift, and a little under the plan
  * is normal: behind means a full shift's parts are missing.
  */
 export function jobStatus(r: Pick<PlanRun, "start" | "end" | "setupMin" | "qty">, result: JobResult | null, made: number, now: number, shiftMin: number, startedAt: number | null = null): JobStatus {
   if (result) return result === "DONE" ? "done" : "notDone";
-  if (r.end <= now) return r.qty && made >= r.qty ? "done" : "over";
+  if (r.end <= now) return r.qty && made >= r.qty ? "done" : hasStarted(r.start, startedAt, made) ? "over" : "notStarted";
   if (r.start > now) return "waiting";
   if (!hasStarted(r.start, startedAt, made)) return "notStarted";
   return made < qtyBetween(r, r.start, now - shiftMin * MIN) * 0.9 ? "behind" : "running";
@@ -57,7 +58,7 @@ export function jobStatus(r: Pick<PlanRun, "start" | "end" | "setupMin" | "qty">
 /** The same job on the planner's side. Maintenance and trials have nothing to book, so once their time has passed they have just ended. */
 export function planBadge(r: Pick<PlanRun, "kind" | "start" | "end" | "qty">, job: { result: JobResult | null; made: number; started: boolean } | undefined, now: number): Pick<(typeof STATUS)[JobStatus], "label" | "tone"> {
   if (job?.result) return job.result === "DONE" ? STATUS.done : STATUS.notDone;
-  if (r.end <= now) return r.kind !== "JOB" ? { label: "Ended", tone: "neutral" } : r.qty && (job?.made ?? 0) >= r.qty ? STATUS.done : STATUS.over;
+  if (r.end <= now) return r.kind !== "JOB" ? { label: "Ended", tone: "neutral" } : r.qty && (job?.made ?? 0) >= r.qty ? STATUS.done : job?.started ? STATUS.over : STATUS.notStarted;
   if (r.start >= now) return STATUS.waiting;
   return r.kind === "JOB" && !job?.started ? STATUS.notStarted : { label: "Running now", tone: "info" };
 }
@@ -93,7 +94,7 @@ export function byMachine<T extends PlannedJob>(jobs: T[], range: Range, now: nu
     };
     g.jobs++;
     if (job.status === "running" || job.status === "behind") g.now ??= job;
-    if (job.status === "notStarted") g.due ??= job;
+    if (job.status === "notStarted" && (!g.due || g.due.end <= now)) g.due = job; // the one due now, before one whose time has passed
     if (job.status === "waiting") g.next ??= job;
     if (job.status === "behind") g.behind++;
     if (job.status === "over") g.unanswered++;

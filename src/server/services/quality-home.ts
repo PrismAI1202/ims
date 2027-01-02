@@ -8,6 +8,8 @@ type Db = PrismaClient;
 // IQC), products (what fails the checks here) and customers (what their parts cost in regrind and scrap).
 
 const DAY = 86_400_000;
+/** Part of a received lot failed IQC and went apart, the rest passed. */
+const partFailed = (l: { inspections: { reopenedAt: Date | null; decision: string; failQty: unknown }[] }) => { const q = l.inspections[0]; return !!q && !q.reopenedAt && q.decision !== "REJECTED" && Number(q.failQty ?? 0) > 0; };
 const pct = (fail: number, of: number) => (of > 0 ? Math.round((fail / of) * 1000) / 10 : null);
 
 export interface StageKpi { stage: QcStageKey; pending: number; failPct: number | null; failed: number; checked: number; unit: "lots" | "parts" }
@@ -63,7 +65,7 @@ export async function supplierDefects(days = 90, db: Db = defaultDb): Promise<Su
     if (l.qcStatus === "REJECTED") row.rejected++;
     if (l.qcStatus === "DEVIATED") row.deviated++;
     const q = l.inspections[0];
-    if ((l.qcStatus === "REJECTED" || l.qcStatus === "DEVIATED") && q && (!row.lastAt || q.inspectedAt > row.lastAt)) { row.lastAt = q.inspectedAt; row.lastIssue = q.remarks; }
+    if ((l.qcStatus === "REJECTED" || l.qcStatus === "DEVIATED" || partFailed(l)) && q && (!row.lastAt || q.inspectedAt > row.lastAt)) { row.lastAt = q.inspectedAt; row.lastIssue = q.remarks; }
     by.set(s.id, row);
   }
   for (const r of rtvs) {
@@ -78,9 +80,9 @@ export async function supplierIssues(supplierId: string, days = 90, db: Db = def
   const [supplier, lots] = await Promise.all([db.supplier.findUnique({ where: { id: supplierId } }), receivedLots(since, db, supplierId)]);
   return {
     supplier: supplier?.name ?? "Unknown supplier",
-    lots: lots.filter((l) => l.qcStatus === "REJECTED" || l.qcStatus === "DEVIATED").map((l) => ({
-      lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: Number(l.receivedQty), at: l.inspections[0]?.inspectedAt ?? l.receivedAt,
-      status: l.qcStatus === "REJECTED" ? "Rejected" : "Passed on deviation", remarks: l.inspections[0]?.remarks ?? null, report: l.inspections[0]?.reportNumber ?? null, action: l.inspections[0]?.rejectAction ?? null,
+    lots: lots.filter((l) => l.qcStatus === "REJECTED" || l.qcStatus === "DEVIATED" || partFailed(l)).map((l) => ({
+      lotNumber: l.lotNumber, code: l.item.code, name: l.item.name, uom: l.item.uom, qty: partFailed(l) ? Number(l.inspections[0].failQty) : Number(l.receivedQty), at: l.inspections[0]?.inspectedAt ?? l.receivedAt,
+      status: l.qcStatus === "REJECTED" ? "Rejected" : partFailed(l) ? "Part of it failed" : "Passed on deviation", remarks: l.inspections[0]?.remarks ?? null, report: l.inspections[0]?.reportNumber ?? null, action: l.inspections[0]?.rejectAction ?? null,
     })),
   };
 }

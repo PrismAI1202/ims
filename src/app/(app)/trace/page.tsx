@@ -258,7 +258,7 @@ function Recall({ t, who, p }: { t: RecallView; who: Who; p: Params }) {
         actions={<>
           {all > 0 && who.hold && (
             <HoldButton key={p.ok ?? ""} action={holdAction} label="Hold everything not shipped" title="Hold everything not shipped?" fields={{ code: t.code, view: p.view ?? "" }}
-              options={t.hold.viaRegrind > 0 ? [{ name: "regrind", label: `Also its regrind, and parts made with that regrind (${t.hold.viaRegrind.toLocaleString("en-IN")} lots)` }] : undefined}>
+              options={t.hold.viaRegrind > 0 ? [{ name: "regrind", label: `Also its ${t.regrind?.what ?? "regrind"}, and what was made with ${t.regrind?.lots === 1 ? "it" : "them"} (${t.hold.viaRegrind.toLocaleString("en-IN")} lots)` }] : undefined}>
               {t.hold.products > 0 && <>{t.hold.products.toLocaleString("en-IN")} product lot{t.hold.products === 1 ? "" : "s"} can&apos;t be dispatched until QA releases each one at PDI. </>}
               {materials > 0 && <>{materials.toLocaleString("en-IN")} material lot{materials === 1 ? "" : "s"} can&apos;t be issued until each passes IQC again. </>}
               There is no single button to undo this.
@@ -268,7 +268,7 @@ function Recall({ t, who, p }: { t: RecallView; who: Who; p: Params }) {
         </>} />
       <RecallList key={t.code} sources={t.sources} products={t.products} lots={t.lots}>
         {t.warnings.map((w) => <p key={w} className={cn("rounded-[10px] px-3.5 py-3 text-[15px]", TONE_CLASS.warn)}>{w}</p>)}
-        {t.regrind && <p className="text-sm text-ink-2">{t.regrind.lots.toLocaleString("en-IN")} lot{t.regrind.lots === 1 ? "" : "s"} of regrind came from it, {t.regrind.left} still here. Parts made with that regrind are listed too.</p>}
+        {t.regrind && <p className="text-sm text-ink-2">{t.regrind.lots.toLocaleString("en-IN")} lot{t.regrind.lots === 1 ? "" : "s"} of {t.regrind.what} came from it, {t.regrind.left} still here. Parts made with {t.regrind.lots === 1 ? "it" : "them"} are listed too.</p>}
       </RecallList>
     </>
   );

@@ -87,10 +87,10 @@ export async function extraWorkAction(f: FormData) {
 export async function startAction(f: FormData) {
   const user = await requirePermission("production.book");
   const what = await nameOf.job(text(f, "job"));
-  let early = false;
-  return runAction(back(f), () => `Production started: ${what}.${early ? " It was planned for later, so the plan moved up and the planner will see it." : ""}`, async () => {
+  let moved = "";
+  return runAction(back(f), () => `Production started: ${what}.${moved}`, async () => {
     const news = await startJob(text(f, "job"), user.id);
-    early = !!news;
+    if (news) moved = news.what.startsWith("Started late") ? " Its planned time had passed, so it runs from now and the planner will see it." : " It was planned for later, so the plan moved up and the planner will see it.";
     pushAfter({ view: "planning", perm: "plan.manage", exceptUserId: user.id }, { title: "Production started", body: `${what}, started by ${user.name}.${news ? ` ${news.what}.` : ""}`, url: "/planning", tag: "job-started" });
   });
 }

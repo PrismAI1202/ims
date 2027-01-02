@@ -78,9 +78,9 @@ describe("scrap approval", () => {
     expect(await pendingScrap(db)).toEqual([]);
   });
 
-  it("won't regrind parts that contain inserts, but will scrap them", async () => {
+  it("regrinds parts that contain inserts only once those are taken out", async () => {
     const r = await run(ids.fgIns);
-    await expect(approveScrap({ bookingId: r.booking.id, parts: 10, kind: "REGRIND" }, db)).rejects.toThrow(/contain inserts/);
+    await expect(approveScrap({ bookingId: r.booking.id, parts: 10, kind: "REGRIND" }, db)).rejects.toThrow(/out of these parts before they are reground/);
     expect((await pendingScrap(db))[0].hasInserts).toBe(true);
     await expect(approveScrap({ bookingId: r.booking.id, parts: 10, kind: "WASTE" }, db)).resolves.toBeTruthy();
   });
@@ -94,10 +94,16 @@ describe("scrap approval", () => {
     await approveScrap({ bookingId: r.booking.id, parts: 30, kind: "WASTE" }, db);
   });
 
-  it("needs a regrind item and a storage bin for regrind", async () => {
+  it("adds a regrind item for a blend that has none, and needs a storage bin", async () => {
     const r = await run(ids.fg);
     await db.item.update({ where: { id: ids.rg }, data: { active: false } });
-    await expect(approveScrap({ bookingId: r.booking.id, parts: 5, kind: "REGRIND" }, db)).rejects.toThrow(/no regrind item/);
+    const first = await approveScrap({ bookingId: r.booking.id, parts: 5, kind: "REGRIND" }, db), again = await approveScrap({ bookingId: r.booking.id, parts: 5, kind: "REGRIND" }, db);
+    const made = await db.lot.findMany({ where: { id: { in: [first.regrindLotId!, again.regrindLotId!] } }, include: { item: true } });
+    expect(new Set(made.map((l) => l.itemId)).size).toBe(1);
+    expect(made[0].item).toMatchObject({ category: "REGRIND", uom: "KG", active: true, setupNeeded: true });
+    expect(made[0].itemId).not.toBe(ids.rg);
+    await db.item.update({ where: { id: made[0].itemId }, data: { active: false } });
+    await expect(approveScrap({ bookingId: r.booking.id, parts: 5, kind: "REGRIND" }, db)).rejects.toThrow(/switched off in Materials/);
     await db.item.update({ where: { id: ids.rg }, data: { active: true } });
     await expect(approveScrap({ bookingId: r.booking.id, parts: 5, kind: "REGRIND", regrindLocationCode: "STG" }, db)).rejects.toThrow(/storage bin/);
     await expect(approveScrap({ bookingId: "nope", parts: 5, kind: "WASTE" }, db)).rejects.toThrow(/Unknown production booking/);

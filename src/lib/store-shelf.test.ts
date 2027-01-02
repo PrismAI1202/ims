@@ -71,8 +71,9 @@ describe("attention, filters, bar and panel note", () => {
 describe("how much waits in a store", () => {
   const low = { ...base, min: 100, rop: 200, max: 1000, have: 50 } as ShelfItem, fine = { ...low, have: 600 } as ShelfItem;
   it("adds up what its line in the left panel says", () => {
-    expect(storeWork({ kind: "RM", sections: ["stock", "staging"] }, { items: [low, fine], toStore: 3 })).toEqual({ toStore: 3, attention: 1, toCount: 0, total: 4 });
-    expect(storeWork({ kind: "CONSUMABLES", sections: ["stock", "staging"] }, { items: [fine], toStore: 0 }, 2).total).toBe(2);
+    expect(storeWork({ kind: "RM", sections: ["stock", "staging"] }, { items: [low, fine], toStore: 3 })).toEqual({ toStore: 3, attention: 1, toCount: 0, toMove: 0, total: 4 });
+    expect(storeWork({ kind: "CONSUMABLES", sections: ["stock", "staging"] }, { items: [fine], toStore: 0 }, { toCount: 2 }).total).toBe(2);
+    expect(storeWork({ kind: "WIP", sections: ["stock", "staging", "send"] }, { items: [], toStore: 1 }, { toMove: 3 })).toMatchObject({ toMove: 3, total: 4 });
   });
   it("leaves out staging for a store that has none", () => {
     expect(storeWork({ kind: "FG", sections: ["stock"] }, { items: [], toStore: 5 }).total).toBe(0);

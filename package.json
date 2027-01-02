@@ -14,6 +14,7 @@
     "db:seed:demo": "tsx prisma/seed-demo.ts",
     "db:studio": "prisma studio",
     "test": "vitest run",
+    "test:all": "bash scripts/test-all.sh",
     "typecheck": "next typegen && tsc --noEmit",
     "token:create": "tsx scripts/create-api-token.ts",
     "admin:create": "tsx scripts/create-admin.ts",
@@ -21,6 +22,8 @@
     "dryrun:reset": "tsx prisma/dryrun-reset.ts",
     "dryrun:finished": "tsx prisma/dryrun-finished.ts",
     "bom:dec26": "tsx prisma/bom-dec26.ts",
+    "fresh:start": "tsx prisma/fresh-start/index.ts",
+    "quality:examples": "tsx prisma/quality-examples.ts",
     "record:flows": "tsx --env-file=.env scripts/record-flows.ts",
     "demo:video": "tsx scripts/demo-video.ts",
     "ui:check": "tsx scripts/ui-check.ts"

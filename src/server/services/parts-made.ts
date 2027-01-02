@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { DAY } from "@/lib/plant-time";
-import { hasStarted, madeByRun, type MadeBooking } from "@/lib/production-day";
+import { hasStarted, madeByRun, PAST_DAYS, type MadeBooking } from "@/lib/production-day";
 
 const bookingSelect = { planSlotId: true, machineId: true, producedAt: true, goodParts: true, bom: { select: { fgItemId: true } } } satisfies Prisma.ProductionBookingSelect;
 const toMade = (b: Prisma.ProductionBookingGetPayload<{ select: typeof bookingSelect }>): MadeBooking => ({ planSlotId: b.planSlotId, machineId: b.machineId, fgItemId: b.bom.fgItemId, at: b.producedAt.getTime(), good: b.goodParts });
@@ -25,4 +25,14 @@ export async function idleJobs(slots: { id: string; kind: string; machineId: str
   const due = slots.filter((s) => s.kind === "JOB" && s.fgItemId && s.startAt < now && s.endAt > now && !hasStarted(s.startAt.getTime(), s.startedAt?.getTime() ?? null, 0));
   const made = await partsMade(due, db);
   return new Set(due.filter((s) => !(made.get(s.id)! > 0)).map((s) => s.id));
+}
+
+/** Jobs of the last days whose whole time passed without anybody starting them. Production can still ask for their material and start them, so they need all of it. */
+export async function missedJobs(db: PrismaClient | Prisma.TransactionClient = defaultDb, now = new Date(), id?: string) {
+  const slots = (await db.planSlot.findMany({
+    where: { id, kind: "JOB", fgItemId: { not: null }, qty: { gt: 0 }, result: null, endAt: { lte: now, gt: new Date(now.getTime() - PAST_DAYS * DAY) } }, orderBy: { startAt: "asc" },
+    include: { demandLine: { select: { customerRef: true, customerPo: { select: { poNumber: true } } } } },
+  })).filter((s) => !hasStarted(s.startAt.getTime(), s.startedAt?.getTime() ?? null, 0));
+  const made = await partsMade(slots, db);
+  return slots.filter((s) => !(made.get(s.id)! > 0));
 }

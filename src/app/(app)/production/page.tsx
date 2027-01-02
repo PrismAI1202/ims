@@ -50,18 +50,19 @@ export default async function ProductionPage({ searchParams }: { searchParams: P
     db.machine.findMany({ where: { active: true }, orderBy: { code: "asc" } }), db.mould.findMany({ where: { active: true }, orderBy: { code: "asc" } }),
     asksForMaterial(user) ? jobMaterials(plan) : null,
   ]);
+  const slip = assembly && material ? await findRun(plan, material.jobs, sp.mr) : undefined;
   return (
     <CreateProvider defaultOpen={(sp.open === "extra" && "extra") || (sp.open === "stop" && "downtime")}>
-      <ProductionFrame user={user} open={assembly ? "assembly" : history ? "history" : "plan"} jobs={material?.jobs ?? []}>
+      <ProductionFrame user={user} open={assembly ? "assembly" : history ? "history" : "plan"} jobs={material?.jobs} plan={plan}>
         <CrumbTail items={[{ label: assembly ? "Assembly" : history ? "History" : "Plan", tab: true }]} />
-        <PageHeader title={assembly ? "Assembly" : history ? "Production history" : "Scheduled Production"} subtitle={assembly ? "Say when parts sent for assembly are finished. QA checks them next" : history ? "What was made, and when machines stopped" : "Book production, and say if each job is done"}
-          right={<div className="flex flex-wrap justify-end gap-2">{canLog && <CreateButton id="downtime" label="Log a stop" />}<CreateButton id="extra" label="Work not on the plan" /></div>} />
+        <PageHeader title={assembly ? "Assembly" : history ? "Production history" : "Scheduled Production"} subtitle={assembly ? "Finish parts once the store has given what is added to them. QA checks them next" : history ? "What was made, and when machines stopped" : "Book production, and say if each job is done"}
+          right={<div className="flex flex-wrap justify-end gap-2">{canLog && <CreateButton id="downtime" label="Log a stop" level="soft" />}<CreateButton id="extra" label="Work not on the plan" level="soft" /></div>} />
         <Flash error={sp.error} ok={sp.ok} />
         <div className="empty:hidden">
         <CreatePanel id="extra"><ExtraWork machines={machines} shift={shiftAt(now.getTime())} /></CreatePanel>
         {canLog && <CreatePanel id="downtime"><StopForm machines={machines} moulds={moulds} today={plantDay(now.getTime())} shift={shiftAt(now.getTime())} /></CreatePanel>}
         </div>
-        {assembly ? <Assembly /> : history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} mr={sp.mr} now={now} plan={plan} material={material} demandLink={canView(user, "demand")} canStart={can(user, "production.book")} />}
+        {assembly ? <><Assembly canAsk={!!material} />{slip && <JobRequestPanel job={slip} today={material!.today} back="/production?view=assembly" demandLink={canView(user, "demand")} />}</> : history ? <History q={q} canBook={can(user, "production.book")} /> : <Plan range={range} open={sp.job} mr={sp.mr} now={now} plan={plan} material={material} demandLink={canView(user, "demand")} canStart={can(user, "production.book")} />}
       </ProductionFrame>
     </CreateProvider>
   );
@@ -71,9 +72,12 @@ async function Plan({ range, open, mr, now, plan, material, demandLink, canStart
   canStart: boolean;
   range: Range; open?: string; mr?: string; now: Date; plan: Awaited<ReturnType<typeof loadPlan>>; /** Null for someone who doesn't ask for material. */ material: Awaited<ReturnType<typeof jobMaterials>> | null; demandLink: boolean;
 }) {
-  const { jobs, today, unanswered, idle } = await productionPlan(range, db, now, plan);
+  const { jobs, today, unanswered, missed, idle } = await productionPlan(range, db, now, plan);
   const base = href("/production", { range: range === "today" ? undefined : range }), job = jobs.find((j) => j.id === open);
   const asks = Object.fromEntries((material?.jobs ?? []).map((j) => [j.id, j.state])), slip = material ? await findRun(plan, material.jobs, mr) : undefined;
+  // The slip opened from a job's panel goes back to that panel. Once its moulding is over, assembly and packing still take material.
+  const jobHref = `${base}${base.includes("?") ? "&" : "?"}job=${job?.id}`;
+  const canAskFor = !!material && !!job && ((!job.closedAt && !!asks[job.id]) || (job.end <= now.getTime() && (job.made > 0 || !job.closedAt)));
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -87,9 +91,10 @@ async function Plan({ range, open, mr, now, plan, material, demandLink, canStart
       {unanswered > 0 && (range === "past"
         ? <p className="text-sm text-ink-2">{n(unanswered)} of these jobs {unanswered === 1 ? "needs" : "need"} an answer. Book the production, then say if each one is done.</p>
         : <p className="text-sm text-ink-2">{n(unanswered)} past job{unanswered === 1 ? " is" : "s are"} not marked done or not done. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See them</Link></p>)}
-      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} canRequest={!!material} start={canStart ? startAction : undefined} />
-      {slip && <JobRequestPanel job={slip} today={material!.today} back={base} demandLink={demandLink} />}
-      {job && <JobPanel key={job.id} job={job} range={range} closeHref={base} now={now.getTime()} />}
+      {missed > 0 && range !== "past" && <p className="text-sm text-ink-2">{n(missed)} job{missed === 1 ? "" : "s"} from before today {missed === 1 ? "wasn't" : "weren't"} started. <Link href="/production?range=past" scroll={false} className="font-semibold text-accent">See {missed === 1 ? "it" : "them"}</Link></p>}
+      <MachinePlan key={range} jobs={jobs} range={range} now={now.getTime()} base={base} idle={idle} asks={asks} start={canStart ? startAction : undefined} />
+      {slip && <JobRequestPanel job={slip} today={material!.today} back={job ? jobHref : base} demandLink={demandLink} />}
+      {job && !slip && <JobPanel key={job.id} job={job} range={range} closeHref={base} now={now.getTime()} asks={canAskFor ? { state: job.closedAt ? undefined : asks[job.id], href: `${jobHref}&mr=${job.id}` } : undefined} />}
       {((open && !job) || (mr && !slip)) && <p role="status" className="text-sm text-ink-3">That job is not in this list any more. <Link href={base} scroll={false} className="font-semibold text-accent">Close</Link></p>}
     </div>
   );

@@ -7,6 +7,8 @@ import {
 } from "@/lib/schemas/masters";
 import { DomainError } from "./inventory";
 import { removePrices, setFirstPrice, setFirstSellingPrice } from "./prices";
+import { setItemPresetsIn } from "./qc-presets";
+import type { PresetStage } from "@/lib/qc-presets";
 
 type Db = PrismaClient;
 
@@ -47,9 +49,15 @@ const BOUGHT = (category: string) => category !== "FG" && category !== "REGRIND"
  * Creates an item and, optionally, the supplier and buying price that make it purchasable: the price master is what MRP
  * and "Raise PO" use to pick a supplier, so an item without one can be tracked in Stores but not ordered automatically.
  */
-export async function createItemWithSupplier(raw: unknown, suppliers: SupplierPriceInput | SupplierPriceInput[] | null, db: Db = defaultDb, from?: string) {
-  return db.$transaction((tx) => createItemIn(tx, raw, suppliers, from));
+export async function createItemWithSupplier(raw: unknown, suppliers: SupplierPriceInput | SupplierPriceInput[] | null, db: Db = defaultDb, from?: string, presets?: ItemPresetPicks) {
+  return db.$transaction(async (tx) => {
+    const item = await createItemIn(tx, raw, suppliers, from);
+    if (presets) await setItemPresetsIn(tx, item.id, presets);
+    return item;
+  });
 }
+/** The QC preset picked for each check; an empty id means none. */
+export type ItemPresetPicks = Partial<Record<PresetStage, string>>;
 
 /**
  * What an item added in passing (from a BOM, by hand or from a file) still lacks before the plan and the store can use it fully: stock
@@ -159,12 +167,16 @@ export async function removeSupplierPrice(itemId: string, supplierId: string, db
   if (gone === 0) throw new DomainError("That supplier isn't listed for this item.");
 }
 
-/** Saves the item's details and its supplier list together, so a half-saved item can't happen. */
-export async function saveItemWithSuppliers(id: string, raw: unknown, suppliers: SupplierPriceInput[] | null, db: Db = defaultDb) {
+/** Saves the item's details, its supplier list and its QC presets together, so a half-saved item can't happen. `draft`: it stays on the list to complete while something is missing. */
+export async function saveItemWithSuppliers(id: string, raw: unknown, suppliers: SupplierPriceInput[] | null, db: Db = defaultDb, { presets, draft = false }: { presets?: ItemPresetPicks; draft?: boolean } = {}) {
   return db.$transaction(async (tx) => {
     const item = await updateItem(id, raw, tx as unknown as Db);
     if (suppliers !== null) await syncItemSuppliersIn(tx, id, suppliers);
-    if (!item.setupNeeded) return item;
+    // A preset of a kind the item no longer is stays behind with the old kind.
+    await tx.qcPresetItem.deleteMany({ where: { itemId: id, NOT: { preset: { categories: { has: item.category } } } } });
+    if (presets) await setItemPresetsIn(tx, id, presets);
+    if (draft && !item.setupNeeded) return tx.item.update({ where: { id }, data: { setupNeeded: true, setupNote: "Saved as a draft." } });
+    if (!item.setupNeeded || draft) return item;
     await settleSetup(tx, id);
     return tx.item.findUniqueOrThrow({ where: { id } });
   });

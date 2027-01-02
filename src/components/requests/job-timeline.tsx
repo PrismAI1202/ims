@@ -45,7 +45,7 @@ export function JobTimeline({ jobs, idle, now, open }: { jobs: JobRow[]; idle: s
               </div>
               <div className="relative h-16 flex-1 overflow-hidden">
                 {midnights.map((t) => <span key={t} aria-hidden style={{ left: `${pct(t)}%` }} className="absolute inset-y-0 w-px bg-line" />)}
-                {jobs.filter((j) => j.machine === m && j.start < t1).map((j) => {
+                {jobs.filter((j) => j.machine === m && j.start < t1 && j.end > t0).map((j) => {
                   const state = JOB_STATE[j.state].label, when = j.running ? plantDay(j.end) === plantDay(now) ? `Until ${fmtTime(j.end)}` : `Until ${fmtMoment(j.end)}` : fmtTime(j.start), short = j.short.length > 0 && j.state !== "given";
                   const about = `${m}, ${j.part.name}, ${num(j.qty)} parts, ${fmtMoment(j.start)} to ${fmtMoment(j.end)}. Material: ${state.toLowerCase()}${short ? `, stores short of ${j.short.map((s) => s.code).join(", ")}` : ""}`;
                   return (

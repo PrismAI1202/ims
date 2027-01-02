@@ -7,7 +7,7 @@ import { workOfOrders } from "@/server/services/work-counts";
 import { ChevronLeft, ChevronRight, Plus, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
 import { db } from "@/server/db";
 import { requirePermission, requireView, runAction } from "@/server/auth/guard";
-import { can } from "@/server/auth/permissions";
+import { can, mayCloseOrders } from "@/server/auth/permissions";
 import { createDispatch } from "@/server/services/dispatch";
 import { DomainError } from "@/server/services/inventory";
 import { importPurchaseOrders, parsePoRows } from "@/server/services/po-import";
@@ -284,8 +284,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   };
   const rail: RailItem[] = [
     { key: "in", label: "Supplier POs", title: "Supplier POs", href: "/orders", count: openPo, ...waits([[latePo, "overdue"], [toApprove, "to approve"]], work.late + toApprove) },
-    { key: "pos", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...waits([[customerPos.overdue, "overdue"], [customerPos["at-risk"], "at risk"]], work.overdue + work.atRisk) },
-    { key: "dispatches", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, note: sending > 0 ? "Loading now" : "Nothing loading" },
+    { key: "pos", label: "Customer POs", title: "Customer POs", href: "/orders?dir=sell", count: customerPos.open, ...waits([[customerPos.overdue, "overdue"], [customerPos["at-risk"], "at risk"], [work.toClose, "to close"]], work.overdue + work.atRisk + work.toClose) },
+    { key: "dispatches", label: "Dispatch", title: "Dispatches", href: "/orders?dir=sell&view=dispatches", count: sending, badge: work.loading, note: sending > 0 ? "Loading now" : "Nothing loading" },
   ];
   const openKey = side === "in" ? "in" : outView;
 
@@ -300,9 +300,10 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
           {canPo && <>
           <Link href={u({ new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import</Link>
           <Link href="/orders/po/new" className={btnLink}><Plus size={16} aria-hidden /> New supplier PO</Link></>}
-        </> : outView === "pos" ? canCustomer && <>
+        </> : outView === "pos" ? <>
+          {mayCloseOrders(user) && <Link href="/orders/close" className={btnLink2}>Close orders<CountPill n={work.toClose} /></Link>}{canCustomer && <>
           <Link href={href("/orders", { dir: "sell", new: "import" })} scroll={false} className={btnLink2}><Upload size={16} aria-hidden /> Import</Link>
-          <Link href="/demand/po/new" className={btnLink}><Plus size={16} aria-hidden /> New customer PO</Link>
+          <Link href="/demand/po/new" className={btnLink}><Plus size={16} aria-hidden /> New customer PO</Link></>}
         </> : canDispatch && <Link href={href("/orders", { dir: "sell", view: "dispatches", new: "dispatch" })} scroll={false} className={btnLink}><Plus size={16} aria-hidden /> New pick list</Link>} />
       {!panel && <Flash error={sp.error} ok={sp.ok} />}
 

@@ -2,6 +2,7 @@ import { cache } from "react";
 import Link from "next/link";
 import { ArrowRightLeft } from "lucide-react";
 import { can, canView } from "@/server/auth/permissions";
+import { releaseWork } from "@/server/services/release";
 import { storeShelves } from "@/server/services/store-shelf";
 import { workOfStores } from "@/server/services/work-counts";
 import { storeNote } from "@/lib/store-shelf";
@@ -14,6 +15,8 @@ import { RailFrame, RailTabs } from "@/components/rail-frame";
 
 /** One read per request: the left panel and the Stock table show the same figures. */
 export const shelves = cache(() => storeShelves());
+/** What has to move on from WIP, read once: Release and its red number show the same. */
+export const wipRelease = cache(() => releaseWork());
 
 /** The sections of a store this user can open: Receive needs the GRN screen, the rest the Stores screen. */
 export function storeSections(store: StoreDef, user: { views: readonly string[] }): StoreSection[] {
@@ -31,7 +34,7 @@ export async function StoresFrame({ user, store, section, title, action, item, c
   /** Carried into Move stock, so it opens on this item. */ item?: string; children: React.ReactNode;
 }) {
   const all = canView(user, "stock") ? await shelves() : null;
-  const work = all ? await workOfStores(all, user) : null;
+  const work = all ? await workOfStores(all, user, undefined, (await wipRelease()).total) : null;
   const rail: RailItem[] = all && work ? STORES.map((s) => {
     const shelf = all[s.kind], w = work[s.kind], note = storeNote({ items: shelf.items.length, ...w });
     // Another store opens on the same heading when it has it.
@@ -40,7 +43,7 @@ export async function StoresFrame({ user, store, section, title, action, item, c
   }) : [];
   const tabs = store ? storeSections(store, user) : [];
   // What waits under each heading of the open store.
-  const here = store && work ? work[store.kind] : null, waits: Partial<Record<StoreSection, number>> = here ? { stock: here.attention, staging: here.toStore, count: here.toCount } : {};
+  const here = store && work ? work[store.kind] : null, waits: Partial<Record<StoreSection, number>> = here ? { stock: here.attention, staging: here.toStore, count: here.toCount, send: here.toMove } : {};
   const move = store && all && can(user, "stock.transfer")
     ? <Link href={`${sectionHref(store.key, "bins")}&move=1${item ? `&item=${encodeURIComponent(item)}` : ""}`} className={cn(btnCls, "gap-1.5")}><ArrowRightLeft size={16} aria-hidden />Move stock</Link> : null;
 

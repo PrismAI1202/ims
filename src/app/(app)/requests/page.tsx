@@ -82,7 +82,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
   });
 
   return (
-    <ProductionFrame user={user} open="requests" jobs={jobs}>
+    <ProductionFrame user={user} open="requests" jobs={raise ? jobs : undefined} plan={plan}>
         <PageHeader
           title="Material requests" subtitle="Ask the store for what the planned jobs need, and give back what is left."
           right={<span className="flex flex-wrap gap-2">
@@ -92,7 +92,7 @@ export default async function RequestsPage({ searchParams }: { searchParams: Pro
         />
         <Flash error={error} ok={ok} />
 
-        {raise && panel === "extra" && <RunPicker runs={[...jobs, ...past]} show={view} closeHref={closePanel} />}
+        {raise && panel === "extra" && <RunPicker runs={[...jobs, ...past.filter((p) => !jobs.some((j) => j.id === p.id))]} show={view} closeHref={closePanel} />}
         {returner && panel === "return" && <ReturnPanel lots={out} bins={bins.map((b) => ({ code: b.code, store: storeOfLocation(b) }))} closeHref={closePanel} action={giveBack} />}
 
         {raise && (

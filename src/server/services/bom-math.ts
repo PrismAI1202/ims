@@ -77,10 +77,21 @@ export function validateBomLines(lines: BomLineInput[]): string[] {
 
 // ───────── Alternates: what the BOM allows in place of a default material ─────────
 
-/** An approved grade (`gradeId`) or regrind (`itemId`, up to `maxPct` of the shot weight) allowed for the default line of `forItemId`. */
+/** An approved grade (`gradeId`, up to `maxPct` of the material it stands in for, all its grades together; empty = all of it) or regrind (`itemId`, up to `maxPct` of the shot weight) allowed for the default line of `forItemId`. */
 export type BomAltInput =
-  | { kind: "GRADE"; forItemId: string; gradeId: string }
+  | { kind: "GRADE"; forItemId: string; gradeId: string; maxPct?: number | null }
   | { kind: "REGRIND"; forItemId: string; itemId: string; maxPct: number };
+
+/** The most approved grades may replace of one material, in % of it: one limit for all its grades. Null: any amount. */
+export function gradeLimit(alts: { kind: string; forItemId: string; maxPct?: number | null }[], forItemId: string): number | null {
+  const set = alts.flatMap((a) => (a.kind === "GRADE" && a.forItemId === forItemId && a.maxPct != null ? [Number(a.maxPct)] : []));
+  return set.length ? Math.min(...set) : null;
+}
+/** How a resin's % of the shot can end up at most changed: what always stays, what grades may take and what regrind may take. */
+export function resinShares(resinPct: number, gradePct: number | null, regrindPct: number): { stays: number; grades: number; regrind: number } {
+  const grades = gradePct === null ? Math.max(0, resinPct - regrindPct) : (resinPct * gradePct) / 100;
+  return { grades: round(grades, 3), regrind: round(regrindPct, 3), stays: round(Math.max(0, resinPct - grades - regrindPct), 3) };
+}
 
 /**
  * The rules for alternates that need no database: each stands in for a default material, regrind only for a resin and only within that
@@ -93,7 +104,10 @@ export function validateAlternates(lines: BomLineInput[], alts: BomAltInput[], l
   for (const a of alts) {
     const l = line.get(a.forItemId);
     if (!l) { errors.push("An alternate is for a material that isn't in the BOM."); continue; }
-    if (a.kind === "GRADE") continue;
+    if (a.kind === "GRADE") {
+      if (a.maxPct != null && !(a.maxPct > 0 && a.maxPct <= 100)) errors.push("A stand-in may replace above 0% and up to 100% of its material.");
+      continue;
+    }
     if (l.kind !== "RESIN") errors.push("Regrind can only stand in for a resin.");
     if (!(a.maxPct > 0)) errors.push("Give the most regrind allowed, as a % of the shot weight above 0.");
     regrindFor.set(a.forItemId, (regrindFor.get(a.forItemId) ?? 0) + (a.maxPct || 0));
@@ -102,6 +116,10 @@ export function validateAlternates(lines: BomLineInput[], alts: BomAltInput[], l
     const l = line.get(itemId)!, limit = limitOf(itemId);
     if (l.kind === "RESIN" && pct > (l.pct ?? 0) + 1e-9) errors.push(`Regrind can't be more than the resin it replaces (${round(l.pct ?? 0, 3)}%).`);
     if (limit !== undefined && pct > limit + 1e-9) errors.push(`Regrind up to ${round(pct, 3)}% is more than this grade allows (${limit}%).`);
+    const grades = gradeLimit(alts, itemId);
+    if (l.kind === "RESIN" && grades !== null && grades < 100 && pct <= (l.pct ?? 0) && ((l.pct ?? 0) * grades) / 100 + pct > (l.pct ?? 0) + 1e-9) {
+      errors.push(`Stand-ins (${round(grades, 3)}% of the resin) and regrind (${round(pct, 3)}% of the shot) together are more than the resin they replace. Lower one of them.`);
+    }
   }
   const keys = alts.map((a) => (a.kind === "GRADE" ? `g${a.gradeId}` : `r${a.itemId}`));
   if (new Set(keys).size !== keys.length) errors.push("The same alternate is listed twice.");

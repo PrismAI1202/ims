@@ -3,19 +3,24 @@ import { requireView } from "@/server/auth/guard";
 import { can } from "@/server/auth/permissions";
 import { workOfQuality } from "@/server/services/work-counts";
 import { pendingCounts, QUEUES, qcReports } from "@/server/services/quality";
-import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, returnTo, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
+import { checkHref, qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, returnTo, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 import { matches } from "@/lib/url";
 import { Flash } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
 import { RailFrame, RailTabs } from "@/components/rail-frame";
 import { PageHeader, ScrollArea } from "@/components/ui";
 import { QcQueueTable, QcReportTable } from "@/components/qc-tables";
+import { QueueList } from "@/components/qc/queue-list";
+import { waitingOf } from "@/lib/staging";
 import { CheckDetail } from "./check";
 import { ReportDetail } from "./report";
 import { PdirTab } from "./tabs/pdir";
 import { pdirWaiting } from "@/server/services/pdir";
 
 export const instant = false;
+
+/** Up to this many waiting, First QC and Final QC need no search box. */
+const FEW = 6;
 
 const ABOUT: Record<CheckTab, { from: string; ref: string; what: string }> = {
   inward: { from: "Supplier", ref: "GRN", what: "Bought material in staging. What passes stays there for the store to count, label and bin." },
@@ -56,8 +61,32 @@ export default async function Quality({ searchParams }: {
   if (active === "pdir") return <RailFrame name="Quality" items={rail} open={active}>{head}{look}<PdirTab check={mayCheck ? check : undefined} mayCheck={mayCheck} /></RailFrame>;
   const stage = TAB_STAGE[active], href = qualityHref(active);
 
+  // First QC and Final QC: what waits is a list on the left, with the one waiting longest already open beside it.
+  const toCheck = async (tab: "firstqc" | "finalqc") => {
+    const rows = (await QUEUES[TAB_STAGE[tab]]()).sort((a, b) => a.since.getTime() - b.since.getTime()), now = new Date();
+    const shown = rows.filter((r) => matches(q, r.lotNumber ?? "", r.code, r.name, r.from, r.ref ?? "")), open = lot ?? shown[0]?.key ?? null;
+    const keep = q ? `&q=${encodeURIComponent(q)}` : "";
+    const detail = open ? <CheckDetail tab={tab} id={open} user={user} mayCheck={mayCheck} back={from ?? href} />
+      : <p className="rounded-xl border border-line bg-surface p-6 text-center text-[15px] text-ink-2">{q ? "Nothing that waits here matches." : "Nothing is waiting here."}</p>;
+    // Opened from Stores staging or Traceability: that one check, no list.
+    if (from || (rows.length === 0 && !q)) return detail;
+    return (
+      <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)] lg:items-start 2xl:grid-cols-[21rem_minmax(0,1fr)]">
+        <QueueList open={open} total={rows.length} items={shown.map((r) => {
+          const w = waitingOf(r.since, now), press = r.kind === "press";
+          return { key: r.key, href: `${checkHref(tab, r.key)}${keep}`, code: r.code, name: press ? r.code : r.name, qty: r.qty, waiting: w.label, late: w.late, press, hold: r.status === "On hold" };
+        })}>
+          {/* The list is narrow: Enter searches there, without the button. */}
+          {(rows.length > FEW || q) && <div className="lg:[&_form]:flex-wrap lg:[&_form>button]:hidden"><SearchBar q={q} keep={{ tab }} clearHref={href} placeholder="Search lot or part" scan={{ param: "lot", title: "Scan a lot tag", hint: "Opens that lot's check.", inside: true }} /></div>}
+        </QueueList>
+        <div className="min-w-0">{detail}</div>
+      </div>
+    );
+  };
+
   const list = async () => {
     if (log && report) return <ReportDetail stage={stage} id={report} back={`${href}&show=log`} canReturn={can(user, "rtv.manage")} canEdit={mayCheck} />;
+    if (!log && (active === "firstqc" || active === "finalqc")) return toCheck(active);
     if (!log && lot) return <CheckDetail tab={active} id={lot} user={user} mayCheck={mayCheck} back={from ?? href} />;
     const hit = (r: { code: string; name: string; lotNumber: string | null }, more: (string | null)[]) => matches(q, r.lotNumber ?? "", r.code, r.name, ...more.map((m) => m ?? ""));
     const logHref = `${href}&show=log`;
