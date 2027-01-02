@@ -79,7 +79,12 @@ export const VIEWS: ViewDef[] = [
   { key: "demand", href: "/demand", name: "Customer demand", what: "What each customer ordered and when it is due; upload demand and forecast", group: "SET UP", bar: "#4B5563", requires: "mrp.plan" },
 
   { key: "mrp", href: "/mrp", name: "Materials to buy", what: "What to buy and make for customer orders, and what was asked for", group: "BUY & RECEIVE", bar: "#4B5563", requires: "mrp.plan" },
-  { key: "grn", href: "/grn", name: "Gate entry & GRN", what: "Vehicle, invoice, lot / heat no., bags and weight", group: "BUY & RECEIVE", bar: "#C2410C", requires: "grn.create" },
+  { key: "grn", href: "/receive", name: "Receive goods", what: "What suppliers deliver: the truck's arrival, QA's check at the dock (IQC), the GRN, and what goes back", group: "BUY & RECEIVE", bar: "#C2410C",
+    hubNote: "One screen shared by the store and QA: tick the steps this role does. On the others they can look, but not change anything.", tabs: [
+    { tab: "receive", label: "Arrival and GRN", what: "Record the truck against its PO, and raise the GRN once QA is done (stores)", permission: "grn.create" },
+    { tab: "check", label: "IQC", what: "Check every lot at the dock, and lots waiting in staging: accept, accept on deviation, or reject (QA)", permission: "qc.inspect" },
+    { tab: "return", label: "Return to supplier", what: "Send rejected goods back with a debit note (stores)", permission: "rtv.manage" },
+  ] },
 
   { key: "requests", href: "/issue-desk", name: "Issue desk", what: "MR slips from the shop floor, issued FIFO from every store on one issue slip, and what comes back checked in", group: "STORE & SHOP FLOOR", bar: "#1E7A46",
     hubNote: "One flow with different owners: tick the steps this role takes part in. The screen shows only those steps.", tabs: [
@@ -101,13 +106,11 @@ export const VIEWS: ViewDef[] = [
   { key: "planning", href: "/planning", name: "Planning", what: "Which job runs on which machine, and when", group: "STORE & SHOP FLOOR", bar: "#4B5563", actions: ["plan.manage"] },
   { key: "maintenance", href: "/maintenance", name: "Moulds & Machines", what: "Machines and moulds: shot life, PM, repairs, MTBF / MTTR; add, edit and remove them", group: "STORE & SHOP FLOOR", bar: "#7A4E14", actions: ["maintenance.manage", "equipment.manage"] },
 
-  { key: "quality", href: "/quality", name: "Quality", what: "The four checks: IQC, First QC, Final QC and PDI, each with its QC reports, and the check before loading. Everyone with this screen sees all of them, and decides only where given below", group: "QUALITY", bar: "#1D4ED8", tabs: [
-    { tab: "inward", label: "IQC", what: "Inspect received lots: approve, accept on deviation, or reject to the supplier or scrap", permission: "qc.inspect" },
+  { key: "quality", href: "/quality", name: "Quality", what: "The checks of what we make: First QC, Final QC and PDI, each with its QC reports, and the check before loading. Everyone with this screen sees all of them, and decides only where given below", group: "QUALITY", bar: "#1D4ED8", tabs: [
     { tab: "firstqc", label: "First QC", what: "Pass moulded parts to the store, and send failed ones to regrind or scrap", permission: "scrap.approve" },
     { tab: "finalqc", label: "Final QC", what: "Check parts back from assembly", permission: "pdi.release" },
     { tab: "pdi", label: "PDI", what: "Release finished goods, so they can be packed and sent", permission: "pdi.release" },
     { tab: "pdir", label: "Check before loading (PDIR)", what: "Check a sample of each lot on a load before it goes on the truck", permission: "pdi.release" },
-    { tab: "inward", label: "Return to supplier", what: "Send lots rejected at IQC back with a debit note", permission: "rtv.manage" },
   ] },
 
   { key: "trace", href: "/trace", name: "Traceability", what: "Back and forward trace of any box or lot", group: "TRACE & REPORTS", bar: "#1D4ED8", everyone: true },

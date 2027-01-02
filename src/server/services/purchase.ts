@@ -23,6 +23,11 @@ async function loadEditable(db: Db | Parameters<Parameters<Db["$transaction"]>[0
   return po;
 }
 
+/** Goods of this PO at the dock, not on a GRN yet: the order can't go away or be closed under them. */
+async function notAtDock(tx: Tx, po: { id: string; poNumber: string }) {
+  if (await tx.gateEntry.count({ where: { poId: po.id, status: "OPEN" } })) throw new DomainError(`A delivery of ${po.poNumber} is at the dock. Finish it under Receive goods first.`);
+}
+
 const received = (po: { lines: { receivedQty: unknown }[] }) => po.lines.some((l) => Number(l.receivedQty) > 0);
 
 // Replaces the lines of an order. Only possible before any goods have been received against it, because
@@ -35,7 +40,7 @@ export async function updatePurchaseOrder(poId: string, lines: PoLineInput[], db
     const po = await loadEditable(tx, poId);
     if (po.status !== "APPROVED" && po.status !== "DRAFT") throw new DomainError(`${po.poNumber} is ${po.status.toLowerCase()} and can't be edited.`);
     if (po.acceptedAt) throw new DomainError(`${po.poNumber} was accepted by the supplier, so it can't be edited. Amend it instead, with a reason.`);
-    if (received(po)) throw new DomainError(`${po.poNumber} already has goods received, so it can't be edited. Amend it instead, with a reason.`);
+    if (received(po) || await tx.gateLine.count({ where: { poLine: { poId } } })) throw new DomainError(`${po.poNumber} already has goods received, so it can't be edited. Amend it instead, with a reason.`);
     const items = await tx.item.findMany({ where: { id: { in: lines.map((l) => l.itemId) }, active: true } });
     if (items.length !== lines.length) throw new DomainError("A line uses an item that doesn't exist or is inactive.");
 
@@ -71,6 +76,7 @@ export async function cancelPurchaseOrder(poId: string, db: Db = defaultDb, opts
     if (po.status === "CLOSED") throw new DomainError(`${po.poNumber} is closed.`);
     if (po.status === "REJECTED") throw new DomainError(`${po.poNumber} was rejected, so there is nothing to cancel.`);
     if (received(po)) throw new DomainError(`${po.poNumber} already has goods received. Use “Close short” to stop waiting for the rest.`);
+    await notAtDock(tx, po);
     if (!po.acceptedAt) return tx.purchaseOrder.update({ where: { id: poId }, data: { status: "CANCELLED" } });
     const why = opts?.reason?.trim() ?? "";
     if (why.length < 5) throw new DomainError(`${po.poNumber} was accepted by the supplier. Say why it is being cancelled.`, ["reason"]);
@@ -90,6 +96,7 @@ export async function closePurchaseOrderShort(poId: string, db: Db = defaultDb) 
   return db.$transaction(async (tx) => {
     const po = await loadEditable(tx, poId);
     if (po.status !== "PARTIAL") throw new DomainError("Only a partly received order can be closed short.");
+    await notAtDock(tx, po);
     return tx.purchaseOrder.update({ where: { id: poId }, data: { status: "CLOSED" } });
   });
 }
@@ -187,6 +194,7 @@ export async function amendPurchaseOrder(
       const next = want.get(old.itemId);
       if (!next) {
         if (got > 0) throw new DomainError(`${old.item.code} already has ${got} received, so it can't be removed. Reduce it to ${got} instead.`);
+        if (await tx.gateLine.count({ where: { poLineId: old.id } })) throw new DomainError(`${old.item.code} has already come on a delivery, so it can't be removed from the order.`);
         changes.push({ itemId: old.itemId, code: old.item.code, before: snap(old), after: null });
         await tx.purchaseOrderLine.delete({ where: { id: old.id } });
         continue;

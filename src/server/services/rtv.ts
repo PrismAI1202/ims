@@ -115,12 +115,12 @@ export async function returnToVendor(input: ReturnToVendorInput, db: Db = defaul
 export async function debitNoteData(id: string, db: Db = defaultDb) {
   const rtv = await db.returnToVendor.findUnique({
     where: { id },
-    include: { supplier: true, lot: { include: { item: true, grnLine: { include: { poLine: { include: { po: true } } } } } } },
+    include: { supplier: true, lot: { include: { item: true, grnLine: { include: { poLine: { include: { po: true } } } }, gateLine: { include: { gateEntry: true, poLine: { include: { po: true } } } }, parentLot: { include: { gateLine: { include: { gateEntry: true } } } } } } },
   });
   if (!rtv) throw new DomainError("Unknown return.");
   const rate = Number(rtv.unitPrice), qty = Number(rtv.qty);
   return {
     rtv, company, date: rtv.createdAt, rate, qty, value: Math.round(qty * rate * 100) / 100,
-    poNumber: rtv.lot.grnLine?.poLine.po.poNumber ?? null,
+    poNumber: (rtv.lot.grnLine ?? rtv.lot.gateLine)?.poLine.po.poNumber ?? null, invoice: (rtv.lot.gateLine ?? rtv.lot.parentLot?.gateLine)?.gateEntry.invoiceNumber ?? null,
   };
 }

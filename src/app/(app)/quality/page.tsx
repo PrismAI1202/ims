@@ -1,9 +1,9 @@
+import { redirect } from "next/navigation";
 import { CrumbTail } from "@/components/breadcrumbs";
 import { requireView } from "@/server/auth/guard";
-import { can } from "@/server/auth/permissions";
 import { workOfQuality } from "@/server/services/work-counts";
 import { pendingCounts, QUEUES, qcReports } from "@/server/services/quality";
-import { checkHref, qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, returnTo, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
+import { checkHref, logHref, qualityHref, qualityTabs, QUALITY_TAB_LABEL, QUALITY_TABS, readTab, reportHref, returnTo, TAB_STAGE, type CheckTab, type QualityTab } from "@/lib/quality-tabs";
 import { matches } from "@/lib/url";
 import { Flash } from "@/components/flash";
 import { SearchBar } from "@/components/search-bar";
@@ -22,30 +22,31 @@ export const instant = false;
 /** Up to this many waiting, First QC and Final QC need no search box. */
 const FEW = 6;
 
-const ABOUT: Record<CheckTab, { from: string; ref: string; what: string }> = {
-  inward: { from: "Supplier", ref: "GRN", what: "Bought material in staging. What passes stays there for the store to count, label and bin." },
+const ABOUT: Record<Exclude<CheckTab, "inward">, { from: string; ref: string; what: string }> = {
   firstqc: { from: "Machine", ref: "Booking", what: "Moulded parts in staging, and rejects from the press. What passes goes to the WIP store." },
   finalqc: { from: "At", ref: "Booking", what: "Parts production has marked as assembled. A lot split into packs is one row and is checked once. What passes stays at assembly for the store to put away in WIP or move to FG." },
   pdi: { from: "Bin", ref: "Booking", what: "Packed lots in the FG store. Open a sample of the boxes, then pass or hold the whole lot. Boxes go on a truck only after their lot passes." },
 };
 
-/** The four checks, and the check of a load before it goes on the truck (PDIR, tabs/pdir.tsx). Each of the four is one table of what waits; a row opens the check in its place, and every decision is kept under QC log. */
+/** The checks of what we make, and the check of a load before it goes on the truck (PDIR, tabs/pdir.tsx). Each is one table of what waits; a row opens the check in its place, and every decision is kept under QC log. */
 export default async function Quality({ searchParams }: {
   searchParams: Promise<{ tab?: string; show?: string; q?: string; lot?: string; report?: string; check?: string; error?: string; ok?: string; from?: string }>;
 }) {
-  const user = await requireView("quality");
   const { tab, show, q, lot, report, check, error, ok, from: rawFrom } = await searchParams;
+  // IQC moved to Receive goods: old bookmarks and notifications go there, before this screen's own permission is asked for.
+  if (readTab(tab) === "inward") redirect(report ? reportHref("IQC", report) : show === "log" ? logHref("inward") : lot ? checkHref("inward", lot) : "/receive");
+  const user = await requireView("quality");
   // A check opened from Stores staging or Traceability goes back there (its back link, and the save).
   const from = returnTo(rawFrom);
   const allowed = qualityTabs(user.permissions);
   const asked = readTab(tab);
   // Every tab shows, with or without data. Someone who doesn't decide at a check sees what waits and its QC log, and nothing to press.
-  const active = asked ?? allowed[0] ?? "inward";
-  const mayCheck = active === "inward" ? can(user, "qc.inspect") : allowed.includes(active);
+  const active = (asked ?? allowed[0] ?? "firstqc") as Exclude<QualityTab, "inward">;
+  const mayCheck = allowed.includes(active);
   const [pending, toLoad, work] = await Promise.all([pendingCounts(), pdirWaiting(), workOfQuality(user)]);
   const rail = QUALITY_TABS.map((t) => {
-    const n = t === "pdir" ? toLoad : pending[TAB_STAGE[t]], badge = work[t], sends = t === "inward" && !can(user, "qc.inspect");
-    return { key: t, label: t === "pdir" ? "Loading" : QUALITY_TAB_LABEL[t], title: QUALITY_TAB_LABEL[t], href: qualityHref(t), count: n, badge, note: badge > 0 && sends ? "Rejected, to send back" : n > 0 ? "Waiting to be checked" : "Nothing waiting", urgent: badge > 0 };
+    const n = t === "pdir" ? toLoad : pending[TAB_STAGE[t]], badge = work[t];
+    return { key: t, label: t === "pdir" ? "Loading" : QUALITY_TAB_LABEL[t], title: QUALITY_TAB_LABEL[t], href: qualityHref(t), count: n, badge, note: n > 0 ? "Waiting to be checked" : "Nothing waiting", urgent: badge > 0 };
   });
   const log = show === "log";
   const head = (
@@ -56,7 +57,7 @@ export default async function Quality({ searchParams }: {
     </>
   );
   const look = !mayCheck && (
-    <p className="rounded-lg bg-info-bg px-3 py-2 text-sm text-info-ink">QA decides at this check. You can look, but not change anything.{active === "inward" && can(user, "rtv.manage") && " Rejected lots are yours to send back to the supplier: open one to do it."}</p>
+    <p className="rounded-lg bg-info-bg px-3 py-2 text-sm text-info-ink">QA decides at this check. You can look, but not change anything.</p>
   );
   if (active === "pdir") return <RailFrame name="Quality" items={rail} open={active}>{head}{look}<PdirTab check={mayCheck ? check : undefined} mayCheck={mayCheck} /></RailFrame>;
   const stage = TAB_STAGE[active], href = qualityHref(active);
@@ -85,7 +86,7 @@ export default async function Quality({ searchParams }: {
   };
 
   const list = async () => {
-    if (log && report) return <ReportDetail stage={stage} id={report} back={`${href}&show=log`} canReturn={can(user, "rtv.manage")} canEdit={mayCheck} />;
+    if (log && report) return <ReportDetail stage={stage} id={report} back={`${href}&show=log`} canReturn={false} canEdit={mayCheck} />;
     if (!log && (active === "firstqc" || active === "finalqc")) return toCheck(active);
     if (!log && lot) return <CheckDetail tab={active} id={lot} user={user} mayCheck={mayCheck} back={from ?? href} />;
     const hit = (r: { code: string; name: string; lotNumber: string | null }, more: (string | null)[]) => matches(q, r.lotNumber ?? "", r.code, r.name, ...more.map((m) => m ?? ""));

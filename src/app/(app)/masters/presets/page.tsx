@@ -55,7 +55,7 @@ export default async function QcPresets({ searchParams }: { searchParams: Promis
                 </td>
                 <td data-sort={PRESET_STAGES.findIndex((s) => s.key === p.stages[0])}><span className="flex flex-wrap gap-1.5">{p.stages.map((s) => <StageTag key={s} stage={s} />)}</span></td>
                 <td>{p.categories.map((c) => itemType(c).name).join(", ") || "—"}</td>
-                <td>{samplingText(p.sampling)}{p.needsCoa && <span className="block text-sm text-ink-2">COA needed</span>}</td>
+                <td>{samplingText(p.sampling)}{p.needsCoa && <span className="block text-sm text-ink-2">Mandatory COA</span>}</td>
                 <td data-sort={p.items.length}>{p.items.length ? <>{p.items.length} {p.items.length === 1 ? "item" : "items"}<span className="block max-w-56 truncate text-sm text-ink-2">{p.items.slice(0, 3).map((i) => i.code).join(", ")}</span></> : <span className="font-semibold text-warn-ink">Nothing yet</span>}</td>
                 <td data-sort={p.updatedAt.getTime()}>{day(p.updatedAt)}{p.updatedBy && <span className="block text-sm text-ink-2">{p.updatedBy}</span>}</td>
               </tr>

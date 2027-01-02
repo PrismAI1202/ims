@@ -1,5 +1,6 @@
 import { binChoices } from "@/lib/bin-order";
 import { checkHref, qualityTabs } from "@/lib/quality-tabs";
+import { receiveHref } from "@/lib/receive";
 import { latestReports, qcReports, STAGE_LABEL, type QcStageKey } from "@/server/services/quality";
 import Link from "next/link";
 import { db } from "@/server/db";
@@ -27,7 +28,7 @@ export async function StagingSection({ user, store, sp }: {
   user: HomeUser; store: StoreDef; sp: { error?: string; ok?: string; label?: string; new?: string; qa?: string };
 }) {
   const base = `/stock?store=${store.key}&view=staging`;
-  // Opening a check in Quality from here comes back here: its back link and its save.
+  // Opening a check from here comes back here: its back link and its save.
   const inQuality = (tab: Parameters<typeof checkHref>[0], lot: string) => `${checkHref(tab, lot)}&from=${encodeURIComponent(base)}`;
   const [rows, bins, held] = await Promise.all([
     stagingFor(store.kind),
@@ -38,13 +39,13 @@ export async function StagingSection({ user, store, sp }: {
   const [adds, assembled] = store.kind === "WIP" ? await Promise.all([assemblyPartsOf(rows.map((r) => r.itemId)), passedAfterAssembly(rows.map((r) => r.lotId))]) : [new Map<string, never>(), new Set<string>()];
   const canStore = can(user, "stock.transfer");
   // Moulded parts are checked under First QC, everything else under IQC; a done check opens its report.
-  const tabs = canView(user, "quality") ? qualityTabs(user.permissions) : [];
+  const tabs = canView(user, "quality") ? qualityTabs(user.permissions) : [], receives = canView(user, "grn");
   const checkOf = (r: { category: string }) => (r.category === "FG" ? "firstqc" as const : "inward" as const);
-  const mayCheck = (r: { category: string }) => (r.category === "FG" ? tabs.includes("firstqc") : can(user, "qc.inspect") && tabs.includes("inward"));
+  const mayCheck = (r: { category: string }) => (r.category === "FG" ? tabs.includes("firstqc") : can(user, "qc.inspect") && receives);
   const reports = await latestReports(rows.map((r) => r.lotNumber));
-  const canRtv = can(user, "rtv.manage") && canView(user, "quality");
+  const canRtv = can(user, "rtv.manage") && receives;
   const canApprove = can(user, "stock.adjust");
-  const canPo = canView(user, "orders"), canGrn = canView(user, "grn");
+  const canPo = canView(user, "orders");
   const takesReturns = store.kind === "REGRIND" || store.kind === "RM";
   const now = new Date();
 
@@ -60,7 +61,7 @@ export async function StagingSection({ user, store, sp }: {
       const lot = encodeURIComponent(r.lotNumber);
       switch (name) {
         case "PO": return r.poId && canPo ? `/purchase/${r.poId}` : null;
-        case "GRN": return r.grnNumber && canGrn ? `/grn?store=${store.key}&q=${encodeURIComponent(r.grnNumber)}` : null;
+        case "GRN": return r.grnNumber && receives ? `${receiveHref("grns")}&q=${encodeURIComponent(r.grnNumber)}` : null;
         case "IQC": case "QA": case "First QC": return `${base}&qa=${lot}`;
         case "Count": case "Weigh": case "Label":
           return r.count === "SUBMITTED" ? (canApprove ? `/stock?store=${store.key}&view=bins&bin=${encodeURIComponent(r.locationCode)}` : null) : next.kind === "count" && canStore ? `${base}&label=${lot}` : null;
@@ -126,7 +127,7 @@ export async function StagingSection({ user, store, sp }: {
               {/* The button sits bottom right, on a bar, as in Count & label. */}
               <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-4">
                 <p className="mr-auto text-sm text-ink-2">QA hasn&apos;t decided on this lot yet. It has waited {qaItem.waiting.label}. Once QA passes it, it can be counted, labelled and put away here.</p>
-                {mayCheck(qaRow) && <Link href={inQuality(checkOf(qaRow), qaRow.lotNumber)} className={btnCls}>Do the check in Quality →</Link>}
+                {mayCheck(qaRow) && <Link href={inQuality(checkOf(qaRow), qaRow.lotNumber)} className={btnCls}>Do the check →</Link>}
               </div>
             </div>
           ) : qaReport ? (

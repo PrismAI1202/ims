@@ -4,7 +4,7 @@ import { defaultPackSize, stageOf, waitingOf } from "./staging";
 describe("stage track", () => {
   it("puts bought lots at IQC, then Count once QA released them", () => {
     expect(stageOf("RM", { qc: "PENDING_QC", count: null, returned: false })).toMatchObject({ steps: ["PO", "GRN", "IQC", "Count", "Label", "Bin"], at: 2, blocked: false });
-    expect(stageOf("RM", { qc: "APPROVED", count: null, returned: false })).toMatchObject({ at: 3, blocked: false });
+    expect(stageOf("RM", { qc: "APPROVED", count: null, returned: false })).toMatchObject({ steps: ["PO", "IQC", "GRN", "Count", "Label", "Bin"], at: 3, blocked: false });
     expect(stageOf("PKG", { qc: "REJECTED", count: null, returned: false })).toMatchObject({ at: 2, blocked: true });
   });
   it("holds a lot whose count difference waits for approval", () => {

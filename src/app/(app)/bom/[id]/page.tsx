@@ -10,6 +10,7 @@ import { listGroups } from "@/server/services/equivalents";
 import { bomRows } from "@/server/services/bom-view";
 import { BomMaterials } from "@/components/bom/bom-materials";
 import { bomForEditor, bomTitle } from "@/server/services/bom-view";
+import { FreshForm } from "@/components/fresh-form";
 import { BomForm } from "@/components/bom-form";
 import { Tabs } from "@/components/ui/nav";
 import { duplicateBomAction, saveBomAction } from "../actions";
@@ -109,9 +110,9 @@ export default async function BomDetail({
       <CrumbTail items={[{ label: title, href: base }, { label: "Edit" }]} />
       <SetupHead back={base} backLabel="Back to the BOM" title={title} sub={`${bom.model ? bom.fgItem.name : bom.fgItem.code} · Edit BOM`} />
       <Flash error={sp.error} />
-      <BomForm action={saveBomAction} back={`${base}?edit=1`} canAddItems={canPresets || can(user, "bom.manage")} canSetup={canPresets} canGroups canPresets={canPresets}
+      <FreshForm><BomForm action={saveBomAction} back={`${base}?edit=1`} canAddItems={canPresets || can(user, "bom.manage")} canSetup={canPresets} canGroups canPresets={canPresets}
         {...options[0]} fgItems={[{ id: bom.fgItemId, code: bom.fgItem.code, name: bom.fgItem.name }]} initial={options[1] ?? undefined}
-        cancel={<Link href={base} className={actionButton("text")}>Cancel</Link>} />
+        cancel={<Link href={base} className={actionButton("text")}>Cancel</Link>} /></FreshForm>
     </BomsFrame>
   );
 

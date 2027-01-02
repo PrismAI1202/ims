@@ -4,7 +4,7 @@ import { storeCrumbs } from "@/lib/breadcrumbs";
 import { db } from "@/server/db";
 import { requireView } from "@/server/auth/guard";
 import { storeByKind, storeDef, storeOfCategory, storeOfLocation, STORES, type StoreDef, type StoreSection } from "@/lib/stores";
-import { StoresFrame, storeSections } from "@/components/stores/stores-frame";
+import { StoresFrame } from "@/components/stores/stores-frame";
 import { DayCountSection, RestockSection } from "./consumables-sections";
 import { BinsSection } from "./bins-section";
 import { LogSection } from "./log-section";
@@ -54,7 +54,7 @@ export default async function StockPage({ searchParams }: { searchParams: Promis
   if (sp.view === "issue") redirect("/issue-desk");
   // Old addresses: stock counts are part of the bin map; returns in are received from Staging, and regrind in store is its Stock.
   const view = sp.view === "counts" ? "bins" : sp.view === "returns" ? (store.kind === "REGRIND" ? "stock" : "staging") : sp.view;
-  const open = storeSections(store, user);
+  const open = store.sections;
   const section: StoreSection = open.includes(view as StoreSection) ? (view as StoreSection) : sp.bin ? "bins" : "stock";
 
   return (

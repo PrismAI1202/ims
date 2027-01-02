@@ -30,12 +30,12 @@ export function supplySteps(row: SupplyRow, s: Supply): SupplyStep[] {
     steps.push({ kind: "putaway", label: `${n(s.toPutAway)} to put away`, todo: true, links: [{ view: "stock", href: `/stock?view=staging&item=${item}` }] });
   }
   if (row.pendingQc > 0) {
-    steps.push({ kind: "qc", label: `${n(row.pendingQc)} in QC`, todo: false, links: [{ view: "quality", perm: "qc.inspect", href: "/quality?tab=inward" }] });
+    steps.push({ kind: "qc", label: `${n(row.pendingQc)} in QC`, todo: false, links: [{ view: "grn", perm: "qc.inspect", href: "/receive?tab=checks" }] });
   }
   if (s.openPoQty > 0) {
     steps.push({
       kind: "po-due", label: `PO placed · ${n(s.openPoQty)} due`, todo: false,
-      links: [{ view: "grn", href: "/grn" }, { view: "orders", href: `/orders?kind=po&q=${item}` }],
+      links: [{ view: "grn", href: `/receive?q=${item}` }, { view: "orders", href: `/orders?kind=po&q=${item}` }],
     });
   }
   const requested = s.requestedQty ?? 0;

@@ -118,7 +118,7 @@ export async function plantOverview(db: Db = defaultDb, now = new Date()): Promi
     topStop: top ? { reason: top[0], minutes: top[1] } : null,
     exceptions: [
       { label: "FIFO overrides this week", n: overrides },
-      { label: "QC deviations this week", n: deviations, href: "/quality?tab=inward&show=log" },
+      { label: "QC deviations this week", n: deviations, href: "/receive?tab=reports" },
       { label: "Moulds overdue for PM", n: moulds.filter((x) => x.state === "OVERDUE").length, href: "/maintenance" },
     ],
   };

@@ -1,10 +1,10 @@
 import { storeOfLocation } from "@/lib/stores";
-import { Prisma, type PrismaClient, type QcStatus } from "@prisma/client";
+import { Prisma, type Lot, type PrismaClient, type QcStatus } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { checkFifo, suggestPicks, type PickableLot } from "./fifo";
 import { whyNotFg } from "./assembly-parts";
 import { applyDuePrices } from "./prices";
-import { holding, holdingParts } from "@/lib/qc-presets";
+import { iqcProblem } from "@/lib/receive";
 import { gradeLimit } from "./bom-math";
 import type { CheckAnswer } from "@/lib/qc-checks";
 
@@ -153,6 +153,7 @@ export interface CreateGrnInput {
   userId?: string;
 }
 
+/** Puts goods in staging first, to be checked there. Receive goods checks them before the GRN (`services/receiving.ts`); this is for the demo plants and tests, which need lots waiting at IQC. */
 export async function createGrn(input: CreateGrnInput, db: Db = defaultDb) {
   const po = await db.purchaseOrder.findUniqueOrThrow({
     where: { id: input.poId },
@@ -170,68 +171,55 @@ export async function createGrn(input: CreateGrnInput, db: Db = defaultDb) {
     throw new DomainError("A COA reference is mandatory before GRN for automotive POs / COA-controlled items.");
   }
 
-  const staging = await db.location.findFirst({ where: { type: "STAGING" } });
-  if (!staging) throw new DomainError("No staging location configured.");
-
-  const overReason = input.overReason?.trim() || undefined;
   return db.$transaction(async (tx) => {
     const gate = await tx.gateEntry.create({
-      data: {
-        entryNumber: await nextNumber(tx, "GE", "gateEntry"),
-        poId: po.id, vehicleNumber: input.vehicleNumber, invoiceNumber: input.invoiceNumber,
-      },
+      data: { entryNumber: await nextNumber(tx, "GE", "gateEntry"), poId: po.id, vehicleNumber: input.vehicleNumber, invoiceNumber: input.invoiceNumber },
     });
-    const grn = await tx.grn.create({
-      data: {
-        grnNumber: await nextNumber(tx, "GRN", "grn"),
-        gateEntryId: gate.id, poId: po.id, coaUrl: input.coaUrl, createdById: input.userId,
-      },
-    });
-
-    for (const l of input.lines) {
-      const poLine = po.lines.find((pl) => pl.id === l.poLineId);
-      if (!poLine) throw new DomainError("Line does not belong to this PO.");
-      if (!(l.qty > 0)) throw new DomainError("Received quantity must be positive.");
-      if (!l.supplierLotNo.trim()) throw new DomainError("Manufacturer lot / heat number is required.");
-
-      const grnLine = await tx.grnLine.create({ data: { grnId: grn.id, poLineId: poLine.id } });
-      const expiryDate =
-        l.expiryDate ??
-        (poLine.item.shelfLifeDays ? new Date(Date.now() + poLine.item.shelfLifeDays * 86_400_000) : undefined);
-      const lot = await tx.lot.create({
-        data: {
-          lotNumber: await nextNumber(tx, "LOT", "lot"),
-          itemId: poLine.itemId, grnLineId: grnLine.id,
-          supplierLotNo: l.supplierLotNo.trim(), make: l.make?.trim() || null, bags: l.bags, receivedQty: l.qty, expiryDate,
-          qcStatus: "PENDING_QC",
-        },
-      });
-      await tx.stockBalance.create({ data: { lotId: lot.id, locationId: staging.id, qty: l.qty } });
-      await tx.stockTransaction.create({
-        data: {
-          type: "GRN_IN", lotId: lot.id, locationId: staging.id, qty: l.qty,
-          refType: "GRN", refId: grn.id, userId: input.userId,
-        },
-      });
-      // Checked on the updated line, so two people receiving the same PO at once can't slip past it.
-      const now = await tx.purchaseOrderLine.update({
-        where: { id: poLine.id }, data: { receivedQty: { increment: l.qty } },
-      });
-      const over = Math.round((Number(now.receivedQty) - Number(now.qty)) * 1000) / 1000;
-      if (over > 0) {
-        const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 }), open = Math.max(0, Math.round((l.qty - over) * 1000) / 1000);
-        if (!overReason) throw new DomainError(`${poLine.item.code}: ${n(l.qty)} ${poLine.item.uom} entered, but only ${n(open)} is still to come on ${po.poNumber}. Correct the quantity, or say why more came.`, ["overReason", `qty_${poLine.id}`]);
-        await tx.stockTransaction.updateMany({ where: { lotId: lot.id, type: "GRN_IN" }, data: { note: `${n(Math.min(over, l.qty))} more than ordered: ${overReason}` } });
-      }
-    }
-
-    const fresh = await tx.purchaseOrderLine.findMany({ where: { poId: po.id } });
-    const allDone = fresh.every((pl) => Number(pl.receivedQty) >= Number(pl.qty));
-    await tx.purchaseOrder.update({
-      where: { id: po.id }, data: { status: allDone ? "CLOSED" : "PARTIAL" },
-    });
-    return grn;
+    return (await postGrnIn(tx, { ...input, gateEntryId: gate.id, lines: input.lines.map((l) => ({ ...l, qcStatus: "PENDING_QC" as const })) })).grn;
   });
+}
+
+export interface GrnPost {
+  poId: string; gateEntryId: string; coaUrl?: string; overReason?: string; userId?: string;
+  lines: (CreateGrnInput["lines"][number] & { qcStatus: QcStatus })[];
+}
+/** Writes a GRN: one lot per line in staging with its ledger row, and the PO moved on. The lots come back in the order of the lines. */
+export async function postGrnIn(tx: Tx, input: GrnPost) {
+  const po = await tx.purchaseOrder.findUniqueOrThrow({ where: { id: input.poId }, include: { lines: { include: { item: true } } } });
+  const staging = await tx.location.findFirst({ where: { type: "STAGING" } });
+  if (!staging) throw new DomainError("No staging location configured.");
+  const overReason = input.overReason?.trim() || undefined, lots: Lot[] = [];
+  const grn = await tx.grn.create({ data: { grnNumber: await nextNumber(tx, "GRN", "grn"), gateEntryId: input.gateEntryId, poId: po.id, coaUrl: input.coaUrl, createdById: input.userId } });
+  for (const l of input.lines) {
+    const poLine = po.lines.find((pl) => pl.id === l.poLineId);
+    if (!poLine) throw new DomainError("Line does not belong to this PO.");
+    if (!(l.qty > 0)) throw new DomainError("Received quantity must be positive.");
+    if (!l.supplierLotNo.trim()) throw new DomainError("Manufacturer lot / heat number is required.");
+
+    const grnLine = await tx.grnLine.create({ data: { grnId: grn.id, poLineId: poLine.id } });
+    const expiryDate = l.expiryDate ?? (poLine.item.shelfLifeDays ? new Date(Date.now() + poLine.item.shelfLifeDays * 86_400_000) : undefined);
+    const lot = await tx.lot.create({
+      data: {
+        lotNumber: await nextNumber(tx, "LOT", "lot"), itemId: poLine.itemId, grnLineId: grnLine.id,
+        supplierLotNo: l.supplierLotNo.trim(), make: l.make?.trim() || null, bags: l.bags, receivedQty: l.qty, expiryDate, qcStatus: l.qcStatus,
+      },
+    });
+    lots.push(lot);
+    await tx.stockBalance.create({ data: { lotId: lot.id, locationId: staging.id, qty: l.qty } });
+    await tx.stockTransaction.create({ data: { type: "GRN_IN", lotId: lot.id, locationId: staging.id, qty: l.qty, refType: "GRN", refId: grn.id, userId: input.userId } });
+    // Checked on the updated line, so two people receiving the same PO at once can't slip past it.
+    const now = await tx.purchaseOrderLine.update({ where: { id: poLine.id }, data: { receivedQty: { increment: l.qty } } });
+    const over = r3(Number(now.receivedQty) - Number(now.qty));
+    if (over > 0) {
+      const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 }), open = Math.max(0, r3(l.qty - over));
+      if (!overReason) throw new DomainError(`${poLine.item.code}: ${n(l.qty)} ${poLine.item.uom} entered, but only ${n(open)} is still to come on ${po.poNumber}. Correct the quantity, or say why more came.`, ["overReason", `qty_${poLine.id}`]);
+      await tx.stockTransaction.updateMany({ where: { lotId: lot.id, type: "GRN_IN" }, data: { note: `${n(Math.min(over, l.qty))} more than ordered: ${overReason}` } });
+    }
+  }
+  const fresh = await tx.purchaseOrderLine.findMany({ where: { poId: po.id } });
+  const allDone = fresh.every((pl) => Number(pl.receivedQty) >= Number(pl.qty));
+  await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: allDone ? "CLOSED" : "PARTIAL" } });
+  return { grn, lots, closed: allDone };
 }
 
 // ───────── QC ─────────
@@ -277,14 +265,10 @@ export async function recordQc(input: QcInput, db: Db = defaultDb) {
       throw new DomainError(`Lot ${lot.lotNumber} needs the supplier's COA before it can be released. Attach it, or reject the lot.`, ["coaFile", "coaUrl"]);
     }
 
-    const stops = holding(input.checks ?? []);
-    if (input.decision === "APPROVED" && stops.length) throw new DomainError(`${stops.map((c) => c.label).join(", ")} failed, and that holds the whole lot. Accept it on deviation with the reason, or reject it.`);
-    const rejected = input.decision === "REJECTED", partHeld = holdingParts(input.checks ?? []), failed = rejected ? 0 : r3(input.failedQty ?? 0);
-    const here = lot.balances.filter((b) => Number(b.qty) > 0).sort((a, b) => Number(b.qty) - Number(a.qty)), held = r3(here.reduce((a, b) => a + Number(b.qty), 0)), ofLot = `${held.toLocaleString("en-IN")} ${lot.item.uom}`;
-    if (!Number.isFinite(failed) || failed < 0) throw new DomainError("Enter the quantity that failed.", ["failedQty"]);
-    if (!rejected && partHeld.length && failed === 0) throw new DomainError(`${partHeld.map((c) => c.label).join(", ")} failed. Enter how much of the ${ofLot} failed.`, ["failedQty"]);
-    if (failed > 0 && failed >= held) throw new DomainError(failed > held ? `Only ${ofLot} came in this lot.` : "All of it failed, so reject the lot instead.", ["failedQty"]);
-    if (failed > 0 && !Number.isInteger(failed) && lot.item.uom === "NOS") throw new DomainError("Enter whole numbers of parts.", ["failedQty"]);
+    const rejected = input.decision === "REJECTED", failed = rejected ? 0 : r3(input.failedQty ?? 0);
+    const here = lot.balances.filter((b) => Number(b.qty) > 0).sort((a, b) => Number(b.qty) - Number(a.qty)), held = r3(here.reduce((a, b) => a + Number(b.qty), 0));
+    const wrong = iqcProblem({ decision: input.decision, checks: input.checks ?? [], qty: held, uom: lot.item.uom, failed });
+    if (wrong) throw new DomainError(wrong.message, wrong.fields);
     if (failed > 0 && (input.countedQty !== undefined || input.putawayLocationCode)) throw new DomainError("Send back what failed first, then count and store the rest.");
 
     if (input.countedQty !== undefined && (!Number.isFinite(input.countedQty) || input.countedQty < 0)) throw new DomainError("The counted quantity can't be negative.");

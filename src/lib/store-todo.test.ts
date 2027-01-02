@@ -2,12 +2,18 @@ import { describe, expect, it } from "vitest";
 import { storeTodos, type TodoInput, type TodoSlip } from "./store-todo";
 
 const now = new Date("2026-12-27T06:00:00Z");
-const base: TodoInput = { now, slips: [], pos: [], staging: [], gate: 0, slipsOut: 0, toOrder: [], posToApprove: 0, toCount: 0, toRestock: 0, toRelease: 0 };
+const base: TodoInput = { now, slips: [], pos: [], staging: [], gate: 0, held: 0, slipsOut: 0, toOrder: [], posToApprove: 0, toCount: 0, toRestock: 0, toRelease: 0 };
 const slip = (over: Partial<TodoSlip> = {}): TodoSlip => ({ id: "s1", number: "MR-1", machine: "M-1", job: "PRD-A08 · PO-9", startsAt: null, waitedMin: 90, supply: "all", lines: [{ itemId: "pb", code: "PB-1", uom: "NOS", left: 7000, have: 9000, pendingQc: 0 }], ...over });
 const po = (id: string, expected: string | null, itemId = "x") => ({ id, number: `PO-${id}`, supplier: "Supplier E", expected, items: [{ itemId, code: itemId.toUpperCase() }] });
 
 describe("storeTodos", () => {
   it("nothing to do is an empty list", () => expect(storeTodos(base)).toEqual([]));
+  it("leaves out an order whose truck is at the dock, says so on the slip that waits for it, and asks for the GRN", () => {
+    const none = slip({ supply: "none", lines: [{ itemId: "pb", code: "PB-1", uom: "NOS", left: 7000, have: 0, pendingQc: 0 }] });
+    const list = storeTodos({ ...base, gate: 1, held: 2, slips: [none], pos: [{ ...po("a", "2026-12-20", "pb"), atDock: true }] });
+    expect(list.map((t) => [t.key, t.href])).toEqual([["gate", "/receive?show=dock"], ["rtv", "/receive?tab=returns"], ["mr-s1", "/purchase/a"]]);
+    expect(list[2].sub).toContain("at the dock on PO-a");
+  });
   it("says what to give, to which machine and for which job", () => {
     const [t] = storeTodos({ ...base, slips: [slip()] });
     expect(t).toMatchObject({ when: "now", title: "Issue 7,000 NOS PB-1 to M-1", action: "Issue", href: "/issue-desk?slip=s1" });

@@ -5,7 +5,7 @@ import type { Entry } from "./types";
 export const WORDS: Entry[] = [
   ["PO", "Purchase order. A customer PO is what a customer ordered from us. A supplier PO is what we ordered from a supplier."],
   ["BOM", "Bill of materials: the recipe of a part. It lists the resin, masterbatch, inserts and packing one part takes."],
-  ["GRN", "Goods received note. It records what a truck brought against a supplier PO."],
+  ["GRN", "Goods received note. It records what QA accepted from a truck, against its supplier PO."],
   ["COA", "Certificate of analysis: the supplier's test report for a lot. Automotive material can't be received without it."],
   ["Lot", "One batch of an item that came in, or was made, together. Every bag, part and box is traced by its lot."],
   ["MR slip", "Material request slip: what production asked the store for, for one job."],
@@ -15,7 +15,7 @@ export const WORDS: Entry[] = [
   ["BOP", "Bought-out part: something bought ready made, such as an insert or a clip."],
   ["WIP", "Work in progress: moulded parts that passed First QC and wait in the WIP store. They are not packed yet."],
   ["FG", "Finished goods: parts ready to be packed or already in boxes."],
-  ["IQC", "Incoming quality check: QA checks bought material before it can be stored."],
+  ["IQC", "Incoming quality check: QA checks bought goods at the dock, before the GRN."],
   ["First QC", "QA's check of parts straight from the moulding machine."],
   ["Final QC", "QA's check of parts after assembly."],
   ["PDI", "Pre-delivery inspection: QA opens a sample of the packed boxes and passes or holds the whole lot."],

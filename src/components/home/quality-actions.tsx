@@ -1,19 +1,20 @@
 import Link from "next/link";
-import { Boxes, ClipboardCheck, Factory, Truck, type LucideIcon } from "lucide-react";
-import { can } from "@/server/auth/permissions";
+import { Boxes, ClipboardCheck, Factory, PackageCheck, Truck, type LucideIcon } from "lucide-react";
+import { can, canView } from "@/server/auth/permissions";
 import { Eyebrow } from "@/components/ui";
 import type { HomeProps } from "./types";
 
 // QA's key actions, as the Planner's and the store's (same card): do the checks, or look into what fails.
 const ACTIONS: { href: string; label: string; sub: string; icon: LucideIcon; dive: boolean }[] = [
-  { href: "/quality", label: "Perform QC", sub: "IQC, First QC, Final QC and PDI", icon: ClipboardCheck, dive: false },
+  { href: "/receive", label: "Check goods received", sub: "IQC at the dock, before the GRN", icon: PackageCheck, dive: false },
+  { href: "/quality", label: "Perform QC", sub: "First QC, Final QC and PDI", icon: ClipboardCheck, dive: false },
   { href: "/dashboard?dive=supplier#deep-dive", label: "Check supplier defects", sub: "Lots that failed IQC, by supplier", icon: Truck, dive: true },
   { href: "/dashboard?dive=moulding#deep-dive", label: "Check moulding failures", sub: "Press rejects and First QC, by product", icon: Factory, dive: true },
   { href: "/dashboard?dive=assembly#deep-dive", label: "Check assembly failures", sub: "Final QC, by product", icon: Boxes, dive: true },
 ];
 
 export function QualityActions({ user }: HomeProps) {
-  const actions = ACTIONS.filter((a) => !a.dive || (can(user, "qc.inspect") && user.home.includes("quality-deepdive")));
+  const actions = ACTIONS.filter((a) => a.href !== "/receive" || (canView(user, "grn") && can(user, "qc.inspect"))).filter((a) => !a.dive || (can(user, "qc.inspect") && user.home.includes("quality-deepdive")));
   return (
     <section className="space-y-2">
       <Eyebrow>Quick actions</Eyebrow>

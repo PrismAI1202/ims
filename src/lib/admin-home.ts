@@ -25,7 +25,7 @@ const plural = (k: number, one: string, many = `${one}s`) => `${n(k)} ${k === 1 
 
 /** The four hand-overs, each opening the screen where it is unblocked. Red when something is stuck (late, or the store can't give it). */
 export function pipelineTiles(p: Pipeline): KpiTile[] {
-  const qa: [keyof Pipeline["qa"], string, string][] = [["iqc", "IQC", "/quality?tab=inward"], ["firstQc", "First QC", "/quality?tab=firstqc"], ["finalQc", "Final QC", "/quality?tab=finalqc"], ["pdi", "PDI", "/quality?tab=pdi"], ["pdir", "before loading", "/quality?tab=pdir"], ["held", "on hold", "/quality?tab=pdi"]];
+  const qa: [keyof Pipeline["qa"], string, string][] = [["iqc", "IQC", "/receive"], ["firstQc", "First QC", "/quality?tab=firstqc"], ["finalQc", "Final QC", "/quality?tab=finalqc"], ["pdi", "PDI", "/quality?tab=pdi"], ["pdir", "before loading", "/quality?tab=pdir"], ["held", "on hold", "/quality?tab=pdi"]];
   const waiting = qa.filter(([k]) => p.qa[k] > 0).sort((a, b) => p.qa[b[0]] - p.qa[a[0]]);
   const qaTotal = waiting.reduce((a, [k]) => a + p.qa[k], 0);
   return [

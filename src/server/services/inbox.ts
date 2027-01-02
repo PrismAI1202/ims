@@ -15,6 +15,7 @@ import { itemsToComplete } from "./masters";
 import { machinesDueForPm, mouldRows } from "./maintenance";
 import { planJobs } from "./planning";
 import { pendingCounts } from "./quality";
+import { dockToReceive } from "./receiving";
 import { pdirWaiting } from "./pdir";
 import { rejectedLots } from "./rtv";
 import { stockByItem, supplyByItem } from "./stock";
@@ -46,8 +47,8 @@ const OPEN_REQUEST = { status: { in: ["OPEN", "PARTIAL"] as ("OPEN" | "PARTIAL")
 
 const TASKS: TaskDef[] = [
   {
-    key: "gate", view: "grn", kind: "act", href: "/grn", title: "Trucks at the gate", sub: "Gate entries with no GRN yet",
-    count: (db) => db.gateEntry.count({ where: { grns: { none: {} } } }),
+    key: "gate", view: "grn", perm: "grn.create", kind: "act", href: "/receive?show=dock", title: "GRNs to raise", sub: "QA has checked everything on these deliveries",
+    count: (db) => dockToReceive(db),
   },
   {
     key: "po-amendments", view: "settings", perm: "users.manage", kind: "act", href: "/orders?dir=buy&po=amended",
@@ -87,7 +88,7 @@ const TASKS: TaskDef[] = [
     count: (db) => db.purchaseOrder.count({ where: { status: "PENDING_APPROVAL" } }),
   },
   {
-    key: "receive", view: "grn", kind: "watch", href: "/grn", title: "POs to receive", sub: "Released or part-received supplier POs",
+    key: "receive", view: "grn", perm: "grn.create", kind: "watch", href: "/receive", title: "POs to receive", sub: "Released or part-received supplier POs",
     count: (db) => db.purchaseOrder.count({ where: { status: { in: ["APPROVED", "PARTIAL"] } } }),
   },
   {
@@ -112,7 +113,7 @@ const TASKS: TaskDef[] = [
     count: (db) => db.planChange.count({ where: { seenAt: null } }),
   },
   {
-    key: "qc", view: "quality", perm: "qc.inspect", kind: "act", href: qualityHref("inward"), title: "Lots waiting for IQC", sub: "Received and held in staging",
+    key: "qc", view: "grn", perm: "qc.inspect", kind: "act", href: "/receive", title: "Lots waiting for IQC", sub: "At the dock, or held in staging",
     count: async (db) => (await pendingCounts(db)).IQC,
   },
   {
@@ -148,8 +149,8 @@ const TASKS: TaskDef[] = [
     count: (db, { userId }) => db.materialRequest.count({ where: { ...OPEN_REQUEST, requestedById: userId } }),
   },
   {
-    key: "rtv", view: "quality", perm: "rtv.manage", kind: "act", href: qualityHref("inward"), title: "Rejected lots to send back", sub: "Sitting in staging, no debit note yet",
-    count: async (db) => (await rejectedLots(db)).length,
+    key: "rtv", view: "grn", perm: "rtv.manage", kind: "act", href: "/receive?tab=returns", title: "Rejected goods to send back", sub: "In staging with no debit note, or in the reject area",
+    count: async (db) => (await rejectedLots(db)).length + (await db.returnToVendor.count({ where: { sentAt: null } })),
   },
   {
     key: "pdi", view: "quality", perm: "pdi.release", kind: "act", href: qualityHref("pdi"), title: "FG lots waiting for PDI", sub: "They can't be packed or sent until released",
@@ -204,7 +205,7 @@ const TASKS: TaskDef[] = [
     count: (db) => db.fgBox.count({ where: { status: "IN_STOCK", lot: { pdiStatus: { notIn: ["PENDING", "HOLD"] } } } }),
   },
   {
-    key: "deviations", view: "quality", kind: "watch", href: "/quality?tab=inward&show=log", title: "QC deviations this week", sub: "Lots passed on deviation",
+    key: "deviations", view: "grn", kind: "watch", href: "/receive?tab=reports", title: "QC deviations this week", sub: "Lots passed on deviation",
     count: (db, { now }) => db.qcInspection.count({ where: { stage: "IQC", decision: "DEVIATED", reopenedAt: null, inspectedAt: { gte: new Date(now.getTime() - WEEK) } } }),
   },
 ];

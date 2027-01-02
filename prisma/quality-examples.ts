@@ -1,9 +1,10 @@
-// Something to look at on every Quality tab of the plant that fresh:start loads. Adds to what is there (nothing is wiped) and goes through the
+// Something to look at on Receive goods and every Quality tab of the plant that fresh:start loads. Adds to what is there (nothing is wiped) and goes through the
 // same services as the screens; running it again does nothing:
 //
 //   npm run quality:examples
 //
-//   IQC             two deliveries waiting (a resin to test, a bought part without lab tests), one rejected lot to send back; one accepted on deviation in the log
+//   Receive goods   a truck at the dock to check, one checked and waiting for its GRN, and rejected goods in the reject area; in staging two lots
+//                   to check (a resin to test, a bought part without lab tests) and a rejected one to send back; one accepted on deviation in the reports
 //   First QC        a moulded lot waiting, and 12 rejects from the press to decide; decided ones in the log
 //   Final QC        a lot back from assembly waiting; one with failed parts in the log
 //   PDI             a packed lot to sample, a lot not packed yet, a lot on hold; one sampled and released in the log
@@ -20,6 +21,9 @@ import { sortForPicking } from "../src/server/services/fifo";
 import { packBoxes } from "../src/server/services/fg";
 import { createGrn, createMaterialRequest, createPurchaseOrder, issueOnSlip, pickableLots, recordQc } from "../src/server/services/inventory";
 import { askForAssembly } from "../src/server/services/job-materials";
+import { presetFor } from "../src/server/services/qc-presets";
+import { checkAtDock, receiveDelivery, recordArrival } from "../src/server/services/receiving";
+import { standardIqc } from "../src/lib/receive";
 import { decidePdir, requestPdir } from "../src/server/services/pdir";
 import { bookProduction } from "../src/server/services/production";
 import { decideFirstQc, decidePdiCheck } from "../src/server/services/quality";
@@ -31,8 +35,31 @@ const NOTE = "EXAMPLE for the Quality screens";
 const RESIN = "ABS-HR120-BLK", COVER = "15053191", HOLDER = "15053780", ECU = "15054409", NACELLE = "15050530"; // NACELLE gets clips at assembly
 const WIP = "W1-02-04", FG = "F1-03-04", MACHINE = "IMM-01";
 
+/** Trucks at the dock. Apart from the rest, so a plant that got the older examples gets these too. */
+async function atTheDock() {
+  if (await prisma.gateEntry.findFirst({ where: { invoiceNumber: { startsWith: "EXAMPLE-DOCK" } } })) return console.log("The deliveries at the dock are there already.");
+  const user = async (name: string) => (await prisma.user.findUniqueOrThrow({ where: { email: `${name}@ims.local` } })).id;
+  const [store, qa] = [await user("store"), await user("qa")];
+  const truck = async (supplier: string, code: string, qty: number, n: number) => {
+    const s = await prisma.supplier.findUniqueOrThrow({ where: { code: supplier } }), item = await prisma.item.findUniqueOrThrow({ where: { code } });
+    const po = await createPurchaseOrder({ supplierId: s.id, segment: "AUTOMOTIVE", userId: store, lines: [{ itemId: item.id, qty, expectedDate: new Date() }] });
+    const gate = await recordArrival({ poId: po.id, vehicleNumber: `MH12EX010${n}`, invoiceNumber: `EXAMPLE-DOCK-${n}`, dcNumber: `DC-EXAMPLE-${n}`, coaUrl: `example-coa-${code}.pdf`, lines: [{ poLineId: po.lines[0].id, dcQty: qty }], userId: store });
+    const line = await prisma.gateLine.findFirstOrThrow({ where: { gateEntryId: gate.id } }), preset = await presetFor(item.id, "IQC");
+    const checks = (preset?.checks ?? standardIqc(item.category)).map((c) => ({ key: c.key, label: c.label, ok: true, holds: c.holds, holdsPart: c.holdsPart }));
+    return { gateId: gate.id, check: (failedQty = 0, remarks?: string) => checkAtDock({ gateLineId: line.id, countedQty: qty, supplierLotNo: `EXAMPLE-DOCK-${n}`, packs: 2, decision: "APPROVED", failedQty, remarks, checks, preset, userId: qa }) };
+  };
+  await truck("TEGRAL", "ABS-PLATING", 50, 1);
+  await (await truck("ITW", "D0103161", 1000, 2)).check();
+  const torn = await truck("ADDON", "POM-NAT", 50, 3);
+  await torn.check(25, "One bag torn and wet");
+  const line = await prisma.gateLine.findFirstOrThrow({ where: { gateEntryId: torn.gateId } });
+  await receiveDelivery({ gateId: torn.gateId, holdLines: [line.id], closeShort: true, userId: store });
+  console.log("Three deliveries added to Receive goods.");
+}
+
 async function main() {
-  if (await prisma.lot.findFirst({ where: { supplierLotNo: { startsWith: "EXAMPLE" } } })) return console.log("The Quality examples are there already. Nothing was added.");
+  await atTheDock();
+  if (await prisma.lot.findFirst({ where: { AND: [{ supplierLotNo: { startsWith: "EXAMPLE" } }, { NOT: { supplierLotNo: { startsWith: "EXAMPLE-DOCK" } } }] } })) return console.log("The Quality examples are there already. Nothing more was added.");
 
   // Everything it needs is looked up first, so it stops before it has written anything.
   const user = async (name: string) => (await prisma.user.findUniqueOrThrow({ where: { email: `${name}@ims.local` } })).id;
@@ -44,7 +71,7 @@ async function main() {
   const boms = new Map((await prisma.bom.findMany({ where: { fgItem: { code: { in: [COVER, HOLDER, ECU, NACELLE] } } }, include: { mould: true, fgItem: true } })).map((b) => [b.fgItem.code, b]));
   if (boms.size !== 4) throw new Error("This adds to the plant that npm run fresh:start loads; its parts aren't here.");
 
-  // ── IQC ──
+  // ── IQC of lots already in staging ──
   const receive = async (supplier: string, code: string, qty: number, pack: number) => {
     const s = await prisma.supplier.findUniqueOrThrow({ where: { code: supplier } });
     const po = await createPurchaseOrder({ supplierId: s.id, segment: "AUTOMOTIVE", userId: store, lines: [{ itemId: await itemId(code), qty, expectedDate: new Date() }] });

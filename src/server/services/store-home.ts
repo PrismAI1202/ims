@@ -10,6 +10,7 @@ import { toOrderCount } from "./buy-requests";
 import { consumableRows } from "./consumables";
 import { idleJobs } from "./parts-made";
 import { runOf } from "./planning";
+import { dockToReceive } from "./receiving";
 import { stockByItem, supplyByItem } from "./stock";
 import { openIssueSlips, stagingCounts, stagingTasks } from "./stores";
 
@@ -40,7 +41,7 @@ export interface StoreHome {
 export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<StoreHome> {
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const end = new Date(today.getTime() + 7 * DAY);
-  const [stock, supply, fgBalances, needs, demand, requests, slips, staging, posToApprove, byStore, lateStaged, consumables, toOrder, openPos, staged, gate, askedFor] = await Promise.all([
+  const [stock, supply, fgBalances, needs, demand, requests, slips, staging, posToApprove, byStore, lateStaged, consumables, toOrder, openPos, staged, gate, askedFor, held] = await Promise.all([
     stockByItem(db),
     supplyByItem(db),
     db.stockBalance.findMany({
@@ -60,10 +61,11 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     db.stockBalance.count({ where: { qty: { gt: 0 }, location: { type: "STAGING" }, lot: { receivedAt: { lt: new Date(now.getTime() - DAY) } } } }),
     consumableRows(db, now),
     toOrderCount(db),
-    db.purchaseOrder.findMany({ where: { status: { in: ["APPROVED", "PARTIAL"] } }, orderBy: { createdAt: "asc" }, select: { id: true, poNumber: true, supplier: { select: { name: true } }, lines: { select: { itemId: true, qty: true, receivedQty: true, expectedDate: true, item: { select: { code: true } } } } } }),
+    db.purchaseOrder.findMany({ where: { status: { in: ["APPROVED", "PARTIAL"] } }, orderBy: { createdAt: "asc" }, select: { id: true, poNumber: true, supplier: { select: { name: true } }, gateEntries: { where: { status: "OPEN" }, select: { id: true } }, lines: { select: { itemId: true, qty: true, receivedQty: true, expectedDate: true, item: { select: { code: true } } } } } }),
     db.stockBalance.findMany({ where: { qty: { gt: 0 }, location: { type: "STAGING" } }, select: { lot: { select: { qcStatus: true, receivedAt: true, item: { select: { category: true } } } } } }),
-    db.gateEntry.count({ where: { grns: { none: {} } } }),
+    dockToReceive(db),
     db.buyRequestLine.findMany({ where: { status: "WAITING" }, distinct: ["itemId"], orderBy: { neededBy: "asc" }, select: { item: { select: { code: true } } } }),
+    db.returnToVendor.count({ where: { sentAt: null } }),
   ]);
   const { planned, todayNeed, weekNeed, forParts } = needs;
 
@@ -108,7 +110,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
   };
   const qcOf = new Map(stock.map((s) => [s.itemId, s.pendingQc]));
   const todos = storeTodos({
-    now, gate, slipsOut: slips.length, posToApprove, toOrder: askedFor.map((l) => l.item.code), toRelease: bars.posToRelease,
+    now, gate, held, slipsOut: slips.length, posToApprove, toOrder: askedFor.map((l) => l.item.code), toRelease: bars.posToRelease,
     toCount: consumables.filter((c) => !c.countedToday).length, toRestock: consumables.filter((c) => c.order > 0).length,
     slips: requests.filter((r) => r.status !== "ISSUED").map((r) => ({
       id: r.id, number: r.number, machine: r.machine, job: r.job, startsAt: r.startsAt, waitedMin: r.waitedMin, supply: r.supply,
@@ -117,7 +119,7 @@ export async function storeHome(db: Db = defaultDb, now = new Date()): Promise<S
     pos: openPos.flatMap((p) => {
       const left = p.lines.filter((l) => Number(l.receivedQty) < Number(l.qty));
       const expected = left.flatMap((l) => (l.expectedDate ? [l.expectedDate.toISOString().slice(0, 10)] : [])).sort()[0] ?? null;
-      return left.length ? [{ id: p.id, number: p.poNumber, supplier: p.supplier.name, expected, items: left.map((l) => ({ itemId: l.itemId, code: l.item.code })) }] : [];
+      return left.length ? [{ id: p.id, number: p.poNumber, supplier: p.supplier.name, expected, atDock: p.gateEntries.length > 0, items: left.map((l) => ({ itemId: l.itemId, code: l.item.code })) }] : [];
     }).sort((a, b) => (a.expected ?? "9").localeCompare(b.expected ?? "9")),
     staging: staged.map(({ lot }) => ({ category: lot.item.category, since: lot.receivedAt, state: lot.qcStatus === "PENDING_QC" ? "qc" : lot.qcStatus === "REJECTED" ? "rejected" : "store" })),
   });

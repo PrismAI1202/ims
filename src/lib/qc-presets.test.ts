@@ -86,7 +86,7 @@ describe("a preset used at several checks", () => {
     expect(toggleStage(["PDI"], "PDI")).toEqual([]);
     const p = { name: "Parts", stages: ["FIRST_QC" as const, "PDI" as const], categories: ["FG"], sampling: { how: "all" as const }, checks: [colour] };
     expect(presetProblems(p)).toEqual([]);
-    expect(presetProblems({ ...p, stages: [] })[0]).toBe("Choose when the check is done.");
+    expect(presetProblems({ ...p, stages: [] })[0]).toBe("Choose the stage.");
     expect(presetProblems({ ...p, stages: ["IQC", "PDI"] })[0]).toContain("can't be used at the other checks");
   });
 });

@@ -23,9 +23,8 @@ describe("which store a bin and an item belong to", () => {
     expect(storeOfCategory("FG")).toBe("WIP");
   });
 
-  it("sends Receive to its own page, keeping the store; issuing is the Issue desk's, not a store's", () => {
-    expect(sectionHref("pkg", "receive")).toBe("/grn?store=pkg");
-    expect(storeDef("rm").sections).toEqual(["stock", "staging", "bins", "receive"]);
+  it("has no receiving or issuing in a store: those are screens of their own", () => {
+    expect(storeDef("rm").sections).toEqual(["stock", "staging", "bins"]);
     expect(storeDef("fg").sections).toEqual(["stock", "log", "bins"]);
     expect(sectionHref("wip", "send")).toBe("/stock?store=wip&view=send");
     expect(sectionHref("fg", "stock")).toBe("/stock?store=fg&view=stock");

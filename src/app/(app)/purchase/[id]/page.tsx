@@ -208,9 +208,10 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
   const [{ id }, { error, ok }] = await Promise.all([params, searchParams]);
   const po = await db.purchaseOrder.findUnique({
     where: { id },
-    include: { supplier: true, lines: { include: { item: true }, orderBy: { item: { code: "asc" } } }, amendments: { orderBy: { revision: "desc" } } },
+    include: { supplier: true, lines: { include: { item: true }, orderBy: { item: { code: "asc" } } }, amendments: { orderBy: { revision: "desc" } }, gateEntries: { where: { status: "OPEN" }, orderBy: { arrivedAt: "asc" }, take: 1 } },
   });
   if (!po) notFound();
+  const atDock = po.gateEntries[0]; // its truck is here, before the GRN
   const canPo = can(user, "po.manage"), costs = seesCosts(user);
   const isAdmin = can(user, "users.manage");
   const open = po.status === "APPROVED" || po.status === "PARTIAL";
@@ -311,7 +312,7 @@ export default async function PurchaseOrderPage({ params, searchParams }: { para
             </Step>
             <Step n={4} title="Goods received" done={po.status === "CLOSED"}>
               <span className="block text-ink-3">{po.status === "CLOSED" ? "Nothing more to come" : anyReceived ? "Part received" : "Not yet"}</span>
-              {canReceive && next === "receive" && <Link href={`/grn?po=${po.id}`} className={btnCls}>Receive goods</Link>}
+              {canReceive && next === "receive" && <Link href={atDock ? `/receive/${atDock.id}` : `/receive/new?po=${po.id}`} className={btnCls}>{atDock ? "Open the delivery" : "Receive goods"}</Link>}
             </Step>
           </ol>
           {canPo && open && !po.acceptedAt && (

@@ -226,7 +226,7 @@ describe("the sequence from PO to POD", () => {
   it("lands every code on the same run, with its own stage marked", async () => {
     const { r, lot, boxes, d } = await story();
     for (const [code, stage] of [
-      ["CPO-0871", "Customer PO"], ["GRN-HEAT-PP-1", "Material receipt & IQC"], ["INV-HEAT-PP-1", "Material receipt & IQC"], ["MR-5521", "MR slip & issue"], ["IS-1", "MR slip & issue"],
+      ["CPO-0871", "Customer PO"], ["GRN-HEAT-PP-1", "IQC & material receipt"], ["INV-HEAT-PP-1", "IQC & material receipt"], ["MR-5521", "MR slip & issue"], ["IS-1", "MR slip & issue"],
       [r.booking.bookingNumber, "Production run"], [lot.lotNumber, "Final QC & packing"], [boxes[0].boxCode.toLowerCase(), "Final QC & packing"], [d.dcNumber, "Dispatch"],
     ]) {
       const t = await chain(code);

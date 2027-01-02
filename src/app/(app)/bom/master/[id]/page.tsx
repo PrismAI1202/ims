@@ -7,6 +7,7 @@ import { can } from "@/server/auth/permissions";
 import { bomRows } from "@/server/services/bom-view";
 import { masterBomRows, masterFormOptions, usableStock } from "@/server/services/master-bom";
 import { MasterMaterials } from "@/components/bom/master-materials";
+import { FreshForm } from "@/components/fresh-form";
 import { MasterBomForm, type MasterPayload } from "@/components/bom/master-bom-form";
 import { actionButton } from "@/components/action-button";
 import { BomsFrame } from "@/components/bom/boms-frame";
@@ -47,8 +48,8 @@ export default async function MasterBomPage({ params, searchParams }: { params: 
       <CrumbTail items={[MASTER_BOMS, { label: master.title, href: base }, { label: "Edit" }]} />
       <SetupHead back={base} backLabel="Back to the master BOM" title={master.title} sub={`${master.model ? master.name : master.code} · Edit master BOM`} />
       <Flash error={sp.error} />
-      <MasterBomForm action={saveMasterAction} draft={saveMasterDraftAction} back={`${base}?edit=1`} initial={initial} canPresets={canPresets}
-        {...options} assemblies={[{ id: master.fgItemId, code: master.code, name: master.name }]} cancel={<Link href={base} className={actionButton("text")}>Cancel</Link>} />
+      <FreshForm><MasterBomForm action={saveMasterAction} draft={saveMasterDraftAction} back={`${base}?edit=1`} initial={initial} canPresets={canPresets}
+        {...options} assemblies={[{ id: master.fgItemId, code: master.code, name: master.name }]} cancel={<Link href={base} className={actionButton("text")}>Cancel</Link>} /></FreshForm>
     </BomsFrame>
   );
   return (

@@ -81,7 +81,7 @@ describe("the stages", () => {
   it("opens the searched stage of a group, else its first", () => {
     show();
     fireEvent.click(screen.getByRole("button", { name: "Material" }));
-    expect(open()).toContain("Material receipt");
+    expect(open()).toContain("IQC & material receipt");
     fireEvent.click(screen.getByRole("button", { name: "Ship" }));
     expect(open()).toContain("Final QC");
   });

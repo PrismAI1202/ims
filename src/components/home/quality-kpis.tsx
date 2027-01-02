@@ -1,8 +1,7 @@
-import { can } from "@/server/auth/permissions";
 import { qualityKpis } from "@/server/services/quality-home";
 import { pdirWaiting } from "@/server/services/pdir";
 import { STAGE_LABEL } from "@/server/services/quality";
-import { qualityHref, qualityTabs, tabOfStage } from "@/lib/quality-tabs";
+import { checksOf, qualityHref, tabOfStage } from "@/lib/quality-tabs";
 import { KpiTiles } from "./kpi-tiles";
 import type { HomeProps } from "./types";
 
@@ -10,7 +9,7 @@ const n = (x: number) => x.toLocaleString("en-IN");
 
 // QA's "Today": what waits at each check, with the share that failed it over the last 30 days in the same tile.
 export async function QualityKpis({ user }: HomeProps): Promise<React.ReactNode> {
-  const tabs = qualityTabs(user.permissions).filter((t) => t !== "inward" || can(user, "qc.inspect"));
+  const tabs = checksOf(user.permissions);
   if (tabs.length === 0) return null;
   const [all, toLoad] = await Promise.all([qualityKpis(), tabs.includes("pdir") ? pdirWaiting() : null]);
   const kpis = all.filter((k) => tabs.includes(tabOfStage(k.stage)));

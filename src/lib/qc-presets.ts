@@ -167,9 +167,9 @@ export function checkProblems(c: PresetCheck, at: string): string[] {
 export function presetProblems(p: { name: string; stages: PresetStage[]; categories: string[]; sampling: Sampling; checks: PresetCheck[] }): string[] {
   const out: string[] = [];
   if (p.name.trim().length < 3) out.push("Give the preset a name.");
-  if (!p.stages.length) out.push("Choose when the check is done.");
+  if (!p.stages.length) out.push("Choose the stage.");
   else if (p.stages.length > 1 && p.stages.includes("IQC")) out.push("IQC checks bought material, so its presets can't be used at the other checks.");
-  else if (!p.categories.length) out.push("Choose which kinds of item can use it.");
+  else if (!p.categories.length) out.push("Choose the part type.");
   else if (p.categories.some((c) => !kindsFor(p.stages).includes(c))) out.push(`A ${stagesText(p.stages)} preset is for ${p.stages.length > 1 ? "finished goods" : presetStage(p.stages[0]).what}.`);
   const s = p.sampling;
   if (s.how === "fixed" && !(Number.isInteger(s.pieces) && s.pieces > 0)) out.push("Say how many pieces to check, 1 or more.");

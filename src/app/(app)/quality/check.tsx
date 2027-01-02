@@ -8,7 +8,7 @@ import { boxSizeOf } from "@/server/services/fg";
 import { canRegrind } from "@/server/services/rejects";
 import { pendingScrap } from "@/server/services/scrap";
 import { rejectedLots } from "@/server/services/rtv";
-import { checkHref, qualityHref, returnTo, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
+import { checkHref, logHref, returnTo, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 import { btnCls, btnDangerCls, inputCls } from "@/components/flash";
 import { CoaRef } from "@/components/coa-ref";
 import { DetailView } from "@/components/detail-view";
@@ -65,7 +65,7 @@ export async function CheckDetail({ tab, id, user, back, mayCheck }: { tab: Chec
   if (!row) {
     return (
       <DetailView back={back} backLabel={labelOf(back, "Back to the list")} title={id.startsWith("B:") ? "Press rejects" : id}>
-        <p className="text-sm text-ink-2">This isn&apos;t waiting here any more. It may have just been decided: look under <Link href={`${qualityHref(tab)}&show=log`} className="font-semibold text-accent underline">QC log</Link>.</p>
+        <p className="text-sm text-ink-2">This isn&apos;t waiting here any more. It may have just been decided: look under <Link href={logHref(tab)} className="font-semibold text-accent underline">{tab === "inward" ? "IQC reports" : "QC log"}</Link>.</p>
       </DetailView>
     );
   }
@@ -100,7 +100,7 @@ async function Inward({ row, back, mayCheck }: { row: QcRow; back: string; mayCh
   const hasCoa = !!(grn?.coaUrl || was?.coaUrl), active = await presetFor(lot.itemId, "IQC");
   const preset = formPreset(active, { qty: row.qty, uom: row.uom, packSize: lot.item.packSize === null ? null : Number(lot.item.packSize) });
   return (
-    <DetailView accent back={back} backLabel={labelOf(back, "Back to IQC")} title={<>{mayCheck ? "Inspect" : "Received lot"} <Mono>{lot.lotNumber}</Mono></>} subtitle={`${lot.item.code} ${lot.item.name}`}
+    <DetailView accent back={back} backLabel={labelOf(back, "Back to the list")} title={<>{mayCheck ? "Inspect" : "Received lot"} <Mono>{lot.lotNumber}</Mono></>} subtitle={`${lot.item.code} ${lot.item.name}`}
       right={<Badge tone={row.automotive ? "info" : "neutral"}>{row.automotive ? "Automotive" : "Non-auto"}</Badge>}>
       <Facts items={[
         ["Supplier", row.from], ["Quantity", `${n(row.qty)} ${row.uom}`], ["Supplier lot / heat no.", lot.supplierLotNo], ["Make", lot.make],
@@ -124,7 +124,7 @@ async function Rejected({ row, user, back }: { row: QcRow; user: HomeUser; back:
   const tests = l.qc ? ([["MFI", l.qc.mfi, "g/10min"], ["Moisture", l.qc.moisturePct, "%"], ["Density", l.qc.density, "g/cm³"], ["Tensile", l.qc.tensile, "MPa"]] as const).filter(([, v]) => v !== null) : [];
   const canReturn = can(user, "rtv.manage"), canScrap = can(user, "qc.inspect"), marked = row.status === "To send back";
   return (
-    <DetailView accent back={back} backLabel={labelOf(back, "Back to IQC")} title={<>Rejected lot <Mono>{l.lotNumber}</Mono></>} subtitle={`${l.itemCode} ${l.itemName}`} right={<Badge tone="danger">{row.status}</Badge>}>
+    <DetailView accent back={back} backLabel={labelOf(back, "Back to the list")} title={<>Rejected lot <Mono>{l.lotNumber}</Mono></>} subtitle={`${l.itemCode} ${l.itemName}`} right={<Badge tone="danger">{row.status}</Badge>}>
       <Facts items={[
         ["Supplier", l.supplier], ["Left in stock", `${n(l.onHand)} ${l.uom}`], ["Supplier lot / heat no.", l.supplierLotNo], ["GRN", l.grnNumber],
         ["Why it was rejected", l.qc?.remarks?.trim() || "No remarks"], ["Inspector", l.qc?.inspector], ["Rejected on", l.qc ? day(l.qc.decidedAt) : null],

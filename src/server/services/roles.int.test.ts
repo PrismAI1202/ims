@@ -46,15 +46,18 @@ describe("roles", () => {
 
   it("never deletes a built-in role and resets it to its defaults", async () => {
     await expect(deleteRole("QA_INSPECTOR", db)).rejects.toThrow(/Built-in/);
-    await updateRole("QA_INSPECTOR", { name: "QA", views: ["quality"], permissions: ["qc.inspect"] }, db);
+    await updateRole("QA_INSPECTOR", { name: "QA", views: ["quality"], permissions: ["scrap.approve"] }, db);
     expect(await db.accessRole.findUniqueOrThrow({ where: { key: "QA_INSPECTOR" } })).toMatchObject({ name: "QA", views: ["quality"] });
     await resetRole("QA_INSPECTOR", db);
-    expect(await db.accessRole.findUniqueOrThrow({ where: { key: "QA_INSPECTOR" } })).toMatchObject({ name: "QA Inspector", views: ["quality", "trace", "bom"], home: ["quality-kpis", "quality-actions", "quality-deepdive"] });
+    expect(await db.accessRole.findUniqueOrThrow({ where: { key: "QA_INSPECTOR" } })).toMatchObject({ name: "QA Inspector", views: ["grn", "quality", "trace", "bom"], home: ["quality-kpis", "quality-actions", "quality-deepdive"] });
   });
 
   it("refuses a role that holds the Quality hub with none of its tabs", async () => {
     await expect(updateRole("QA_INSPECTOR", { name: "QA", views: ["quality"], permissions: [] }, db)).rejects.toThrow(/at least one of its tabs/);
-    await expect(updateRole("QA_INSPECTOR", { name: "QA", views: ["quality"], permissions: ["rtv.manage"] }, db)).resolves.toBeTruthy();
+    await expect(updateRole("QA_INSPECTOR", { name: "QA", views: ["quality"], permissions: ["qc.inspect"] }, db)).rejects.toThrow(/at least one of its tabs/); // IQC is on Receive goods
+    await expect(updateRole("QA_INSPECTOR", { name: "QA", views: ["quality"], permissions: ["pdi.release"] }, db)).resolves.toBeTruthy();
+    await expect(updateRole("QA_INSPECTOR", { name: "QA", views: ["grn"], permissions: [] }, db)).rejects.toThrow(/at least one of its tabs/);
+    await expect(updateRole("QA_INSPECTOR", { name: "QA", views: ["grn"], permissions: ["rtv.manage"] }, db)).resolves.toBeTruthy();
   });
 
   it("refuses the Issue desk or Finished goods with none of their steps ticked", async () => {
@@ -69,7 +72,7 @@ describe("roles", () => {
   });
 
   it("keeps a role's menu order when screens are added", async () => {
-    await updateRole("STORE_INCHARGE", { name: "Store Incharge", views: ["mrp", "grn", "stock", "demand", "trace"], permissions: [] }, db);
+    await updateRole("STORE_INCHARGE", { name: "Store Incharge", views: ["mrp", "grn", "stock", "demand", "trace"], permissions: ["grn.create"] }, db);
     expect((await db.accessRole.findUniqueOrThrow({ where: { key: "STORE_INCHARGE" } })).views).toEqual(["grn", "stock", "mrp", "demand", "trace"]);
   });
 });

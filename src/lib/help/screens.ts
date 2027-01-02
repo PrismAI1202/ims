@@ -32,7 +32,7 @@ export const SCREENS: Record<string, Help> = {
       ["Raw material low after today", "The same, after today's machine plan has taken its material."],
       ["Slips with returns due", "Issue slips with material given beyond what the job needs, still at the machines."],
       ["Lots in staging", "Lots that have arrived and aren't in a bin yet."],
-      ["Pending IQC", "Bought lots waiting for QA, and how many failed in the last 30 days."],
+      ["Pending IQC", "Bought goods waiting for QA, at the dock or in staging, and how many failed in the last 30 days."],
       ["Pending First QC", "Moulded parts waiting for QA, and how many failed in the last 30 days."],
       ["Pending Final QC", "Assembled parts waiting for QA, and how many failed in the last 30 days."],
       ["Pending PDI", "Packed lots waiting for QA's sample, and how many failed in the last 30 days."],
@@ -142,7 +142,7 @@ export const SCREENS: Record<string, Help> = {
     steps: [
       ["Send the PO to the supplier, then press Mark as sent.", BUYERS],
       ["When they accept, enter the date they promise and a comment. The planner relies on this date.", BUYERS],
-      ["When the truck arrives, press Receive goods.", "grn.create"],
+      ["When the truck arrives, press Receive goods. QA checks them, then the GRN is raised.", "grn.create"],
     ],
     buttons: [
       ["Approve / Reject", "Decides an order someone asked for. A rejection needs a reason, which they see.", "po.approve"],
@@ -326,20 +326,20 @@ export const SCREENS: Record<string, Help> = {
   "masters:checks": {
     title: "Default checks",
     about: "Checks kept ready. When you add a check to a preset, you pick one of these by name or type a new one.",
-    steps: ["Tap a check to open it in the list. Change its name, when it is done, how it is answered, or what happens if it fails.", "Add one you use in many presets.", "Leave limits empty when they differ from product to product."],
+    steps: ["Tap a check to open it in the list. Change its name, its stage, how it is answered, or what happens if it fails.", "Add one you use in many presets.", "Leave limits empty when they differ from product to product."],
     buttons: [["Default check", "Adds a check to this list."], ["Remove", "It is no longer offered. Presets that have it keep it."]],
     words: [["Photo", "QA has to add a photo when this check fails."], ["Hold the part", "The parts that failed can't pass as good. The rest can. At IQC what failed goes back to the supplier."], ["Hold the lot", "Nothing in the lot can pass as good."]],
   },
   "masters:preset": {
     title: "Set up a QC preset",
     about: "What QA checks, how many pieces they take, and which items follow it.",
-    steps: ["Give it a name and choose when it is done. Choose several when the same products get the same checks.", "Say how many pieces QA takes.", "Add the checks with + Check: search the default checks by name, or type a new one. Beside the name, choose how it is answered. The preview shows what the inspector will see.", "Tag it to items.", "Save. It is used from the next check on."],
-    buttons: [["Check", "Adds a check to the list, answered OK or Not OK."], ["Save as draft", "Keeps your work. QA doesn't see a draft."], ["Remove", "Its items go back to the standard checks. Old reports keep what was checked."]],
+    steps: ["Give it a name and choose its stage. Choose several when the same products get the same checks; IQC is for bought material, so it stands alone.", "For IQC, choose the part type it is for. The other stages check finished goods.", "Say how many pieces QA takes.", "Add the checks with + Check: search the default checks by name, or type a new one. Beside the name, choose how it is answered. Try out checks, in the Summary, shows what the inspector will see.", "Tag it to items: search a code or name and pick it from the list. Only the ones you chose show below.", "Save. It is used from the next check on."],
+    buttons: [["Check", "Adds a check to the list, answered OK or Not OK."], ["Save as draft", "Keeps your work. QA doesn't see a draft."], ["Bin", "Removes the preset, after asking you. Its items go back to the standard checks. Old reports keep what was checked."]],
     words: [
       ["Photo", "The inspector has to add a photo when this check fails."],
       ["Hold the part", "The parts that failed can't pass as good: they go on deviation, to regrind or to scrap. At IQC what failed goes back to the supplier."],
       ["Hold the lot", "If this check fails, nothing in the lot can pass as good."],
-      ["COA needed", "The lot can't be approved without the supplier's certificate."],
+      ["Mandatory COA", "The lot can't be approved without the supplier's certificate."],
       ["AQL", "A standard table that says how many pieces to check for a lot of a given size."],
     ],
   },
@@ -722,14 +722,68 @@ export const SCREENS: Record<string, Help> = {
     words: [["Used a day", "The average used a day over the last 30 days."], ["Lasts", "How many days the stock lasts at that rate."], ["On order", "Ordered, or waiting for approval."], ["Restock", "How much to order now, or Enough."], ["Have", "Stock now."]],
   },
   "stock:labels": { title: "Labels", about: "Labels to print for lots or boxes.", steps: ["Check the labels, then print them.", "Stick one on each pack, so it can be scanned."] },
-  grn: {
-    title: "Gate entry & GRN",
-    about: "Records what a truck brought against a supplier PO.",
-    steps: ["Choose the PO.", "Enter the vehicle and the supplier's invoice number.", "Enter what came for each line, with the supplier's lot or heat number.", "Press Post GRN. The lots go to staging and wait for QA."],
-    buttons: [["Post GRN", "Saves the receipt. The PO shows part received, or closed when it is complete."], ["Scan a lot tag", "Finds an earlier receipt."]],
-    words: [["COA", "The supplier's test certificate. Automotive material can't be received without it."], ["Mfr lot / heat no.", "The number the maker printed on the bag or certificate. It is how the material is traced."], ["Make / brand", "Who made it, if you bought it from a trader."], ["Why more came than was ordered", "Needed only when more came than the PO has open."], ["Lots (pending QC → QC queue)", "The lots made by this receipt. Those waiting for QA open their check."]],
+  receive: {
+    title: "Receive goods",
+    about: "Everything a supplier delivers, in order: the truck arrives, QA checks the goods at the dock (IQC), the store raises the GRN, then they are put away.",
+    steps: [["When a truck comes, press Receive on its order, or Record arrival.", "grn.create"], ["Open a delivery at the dock and check each item on it.", "qc.inspect"], ["When IQC is done, press Create GRN.", "grn.create"]],
+    buttons: [
+      ["Record arrival", "Starts a delivery: the PO, the truck and its papers, and what is on it."], ["Receive", "The same, for this order."], ["Receive balance", "Part of this order came before. Records the next truck."],
+      ["Start IQC / Continue IQC", "Opens the delivery where QA counts and checks the goods.", "qc.inspect"], ["Create GRN", "QA is done. Puts what passed into stock.", "grn.create"],
+      ["At dock", "Trucks that are here and not finished."], ["Stock to check", "Lots already in staging that wait for QA."], ["Send back", "Rejected goods still here, and what went back."], ["GRNs", "Everything that was received."], ["IQC reports", "What QA decided in the last 90 days."],
+    ],
+    words: [["At the dock", "Here now: waiting for QA, or for the GRN."], ["Overdue", "The supplier's date has passed and nothing came."], ["Due today", "The supplier's date is today."], ["When", "How long the truck has been here, or the date the supplier gave."]],
   },
-
+  "receive:new": {
+    title: "Record arrival",
+    about: "Step 1: the truck is at the dock. Nothing goes into stock yet.",
+    steps: ["Choose the PO on the supplier's invoice.", "Enter the vehicle and the invoice number. Add photos if you have them.", "Untick what isn't on the truck.", "Press Save arrival. QA is told to check the goods."],
+    buttons: [["Save arrival", "Puts the truck in the list as At dock."], ["Another truck came", "For a second truck on the same PO while the first is still here."]],
+    words: [["On the challan", "The quantity the supplier's delivery paper says. QA's count is compared with it."], ["Challan or ASN number", "The number on the supplier's delivery paper, or on the notice they sent before."], ["COA", "The supplier's test certificate. QA can't accept automotive material without it."]],
+  },
+  "receive:one": {
+    title: "A delivery",
+    about: "One truck, from arrival to GRN. QA and the store work on the same page; rejected goods never come into stock.",
+    steps: [["Count each item and write its lot number.", "qc.inspect"], ["Answer the checks. They come from the item's QC preset in Materials.", "qc.inspect"], ["Accept, accept on deviation, accept a part, or reject.", "qc.inspect"], ["When every item is checked, say where rejected goods go and press Generate GRN.", "grn.create"]],
+    buttons: [
+      ["Add a lot", "The truck has two lot numbers of one item. Each is counted and checked on its own.", "qc.inspect"], ["Not on the truck", "Takes the item off this delivery. The PO still waits for it."], ["Sign off IQC", "Saves the last item. The store is told to raise the GRN.", "qc.inspect"],
+      ["Check again", "Changes QA's answer. Possible until the GRN.", "qc.inspect"], ["Accept a part", "Some of it is bad. That much goes back, and the rest is accepted.", "qc.inspect"], ["Generate GRN", "Puts what passed into staging and makes the debit notes for what failed.", "grn.create"],
+      ["Keep in reject area", "The rejected goods stay here until the supplier collects them. They show under Send back.", "grn.create"], ["Cancel the delivery", "For a truck sent away or entered by mistake."],
+    ],
+    words: [["Counted", "What QA counted or weighed. The GRN uses this, not the challan."], ["On the PO", "How much of this item the order still waits for."], ["On the challan", "What the supplier's paper says."], ["Packs", "How many bags, boxes or drums."], ["Accept on deviation", "Not to spec, but usable. It needs a reason, which stays with the lot."], ["Why more came than was ordered", "Asked only when more came than the PO has open."], ["Goes into stock", "What QA accepted. It waits in staging to be counted, labelled and put away."]],
+  },
+  "receive:checks": {
+    title: "Stock to check",
+    about: "Lots that are already in staging and wait for QA: received before the check moved to the dock, or stopped by QA later.",
+    steps: [["Open the lot that has waited longest.", "qc.inspect"], "Enter the test values and check the supplier's certificate.", ["Approve, accept on deviation, or reject.", "qc.inspect"]],
+    buttons: [
+      ["Approve", "The lot is good. The store counts, labels and stores it.", "qc.inspect"],
+      ["Accept on deviation", "Not perfect, but usable. It needs remarks, which stay with the lot.", "qc.inspect"],
+      ["Reject", "The lot can't be used. It goes back to the supplier or to scrap.", "qc.inspect"],
+      ["Quantity that failed", "Shown when a check that holds the part fails. What you enter goes back to the supplier as a lot of its own, and the rest can pass.", "qc.inspect"],
+      ["Return and create debit note", "Sends the rejected lot back and makes the paper for it.", "rtv.manage"],
+    ],
+    words: [["Waiting", "How long the lot has waited for this check."], ["Status", "Waiting to be checked."], ["MFI (g/10min)", "Melt flow index: how easily the plastic flows when hot."], ["Moisture %", "How wet the material is. Too wet gives bad parts."]],
+  },
+  "receive:returns": {
+    title: "Send back",
+    about: "Goods QA rejected, and their way back to the supplier.",
+    steps: [["Return it: make the debit note for a rejected lot in staging.", "rtv.manage"], ["It has left: press it when the supplier's truck takes goods from the reject area.", "rtv.manage"]],
+    buttons: [["Debit note", "The paper for the supplier, ready to print.", "rtv.manage"], ["Return it", "Opens the lot to send it back.", "rtv.manage"], ["It has left", "The goods are gone. The return moves to Sent back.", "rtv.manage"]],
+    words: [["In the reject area", "Rejected at the dock and kept here. Not part of stock."], ["Rejected in staging", "Received first and rejected later. It is in stock until it is returned."], ["Sent back", "Returns that have left."]],
+  },
+  "receive:grns": {
+    title: "GRNs",
+    about: "Every goods received note: what came in, when, and on which PO.",
+    steps: ["Search for a GRN, PO, supplier, vehicle, invoice or lot.", "Open a GRN to see its delivery and QA's answers."],
+    words: [["COA", "The supplier's test certificate."], ["Received lots", "The lots this GRN put into stock."]],
+  },
+  "receive:reports": {
+    title: "IQC reports",
+    about: "What QA decided about bought goods in the last 90 days.",
+    steps: ["Open a report to see every check and its answer."],
+    buttons: [["Edit QC", "Inside a report: takes a decision back so it can be made again. Not possible once the store has used the lot, or for goods rejected at the dock."]],
+    words: [["Failed went to", "Back to the supplier, or scrap."], ["Result", "Passed, rejected, part failed, or passed on deviation."]],
+  },
   fg: {
     title: "Dispatch by customer",
     about: "What can be loaded for each customer now, and what the rest still waits for.",
@@ -808,21 +862,6 @@ export const SCREENS: Record<string, Help> = {
     words: [["PM", "Preventive maintenance: a planned service, before something breaks."], ["MTBF", "Mean time between failures: hours it runs between two breakdowns. Higher is better."], ["MTTR", "Mean time to repair: how long a repair takes. Lower is better."], ["Or every (running hours)", "Maintenance is due at whichever comes first: the days or the hours."], ["Run times", "How many parts have a speed (parts per hour) saved for this machine. The plan needs it."], ["Press", "The size of the machine, in tonnes."], ["Breakdowns", "Times it stopped for a fault in the last 30 days."], ["Moulds fitted", "Moulds that usually run on it."]],
   },
 
-  quality: {
-    title: "IQC",
-    about: "Checks bought material before the store may use it.",
-    steps: [["Open the lot that has waited longest.", "qc.inspect"], "Enter the test values and check the supplier's certificate.", ["Approve, accept on deviation, or reject.", "qc.inspect"]],
-    buttons: [
-      ["Approve", "The lot is good. The store counts, labels and stores it.", "qc.inspect"],
-      ["Accept on deviation", "Not perfect, but usable. It needs remarks, which stay with the lot.", "qc.inspect"],
-      ["Reject", "The lot can't be used. It goes back to the supplier or to scrap.", "qc.inspect"],
-      ["Quantity that failed", "Shown when a check that holds the part fails. What you enter goes back to the supplier as a lot of its own, and the rest can pass.", "qc.inspect"],
-      ["Return and create debit note", "Sends the rejected lot back and makes the paper for it.", "rtv.manage"],
-      ["QC log", "Every decision made at this check in the last 90 days."],
-      ["Edit QC", "Inside a report: takes a decision back so it can be made again. Not possible once the store has used the lot."],
-    ],
-    words: [["Waiting", "How long the lot has waited for this check."], ["Status", "Waiting to be checked, or rejected and still to be sent back."], ["Failed went to", "Where the failed quantity went: back to the supplier, regrind or scrap."], ["Result", "Passed, failed, part failed, or passed on deviation."], ["MFI (g/10min)", "Melt flow index: how easily the plastic flows when hot."], ["Moisture %", "How wet the material is. Too wet gives bad parts."]],
-  },
   "quality:firstqc": {
     title: "First QC",
     about: "Checks parts straight from the machine, and decides about rejects from the press.",
@@ -851,7 +890,7 @@ export const SCREENS: Record<string, Help> = {
     buttons: [["Check", "Opens the checklist for that lot.", "pdi.release"], ["Print", "The inspection report for the customer."]],
     words: [["Sent to QA", "When dispatch asked for the check."], ["Load", "The number of the load."], ["Result", "Passed, or failed and on hold."]],
   },
-  "quality:paper": { title: "Papers from Quality", about: "A lot tag or a debit note, ready to print. Nothing is changed here.", steps: ["Check it, then press Print."] },
+  "quality:paper": { title: "Papers from QA", about: "A lot tag or a debit note, ready to print. Nothing is changed here.", steps: ["Check it, then press Print."] },
 
   metrics: {
     title: "Metrics",

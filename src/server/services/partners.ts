@@ -104,7 +104,7 @@ export async function supplierPage(id: string, days: number, db: Db = defaultDb,
     // Only a change someone asked for: the opening row says when the history began, not when the price did.
     db.priceChange.findMany({ where: { side: "BUY", supplierId: id, status: "APPROVED", appliedAt: { not: null }, requestedById: { not: null } }, orderBy: { effectiveFrom: "asc" }, select: { itemId: true, effectiveFrom: true } }),
     db.lot.findMany({
-      where: { receivedAt: { gte: from }, parentLotId: null, grnLine: { poLine: { po: { supplierId: id } } } },
+      where: { receivedAt: { gte: from }, parentLotId: null, OR: [{ grnLine: { poLine: { po: { supplierId: id } } } }, { gateLine: { poLine: { po: { supplierId: id } } } }] },
       select: { receivedQty: true, qcStatus: true, grnLine: { select: { grnId: true, poLine: { select: { price: true } } } } },
     }),
     db.returnToVendor.findMany({ where: { supplierId: id, createdAt: { gte: from } }, select: { qty: true, unitPrice: true } }),
@@ -135,7 +135,7 @@ export async function supplierPage(id: string, days: number, db: Db = defaultDb,
   return {
     supplier: s, usual: usualDays(lastYear(lines, now)), onTime: onTimeRate(judged(lines), from, now),
     ordered: { pos: distinct(recent.map((l) => l.poId)), value: recent.reduce((a, l) => a + l.qty * l.price, 0) },
-    received: { deliveries: distinct(lots.map((l) => l.grnLine!.grnId)), value: lots.reduce((a, l) => a + Number(l.receivedQty) * Number(l.grnLine!.poLine.price), 0) },
+    received: { deliveries: distinct(lots.flatMap((l) => (l.grnLine ? [l.grnLine.grnId] : []))), value: lots.reduce((a, l) => a + Number(l.receivedQty) * Number(l.grnLine?.poLine.price ?? 0), 0) },
     rejected: { lots: lots.filter((l) => l.qcStatus === "REJECTED").length, of: lots.filter((l) => l.qcStatus !== "PENDING_QC").length, returns: returns.length, returnValue: returns.reduce((a, r) => a + Number(r.qty) * Number(r.unitPrice), 0) },
     items, coming,
     orders: pos.map((p) => {

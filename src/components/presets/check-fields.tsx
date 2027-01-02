@@ -4,6 +4,7 @@ import { inputCls } from "@/components/flash";
 import { TickChip } from "@/components/setup/controls";
 import { fieldLabel } from "@/components/setup/setup";
 import { cn } from "@/components/ui/cn";
+import { PickOne } from "@/components/ui/pick-one";
 import { CHECK_TYPES, type CheckType, type PresetCheck, type PresetStage } from "@/lib/qc-presets";
 
 // One check while it is set up: in a preset, and as a default check.
@@ -18,8 +19,8 @@ const answersIn = (s: string) => [...new Set(s.split(",").map((x) => x.trim()).f
 export const fromRow = (r: Row) => ({ ...r, options: answersIn(r.options) });
 export const emptyRow = (key: string): Row => ({ key, label: "", type: "ok", min: "", max: "", unit: "", tool: "", expect: "", options: "", bad: [], photo: false, holdsPart: false, holds: false });
 
-export const TypePicker = ({ label, value, onPick, className }: { label?: string; value: CheckType; onPick: (t: CheckType) => void; className?: string }) => (
-  <select aria-label={label} value={value} onChange={(e) => onPick(e.target.value as CheckType)} className={cn(inputCls, "mt-0", className)}>{CHECK_TYPES.map((t) => <option key={t.key} value={t.key}>{t.label}</option>)}</select>
+export const TypePicker = ({ label, value, onPick, className }: { label: string; value: CheckType; onPick: (t: CheckType) => void; className?: string }) => (
+  <PickOne label={label} value={value} onPick={onPick} options={CHECK_TYPES.map((t) => ({ value: t.key, label: t.label }))} className={className} />
 );
 
 /** One check's own fields. */

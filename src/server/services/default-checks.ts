@@ -14,7 +14,7 @@ export async function listDefaultChecks(db: PrismaClient | Prisma.TransactionCli
 export async function saveDefaultCheck(input: { id?: string; label: string; stages: PresetStage[]; check: unknown; userId?: string }, db: PrismaClient = defaultDb) {
   const label = input.label.trim().slice(0, 80), stages = inOrder(input.stages), check = { ...cleanChecks([input.check])[0], label };
   if (!label) throw new DomainError("Give the check a name.", ["label"]);
-  if (!stages.length) throw new DomainError("Choose when the check is done.");
+  if (!stages.length) throw new DomainError("Choose the stage.");
   const wrong = checkProblems(check, `“${label}”`);
   if (wrong.length) throw new DomainError(wrong.join(" "));
   return db.$transaction(async (tx) => {

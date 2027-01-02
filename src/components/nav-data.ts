@@ -27,20 +27,15 @@ export const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-/**
- * What goes in the menus. Gate entry & GRN is a tab of Stores, so a role that has Stores reaches it from there and does not get a
- * second menu entry; a role without Stores still gets the entry, or it could not reach it. The Issue desk is always its own entry.
- */
-const STORES_TABS = ["grn"];
 // The scanner is never a menu entry: the camera is a button inside the steps that need it (searches, issue, transfer, loading).
 // The offline scanner screens at /scan are reached from those steps, and the view still controls who may use them.
 const NEVER_IN_MENUS = ["scan"];
 export function menuViews<T extends string>(views: readonly T[]): T[] {
-  return views.filter((v) => !NEVER_IN_MENUS.includes(v) && !(STORES_TABS.includes(v) && views.includes("stock" as T)));
+  return views.filter((v) => !NEVER_IN_MENUS.includes(v));
 }
 
 /** A page that has no menu entry of its own lights the entry of the screen it lives in. */
-export const NAV_PARENT: Record<string, string[]> = { "/grn": ["/stock"], "/requests": ["/production", "/issue-desk"], "/issue-desk": ["/requests", "/production"], "/purchase": ["/orders"], "/dispatch": ["/orders"], "/qc": ["/quality"], "/rtv": ["/quality"] };
+export const NAV_PARENT: Record<string, string[]> = { "/requests": ["/production", "/issue-desk"], "/issue-desk": ["/requests", "/production"], "/purchase": ["/orders"], "/dispatch": ["/orders"], "/qc": ["/quality"], "/rtv": ["/receive"] };
 export const litPath = (pathname: string, hrefs: readonly string[]) =>
   [...hrefs].filter((h) => pathname.startsWith(h)).sort((a, b) => b.length - a.length)[0]
   ?? Object.entries(NAV_PARENT).find(([child]) => pathname.startsWith(child))?.[1].find((p) => hrefs.includes(p));

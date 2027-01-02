@@ -18,10 +18,11 @@ import { readPresetAnswers, type PresetStage } from "@/lib/qc-presets";
 import { PDIR_CHECKS } from "@/lib/pdir";
 import { returnToVendor } from "@/server/services/rtv";
 import { pushAfter } from "@/server/push";
+import { receiveHref } from "@/lib/receive";
 import { checkHref, QUALITY_TAB_LABEL, qualityHref, returnTo, tabOfStage, TAB_STAGE, type CheckTab } from "@/lib/quality-tabs";
 
-// The Quality hub's actions. Each re-checks the permission for its own tab, because the page-level check only says the user may
-// open the hub: a role with only PDI must not be able to post an IQC decision.
+// The checks' actions: Quality's tabs, and IQC of lots in staging under Receive goods (what is still at the dock is in receive/actions.ts).
+// Each re-checks the permission for its own check, because the page-level one only says the user may open the hub: a role with only PDI must not be able to post an IQC decision.
 
 const num = (v: FormDataEntryValue | null) => (v === null || v === "" ? undefined : Number(v));
 const text = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -35,7 +36,7 @@ const tellStore = (userId: string, lotNumber: string, store: "rm" | "wip") =>
   pushAfter({ view: "stock", perm: "stock.transfer", exceptUserId: userId }, { title: "Lot to count and store", body: `${lotNumber} passed QC and is in staging.`, url: `/stock?store=${store}&view=staging`, tag: "putaway" });
 
 const tellReturn = (userId: string, lotNumber: string) =>
-  pushAfter({ view: "quality", perm: "rtv.manage", exceptUserId: userId }, { title: "Lot to send back", body: `${lotNumber} failed IQC. Return it to the supplier.`, url: checkHref("inward", lotNumber), tag: "rtv" });
+  pushAfter({ view: "grn", perm: "rtv.manage", exceptUserId: userId }, { title: "Lot to send back", body: `${lotNumber} failed IQC. Return it to the supplier.`, url: checkHref("inward", lotNumber), tag: "rtv" });
 
 /** The check as posted by the rows of parts-check.tsx: failed parts for regrind and for scrap, and those accepted with deviation. */
 function partsOf(f: FormData) {
@@ -133,9 +134,9 @@ export async function decideInward(formData: FormData) {
 export async function sendBack(formData: FormData) {
   const user = await requirePermission("rtv.manage");
   let note = "";
-  return runAction(qualityHref("inward"), () => note, async () => {
+  return runAction(receiveHref("returns"), () => note, async () => {
     const r = await returnToVendor({ lotNumber: text(formData, "lot"), qty: Number(formData.get("qty") || 0), reason: text(formData, "reason"), userId: user.id });
-    note = `Return ${r.rtvNumber} recorded and the stock removed. Debit note ${r.debitNoteNumber} is on the report in the QC log.`;
+    note = `Return ${r.rtvNumber} recorded and the stock removed. Debit note ${r.debitNoteNumber} is listed here.`;
   });
 }
 

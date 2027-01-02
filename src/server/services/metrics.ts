@@ -1,3 +1,4 @@
+import { bought } from "./quality-home";
 import type { PrismaClient } from "@prisma/client";
 import { db as defaultDb } from "@/server/db";
 import { aggregate, DOWNTIME_LABEL, monthKey, oeeOf, reliability, weekKey, type Agg, type BookingRow, type DownRow } from "./oee";
@@ -73,7 +74,7 @@ export async function computeMetrics(db: Db = defaultDb, now = new Date()): Prom
   const kpiTail = async (from: string, to: string): Promise<KpiTile[]> => {
     const f = new Date(`${from}T00:00:00.000Z`), t = new Date(`${to}T00:00:00.000Z`);
     const [lots, dispatched, consumption] = await Promise.all([
-      db.lot.findMany({ where: { receivedAt: { gte: f, lt: t }, grnLine: { isNot: null }, parentLotId: null }, select: { qcStatus: true } }),
+      db.lot.findMany({ where: { receivedAt: { gte: f, lt: t }, ...bought, parentLotId: null }, select: { qcStatus: true } }),
       db.dispatch.count({ where: { status: "DISPATCHED", dispatchedAt: { gte: f, lt: t } } }),
       db.bookingConsumption.findMany({ where: { booking: { producedAt: { gte: f, lt: t } } }, include: { item: true } }),
     ]);
@@ -93,7 +94,7 @@ export async function computeMetrics(db: Db = defaultDb, now = new Date()): Prom
     const overdue = maint.filter((m) => m.state === "OVERDUE");
     const out = returnables.reduce((a, r) => a + r.balance, 0);
     return [
-      { label: "QC lot rejects", value: `${rejected} of ${lots.length}`, note: lots.length ? `${(rate * 100).toFixed(1)}% of lots${deviated ? `, ${deviated} more used on deviation` : ""}` : "No lots received", tone: tone(rejected === 0, rate < 0.1), href: "/quality?tab=inward" },
+      { label: "QC lot rejects", value: `${rejected} of ${lots.length}`, note: lots.length ? `${(rate * 100).toFixed(1)}% of lots${deviated ? `, ${deviated} more used on deviation` : ""}` : "No lots received", tone: tone(rejected === 0, rate < 0.1), href: "/receive?tab=reports" },
       { label: "Bought items below min", value: String(belowMin), note: `${belowMin ? "Raise POs" : "All above min"}${lowParts ? ` · ${lowParts} finished part${lowParts === 1 ? "" : "s"} below min, to make` : ""} · live count`, tone: tone(belowMin === 0), href: "/stock?status=RED" },
       { label: "Regrind usage", value: rpct === null ? "—" : `${rpct.toFixed(1)}%`, note: "Limit 20%", tone: rpct === null ? "neutral" : tone(rpct <= 20), href: "/production" },
       { label: "Dispatches", value: String(dispatched), note: "Loads shipped", tone: "neutral", href: "/orders?kind=dispatch" },

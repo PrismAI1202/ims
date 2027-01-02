@@ -10,7 +10,7 @@ import { useSort } from "@/components/use-sort";
 
 const n = (x: number) => x.toLocaleString("en-IN", { maximumFractionDigits: 3 });
 const LABELS = { selected: (k: number) => `${k} selected`, clear: "Clear", selectAll: "Select all", selectRow: (id: string) => `Select ${id}` };
-const Item = ({ code, name }: { code: string; name: string }) => <span className="flex flex-col py-1.5"><span className="font-semibold">{code}</span><span className="text-xs font-normal text-ink-3">{name}</span></span>;
+const Item = ({ code, name }: { code: string; name: string }) => <span className="flex flex-col py-1.5"><span className="font-semibold">{code}</span><span className="text-xs font-normal text-ink-3 md:max-w-56 md:truncate" title={name}>{name}</span></span>;
 const day = (d: Date) => new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
 
 const QUEUE_SORT: SortBy<QcRow> = {
@@ -24,7 +24,7 @@ export function QcQueueTable({ rows, base, fromLabel, refLabel, now }: { rows: Q
   const columns: Column<QcRow>[] = [
     { key: "lot", header: "Lot", mono: true, card: "code", cell: (r) => r.lotNumber ?? "—" },
     { key: "item", header: "Item", card: "title", cell: (r) => <Item code={r.code} name={r.name} /> },
-    { key: "from", header: fromLabel, card: "meta", cell: (r) => <>{r.from}{r.automotive && <> <Badge tone="info">Automotive</Badge></>}</> },
+    { key: "from", header: fromLabel, card: "meta", cell: (r) => <>{r.from}{r.automotive && <> <span className="lg:max-2xl:block"><Badge tone="info">Automotive</Badge></span></>}</> },
     { key: "ref", header: refLabel, mono: true, card: "meta", cell: (r) => r.ref ?? "—" },
     { key: "qty", header: "Quantity", align: "right", card: "meta", cell: (r) => <>{n(r.qty)} <span className="text-xs text-ink-3">{r.uom}</span></> },
     { key: "waiting", header: "Waiting", align: "right", card: "meta", cell: (r) => { const w = waitingOf(new Date(r.since), now); return <span className={w.late ? "font-semibold text-warn-ink" : ""}>{w.label}</span>; } },

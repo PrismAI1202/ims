@@ -503,6 +503,7 @@ const materialInclude = {
   item: true, balances: { where: { qty: { gt: 0 } }, include: { location: true } }, inspections: { where: { reopenedAt: null }, orderBy: { inspectedAt: "desc" }, take: 1 },
   parentLot: { include: { inspections: { where: { reopenedAt: null }, orderBy: { inspectedAt: "desc" }, take: 1 } } },
   grnLine: { include: { grn: { include: { gateEntry: true, po: { include: { supplier: true } } } } } },
+  gateLine: { include: { gateEntry: true, poLine: { include: { po: { include: { supplier: true } } } } } },
 } satisfies Prisma.LotInclude;
 type MaterialLot = Prisma.LotGetPayload<{ include: typeof materialInclude }>;
 
@@ -525,13 +526,13 @@ async function materialCards(db: Db, lots: MaterialLot[], used: Map<string, numb
     db.stockTransaction.findMany({ where: { lotId: { in: lots.map((l) => l.id) }, qty: { gt: 0 }, location: { type: "STORAGE" } }, orderBy: { createdAt: "desc" }, distinct: ["lotId"], include: { location: true } }),
   ]);
   return lots.map((l): MaterialCard => {
-    const g = l.grnLine?.grn, qc = l.inspections[0] ?? l.parentLot?.inspections[0], regrind = l.item.category === "REGRIND", src = regrind ? runs.find((r) => r.bookingNumber === l.supplierLotNo) : null, out = l.item.category === "BOP" && !!l.returnSource;
+    const g = l.grnLine?.grn, dock = g ? null : l.gateLine, qc = l.inspections[0] ?? l.parentLot?.inspections[0], regrind = l.item.category === "REGRIND", src = regrind ? runs.find((r) => r.bookingNumber === l.supplierLotNo) : null, out = l.item.category === "BOP" && !!l.returnSource;
     const last = lastBins.find((t) => t.lotId === l.id)?.location?.code, v = (x: unknown) => (x === null || x === undefined ? null : String(Number(x)));
     const tests = qc ? [["MFI", v(qc.mfi)], ["moisture", v(qc.moisturePct) && `${v(qc.moisturePct)}%`], ["density", v(qc.density)], ["tensile", v(qc.tensile)]].filter(([, x]) => x).map(([k, x]) => `${k} ${x}`).join(", ") : "";
     return {
       code: l.item.code, name: l.item.name.startsWith(l.item.code) ? l.item.name.slice(l.item.code.length).trim() : l.item.name, used: used.has(l.id) ? `${fmt(used.get(l.id)!)} ${l.item.uom}` : null, lot: l.lotNumber,
-      sourceLabel: regrind ? "Made from run" : out ? "Taken out of run" : "Heat no.", source: l.supplierLotNo, sourceQ: l.supplierLotNo, supplier: g?.po.supplier.name ?? (regrind ? "In-house regrind" : out ? "Taken out of rejected parts" : "Opening stock"),
-      receipt: g ? `${g.grnNumber} · ${day(g.createdAt)}` : `${regrind ? "Crushed" : "Added"} ${day(l.receivedAt)}`, receiptQ: g?.grnNumber ?? null,
+      sourceLabel: regrind ? "Made from run" : out ? "Taken out of run" : "Heat no.", source: l.supplierLotNo, sourceQ: l.supplierLotNo, supplier: (g?.po ?? dock?.poLine.po)?.supplier.name ?? (regrind ? "In-house regrind" : out ? "Taken out of rejected parts" : "Opening stock"),
+      receipt: g ? `${g.grnNumber} · ${day(g.createdAt)}` : dock ? `Rejected at the dock, ${day(dock.gateEntry.arrivedAt)}` : `${regrind ? "Crushed" : "Added"} ${day(l.receivedAt)}`, receiptQ: g?.grnNumber ?? null,
       bins: l.balances.length ? some(l.balances.map((b) => b.location.code), 3) : last ? `${last} (used up)` : "—",
       qa: l.qcStatus === "REJECTED" ? { text: "Rejected", tone: "danger" } : l.qcStatus === "PENDING_QC" ? { text: "Waiting for QC", tone: "warn" } : l.qcStatus === "DEVIATED" ? { text: "Passed on deviation", tone: "warn" } : { text: regrind || out ? "Approved" : "IQC approved", tone: "ok" },
       coa: qc?.coaUrl ?? g?.coaUrl ?? null,

@@ -21,15 +21,15 @@ export function SetupHead({ back, backLabel, title, tag, sub, right }: { back: s
 }
 
 /** One numbered card. `id` lets the index beside it, or a message, jump here. */
-export function SetupCard({ n, id, title, note, right, children, className }: { n?: number; id?: string; title: string; /** Under the title. */ note?: React.ReactNode; right?: React.ReactNode; children: React.ReactNode; className?: string }) {
+export function SetupCard({ n, id, title, note, beside, right, children, className }: { n?: number; id?: string; title: string; /** Under the title. */ note?: React.ReactNode; /** On the title's own line, for a card that is one short choice. */ beside?: React.ReactNode; right?: React.ReactNode; children?: React.ReactNode; className?: string }) {
   return (
     <section id={id} aria-label={title} className={cn("scroll-mt-28 rounded-[10px] border border-line bg-surface p-4 md:p-6", className)}>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className={cn("flex flex-wrap gap-x-4 gap-y-2", beside ? "items-center gap-x-6" : "items-start justify-between", children && "mb-4")}>
         <div className="flex min-w-0 items-start gap-3">
           {n && <span aria-hidden className="flex size-8 flex-none items-center justify-center rounded-full bg-primary text-[15px] font-semibold text-on-primary">{n}</span>}
           <div className="min-w-0"><ExplainBeside word={title}><h2 className="flex min-h-8 items-center text-lg font-semibold lg:text-[19px]">{title}</h2></ExplainBeside>{note && <p className="text-[15px] text-ink-2">{note}</p>}</div>
         </div>
-        {right}
+        {beside}{right}
       </div>
       {children}
     </section>
@@ -40,7 +40,7 @@ export function SetupCard({ n, id, title, note, right, children, className }: { 
 export function SetupFoot({ problem, told, children }: { problem?: string | null; told?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="sticky bottom-0 z-20 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-[10px] border border-line bg-surface px-4 py-3.5 shadow-sm max-md:static md:px-6">
-      <p aria-live="polite" className={cn("min-w-0 flex-[1_1_18rem] text-[15px] font-semibold", problem ? "text-danger-ink" : "text-ok-ink")}>{problem ?? told}</p>
+      <p aria-live="polite" className={cn("min-w-0 flex-[1_1_18rem] text-[15px] font-semibold max-md:empty:hidden", problem ? "text-danger-ink" : "text-ok-ink")}>{problem ?? told}</p>
       <div className="flex flex-wrap gap-2 max-md:w-full max-md:[&>*]:flex-1">{children}</div>
     </div>
   );

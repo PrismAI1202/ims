@@ -68,9 +68,9 @@ describe("what each store holds", () => {
     await lotIn("LOT-C", ids.resin, ids.stg, 500, { qcStatus: "PENDING_QC" }); // QA's, not the store's
     await db.purchaseOrder.create({ data: { poNumber: "PO-W", supplierId: ids.sup, segment: "NON_AUTOMOTIVE", status: "PENDING_APPROVAL" } });
     const as = (key: string) => workCounts(resolveAccess(SYSTEM_ROLES.find((r) => r.key === key)!), db);
-    const rest = { production: 0, fg: 0, maintenance: 0, planning: 0, demand: 0 };
+    const rest = { grn: 0, production: 0, fg: 0, maintenance: 0, planning: 0, demand: 0 };
     expect(await as("STORE_INCHARGE")).toEqual({ stock: 2, requests: 0, orders: 1, quality: 0, mrp: 1, bom: 0, masters: 0, partners: 0, ...rest }); // and the resin to buy
-    expect(await as("QA_INSPECTOR")).toEqual({ stock: 0, requests: 0, orders: 0, quality: 1, mrp: 0, bom: 0, masters: 0, partners: 0, ...rest });
+    expect(await as("QA_INSPECTOR")).toEqual({ stock: 0, requests: 0, orders: 0, quality: 0, mrp: 0, bom: 0, masters: 0, partners: 0, ...rest, grn: 1 });
     expect(await as("PLANNER")).toEqual({ stock: 0, requests: 0, orders: 0, quality: 0, mrp: 1, bom: 0, masters: 0, partners: 0, ...rest });
     // What the planner requested waits on Materials to buy, not on Orders, and only for whoever raises the orders.
     await db.buyRequest.create({ data: { requestNumber: "BR-T", lines: { create: { itemId: ids.part, qty: 5 } } } });

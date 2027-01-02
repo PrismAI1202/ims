@@ -5,8 +5,8 @@
 export type StoreKind = "RM" | "CONSUMABLES" | "PKG" | "REGRIND" | "WIP" | "FG";
 export type StoreKey = "rm" | "consumables" | "pkg" | "regrind" | "wip" | "fg";
 
-/** The parts of one store's tab. Receive and Issue open their own pages; the rest are sections of /stock. */
-export type StoreSection = "stock" | "staging" | "bins" | "receive" | "send" | "log" | "count" | "restock";
+/** The parts of one store's tab, all sections of /stock. Goods are received under Receive goods, and issued on the Issue desk. */
+export type StoreSection = "stock" | "staging" | "bins" | "send" | "log" | "count" | "restock";
 
 export interface StoreDef {
   key: StoreKey;
@@ -23,15 +23,15 @@ export const STORES: StoreDef[] = [
   {
     key: "rm", kind: "RM", label: "RM", title: "Raw material", name: "Raw material store", what: "Resin, masterbatch, additives and BOPs",
     categories: ["RM_RESIN", "RM_MASTERBATCH", "RM_ADDITIVE", "RM_FILLER", "BOP"],
-    sections: ["stock", "staging", "bins", "receive"],
+    sections: ["stock", "staging", "bins"],
   },
   {
     key: "consumables", kind: "CONSUMABLES", label: "Consumables", title: "Consumables", name: "Consumables store", what: "Shop-floor consumables",
-    categories: ["CONSUMABLE"], sections: ["stock", "staging", "count", "restock", "bins", "receive"],
+    categories: ["CONSUMABLE"], sections: ["stock", "staging", "count", "restock", "bins"],
   },
   {
     key: "pkg", kind: "PKG", label: "PKG", title: "Packaging", name: "Packaging store", what: "Boxes, polybags, crates",
-    categories: ["PACKAGING", "RETURNABLE"], sections: ["stock", "staging", "bins", "receive"],
+    categories: ["PACKAGING", "RETURNABLE"], sections: ["stock", "staging", "bins"],
   },
   {
     key: "regrind", kind: "REGRIND", label: "Regrind", title: "Regrind", name: "Regrind store", what: "Reground rejects and runners, one lot per source",
@@ -48,16 +48,15 @@ export const STORES: StoreDef[] = [
 ];
 
 export const SECTION_LABEL: Record<StoreSection, string> = {
-  stock: "Stock", staging: "Staging", bins: "Bins", receive: "Receive (GRN)", send: "Release", log: "In / out log",
+  stock: "Stock", staging: "Staging", bins: "Bins", send: "Release", log: "In / out log",
   count: "Day-end count", restock: "Restock",
 };
 
 export const storeDef = (key: string | undefined): StoreDef => STORES.find((s) => s.key === key) ?? STORES[0];
 export const storeByKind = (kind: StoreKind): StoreDef => STORES.find((s) => s.kind === kind)!;
 
-/** Where a section lives. Receive is its own page (/grn) and keeps the store in the address. */
+/** Where a section lives. */
 export function sectionHref(store: StoreKey, section: StoreSection): string {
-  if (section === "receive") return `/grn?store=${store}`;
   return `/stock?store=${store}&view=${section}`;
 }
 

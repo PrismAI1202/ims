@@ -15,7 +15,7 @@ export async function StoreKpis({ user }: HomeProps): Promise<React.ReactNode> {
   const { kpis, todos } = await storeHomeData();
   const may: Record<TodoNeed, boolean> = {
     issue: canView(user, "requests") && can(user, "stock.issue"), receive: canView(user, "grn") && can(user, "grn.create"), store: canView(user, "stock") && can(user, "stock.transfer"),
-    rtv: canView(user, "quality") && can(user, "rtv.manage"), return: canView(user, "requests") && can(user, "material.return"), order: canView(user, "orders") && can(user, "po.manage"),
+    rtv: canView(user, "grn") && can(user, "rtv.manage"), return: canView(user, "requests") && can(user, "material.return"), order: canView(user, "orders") && can(user, "po.manage"),
     approve: canView(user, "orders") && can(user, "po.approve"), count: canView(user, "stock") && can(user, "stock.count"), release: canView(user, "stock") && can(user, "stock.transfer"),
   };
   return (

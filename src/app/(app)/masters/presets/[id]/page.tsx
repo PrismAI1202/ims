@@ -1,7 +1,8 @@
 import { notFound } from "next/navigation";
 import { CrumbTail } from "@/components/breadcrumbs";
+import { FreshForm } from "@/components/fresh-form";
+import { MastersFrame } from "@/components/masters-frame";
 import { PresetEditor, type EditorPreset } from "@/components/presets/preset-editor";
-import { RemoveButton } from "@/components/setup/remove-button";
 import { SetupHead } from "@/components/setup/setup";
 import { Badge } from "@/components/ui";
 import { categoriesFor, isPresetStage } from "@/lib/qc-presets";
@@ -24,13 +25,12 @@ export default async function PresetPage({ params, searchParams }: { params: Pro
   const preset: EditorPreset = p ? { ...p, itemIds: p.items.map((i) => i.id) }
     : { name: "", stages: [stage], categories: item ? [item.category] : stage === "IQC" ? [] : categoriesFor(stage), sampling: { how: "fixed", pieces: 5 }, needsCoa: false, checks: [], draft: true, itemIds: item ? [item.id] : [] };
   return (
-    <div className="space-y-4">
+    <MastersFrame open="presets">
       <CrumbTail items={[{ label: "QC presets", href: "/masters/presets" }, { label: p?.name ?? "New preset" }]} />
       <SetupHead back={back} backLabel="Back" title={p?.name ?? "New QC preset"} tag={p?.draft && <Badge tone="warn">Draft</Badge>}
-        sub={p ? (p.draft ? "Not used at QC until you save it" : `${p.items.length} ${p.items.length === 1 ? "item follows" : "items follow"} it`) : "Set the checks once, then tag the preset to items"}
-        right={p && <RemoveButton action={removePresetAction} fields={{ id: p.id }} label="Remove" title={`Remove ${p.name}?`} yes="Yes, remove it" text={`${p.items.length ? `${p.items.length} ${p.items.length === 1 ? "item goes" : "items go"} back to the standard checks. ` : ""}This can't be undone. Old QC reports keep what was checked.`} />} />
-      <PresetEditor key={p?.id ?? "new"} preset={preset} items={items} others={presets.filter((x) => x.id !== p?.id && x.checks.length > 0).map((x) => ({ id: x.id, name: x.name, stages: x.stages, checks: x.checks }))}
-        defaults={defaults} action={savePresetAction} draftAction={draftPresetAction} back={back} />
-    </div>
+        sub={p ? (p.draft ? "Not used at QC until you save it" : `${p.items.length} ${p.items.length === 1 ? "item follows" : "items follow"} it`) : "Set the checks once, then tag the preset to items"} />
+      <FreshForm version={p ? `${p.id}|${p.updatedAt.getTime()}|${preset.itemIds.join()}` : "new"}><PresetEditor preset={preset} items={items} others={presets.filter((x) => x.id !== p?.id && x.checks.length > 0).map((x) => ({ id: x.id, name: x.name, stages: x.stages, checks: x.checks }))}
+        defaults={defaults} action={savePresetAction} draftAction={draftPresetAction} removeAction={removePresetAction} back={back} /></FreshForm>
+    </MastersFrame>
   );
 }

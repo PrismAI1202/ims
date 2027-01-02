@@ -6,9 +6,9 @@ import { Eyebrow } from "@/components/ui";
 import type { HomeProps } from "./types";
 
 const ACTIONS: { href: string; label: string; sub: string; view: ViewKey; perm?: Permission }[] = [
-  { href: "/grn", label: "Gate entry / GRN", sub: "Inward", view: "grn" },
+  { href: "/receive", label: "Receive goods", sub: "Arrival and GRN", view: "grn", perm: "grn.create" },
   { href: "/issue-desk", label: "Issue to shop floor", sub: "FIFO lot", view: "requests", perm: "stock.issue" },
-  { href: "/quality?tab=inward", label: "IQC", sub: "Received lots", view: "quality", perm: "qc.inspect" },
+  { href: "/receive?tab=deliveries", label: "IQC", sub: "Goods at the dock", view: "grn", perm: "qc.inspect" },
   { href: "/production", label: "Book production", sub: "Shots, rejects, downtime", view: "production" },
   { href: "/requests", label: "Request material", sub: "To stores", view: "requests", perm: "request.create" },
   { href: "/fg?tab=pack", label: "Pack & label", sub: "FG boxes", view: "fg", perm: "fg.pack" },

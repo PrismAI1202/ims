@@ -6,19 +6,20 @@ import type { StoreKind } from "./stores";
 export interface StageTrack { steps: string[]; at: number; blocked: boolean; note: string }
 
 /**
- * The steps a lot takes from arrival to a bin, and the one it is on. Bought material: PO, GRN, inward QC, then the store counts,
- * labels and bins it (one step on this screen). Regrind and other returns: received, QA, weighed, labelled, binned. WIP: moulded,
+ * The steps a lot takes from arrival to a bin, and the one it is on. Bought material: PO, IQC at the dock, GRN, then the store
+ * counts, labels and bins it (one step on this screen). Regrind and other returns: received, QA, weighed, labelled, binned. WIP: moulded,
  * first QC, counted, labelled, binned.
  */
 export function stageOf(store: StoreKind, lot: { qc: string; count: "OPEN" | "SUBMITTED" | null; returned: boolean }): StageTrack {
   const steps = store === "REGRIND" || lot.returned ? ["Received", "QA", "Weigh", "Label", "Bin"]
     : store === "WIP" || store === "FG" ? ["Moulded", "First QC", "Count", "Label", "Bin"]
-    : ["PO", "GRN", "IQC", "Count", "Label", "Bin"];
-  const qcAt = steps.length - 4; // QC is the step before Count / Weigh
+    // A lot QA still has to decide on, or rejected, after its GRN: received before the check moved to the dock, or stopped by QA.
+    : lot.qc === "PENDING_QC" || lot.qc === "REJECTED" ? ["PO", "GRN", "IQC", "Count", "Label", "Bin"] : ["PO", "IQC", "GRN", "Count", "Label", "Bin"];
+  const count = steps.length - 3, qcAt = steps.findIndex((s) => s === "QA" || s.endsWith("QC")); // for bought material the GRN stands between the two
   if (lot.qc === "PENDING_QC") return { steps, at: qcAt, blocked: false, note: "Waiting for QC" };
   if (lot.qc === "REJECTED") return { steps, at: qcAt, blocked: true, note: "Rejected: send back" };
-  if (lot.count === "SUBMITTED") return { steps, at: qcAt + 1, blocked: true, note: "Count difference not confirmed yet" };
-  return { steps, at: qcAt + 1, blocked: false, note: lot.qc === "DEVIATED" ? "Passed on deviation" : "Released: count and label" };
+  if (lot.count === "SUBMITTED") return { steps, at: count, blocked: true, note: "Count difference not confirmed yet" };
+  return { steps, at: count, blocked: false, note: lot.qc === "DEVIATED" ? "Passed on deviation" : "Released: count and label" };
 }
 
 /**

@@ -20,7 +20,7 @@ export function DefaultCheckForm({ check, stage, back, save, remove, onClose, on
 }) {
   const [row, setRow] = useState<Row>(check ? toRow(check.check) : emptyRow("c1")), [stages, setStages] = useState<PresetStage[]>(check?.stages ?? (stage ? [stage] : [])), [asking, setAsking] = useState(false);
   const set = (p: Partial<Row>) => { setRow({ ...row, ...p }); onChange(); };
-  const problem = !row.label.trim() ? "Give the check a name." : !stages.length ? "Choose when it is done." : checkProblems(cleanChecks([fromRow(row)])[0], "This check")[0] ?? null;
+  const problem = !row.label.trim() ? "Give the check a name." : !stages.length ? "Choose the stage." : checkProblems(cleanChecks([fromRow(row)])[0], "This check")[0] ?? null;
   return (
     <Form action={save} intents={{ remove }} className="px-4 py-5 md:px-6">
       <input type="hidden" name="payload" value={JSON.stringify({ id: check?.id, label: row.label, stages, check: fromRow(row) })} />
@@ -28,7 +28,7 @@ export function DefaultCheckForm({ check, stage, back, save, remove, onClose, on
       <div className="grid grid-cols-1 gap-x-10 gap-y-5 xl:grid-cols-2">
         <div className="min-w-0 space-y-5">
           <label className={fieldLabel}>Name<input name="label" value={row.label} onChange={(e) => set({ label: e.target.value })} maxLength={80} autoFocus={!check} placeholder="e.g. No flash marks" className={cn(inputCls, "mt-0")} /></label>
-          <div role="group" aria-label="When it is done"><p className="mb-1.5 text-[15px] font-medium">When it is done</p><div className="flex flex-wrap gap-2">{PRESET_STAGES.map((s) => <TickChip key={s.key} on={stages.includes(s.key)} toggle={() => { setStages(stages.includes(s.key) ? stages.filter((x) => x !== s.key) : [...stages, s.key]); onChange(); }}>{s.label}</TickChip>)}</div></div>
+          <div role="group" aria-label="Stage"><p className="mb-1.5 text-[15px] font-medium">Stage</p><div className="flex flex-wrap gap-2">{PRESET_STAGES.map((s) => <TickChip key={s.key} on={stages.includes(s.key)} toggle={() => { setStages(stages.includes(s.key) ? stages.filter((x) => x !== s.key) : [...stages, s.key]); onChange(); }}>{s.label}</TickChip>)}</div></div>
         </div>
         <div className="min-w-0 space-y-5">
           <div><p className="mb-1.5 text-[15px] font-medium">How it is answered</p><Segmented label="How it is answered" value={row.type} onPick={(type) => set({ type })} options={CHECK_TYPES} /></div>

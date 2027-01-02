@@ -12,11 +12,12 @@ export interface TodoSlip {
   id: string; number: string; machine: string | null; job: string | null; startsAt: string | null; waitedMin: number; supply: "all" | "some" | "none";
   lines: { itemId: string; code: string; uom: string; left: number; have: number; pendingQc: number }[]; // what is still to give, of each item
 }
-export interface TodoPo { id: string; number: string; supplier: string; expected: string | null; items: { itemId: string; code: string }[] }
+export interface TodoPo { id: string; number: string; supplier: string; expected: string | null; /** Its truck is here: QA is checking it, or its GRN waits (`gate`). */ atDock?: boolean; items: { itemId: string; code: string }[] }
 export interface TodoLot { category: string; state: "qc" | "store" | "rejected"; since: Date }
 export interface TodoInput {
   now: Date; slips: TodoSlip[]; pos: TodoPo[]; staging: TodoLot[];
-  gate: number;                              // trucks let in with no GRN yet
+  gate: number;                              // deliveries QA is done with, waiting for the GRN
+  held: number;                              // rejected at the dock, standing in the reject area
   slipsOut: number;                          // issue slips with material to come back
   toOrder: string[];                         // item codes the planner asked for
   posToApprove: number; toCount: number; toRestock: number;
@@ -48,18 +49,19 @@ export function storeTodos(inp: TodoInput): Todo[] {
     const l = short[0], p = l && poFor(l.itemId), qc = !!l && l.pendingQc > 0;
     if (p) blocking.add(p.id);
     add(5, { key: `mr-${s.id}`, when: "blocked", needs: "issue", title: `${give(s.lines)}${to}: none in stock`,
-      sub: [s.number, forWhat, qc ? "received, waiting for QA to pass it" : p ? `on order, ${p.number} from ${p.supplier}${p.expected ? `, ${p.expected < today ? "was due" : "due"} ${fmtDate(p.expected)}` : ""}` : "not on order", `waiting ${waited(s.waitedMin)}`].filter(Boolean).join(" · "),
+      sub: [s.number, forWhat, qc ? "received, waiting for QA to pass it" : p?.atDock ? `at the dock on ${p.number}, before its GRN` : p ? `on order, ${p.number} from ${p.supplier}${p.expected ? `, ${p.expected < today ? "was due" : "due"} ${fmtDate(p.expected)}` : ""}` : "not on order", `waiting ${waited(s.waitedMin)}`].filter(Boolean).join(" · "),
       ...(p && !qc ? { action: "See the order", href: `/purchase/${p.id}` } : { action: "See the slip", href: `/issue-desk?slip=${s.id}` }) });
   }
 
-  if (inp.gate > 0) add(1, { key: "gate", when: "now", needs: "receive", title: `Receive ${some(inp.gate, "truck")} at the gate`, sub: "Let in, with no GRN yet", action: "Receive", href: "/grn" });
+  if (inp.gate > 0) add(1, { key: "gate", when: "now", needs: "receive", title: `Raise the GRN for ${some(inp.gate, "delivery", "deliveries")}`, sub: "QA has checked everything on it", action: "Create GRN", href: "/receive?show=dock" });
   for (const p of inp.pos) {
+    if (p.atDock) continue;
     const late = !!p.expected && p.expected < today, due = p.expected === today, need = blocking.has(p.id);
     const inDays = p.expected ? (Date.parse(p.expected) - Date.parse(today)) / 86_400_000 : 0;
     if (!late && !due && !need && inDays > SOON) continue;
     add(need ? 1.5 : late || due ? 2 : 4, { key: `po-${p.id}`, when: late || due || need ? "now" : "next", needs: "receive", title: `Receive ${p.number} from ${p.supplier}`,
       sub: [first(p.items.map((i) => i.code)), p.expected ? `${late ? "was due" : due ? "due today" : "due"}${due ? "" : ` ${fmtDate(p.expected)}`}` : "no date agreed", need ? "a machine waits for it" : null].filter(Boolean).join(" · "),
-      action: "Receive", href: `/grn?po=${p.id}` });
+      action: "Receive", href: `/receive/new?po=${p.id}` });
   }
 
   const byStore = (state: TodoLot["state"]) => {
@@ -71,8 +73,8 @@ export function storeTodos(inp: TodoInput): Todo[] {
     const st = storeByKind(kind), oldest = Math.min(...lots.map((l) => l.since.getTime()));
     add(1.7, { key: `store-${st.key}`, when: "now", needs: "store", title: `Count and store ${some(lots.length, "lot")} in ${st.label}`, sub: `Passed by QA, in staging · oldest ${waited(Math.max(0, Math.floor((inp.now.getTime() - oldest) / 60_000)))}`, action: "Count & store", href: `/stock?store=${st.key}&view=staging` });
   }
-  const bad = inp.staging.filter((l) => l.state === "rejected").length;
-  if (bad) add(3.4, { key: "rtv", when: "now", needs: "rtv", title: `Send back ${some(bad, "rejected lot")}`, sub: "In staging, rejected by QA", action: "Open", href: "/quality?tab=inward" });
+  const bad = inp.staging.filter((l) => l.state === "rejected").length + inp.held;
+  if (bad) add(3.4, { key: "rtv", when: "now", needs: "rtv", title: `Send back ${some(bad, "rejected lot")}`, sub: "Rejected by QA, still here", action: "Open", href: "/receive?tab=returns" });
 
   if (inp.toRelease) add(1.8, { key: "release", when: "now", needs: "release", title: `Move parts for ${some(inp.toRelease, "customer PO")} from WIP to FG`, sub: "Due within 7 days, and the parts are still in WIP", action: "Release", href: "/stock?store=wip&view=send" });
   if (inp.toOrder.length) add(2.5, { key: "order", when: "now", needs: "order", title: `Order ${some(inp.toOrder.length, "item")} the planner asked for`, sub: first(inp.toOrder), action: "Order", href: "/mrp?tab=asked" });

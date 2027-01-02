@@ -1,5 +1,6 @@
 import type { Permission } from "@/server/auth/permissions";
 import { readTab } from "@/lib/quality-tabs";
+import { receiveTab } from "@/lib/receive";
 import { SCREENS } from "./screens";
 import type { Entry, Help } from "./types";
 import { WORDS } from "./words";
@@ -47,7 +48,8 @@ export function helpKey(path: string, p: URLSearchParams): string {
       const tab = get("id") || get("new") === "mould" ? "moulds" : get("machine") || get("new") === "machine" ? "machines" : get("tab");
       return tab === "moulds" || tab === "machines" ? `maintenance:${tab}` : "maintenance";
     }
-    case "quality": { const tab = readTab(get("tab") || undefined); return tab && tab !== "inward" ? `quality:${tab}` : "quality"; }
+    case "quality": { const tab = readTab(get("tab") || undefined); return `quality:${tab && tab !== "inward" ? tab : "firstqc"}`; }
+    case "receive": { const tab = receiveTab(get("tab")); return b === "new" ? "receive:new" : b ? "receive:one" : tab === "deliveries" ? "receive" : `receive:${tab}`; }
     case "qc": case "rtv": return "quality:paper";
     default: return a;
   }

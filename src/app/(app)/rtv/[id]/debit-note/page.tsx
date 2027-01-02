@@ -8,10 +8,10 @@ export const instant = false;
 const money = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default async function DebitNotePage({ params }: { params: Promise<{ id: string }> }) {
-  await requireViewWith("quality", "rtv.manage");
+  await requireViewWith("grn", "rtv.manage");
   const { id } = await params;
   if (!(await db.returnToVendor.findUnique({ where: { id }, select: { id: true } }))) notFound();
-  const { rtv, company, date, rate, qty, value, poNumber } = await debitNoteData(id);
+  const { rtv, company, date, rate, qty, value, poNumber, invoice } = await debitNoteData(id);
 
   return (
     <div className="max-w-3xl space-y-5 rounded-lg border bg-white p-6 text-sm text-black print:border-0 print:p-0">
@@ -33,7 +33,7 @@ export default async function DebitNotePage({ params }: { params: Promise<{ id: 
         <div><div className="text-xs uppercase text-slate-500">To (supplier)</div>
           <div className="font-semibold">{rtv.supplier.name}</div><div>Code: {rtv.supplier.code}</div></div>
         <div><div className="text-xs uppercase text-slate-500">Against</div>
-          <div>PO: <b>{poNumber ?? "—"}</b></div><div>Their lot / heat no.: <b>{rtv.lot.supplierLotNo}</b></div><div>Our lot: {rtv.lot.lotNumber}</div></div>
+          <div>PO: <b>{poNumber ?? "—"}</b></div>{invoice && <div>Your invoice: <b>{invoice}</b></div>}<div>Their lot / heat no.: <b>{rtv.lot.supplierLotNo}</b></div><div>Our lot: {rtv.lot.lotNumber}</div></div>
       </div>
 
       <table className="w-full">

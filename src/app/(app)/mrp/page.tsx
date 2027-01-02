@@ -175,7 +175,7 @@ export default async function MrpPage({
         initialTab={tab} initialType={typeOf(sp.type)} initialOpen={rows.some((r) => r.itemId === sp.open) ? sp.open : undefined} action={order}
         requests={requests.map((r) => ({ ...r, value: costs ? r.value : 0, askedAt: r.askedAt.toISOString(), decidedAt: r.decidedAt?.toISOString() ?? null }))}
         can={{
-          orders: canView(user, "orders"), planning: canView(user, "planning"), quality: canView(user, "quality"), bom: canView(user, "bom"),
+          orders: canView(user, "orders"), planning: canView(user, "planning"), quality: canView(user, "grn"), bom: canView(user, "bom"),
           stock: canView(user, "stock"), masters: canView(user, "masters"), approve: may(user, "po.approve"), order: may(user, "po.manage"), costs,
         }}
     />

@@ -22,6 +22,8 @@ import { PLAN_OEE } from "../src/lib/machine-plan";
 import { dayStart, HOUR } from "../src/lib/plant-time";
 import { returnMaterial } from "../src/server/services/returns";
 import { returnToVendor } from "../src/server/services/rtv";
+import { checkAtDock, receiveDelivery, recordArrival } from "../src/server/services/receiving";
+import { standardIqc } from "../src/lib/receive";
 import { decidePdi } from "../src/server/services/pdi";
 import { approveScrap } from "../src/server/services/scrap";
 import { getRule, setRule } from "../src/server/services/settings";
@@ -254,12 +256,27 @@ async function loadDemo() {
     await prisma.purchaseOrder.update({ where: { id: po.id }, data: { createdAt: ts(-ageDays, 11) } });
     return po;
   };
-  await onOrder("SUP-003", "RM-PP-012", 3000, 3, 5, "AUTOMOTIVE");      // on its way for the red resin
-  await onOrder("SUP-009", "BOP-INS-M4K", 80000, 4, 8);                   // on its way for the red inserts
+  const resin = await onOrder("SUP-003", "RM-PP-012", 3000, 3, 5, "AUTOMOTIVE");      // on its way for the red resin
+  const inserts = await onOrder("SUP-009", "BOP-INS-M4K", 80000, 4, 8);                   // on its way for the red inserts
   await onOrder("SUP-007", "RM-PA66-G30", 1000, -3, 15, "AUTOMOTIVE", "Bezel line runs short of PA66 by the 20th: please send what you have first"); // late, and the supplier has been asked to expedite
   await onOrder("SUP-011", "PK-FILM-23", 10, -4, 9);                      // late
   const cancelled = await onOrder("SUP-018", "BOP-INS-M4K", 40000, 9, 12);
   await cancelPurchaseOrder(cancelled.id);
+
+  // ── Trucks at the dock: one for QA to check, one checked and waiting for its GRN, and rejected goods of a third still in the reject area ──
+  const ok = (category: string) => standardIqc(category).map((c) => ({ key: c.key, label: c.label, ok: true }));
+  const truck = async (po: { id: string; lines: { id: string }[] }, vehicleNumber: string, invoiceNumber: string, dcQty: number, hours: number) => {
+    const gate = await recordArrival({ poId: po.id, vehicleNumber, invoiceNumber, coaUrl: `COA-${invoiceNumber}`, lines: [{ poLineId: po.lines[0].id, dcQty }], userId: store });
+    await prisma.gateEntry.update({ where: { id: gate.id }, data: { arrivedAt: new Date(Date.now() - hours * 3_600_000) } });
+    return { id: gate.id, line: (await prisma.gateLine.findFirstOrThrow({ where: { gateEntryId: gate.id } })).id };
+  };
+  await truck(resin, "MH14GH2210", "INV/H110-7790", 3000, 1);
+  const clips = await truck(inserts, "MH12RT8841", "INV/INSM4K-B15", 80000, 3);
+  await checkAtDock({ gateLineId: clips.line, countedQty: 80000, supplierLotNo: "INSM4K-B15", packs: 40, decision: "APPROVED", checks: ok("BOP"), userId: qa });
+  const black = await onOrder("SUP-004", "MB-BLK-40", 75, 0, 6);
+  const wet = await truck(black, "MH04KL5527", "INV/BK4021-L93", 75, 5);
+  await checkAtDock({ gateLineId: wet.line, countedQty: 75, supplierLotNo: "BK4021-L93", packs: 3, decision: "APPROVED", failedQty: 25, remarks: "One bag torn and wet", checks: ok("RM_MASTERBATCH").map((c) => (c.key === "std_pack" ? { ...c, ok: false, holdsPart: true } : c)), userId: qa });
+  await receiveDelivery({ gateId: wet.id, holdLines: [wet.line], closeShort: true, userId: store });
 
   // ── Stock issued to the floor, requisitions waiting, and leftover material returned ──
   const issueTo = async (m: string, code: string, heat: string, bin: string, qty: number) => {

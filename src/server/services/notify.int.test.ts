@@ -56,10 +56,11 @@ describe("who gets a notification", () => {
     expect(await audience({ view: "quality", perm: "firstoff.request" }, db)).toEqual([]); // first-off is no longer on the Quality screen
   });
 
-  it("tells only the tab's own holders, since Store also opens the Quality screen", async () => {
-    expect(await audience({ view: "quality", perm: "rtv.manage" }, db)).toEqual([u.store]);
+  it("tells only whoever does the step: Receive goods is for the store and QA, Quality for QA", async () => {
+    expect(await audience({ view: "grn", perm: "rtv.manage" }, db)).toEqual([u.store]);
     expect(await audience({ view: "quality", perm: "pdi.release" }, db)).toEqual([u.qa, u.qa2].sort());
-    expect((await audience({ view: "quality" }, db)).sort()).toEqual([u.qa, u.qa2, u.store].sort());
+    expect((await audience({ view: "quality" }, db)).sort()).toEqual([u.qa, u.qa2].sort());
+    expect((await audience({ view: "grn" }, db)).sort()).toEqual([u.qa, u.qa2, u.store].sort());
   });
 
   it("tells users with no subscribed device too: they have the bell", async () => {

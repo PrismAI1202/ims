@@ -14,7 +14,7 @@ describe("resolveStages", () => {
     expect(resolveStages(["todo", "todo"])).toEqual(["next", "todo"]);
   });
   it("says where it stands", () => {
-    expect(statusLine(["done", "gap", "done", "next"])).toBe("Stage 3 of 4 done · Material receipt & IQC");
+    expect(statusLine(["done", "gap", "done", "next"])).toBe("Stage 3 of 4 done · IQC & material receipt");
     expect(statusLine(["done", "active", "todo"])).toBe("Stage 2 of 3 in progress · Production plan");
   });
 });

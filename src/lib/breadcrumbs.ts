@@ -1,4 +1,5 @@
 import { QUALITY_TAB_LABEL, readTab } from "@/lib/quality-tabs";
+import { RECEIVE_TABS, receiveHref, receiveTab } from "@/lib/receive";
 import { SECTION_LABEL, sectionHref, STORES, type StoreSection } from "@/lib/stores";
 import { VIEWS } from "@/lib/views";
 
@@ -49,9 +50,14 @@ function place(path: string, p: URLSearchParams): { screen: string; tail: Crumb[
       const customers = get("tab") === "customers", list = { label: customers ? "Customers" : "Suppliers", href: `/partners?tab=${customers ? "customers" : "suppliers"}`, tab: true };
       return { screen: "/partners", tail: get("id") ? [list, { label: customers ? "Customer" : "Supplier" }] : [list] };
     }
-    case "stock": case "grn": {
+    case "receive": {
+      const t = RECEIVE_TABS.find((x) => x.key === receiveTab(b ? "deliveries" : get("tab")))!, list: Crumb = { label: t.title, href: receiveHref(t.key), tab: true };
+      const open = b === "new" ? "New delivery" : b ? "Delivery" : get("lot") ? "Check a lot" : get("report") ? "Report" : null;
+      return { screen: "/receive", tail: open ? [list, { label: open }] : [list] };
+    }
+    case "stock": {
       if (b === "labels") return { screen: "/stock", tail: [{ label: "Lot labels" }] };
-      const store = STORES.find((s) => s.key === get("store")), section = a === "grn" ? "receive" : SECTIONS.find((s) => s === get("view"));
+      const store = STORES.find((s) => s.key === get("store")), section = SECTIONS.find((s) => s === get("view"));
       if (store && section) return { screen: "/stock", tail: storeCrumbs(store.key, section) };
       return { screen: "/stock", tail: store ? [{ label: store.name, tab: true }] : section ? [{ label: SECTION_LABEL[section], tab: true }] : [] };
     }
@@ -62,7 +68,7 @@ function place(path: string, p: URLSearchParams): { screen: string; tail: Crumb[
       return { screen: "/quality", tail: tab ? [{ label: QUALITY_TAB_LABEL[tab], href: `/quality?tab=${tab}`, tab: true }] : [] };
     }
     case "qc": return { screen: "/quality", tail: [{ label: "Lot tag" }] };
-    case "rtv": return { screen: "/quality", tail: [{ label: QUALITY_TAB_LABEL.inward, href: "/quality?tab=inward" }, { label: "Debit note" }] };
+    case "rtv": return { screen: "/receive", tail: [{ label: "Send back", href: receiveHref("returns") }, { label: "Debit note" }] };
     case "issue-desk": {
       const back = get("tab") === "returns" || !!get("ret"), list = { label: back ? "Returns" : "MR slips", href: back ? "/issue-desk?tab=returns" : "/issue-desk", tab: true };
       return { screen: "/issue-desk", tail: get("ret") ? [list, { label: "Return" }] : get("slip") ? [list, { label: "MR slip" }] : [list] };
@@ -85,7 +91,7 @@ function place(path: string, p: URLSearchParams): { screen: string; tail: Crumb[
 }
 
 /** Screens with no entry in the view list, and those whose menu name is not the best one here. */
-const NAMES: Record<string, string> = { "/requests": "Material requests", "/account": "My account", "/more": "More", "/scan": "Scanner", "/grn": "Gate entry & GRN" };
+const NAMES: Record<string, string> = { "/requests": "Material requests", "/account": "My account", "/more": "More", "/scan": "Scanner" };
 
 /**
  * The whole trail for an address. Only screens in the user's menu are links; the rest are plain text, so a crumb never leads to "you can't open this".
@@ -94,9 +100,8 @@ const NAMES: Record<string, string> = { "/requests": "Material requests", "/acco
 export function trailFor(path: string, params: URLSearchParams, menu: readonly CrumbMenu[], home: string, own?: readonly Crumb[] | null): Crumb[] {
   if (path === "/dashboard" || path === "/") return [];
   const at = place(path, params), mine = (href: string) => menu.find((m) => m.href === href);
-  // Receiving is a tab of Stores. A role without Stores has it as a screen of its own.
-  // Material requests is a part of Production, in the same way.
-  const alone = (path === "/grn" && !mine("/stock")) || (path === "/requests" && !mine("/production")), screen = alone ? path : at.screen;
+  // Material requests is a part of Production. A role without Production has it as a screen of its own.
+  const alone = path === "/requests" && !mine("/production"), screen = alone ? path : at.screen;
   const tail = alone ? [] : own ?? at.tail;
   const open = mine(screen), view = VIEWS.find((v) => v.href === screen);
   const first: Crumb = { label: open ? short(open.name) : NAMES[screen] ?? short(view?.name ?? "") };

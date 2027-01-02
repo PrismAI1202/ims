@@ -2,7 +2,7 @@
 // server/services/trace-chain.ts.
 
 export const STAGES = [
-  { name: "Customer PO" }, { name: "Production plan" }, { name: "Material receipt & IQC" },
+  { name: "Customer PO" }, { name: "Production plan" }, { name: "IQC & material receipt" },
   { name: "Put-away" }, { name: "MR slip & issue" }, { name: "Production run" },
   { name: "First QC" }, { name: "WIP store & assembly" }, { name: "Final QC & packing" },
   { name: "FG store" }, { name: "Dispatch" }, { name: "Proof of delivery" },

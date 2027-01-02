@@ -1,3 +1,4 @@
+import { checkHref } from "@/lib/quality-tabs";
 import { qcWord } from "@/lib/status-words";
 import Link from "next/link";
 import { Check, Pencil, Plus, Printer } from "lucide-react";
@@ -74,8 +75,8 @@ export async function BinsSection({ user, store, sp }: { user: HomeUser; store: 
   const highlight = new Set(sp.item ? balances.filter((b) => b.lot.item.code === sp.item).map((b) => b.location.code) : []);
   const racks = [...new Set(locations.map((l) => l.rack))];
   const keep = sp.item ? `&item=${encodeURIComponent(sp.item)}` : "";
-  const canQc = can(user, "qc.inspect") && canView(user, "quality");
-  const qcHref = (lot: string) => `/quality?tab=inward&lot=${encodeURIComponent(lot)}`;
+  const canQc = can(user, "qc.inspect") && canView(user, "grn");
+  const qcHref = (lot: string) => checkHref("inward", lot);
   const canLabel = canView(user, "masters") || canEdit;
 
   // The design opens on a bin: the one asked for, else the first holding the item searched for, else the first with stock.

@@ -9,6 +9,7 @@ import { storeOfLocation } from "@/lib/stores";
 import { actionOf, checkDeviation, decisionOf, rejectParts, type BopsOut, type Deviation } from "./rejects";
 import { pendingScrap } from "./scrap";
 import { joinPacksIn } from "./packs";
+import { dockToCheck } from "./receiving";
 import { checkHolds, presetStamp, type PresetUsed } from "./qc-presets";
 
 type Db = PrismaClient;
@@ -156,7 +157,8 @@ export const lotsToSendBack = (marked: boolean, db: Db = defaultDb) => db.lot.co
 
 /** How many wait at each check, without loading the rows. */
 export async function pendingCounts(db: Db = defaultDb): Promise<Record<QcStageKey, number>> {
-  const [iqc, rejected, first, press, assembly, pdi] = await Promise.all([
+  const [dock, iqc, rejected, first, press, assembly, pdi] = await Promise.all([
+    dockToCheck(db),
     db.lot.count({ where: { qcStatus: "PENDING_QC", NOT: firstQcWhere } }),
     // A lot already marked for return is the store's to send back, so it isn't QA's any more.
     db.lot.count({ where: { ...rejectedWhere, inspections: { none: MARKED_RETURN } } }),
@@ -165,7 +167,7 @@ export async function pendingCounts(db: Db = defaultDb): Promise<Record<QcStageK
     finalQcQueue(db).then((r) => r.length),
     pdiCheckQueue(db).then((r) => r.length),
   ]);
-  return { IQC: iqc + rejected, FIRST_QC: first + press, FINAL_QC: assembly, PDI: pdi };
+  return { IQC: dock + iqc + rejected, FIRST_QC: first + press, FINAL_QC: assembly, PDI: pdi };
 }
 
 // ───────── Decisions ─────────

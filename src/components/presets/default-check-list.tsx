@@ -56,7 +56,7 @@ export function DefaultCheckList({ checks, save, remove }: { checks: DefaultChec
           <Search size={18} aria-hidden className="flex-none text-ink-3" />
           <input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search checks" placeholder="Search checks" autoComplete="off" className="h-11 w-full min-w-0 bg-transparent text-base placeholder:text-ink-3 outline-none!" />
         </div>
-        <div role="group" aria-label="When it is done" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 py-1 md:mx-0 md:flex-wrap md:px-0">
+        <div role="group" aria-label="Stage" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 py-1 md:mx-0 md:flex-wrap md:px-0">
           {chips.map((s) => (
             <button key={s.label} type="button" aria-pressed={stage === s.key} onClick={() => go({ stage: s.key })}
               className={cn("inline-flex min-h-11 flex-none cursor-pointer items-center gap-1.5 rounded-full border px-4 text-[15px] font-semibold transition-colors duration-150 motion-reduce:transition-none", stage === s.key ? "border-primary bg-primary text-on-primary" : "border-border-strong bg-surface hover:bg-primary-soft")}>

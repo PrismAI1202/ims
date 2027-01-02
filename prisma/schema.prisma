@@ -662,6 +662,7 @@ model PurchaseOrderLine {
   expectedDate DateTime? // what was asked for, then what the supplier promised on accepting
   askedDate    DateTime? // the date asked for, kept when the supplier accepts
   grnLines     GrnLine[]
+  gateLines    GateLine[]
 }
 
 // ───────── What the planner asks the store to buy ─────────
@@ -730,6 +731,13 @@ model PoAmendment {
   @@index([reviewedAt])
 }
 
+enum DeliveryStatus {
+  OPEN // at the dock: IQC, then the GRN
+  DONE
+  CANCELLED
+}
+
+/// A delivery: what a truck brought against a PO, from its arrival through IQC to the GRN. Its goods are not stock until the GRN.
 model GateEntry {
   id            String         @id @default(cuid())
   entryNumber   String         @unique
@@ -737,8 +745,49 @@ model GateEntry {
   po            PurchaseOrder? @relation(fields: [poId], references: [id])
   vehicleNumber String
   invoiceNumber String
+  dcNumber      String? // the supplier's delivery challan or dispatch notice (ASN)
+  coaUrl        String? // the certificate that came with the truck, for every item on it
+  paperUrl      String? // a photo or scan of the invoice or challan
   arrivedAt     DateTime       @default(now())
+  createdById   String?
+  status        DeliveryStatus @default(DONE)
+  closedAt      DateTime?
+  closedById    String?
+  cancelReason  String?
   grns          Grn[]
+  lines         GateLine[]
+
+  @@index([status])
+}
+
+/// One supplier lot of one PO line on a delivery, with QA's answer. The stock lot and the QC report are made from it with the GRN.
+model GateLine {
+  id            String            @id @default(cuid())
+  gateEntryId   String
+  gateEntry     GateEntry         @relation(fields: [gateEntryId], references: [id], onDelete: Cascade)
+  poLineId      String
+  poLine        PurchaseOrderLine @relation(fields: [poLineId], references: [id])
+  seq           Int
+  dcQty         Decimal?          @db.Decimal(14, 3) // what the supplier's paper says
+  // IQC at the dock. Empty until QA decides; changeable until the GRN.
+  countedQty    Decimal?          @db.Decimal(14, 3)
+  failedQty     Decimal?          @db.Decimal(14, 3) // goes back to the supplier; the rest of countedQty goes on the GRN
+  supplierLotNo String?
+  make          String?
+  packs         Int?
+  decision      QcStatus?
+  remarks       String?
+  coaUrl        String?
+  checks        Json? // CheckAnswer[]
+  presetId      String?
+  presetName    String?
+  checkedAt     DateTime?
+  checkedById   String?
+  lotId         String?           @unique // the lot it became: in stock, or rejected whole and never in stock
+  lot           Lot?              @relation(fields: [lotId], references: [id])
+
+  @@index([gateEntryId])
+  @@index([poLineId])
 }
 
 model Grn {
@@ -805,6 +854,7 @@ model Lot {
   returns       ReturnToVendor[]
   pdirLots      PdirLot[]
   bopRecoveries BopRecovery[]
+  gateLine      GateLine? // the delivery it came on; for a lot rejected at the dock, the only link to its PO
 
   @@index([itemId, qcStatus, receivedAt])
   @@index([grnLineId])
@@ -1576,18 +1626,20 @@ model ConsumableCount {
 
 // A rejected lot sent back to its supplier. Posting removes the stock and the debit note is the paperwork that goes with it.
 model ReturnToVendor {
-  id              String   @id @default(cuid())
-  rtvNumber       String   @unique
-  debitNoteNumber String   @unique
+  id              String    @id @default(cuid())
+  rtvNumber       String    @unique
+  debitNoteNumber String    @unique
   supplierId      String
-  supplier        Supplier @relation(fields: [supplierId], references: [id])
+  supplier        Supplier  @relation(fields: [supplierId], references: [id])
   lotId           String
-  lot             Lot      @relation(fields: [lotId], references: [id])
-  qty             Decimal  @db.Decimal(14, 3)
-  unitPrice       Decimal  @db.Decimal(14, 4) // from the PO line the lot was received against
+  lot             Lot       @relation(fields: [lotId], references: [id])
+  qty             Decimal   @db.Decimal(14, 3)
+  unitPrice       Decimal   @db.Decimal(14, 4) // from the PO line the lot was received against
   reason          String
   createdById     String?
-  createdAt       DateTime @default(now())
+  createdAt       DateTime  @default(now())
+  sentAt          DateTime? @default(now()) // null: still here, kept apart in the reject area
+  sentById        String?
 
   @@index([lotId])
 }

@@ -10,6 +10,8 @@ type Db = PrismaClient;
 const DAY = 86_400_000;
 /** Part of a received lot failed IQC and went apart, the rest passed. */
 const partFailed = (l: { inspections: { reopenedAt: Date | null; decision: string; failQty: unknown }[] }) => { const q = l.inspections[0]; return !!q && !q.reopenedAt && q.decision !== "REJECTED" && Number(q.failQty ?? 0) > 0; };
+/** Came from a supplier: on a GRN, or rejected at the dock before one. */
+export const bought = { OR: [{ grnLineId: { not: null } }, { gateLine: { isNot: null } }] };
 const pct = (fail: number, of: number) => (of > 0 ? Math.round((fail / of) * 1000) / 10 : null);
 
 export interface StageKpi { stage: QcStageKey; pending: number; failPct: number | null; failed: number; checked: number; unit: "lots" | "parts" }
@@ -19,7 +21,7 @@ export async function qualityKpis(days = 30, db: Db = defaultDb): Promise<StageK
   const since = new Date(Date.now() - days * DAY);
   const [pending, lots, bookings, reports] = await Promise.all([
     pendingCounts(db),
-    db.lot.findMany({ where: { parentLotId: null, grnLineId: { not: null }, qcStatus: { not: "PENDING_QC" }, receivedAt: { gte: since } }, select: { qcStatus: true } }),
+    db.lot.findMany({ where: { parentLotId: null, ...bought, qcStatus: { not: "PENDING_QC" }, receivedAt: { gte: since } }, select: { qcStatus: true } }),
     db.productionBooking.aggregate({ where: { producedAt: { gte: since } }, _sum: { goodParts: true, rejectParts: true } }),
     db.qcInspection.groupBy({ by: ["stage"], where: { stage: { in: ["FIRST_QC", "FINAL_QC", "PDI"] }, inspectedAt: { gte: since }, reopenedAt: null }, _sum: { passQty: true, failQty: true } }),
   ]);
@@ -48,9 +50,9 @@ export interface SupplierLotIssue { lotNumber: string; code: string; name: strin
 
 async function receivedLots(since: Date, db: Db, supplierId?: string) {
   return db.lot.findMany({
-    where: { parentLotId: null, receivedAt: { gte: since }, grnLine: supplierId ? { poLine: { po: { supplierId } } } : { isNot: null } },
+    where: { parentLotId: null, receivedAt: { gte: since }, ...(supplierId ? { OR: [{ grnLine: { poLine: { po: { supplierId } } } }, { gateLine: { poLine: { po: { supplierId } } } }] } : bought) },
     orderBy: { receivedAt: "desc" },
-    include: { item: true, grnLine: { include: { poLine: { include: { po: { include: { supplier: true } } } } } }, inspections: { orderBy: { inspectedAt: "desc" }, take: 1 } },
+    include: { item: true, grnLine: { include: { poLine: { include: { po: { include: { supplier: true } } } } } }, gateLine: { include: { poLine: { include: { po: { include: { supplier: true } } } } } }, inspections: { orderBy: { inspectedAt: "desc" }, take: 1 } },
   });
 }
 
@@ -59,7 +61,7 @@ export async function supplierDefects(days = 90, db: Db = defaultDb): Promise<Su
   const [lots, rtvs] = await Promise.all([receivedLots(since, db), db.returnToVendor.findMany({ where: { createdAt: { gte: since } }, select: { supplierId: true, qty: true, unitPrice: true } })]);
   const by = new Map<string, SupplierDefect>();
   for (const l of lots) {
-    const s = l.grnLine!.poLine.po.supplier;
+    const s = (l.grnLine ?? l.gateLine)!.poLine.po.supplier;
     const row = by.get(s.id) ?? { supplierId: s.id, supplier: s.name, lots: 0, rejected: 0, deviated: 0, failPct: null, returns: 0, returnValue: 0, lastIssue: null, lastAt: null };
     row.lots++;
     if (l.qcStatus === "REJECTED") row.rejected++;

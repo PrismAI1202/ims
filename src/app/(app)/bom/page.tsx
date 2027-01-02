@@ -11,6 +11,7 @@ import { qcMissing } from "@/components/bom/qc-strip";
 import { RailTabs } from "@/components/rail-frame";
 import { SetupHead } from "@/components/setup/setup";
 import { bomEditorOptions, partQc } from "@/server/services/bom-editor";
+import { FreshForm } from "@/components/fresh-form";
 import { BomForm } from "@/components/bom-form";
 import { openPartRequest, rejectPartRequest } from "@/server/services/part-requests";
 import { tellPoPlanner } from "@/server/part-request-push";
@@ -179,21 +180,21 @@ export default async function BomPage({ searchParams }: { searchParams: Promise<
         <Flash error={error} />
         {existing && <p role="status" className="rounded-[10px] bg-info-bg px-4 py-3 text-[15px] text-info-ink">This part has a BOM already, filled in below. Saving replaces it. <Link href={`/bom/${existing.id}`} className="font-semibold underline underline-offset-2">Open it</Link></p>}
         {draft && <p role="status" className="rounded-[10px] bg-warn-bg px-4 py-3 text-[15px] text-warn-ink">{draft.note ? `${draft.note}. ` : ""}Saved {draft.updatedAt.toISOString().slice(0, 10)}{draft.createdBy ? ` by ${draft.createdBy}` : ""}. Saving the BOM finishes the draft.</p>}
-        <BomForm key={draft?.id ?? requested?.id ?? existing?.id ?? (part ? `p-${part}` : "new")} action={saveBomAction} draftAction={saveBomDraftAction} draftId={draft?.id}
+        <FreshForm><BomForm key={draft?.id ?? requested?.id ?? existing?.id ?? (part ? `p-${part}` : "new")} action={saveBomAction} draftAction={saveBomDraftAction} draftId={draft?.id}
           back={draft ? `/bom?draft=${draft.id}` : requested ? `/bom?request=${requested.id}` : existing ? `/bom?new=1&part=${existing.fgItemId}` : "/bom?new=1"}
           initial={draft ? (draftData as never) : existing ?? (part ? { fgItemId: part, lines: [] } : undefined)} withBom={draft ? [] : withBom} pickExisting={draft ? undefined : "/bom?new=1&part="}
           canAddItems={canNewItems} canSetup={canAddItems} canGroups canPresets={canAddItems}
           requested={requested ? { id: requested.id, code: requested.code, name: requested.item?.name ?? requested.name, have: !!requested.item } : undefined}
-          {...options} />
+          {...options} /></FreshForm>
         {can(user, "equipment.manage") && <p className="text-sm text-ink-2">The mould isn&apos;t in the list? <Link href="/maintenance" className="font-semibold text-primary-ink">Add it under Moulds &amp; Machines</Link> first.</p>}
       </>}
 
       {panel === "master" && masterOptions && <>
         <SetupHead back={closeHref} backLabel="Back to BOMs" title={draft ? `Master BOM of ${draft.code}` : "New master BOM"} tag={draft && <Badge tone="warn">Draft</Badge>} sub="An assembly made from parts that each have their own BOM" />
         <Flash error={error} />
-        <MasterBomForm key={draft?.id ?? "new"} action={saveMasterAction} draft={saveMasterDraftAction} draftId={draft?.id} back={draft ? `/bom?draft=${draft.id}` : "/bom?master=new"}
+        <FreshForm><MasterBomForm key={draft?.id ?? "new"} action={saveMasterAction} draft={saveMasterDraftAction} draftId={draft?.id} back={draft ? `/bom?draft=${draft.id}` : "/bom?master=new"}
           initial={draft ? (draft.data as unknown as MasterPayload) : undefined} {...masterOptions} canPresets={canAddItems}
-          cancel={<Link href={closeHref} className={actionButton("text")}>Cancel</Link>} />
+          cancel={<Link href={closeHref} className={actionButton("text")}>Cancel</Link>} /></FreshForm>
       </>}
 
       {!panel && <>

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { actionButton } from "@/components/action-button";
 import { CrumbTail } from "@/components/breadcrumbs";
+import { FreshForm } from "@/components/fresh-form";
 import { Flash } from "@/components/flash";
 import { Form } from "@/components/form";
 import { MastersFrame } from "@/components/masters-frame";
@@ -45,7 +46,7 @@ export default async function ItemPage({ params, searchParams }: { params: Promi
     <MastersFrame open="products">{crumb}
       <SetupHead back={back} backLabel="Back to Materials" title="New item" sub="A part, a material, an insert or packaging" />
       <Flash error={sp.error} />
-      <ItemSetup have={null} prices={[]} action={addItem} canDraft {...shared} />
+      <FreshForm><ItemSetup have={null} prices={[]} action={addItem} canDraft {...shared} /></FreshForm>
     </MastersFrame>
   );
 
@@ -84,10 +85,10 @@ export default async function ItemPage({ params, searchParams }: { params: Promi
         sub={`${item.name} · ${itemType(item.category).name}`} right={Object.entries(own).map(([s, p]) => <PresetPill key={s} stage={s} name={p!.name} />)} />
       <Flash error={sp.error} ok={sp.ok} />
       {lacks.length > 0 && <p className="rounded-[10px] bg-warn-bg px-4 py-3 text-[15px] text-warn-ink"><b>To finish.</b> {item.setupNote?.split(" Still needs ")[0] ?? "Added from a BOM."} It still needs {lacks.join(" and ")}.</p>}
-      <ItemSetup key={item.id} {...shared} d={{
+      <FreshForm version={`${item.id}|${JSON.stringify(current)}`}><ItemSetup {...shared} d={{
         id: item.id, code: item.code, name: item.name, category: item.category, uom: item.uom, polymerGrade: item.polymerGrade, minStock: Number(item.minStock), reorderPoint: Number(item.reorderPoint), maxStock: Number(item.maxStock), safetyStock: Number(item.safetyStock),
         shelfLifeDays: item.shelfLifeDays, requiresCoa: item.requiresCoa, maxRegrindPct: num(item.maxRegrindPct), stockTracked: item.stockTracked, hsnCode: item.hsnCode, unitPrice: num(item.unitPrice), packSize: num(item.packSize),
-      }} have={have} prices={item.prices.map((p) => ({ id: p.supplierId, price: String(Number(p.price)) }))} current={current} assembled={assembled.has(id)} made={made} used={usedIn} action={saveItem} canDraft={lacks.length > 0} />
+      }} have={have} prices={item.prices.map((p) => ({ id: p.supplierId, price: String(Number(p.price)) }))} current={current} assembled={assembled.has(id)} made={made} used={usedIn} action={saveItem} canDraft={lacks.length > 0} /></FreshForm>
       <section aria-label={item.active ? "Deactivate" : "Activate"} className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-surface p-4 md:px-6">
         <div><h2 className="text-base font-semibold">{item.active ? "Deactivate this item" : "This item is inactive"}</h2><p className="max-w-2xl text-[15px] text-ink-2">{item.active ? "It disappears from pickers and plans; its stock, lots and history are kept." : "Activate it to use it in orders, BOMs and plans again."}</p></div>
         <Form action={toggleActive}><input type="hidden" name="id" value={item.id} /><input type="hidden" name="back" value={back} /><input type="hidden" name="active" value={String(!item.active)} /><button className={actionButton(item.active ? "risk" : "soft")}>{item.active ? "Deactivate" : "Activate"}</button></Form>

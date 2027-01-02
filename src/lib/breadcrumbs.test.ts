@@ -12,8 +12,9 @@ describe("trailFor", () => {
   it("Home has no trail", () => expect(at("/dashboard")).toEqual([]));
   it("names the store and the part of it", () => expect(text(at("/stock?store=wip&view=bins"))).toBe("My work > Stores > WIP store > Bins"));
   it("receiving sits under Stores, and stands alone for a role without Stores", () => {
-    expect(text(at("/grn?store=rm"))).toBe("My work > Stores > Raw material store > Receive (GRN)");
-    expect(text(at("/grn?store=rm", [{ href: "/grn", name: "Gate entry & GRN" }]))).toBe("My work > Gate entry & GRN");
+    expect(text(at("/receive?tab=grns", [{ href: "/receive", name: "Receive goods" }]))).toBe("My work > Receive goods > GRNs");
+    expect(text(at("/receive/new?po=x", [{ href: "/receive", name: "Receive goods" }]))).toBe("My work > Receive goods > Deliveries > New delivery");
+    expect(text(at("/rtv/x/debit-note", [{ href: "/receive", name: "Receive goods" }]))).toBe("My work > Receive goods > Send back > Debit note");
   });
   it("Material requests sit under Production, and stand alone for a role without it", () => {
     expect(text(at("/requests"))).toBe("My work > Production > Material requests");
@@ -29,7 +30,7 @@ describe("trailFor", () => {
     expect(parentOf(t)).toEqual({ label: "Dispatch", href: "/dispatch/d1" });
   });
   it("Back from a tab leaves the screen, never opens the same page again", () => {
-    for (const u of ["/orders", "/stock?store=rm&view=stock", "/grn?store=rm", "/quality?tab=inward", "/issue-desk", "/partners", "/maintenance"]) expect(parentOf(at(u))?.href, u).toBe("/dashboard");
+    for (const u of ["/orders", "/stock?store=rm&view=stock", "/receive?tab=checks", "/quality?tab=pdi", "/issue-desk", "/partners", "/maintenance"]) expect(parentOf(at(u))?.href, u).toBe("/dashboard");
     expect(parentOf(at("/purchase/po-1"))?.href).toBe("/orders?dir=buy");
     expect(parentOf(at("/issue-desk?slip=s1"))?.href).toBe("/issue-desk");
   });

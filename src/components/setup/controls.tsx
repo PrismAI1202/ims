@@ -3,15 +3,16 @@
 import { cn } from "@/components/ui/cn";
 import { choiceCls } from "./setup";
 
-/** One of a few, each with a line of its own. */
+/** One of a few, each with a line of its own and a radio mark. */
 export function ChoiceCards<K extends string>({ label, options, value, onPick, className }: { label: string; options: readonly { key: K; title: string; note?: string }[]; value: K | ""; onPick: (k: K) => void; className?: string }) {
   return (
     <div role="radiogroup" aria-label={label} className={cn("grid grid-cols-1 gap-2.5 sm:grid-cols-2", className)}>
       {options.map((o) => {
         const on = o.key === value;
         return (
-          <button key={o.key} type="button" role="radio" aria-checked={on} onClick={() => onPick(o.key)} className={choiceCls(on, "min-h-16 px-4 py-3")}>
-            <span className="block text-base font-semibold">{o.title}</span>{o.note && <span className={cn("block text-sm", on ? "text-on-primary/85" : "text-ink-2")}>{o.note}</span>}
+          <button key={o.key} type="button" role="radio" aria-checked={on} onClick={() => onPick(o.key)} className={choiceCls(on, "flex min-h-16 items-center gap-3 px-4 py-3")}>
+            <span aria-hidden className={cn("flex size-5 flex-none items-center justify-center rounded-full border-2", on ? "border-on-primary" : "border-border-strong")}>{on && <span className="size-2.5 rounded-full bg-on-primary" />}</span>
+            <span className="min-w-0"><span className="block text-base font-semibold">{o.title}</span>{o.note && <span className={cn("block text-sm", on ? "text-on-primary/85" : "text-ink-2")}>{o.note}</span>}</span>
           </button>
         );
       })}

@@ -1,14 +1,13 @@
 import Link from "next/link";
-import { can } from "@/server/auth/permissions";
 import { pdirWaiting } from "@/server/services/pdir";
 import { pendingCounts } from "@/server/services/quality";
-import { qualityHref, qualityTabs, QUALITY_TAB_LABEL, TAB_STAGE } from "@/lib/quality-tabs";
+import { checksOf, qualityHref, QUALITY_TAB_LABEL, TAB_STAGE } from "@/lib/quality-tabs";
 import { Card, SectionTitle } from "@/components/ui";
 import type { HomeProps } from "./types";
 
 /** What waits at each check this user's role does (each Quality tab has its own permission). */
 export async function QcQueue({ user }: HomeProps) {
-  const tabs = qualityTabs(user.permissions).filter((t) => t !== "inward" || can(user, "qc.inspect"));
+  const tabs = checksOf(user.permissions);
   if (tabs.length === 0) return null;
   const [pending, toLoad] = await Promise.all([pendingCounts(), pdirWaiting()]);
   return (

@@ -64,10 +64,15 @@ async function rejoinFailed(tx: Tx, toId: string, lotId: string, report: string,
   await tx.qcInspection.update({ where: { id: lot.inspections[0].id }, data: { reopenedAt: new Date(), reopenedById: userId } });
 }
 
+/** A lot rejected before its GRN: it has no ledger row at all. */
+const refused = async (tx: Tx, lotId: string) => !!(await tx.lot.findFirst({ where: { id: lotId, qcStatus: "REJECTED", txns: { none: {} } }, select: { id: true } }));
+
 async function reopenReport(tx: Tx, stage: QcStageKey, id: string, userId?: string): Promise<string> {
   const r = await tx.qcInspection.findFirst({ where: { id, stage }, include: { lot: true, bopsOut: { select: { lotId: true } } } });
   if (!r) throw new DomainError("Unknown QC report.");
   if (r.reopenedAt) throw new DomainError("This QC was already edited. Its newer report is in the log.");
+  // Rejected at the dock: it never came into stock, so there is nothing here to check again.
+  if (stage === "IQC" && (r.rejectLotId ? await refused(tx, r.rejectLotId) : await refused(tx, r.lotId))) throw new DomainError(`What was rejected at the dock never came into stock and is on a return note, so this QC can't be edited.`);
   const { lot } = r, report = r.reportNumber ?? r.id, undo = (r.undo ?? {}) as QcUndo;
   if (await tx.qcInspection.count({ where: { lotId: lot.id, id: { not: r.id }, reopenedAt: null, inspectedAt: { gt: r.inspectedAt } } })) {
     throw new DomainError(`Lot ${lot.lotNumber} has been checked again since. Edit the later report instead.`);

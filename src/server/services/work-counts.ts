@@ -28,6 +28,7 @@ import { partnersToComplete } from "./partners";
 import { pdirWaiting } from "./pdir";
 import { poTracker } from "./po-tracker";
 import { lotsToSendBack, pendingCounts } from "./quality";
+import { dockToCheck, dockToReceive } from "./receiving";
 import { storeShelves, type Shelf } from "./store-shelf";
 
 type Db = PrismaClient;
@@ -42,12 +43,24 @@ export async function workOfStores(shelves: Record<StoreKind, Shelf>, user: Who,
   return Object.fromEntries(STORES.map((s) => [s.kind, storeWork(s, shelves[s.kind], s.kind === "CONSUMABLES" ? { toCount } : s.kind === "WIP" ? { toMove: move } : {})])) as Record<StoreKind, StoreWork>;
 }
 
-/** What waits at each check for this user: QA's checks, and at IQC the rejected lots whoever returns them has to send back. No row counts twice. */
+/** What waits at each check on the Quality screen for this user. */
 export async function workOfQuality(user: Who, db: Db = defaultDb): Promise<Record<QualityTab, number>> {
-  const inspects = can(user, "qc.inspect"), sends = can(user, "rtv.manage"), mine = qualityTabs(user.permissions);
-  const [pending, toLoad, back] = await Promise.all([pendingCounts(db), pdirWaiting(db), sends ? lotsToSendBack(inspects, db) : 0]);
-  const at = (t: QualityTab) => (t === "pdir" ? toLoad : t === "inward" ? (inspects ? pending.IQC : 0) + back : pending[TAB_STAGE[t]]);
+  const mine = qualityTabs(user.permissions), [pending, toLoad] = await Promise.all([pendingCounts(db), pdirWaiting(db)]);
+  const at = (t: QualityTab) => (t === "pdir" ? toLoad : pending[TAB_STAGE[t]]);
   return Object.fromEntries(QUALITY_TABS.map((t) => [t, mine.includes(t) ? at(t) : 0])) as Record<QualityTab, number>;
+}
+
+/**
+ * What waits on Receive goods for this user, by its parts. Deliveries: lots to check at the dock for QA, GRNs to raise for the store. Checks:
+ * lots in staging QA has to decide. Returns: rejected lots still in stock, and goods in the reject area, for whoever sends them back.
+ */
+export async function workOfReceiving(user: Who, db: Db = defaultDb): Promise<Record<"deliveries" | "checks" | "returns", number>> {
+  const inspects = can(user, "qc.inspect"), receives = can(user, "grn.create"), sends = can(user, "rtv.manage");
+  const [pending, dock, trucks, grns, back, held] = await Promise.all([
+    inspects ? pendingCounts(db) : null, inspects ? dockToCheck(db) : 0,
+    inspects ? db.gateEntry.count({ where: { status: "OPEN", lines: { some: { decision: null } } } }) : 0, receives ? dockToReceive(db) : 0, sends ? lotsToSendBack(inspects, db) : 0, sends ? db.returnToVendor.count({ where: { sentAt: null } }) : 0,
+  ]);
+  return { deliveries: trucks + grns, checks: pending ? pending.IQC - dock : 0, returns: back + held };
 }
 
 export interface OrdersWork { toApprove: number; late: number; overdue: number; atRisk: number; loading: number; toClose: number }
@@ -101,7 +114,7 @@ export const draftsToFinish = async (db: Db = defaultDb) => (await draftPos(db))
 /** The numbers for the menu. A screen the user can't act on has none. Slow on a large plant: the menu asks for it after the page is up. */
 export async function workCounts(user: Who, db: Db = defaultDb): Promise<Partial<Record<ViewKey, number>>> {
   const when = async (ok: boolean, count: () => Promise<number>) => (ok ? count() : 0);
-  const [stock, requests, orders, quality, mrp, bom, masters, partners, production, fg, maintenance, planning, demand] = await Promise.all([
+  const [stock, requests, orders, quality, mrp, bom, masters, partners, production, fg, maintenance, planning, demand, grn] = await Promise.all([
     when(canView(user, "stock") && can(user, "stock.transfer"), async () => Object.values(await workOfStores(await storeShelves(db), user, db)).reduce((a, w) => a + w.total, 0)),
     when(canView(user, "requests") && can(user, "stock.issue"), async () => (await requestsToIssue(db)).length),
     when(canView(user, "orders"), async () => sum(await workOfOrders(user, db))),
@@ -118,6 +131,7 @@ export async function workCounts(user: Who, db: Db = defaultDb): Promise<Partial
     when(canView(user, "maintenance"), async () => sum(await workOfMaintenance(user, db))),
     when(canView(user, "planning") && can(user, "plan.manage"), async () => { const [plan, changes] = await Promise.all([planJobs(db), db.planChange.count({ where: { seenAt: null } })]); return plan.jobs.length + changes; }),
     when(canView(user, "demand") && can(user, "mrp.plan"), () => draftsToFinish(db)),
+    when(canView(user, "grn"), async () => sum(await workOfReceiving(user, db))),
   ]);
-  return { stock, requests, orders, quality, mrp, bom, masters, partners, production, fg, maintenance, planning, demand };
+  return { stock, requests, orders, quality, mrp, bom, masters, partners, production, fg, maintenance, planning, demand, grn };
 }

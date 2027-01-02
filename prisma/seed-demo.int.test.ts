@@ -57,13 +57,15 @@ describe("the demo data", () => {
     expect([pdi.filter((l) => l.status === "PENDING").length, pdi.filter((l) => l.status === "HOLD").length]).toEqual([2, 1]);
     expect((await rejectedLots(db)).length).toBe(1);
     const { pendingCounts } = await import("../src/server/services/quality");
-    expect(await pendingCounts(db)).toMatchObject({ IQC: 3, FIRST_QC: 5 }); // IQC: two lots and one rejected to decide; First QC: this morning's run and four bookings with press rejects
+    expect(await pendingCounts(db)).toMatchObject({ IQC: 4, FIRST_QC: 5 }); // IQC: a truck at the dock, two lots in staging and one rejected to decide; First QC: this morning's run and four bookings with press rejects
     expect(await db.firstOff.count({ where: { status: "PENDING" } })).toBe(1);
     expect(await db.materialRequest.count({ where: { status: { in: ["OPEN", "PARTIAL"] } } })).toBe(4);
     expect(await db.dispatch.count({ where: { status: "LOADING" } })).toBe(1);
     const counts = await db.stockCount.groupBy({ by: ["status"], _count: true });
     expect(Object.fromEntries(counts.map((c) => [c.status, c._count]))).toEqual({ OPEN: 2, SUBMITTED: 1, APPROVED: 1 }); // the SUBMITTED one comes from the QC count
-    expect(await db.returnToVendor.count()).toBe(1);
+    expect([await db.returnToVendor.count(), await db.returnToVendor.count({ where: { sentAt: null } })]).toEqual([2, 1]); // one still in the reject area
+    const { dockToCheck, dockToReceive } = await import("../src/server/services/receiving");
+    expect([await dockToCheck(db), await dockToReceive(db)]).toEqual([1, 1]);
   });
 
   it("plans the month: things to buy, things to make, and demand spread over time", async () => {
